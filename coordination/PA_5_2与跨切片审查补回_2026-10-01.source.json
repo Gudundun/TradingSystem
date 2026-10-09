@@ -1,0 +1,32 @@
+{
+  "schemaVersion": 1,
+  "sourceThreadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+  "sourceThreadTitle": "规划物理架构",
+  "sourceTurnId": "af538026-7325-4cdf-94be-2875e4668b26",
+  "sourceTurnStatus": "completed",
+  "sourceMessageId": "7d15609c-4a3d-4fb0-b952-9b34e8bbe089",
+  "truncated": false,
+  "returnedChars": 3667,
+  "retrievedAtUTC": "2026-10-01 01:12:12 UTC",
+  "retrievedAtLocal": "2026-10-01 09:12:12 Australia/Perth",
+  "completeness": "untruncated_remainder_for_two_prior_messages",
+  "parts": [
+    {
+      "originalTurnId": "b3a8096b-edd5-421d-80be-3a1c3d2d61ab",
+      "originalMessageId": "d2906226-ffcc-4aec-9e90-090197484aaf",
+      "prefix": "PA_5_2接收前段_2026-10-01.md",
+      "usePrefixSections": "0-44",
+      "remainderSections": "45-47 and end"
+    },
+    {
+      "originalTurnId": "dd4c82c0-5b20-42b9-b7f7-86a149f66096",
+      "originalMessageId": "91ffe0e4-e38a-41e2-9d19-4d07e452da65",
+      "prefix": "PA_首阶段跨切片审查接收前段_2026-10-01.md",
+      "usePrefixSections": "0-33",
+      "remainderSections": "34 and end"
+    }
+  ],
+  "reconstructionBasis": "Same PA conversation labels supplemented sections as original missing text; no single complete export claimed",
+  "gate": "Original M0 not passed; M0-A not approved"
+}
+

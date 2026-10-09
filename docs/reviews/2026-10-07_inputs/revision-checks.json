@@ -1,0 +1,86 @@
+{
+  "Date": "2026-10-07",
+  "Kind": "Documentation checks only",
+  "Status": "PASS",
+  "ReviewedSuggestions": 47,
+  "CoveredExactlyOnce": 47,
+  "DispositionCounts": [
+    {
+      "Decision": "采纳",
+      "Count": 17
+    },
+    {
+      "Decision": "调整后采纳",
+      "Count": 30
+    }
+  ],
+  "LocalLinksChecked": 36,
+  "OriginalFileCount": 120,
+  "ChangedOriginalFiles": [
+    "AGENTS.md",
+    "README.md"
+  ],
+  "PreservedOriginalFiles": 118,
+  "ExternalReviewUnchanged": true,
+  "SourceCopyExact": true,
+  "Files": [
+    {
+      "Path": "README.md",
+      "Bytes": 3311,
+      "Characters": 1377,
+      "Lines": 38,
+      "SHA256": "37521B326D5A609564EDB823CE55390F507EE9245DA9CC7400C659E5E3A56279"
+    },
+    {
+      "Path": "AGENTS.md",
+      "Bytes": 2034,
+      "Characters": 836,
+      "Lines": 22,
+      "SHA256": "2E635C1EEAC607EB1AC7FBEB1B015AB64CAB54A9ED31DE468AFAE2E23CE03055"
+    },
+    {
+      "Path": "invariants.md",
+      "Bytes": 4119,
+      "Characters": 1663,
+      "Lines": 21,
+      "SHA256": "088008B38FC88C953C2C8999341B9ADFC58CBBEBE3FAFB8AFBCFE3E9309B0B70"
+    },
+    {
+      "Path": "roadmap_8weeks.md",
+      "Bytes": 24806,
+      "Characters": 10683,
+      "Lines": 222,
+      "SHA256": "A0A8C7FACE845E55DDEF7B15B6C3D5954A48235E1DF39FC547342A165E398113"
+    },
+    {
+      "Path": "docs/投资政策声明.md",
+      "Bytes": 2054,
+      "Characters": 826,
+      "Lines": 25,
+      "SHA256": "112DAF9F68BEACCBE2DFACA719F693CB6FAF6A5B88EEFF72DC3FC4E2ECD73133"
+    },
+    {
+      "Path": "docs/decisions/ADR-001_近期研究工作台与渐进实施.md",
+      "Bytes": 2391,
+      "Characters": 1003,
+      "Lines": 22,
+      "SHA256": "88B82FE58A0861529C7BAD1CA5A08C37CEA6236AE1D9ABE2D7381415A2B00C79"
+    },
+    {
+      "Path": "docs/prebuild/README.md",
+      "Bytes": 1723,
+      "Characters": 901,
+      "Lines": 17,
+      "SHA256": "32DA3B55C149641C15803E95694CEABC896E7E66D4B4CF74302AAC703C16E8F4"
+    },
+    {
+      "Path": "docs/reviews/2026-10-07_项目审阅意见吸收与修改报告.md",
+      "Bytes": 32177,
+      "Characters": 14777,
+      "Lines": 253,
+      "SHA256": "8C031989DE34714E1EBCC723091C2FFE8BD6EA8DC12B0893EA10EFF35FE2D128"
+    }
+  ],
+  "Issues": [],
+  "RuntimeEvidence": "None: no implementation or business tests run"
+}

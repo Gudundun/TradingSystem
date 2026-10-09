@@ -1,0 +1,25 @@
+{
+  "time": {
+    "current_time": "2026-10-01 08:07:44 UTC"
+  },
+  "PW05": {
+    "content": [
+      {
+        "type": "text",
+        "text": "{\"timedOut\":true,\"wake\":null,\"polls\":[{\"schemaVersion\":1,\"cursor\":\"31311cd9-ccbd-4738-91c1-7132be39610c:7\",\"revision\":7,\"changed\":true,\"thread\":{\"id\":\"01a0f099-3f59-7450-913c-2399da6c6085\",\"hostId\":\"local\",\"status\":{\"type\":\"active\",\"activeFlags\":[]}},\"latestTurn\":{\"id\":\"01a0f67f-81fa-77b3-8bf5-0e33db8eca93\",\"status\":\"inProgress\",\"error\":null,\"startedAt\":1790841946,\"completedAt\":null,\"durationMs\":null},\"latestAssistantMessageId\":\"msg_09796ad4dac4cf84016abe1489359887d2aa62d3d66c6fefed\",\"latestAssistantMessage\":{\"id\":\"msg_09796ad4dac4cf84016abe1489359887d2aa62d3d66c6fefed\",\"turnId\":\"01a0f67f-81fa-77b3-8bf5-0e33db8eca93\",\"phase\":\"commentary\",\"text\":\"新一轮输入已经到齐：PW-01 v0.6、PW-06 v0.5、PW-09 v0.7、包 A 及新增场景、风险和恢复条款。当前总调度台账也明确保留 LP02/05/10/13 为规则与映射残余，LP06 仍受实际用途门约束。我正在逐条核对新增条款是否真正补足了原 20 项，而不是只出现在提案索引里。\"},\"latestToolMarkerId\":\"exec-e62d3d8a-aa60-4e81-874b-433244477e24\",\"latestToolMarker\":{\"id\":\"exec-e62d3d8a-aa60-4e81-874b-433244477e24\",\"turnId\":\"01a0f67f-81fa-77b3-8bf5-0e33db8eca93\",\"type\":\"commandExecution\",\"name\":\"commandExecution\",\"status\":\"completed\"}}]}"
+      }
+    ],
+    "isError": false
+  },
+  "PA": {
+    "threadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+    "threadStatus": {
+      "type": "active",
+      "activeFlags": []
+    },
+    "turnId": "2e966306-7116-4ecc-af16-13a13f50e1f9",
+    "wrapperStatus": "completed",
+    "assistantPresent": false,
+    "interpretation": "message sent; no assistant design delivery yet"
+  }
+}

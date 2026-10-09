@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 1,
+  "sourceThreadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+  "sourceThreadTitle": "规划物理架构",
+  "sourceTurnId": "fd51aa55-cc50-4c43-ba5c-4608df769646",
+  "sourceTurnStatus": "completed",
+  "sourceMessageId": "09d932fc-5c7d-4fc8-b78f-53a419d46b75",
+  "returnedChars": 6497,
+  "truncated": false,
+  "completeness": "untruncated_remainder_and_explicit_new_corrections",
+  "prefixSource": {
+    "messageId": "efd836c9-c6e9-44ca-a099-ca6b11878b59",
+    "returnedChars": 20000,
+    "truncated": true,
+    "path": "PA_5_1接收前段_2026-10-01.md",
+    "useSections": "0-37"
+  },
+  "remainderUseSections": "38-44 and final next-step; explicit corrections are subsequent authored text",
+  "reconstructionBasis": "Same conversation explicitly labels remainder as original sections; not a single full export of original message",
+  "retrievedAtLocal": "2026-10-01 00:16 Australia/Perth",
+  "gate": "Original M0 not passed; M0-A not approved"
+}
+

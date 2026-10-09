@@ -1,0 +1,432 @@
+{
+  "snapshotDate": "2026-10-06",
+  "timezone": "Australia/Perth",
+  "purpose": "Preserve and verify original project file bytes; docs/prebuild excluded",
+  "files": [
+    {
+      "Path": "前期工作清单.md",
+      "SHA256": "A884F013D3B93D63E893A46064D2BF231FEDCFFAADAB356CAEBDBD10FBE33355",
+      "Bytes": 10317
+    },
+    {
+      "Path": "总调度_首阶段待决审阅单_2026-10-01.md",
+      "SHA256": "FC748A81BC6F7ED64CA55B36E21E45FE72632CD242E1B2466D315D1895B0BA8C",
+      "Bytes": 9430
+    },
+    {
+      "Path": "总调度台账.md",
+      "SHA256": "6BCB2BB4145D0FE261273DEFE75449A0BAB56F88C6EF20FE07063800C1999AB4",
+      "Bytes": 53060
+    },
+    {
+      "Path": "AGENTS.md",
+      "SHA256": "8F4017265C22A172BEDFB07551CB9FFF75D09F86D6414375D90A70F7216787D6",
+      "Bytes": 1765
+    },
+    {
+      "Path": "coordination/2026-09-30_2108_进度快照.json",
+      "SHA256": "7F4FF9914FAF9B1272ED3F425294A4ED683A71EF42233011D8DE4865C9B3D9F2",
+      "Bytes": 16256
+    },
+    {
+      "Path": "coordination/2026-09-30_2341_进度快照.json",
+      "SHA256": "F000DCA2FF094CAFD1F6F1399CE2D9F3DEF0F323D9AAE48496510F1304D5E6B4",
+      "Bytes": 22442
+    },
+    {
+      "Path": "coordination/2026-09-30_调度快照.json",
+      "SHA256": "D3493E6D07414340CEBEB09E566D99A2EAED3D5361429DCFBB0BF1F913B124AF",
+      "Bytes": 17466
+    },
+    {
+      "Path": "coordination/2026-10-01_0024_下一步调度快照.json",
+      "SHA256": "BBBCB406F9DC0F32FBFABD31B2F1AC378167EA6913C0FDE0E22BD4860A7DE652",
+      "Bytes": 20513
+    },
+    {
+      "Path": "coordination/2026-10-01_0954_残余收敛调度快照.json",
+      "SHA256": "97916D398F9BD81F7BFBB669B6E9789C30D8620FB6FB514558778C65F1F2B938",
+      "Bytes": 27272
+    },
+    {
+      "Path": "coordination/2026-10-01_1017_继续进度与下一轮调度.json",
+      "SHA256": "45CC235A1B85B621FAAED1DA345B5B97DB2DB42CF25417E0DA6AEBEF84F4C7B4",
+      "Bytes": 59987
+    },
+    {
+      "Path": "coordination/2026-10-01_1410_中断恢复调度.json",
+      "SHA256": "5D4D28EA597CA1D1CDB1BFC63C50F87ABAB207B0A30A643FB5C2B29626D094CC",
+      "Bytes": 7024
+    },
+    {
+      "Path": "coordination/2026-10-01_1606_包A审阅汇合与下一轮调度.json",
+      "SHA256": "4DE560A34586835BDB6F142E07BCC4227FC845AFAB35BDC18DFA87175ED69FF4",
+      "Bytes": 21119
+    },
+    {
+      "Path": "coordination/2026-10-01_1607_新轮接收状态.json",
+      "SHA256": "5557FCE654308ECA3ED7347452691402E39F5B8A9ED956459787966F7A7904B8",
+      "Bytes": 1876
+    },
+    {
+      "Path": "coordination/2026-10-01_1645_增量审查与C包衔接调度.json",
+      "SHA256": "5AE47D4DD900AC9C48B3BD527EB8F5F9930FB844C7744FD38961387BA9C66699",
+      "Bytes": 10109
+    },
+    {
+      "Path": "coordination/2026-10-01_1736_正常交付接收与下一轮调度.json",
+      "SHA256": "65952ED082D419DFB7B89DD0FE8E1D0322245FF67A6CE103CD32A46A5594F1C6",
+      "Bytes": 20323
+    },
+    {
+      "Path": "coordination/2026-10-01_1928_C包统一与F01准备调度.json",
+      "SHA256": "414DA87C68240CC5E84BE73D297E9E8EB39EDEC306EA03A89E30A25EF58535E4",
+      "Bytes": 19154
+    },
+    {
+      "Path": "coordination/2026-10-01_2008_C独立复核与F01用户裁决.json",
+      "SHA256": "0AD5882660AAE4954ED49998AFAA1958135C5B6FECFFFE280E645D42F5E381CB",
+      "Bytes": 10701
+    },
+    {
+      "Path": "coordination/2026-10-01_2051_D局部审阅与E候选派单.json",
+      "SHA256": "05AA2B5D5A3CA1C9B551C8C2680915EF62902F255EB96A13BCC6DD3718552A31",
+      "Bytes": 20401
+    },
+    {
+      "Path": "coordination/2026-10-01_2221_CDE精化与独立审阅派单.json",
+      "SHA256": "FEA4F25B96D786B3CF6C4980D7BE59F318E1C6B98147BAA9CE4DE9314D069A6A",
+      "Bytes": 13161
+    },
+    {
+      "Path": "coordination/2026-10-01_下一轮接收确认.json",
+      "SHA256": "4D5E17654A6FA46A7C3993DC8AB72EF58550645DB6C53B6326B124595C7D70AE",
+      "Bytes": 6516
+    },
+    {
+      "Path": "coordination/2026-10-01_F01物理会话补送结果.json",
+      "SHA256": "221DA40A267D108401FCC5FD98E93B0AFFF3136EC9076235CBA2E0ADBA8E1604",
+      "Bytes": 1405
+    },
+    {
+      "Path": "coordination/F01_用户裁决_A_PortfolioPlan唯一Owner_2026-10-01.md",
+      "SHA256": "008525D42881DDEEBE147C95A460A0FEFF44F9A870A198B25C7D4F044CFEAA15",
+      "Bytes": 2436
+    },
+    {
+      "Path": "coordination/PA_4冻结审查_2026-09-30.md",
+      "SHA256": "7FAD7B3401B6EEF64BC11BA571099DB11941A5D50045E18280A109D5FBBB3DB5",
+      "Bytes": 10953
+    },
+    {
+      "Path": "coordination/PA_4冻结审查_2026-09-30.source.json",
+      "SHA256": "A851F0219B4F77D69182861C5A6F5BC6D977CE079B43B73D232DAAE86490B49B",
+      "Bytes": 11161
+    },
+    {
+      "Path": "coordination/PA_5_1补回与映射更正_2026-10-01.md",
+      "SHA256": "CF092312A7A5259E166A2F712FDDC6B6F01AA7E5181B4BD7736EBC8A92AECCBD",
+      "Bytes": 10385
+    },
+    {
+      "Path": "coordination/PA_5_1补回与映射更正_2026-10-01.source.json",
+      "SHA256": "F942EB1E85B48FECD4216F624D60D74F5FB7C1AE7BCE151A9F17A963B49023D1",
+      "Bytes": 971
+    },
+    {
+      "Path": "coordination/PA_5_1接收前段_2026-10-01.md",
+      "SHA256": "7060A2AA882F715D040690A9BEAA9B5216944009907566C480CBF33AF1421BE4",
+      "Bytes": 29637
+    },
+    {
+      "Path": "coordination/PA_5_1接收前段_2026-10-01.source.json",
+      "SHA256": "9EB5D5F1562A35F19382CE1F407F1F1782DF2C7F6D0CE1BE23B7674855826C69",
+      "Bytes": 658
+    },
+    {
+      "Path": "coordination/PA_5_2接收前段_2026-10-01.md",
+      "SHA256": "4483397D3ACF52BF4188A13852ACF2AE9749E1E4C2A348492A6D23604E711CC7",
+      "Bytes": 28895
+    },
+    {
+      "Path": "coordination/PA_5_2接收前段_2026-10-01.source.json",
+      "SHA256": "DF841C38937F3B2A5EC0CBAA54E6E009A7A2B4B99998F81AD8C9D61366C65646",
+      "Bytes": 727
+    },
+    {
+      "Path": "coordination/PA_5_2与跨切片审查补回_2026-10-01.md",
+      "SHA256": "460D5CECDFD2B23BC4BA06C4ACA45C5FCE415F56701E8C3C2C2E74BEC1E27E1A",
+      "Bytes": 6481
+    },
+    {
+      "Path": "coordination/PA_5_2与跨切片审查补回_2026-10-01.source.json",
+      "SHA256": "9874E165056EC88B1D3074426DDCC802AA85F31CDB3913CE76E2688028BA9151",
+      "Bytes": 1282
+    },
+    {
+      "Path": "coordination/PA_包A_v0.2忠实重述补回_2026-10-01.md",
+      "SHA256": "5D105137E09FA49F32F67671AAA551D25A3B4D1924209A98DC278084832B50D3",
+      "Bytes": 9179
+    },
+    {
+      "Path": "coordination/PA_包A_v0.2忠实重述补回_2026-10-01.source.json",
+      "SHA256": "EEFB06267EA6363A1D1F2A9C01E628638C03D0B3A5F1525427D1E428B6CB8E04",
+      "Bytes": 554
+    },
+    {
+      "Path": "coordination/PA_包A公共契约与全域DataEvidence候选_2026-10-01.md",
+      "SHA256": "2B976B617BC79D530231EC335C10E5EEA97917719E0D2A81B20012C8A3E840C3",
+      "Bytes": 18120
+    },
+    {
+      "Path": "coordination/PA_包A公共契约与全域DataEvidence候选_2026-10-01.source.json",
+      "SHA256": "4AF9A77E8FF10E000EB9CEF6D2921048E9C41C5974DDE78AE3413E66E138B624",
+      "Bytes": 5910
+    },
+    {
+      "Path": "coordination/PA_包B_v0.1忠实重述补回_2026-10-01.md",
+      "SHA256": "4C5D0A0366EB795E59692CA769F8CF1488649CFB51233DFCBD10743EB18975CC",
+      "Bytes": 9691
+    },
+    {
+      "Path": "coordination/PA_包B_v0.1忠实重述补回_2026-10-01.source.json",
+      "SHA256": "C0E688DD27C8102A530F9720CD28DCA43EA2FF7BBA4470FF4D13C13D94E85030",
+      "Bytes": 557
+    },
+    {
+      "Path": "coordination/PA_包C1完整Thesis候选_2026-10-01.md",
+      "SHA256": "0CCB085494F1B0B2660F1048058A07F858689D78F9AF12E1AD6C417F93C329AC",
+      "Bytes": 15299
+    },
+    {
+      "Path": "coordination/PA_包C1完整Thesis候选_2026-10-01.source.json",
+      "SHA256": "6E7582D05C636CB4E3D302005E31AA984DA5F7522CDA13C097D0738FB539D175",
+      "Bytes": 481
+    },
+    {
+      "Path": "coordination/PA_包C2完整Valuation候选_2026-10-01.md",
+      "SHA256": "27ADA936AEDB93EEFF6D36442417579E9087C3CFD82B63F58F48C2375EB4CA03",
+      "Bytes": 20583
+    },
+    {
+      "Path": "coordination/PA_包C2完整Valuation候选_2026-10-01.source.json",
+      "SHA256": "E033B18FD48CC7916408021E69F7409E53A3597FE5475883B794571282D4EFE6",
+      "Bytes": 481
+    },
+    {
+      "Path": "coordination/PA_包C3完整Decision候选_2026-10-01.md",
+      "SHA256": "1D98116DCFDEC4BC80B6F0E88888AABE84A3C68DC7CBAF93418C7FD71CD1122C",
+      "Bytes": 20082
+    },
+    {
+      "Path": "coordination/PA_包C3完整Decision候选_2026-10-01.source.json",
+      "SHA256": "D6E0458DFCB4D5B90770146AF46328ECCFF91A817EA7E548646E53BCBE951B43",
+      "Bytes": 451
+    },
+    {
+      "Path": "coordination/PA_包D组合构建与风险候选_2026-10-01.md",
+      "SHA256": "BF14A5BB69EB8786FED3993967E29B58BDAA777094E986C2B67C8279AB66533E",
+      "Bytes": 17729
+    },
+    {
+      "Path": "coordination/PA_包D组合构建与风险候选_2026-10-01.source.json",
+      "SHA256": "7AB0D2CCAF69F82AF73482F0EE853270053F179A6A2300552F0B96B6FAA1DF68",
+      "Bytes": 358
+    },
+    {
+      "Path": "coordination/PA_包E审批与安全门候选_2026-10-01.md",
+      "SHA256": "A9DF1D5EFD94E357F6CC777B7F1DBF3F927A15359EF292D532A8A647B2566075",
+      "Bytes": 22587
+    },
+    {
+      "Path": "coordination/PA_包E审批与安全门候选_2026-10-01.source.json",
+      "SHA256": "62928F19D141A2DF36753DD73580ABAFAA6EA9F652CFF123E98D56562A3956D4",
+      "Bytes": 320
+    },
+    {
+      "Path": "coordination/PA_全物理覆盖核验与分包索引_2026-10-01.md",
+      "SHA256": "547078D34EAF0A59ABA8B9CC430E8BF55566FED3310961C1EC2080A49E3A7988",
+      "Bytes": 16231
+    },
+    {
+      "Path": "coordination/PA_全物理覆盖核验与分包索引_2026-10-01.source.json",
+      "SHA256": "7F0F39491E5CAAC4310391C1B9BC44CA26879260A62657C8620B4E59F3AB98B8",
+      "Bytes": 7637
+    },
+    {
+      "Path": "coordination/PA_设计输出补充_2026-09-30.md",
+      "SHA256": "3D3F6F2ED33C9639804AD3E5661BD9D30B1DCFE59F8EF186BE8C8BB92F0D7BCE",
+      "Bytes": 59398
+    },
+    {
+      "Path": "coordination/PA_设计输出补充_2026-09-30.source.json",
+      "SHA256": "98FA0FB240DD7510751E4CF1A1E4AB6BE33B0B2B62D9D68069EDCC62E3FA8D5C",
+      "Bytes": 63312
+    },
+    {
+      "Path": "coordination/PA_首阶段20项追溯矩阵更正_2026-10-01.md",
+      "SHA256": "B55419243B64C9194A1AACAAFCEBDF0FB292731A45EDFCB8D09A7D76B1476BE6",
+      "Bytes": 11662
+    },
+    {
+      "Path": "coordination/PA_首阶段20项追溯矩阵更正_2026-10-01.source.json",
+      "SHA256": "0FDCD698E8E384BC739DFB6D47E41CC28A342718AD2F38E3CBA7DF8AB0096742",
+      "Bytes": 1048
+    },
+    {
+      "Path": "coordination/PA_首阶段规则与映射补充_2026-10-01.md",
+      "SHA256": "9C39D79965E6CE14AB0DCBFEEBAA0393E1688326866DDD38F5E91DFE2D0A03DC",
+      "Bytes": 22651
+    },
+    {
+      "Path": "coordination/PA_首阶段规则与映射补充_2026-10-01.source.json",
+      "SHA256": "CFC78607DA9CBBCA457400ADBC7C3BFA08B551F6558B5524DB3E35E3DD280C30",
+      "Bytes": 6931
+    },
+    {
+      "Path": "coordination/PA_首阶段进展_2026-09-30.md",
+      "SHA256": "135FF5F057DF9974247EAD0B08FEDEC39C4E2926EF01468077D8663F193CC379",
+      "Bytes": 72770
+    },
+    {
+      "Path": "coordination/PA_首阶段进展_2026-09-30.source.json",
+      "SHA256": "DD1535CF64C4AACFF658543F67E6EB7980B36DA11602D339052187C9AE77CCC2",
+      "Bytes": 76633
+    },
+    {
+      "Path": "coordination/PA_首阶段跨切片审查接收前段_2026-10-01.md",
+      "SHA256": "6D3F15883A485C2731752B594309B9DCC16E7640E92370994852609EF35FD77C",
+      "Bytes": 27076
+    },
+    {
+      "Path": "coordination/PA_首阶段跨切片审查接收前段_2026-10-01.source.json",
+      "SHA256": "0AC288E546E6E6F932389FF62B6A00B04151F1636EB060A96CE95FD8C4ACBDA3",
+      "Bytes": 741
+    },
+    {
+      "Path": "coordination/PA_首阶段统一基线候选_2026-10-01.md",
+      "SHA256": "03C42AF8CC694E092B4ECFEBFD9646468B23077E60EFCB6E9D9727B94AB29B32",
+      "Bytes": 28469
+    },
+    {
+      "Path": "coordination/PA_首阶段统一基线候选_2026-10-01.source.json",
+      "SHA256": "A49238FD7392B2724FD9A6311A39EBCAB380A9A684D4BA648F329333B2E3DA18",
+      "Bytes": 700
+    },
+    {
+      "Path": "coordination/PA_首阶段衔接_2026-09-30.md",
+      "SHA256": "65A786ECF0105D11207028EA98A8D65C7E14AE4991C1FD155BA45DE5F76FEE4E",
+      "Bytes": 29878
+    },
+    {
+      "Path": "coordination/PA_首阶段衔接_2026-09-30.source.json",
+      "SHA256": "D7B4652D60AEA1CCBAB5BAD33AA93D44E3E693063C572129D99B34F12D7E130D",
+      "Bytes": 30615
+    },
+    {
+      "Path": "coordination/PA_AB与C精化接收前段_2026-10-01.md",
+      "SHA256": "65436DBF91A9E3AA3FA7B09F1AAE6C6F5FDC964E51A60B76B4E3D3A510370963",
+      "Bytes": 25510
+    },
+    {
+      "Path": "coordination/PA_AB与C精化接收前段_2026-10-01.source.json",
+      "SHA256": "0E5005B66A6CD75ED791C4750BE815DFA30220D4DCE81B31D8FAC83C1E59A2E2",
+      "Bytes": 423
+    },
+    {
+      "Path": "coordination/PA_C1C2差异精化Part1完整_2026-10-01.md",
+      "SHA256": "612B78E3C79579EB7715F6088FDF8F18971EE21C70B3906161F82541753517A1",
+      "Bytes": 17980
+    },
+    {
+      "Path": "coordination/PA_C1C2差异精化Part1完整_2026-10-01.source.json",
+      "SHA256": "6A566588F54D55E8BBA1A824B64A400EDEEF751DBA5837EB40D601BC60B62DD2",
+      "Bytes": 461
+    },
+    {
+      "Path": "coordination/PA_C3差异精化Part2完整_2026-10-01.md",
+      "SHA256": "62A2580B2B0841459F4CB02405B0E4DD3DC8F8075496F737814DB07230F0E660",
+      "Bytes": 19122
+    },
+    {
+      "Path": "coordination/PA_C3差异精化Part2完整_2026-10-01.source.json",
+      "SHA256": "761FA57F8E9952EAD611CC7006A72BA94FEF96EBA430AAFF7927B1E19596FEF3",
+      "Bytes": 409
+    },
+    {
+      "Path": "coordination/PA_C3Part2_F01用户选择修订_2026-10-01.md",
+      "SHA256": "B0436D9E480769C6897AA5142E005BD2FA4B68D82F6FCCFD08F07327A6BDB5DD",
+      "Bytes": 8733
+    },
+    {
+      "Path": "coordination/PA_C3Part2_F01用户选择修订_2026-10-01.source.json",
+      "SHA256": "8D4C3415718EC37542BAC7AB080E88E6E833243D0E1C7EA60B3435997509D4D1",
+      "Bytes": 375
+    },
+    {
+      "Path": "prework/PW-01_全系统契约审计.md",
+      "SHA256": "D45DAEB2BCCC5965F35F1F561B584484F198D23B17F853DD5138B7864981CA8E",
+      "Bytes": 38213
+    },
+    {
+      "Path": "prework/PW-01_首条主链契约收敛提案.md",
+      "SHA256": "7C97B1C8B6CEBF8DA9BD83BF24D2050BC228B8C73FC72C4B27875854A42C862A",
+      "Bytes": 245396
+    },
+    {
+      "Path": "prework/PW-02_首阶段来源使用核验.md",
+      "SHA256": "E3C5C1524E345D951ED151FF1B7F951E8F8B70A175BD10B104869FF8AE33579A",
+      "Bytes": 16748
+    },
+    {
+      "Path": "prework/PW-02_V1范围决策摘要_第二轮提案.md",
+      "SHA256": "89D3C9B6F0F5420E81E7565340995288939FFB056B5821BC47233B597FE54B4C",
+      "Bytes": 13098
+    },
+    {
+      "Path": "prework/PW-02_V1范围与非目标.md",
+      "SHA256": "7BBF9F280999C2C22B7BF799B3A2714DC9794C5FBAA55E8A87FF121D7F55C093",
+      "Bytes": 27210
+    },
+    {
+      "Path": "prework/PW-03_首条业务闭环.md",
+      "SHA256": "E95E09DF4FD9F367B6BE78CEF6892411767C21035ADD4268D8A85753F90B5E7F",
+      "Bytes": 25327
+    },
+    {
+      "Path": "prework/PW-04_边界与故障场景库.md",
+      "SHA256": "26B44D58C238067F45F20CE6981814E3BAF9414D79F66D89E04869BA726AD288",
+      "Bytes": 180230
+    },
+    {
+      "Path": "prework/PW-05_逻辑验收规范.md",
+      "SHA256": "3E04A5ED18C8363BA1B26AC01104F61CB2E5B84AE35BE94931B6BAAD8BBDA2D1",
+      "Bytes": 133016
+    },
+    {
+      "Path": "prework/PW-05_首阶段逻辑物理双向审查.md",
+      "SHA256": "22E451FF354F9FC7871ED189757AA27F1FA260644E0A8EE62C47135443302D42",
+      "Bytes": 142782
+    },
+    {
+      "Path": "prework/PW-06_架构决策与冲突登记.md",
+      "SHA256": "031258857BC96AF154F7494FB73762344CE830D1428AF044A74BB9F3332B9E47",
+      "Bytes": 359427
+    },
+    {
+      "Path": "prework/PW-07_风险登记册.md",
+      "SHA256": "9134C262F371A6909FB87610D58D6C04761ABC55E508BD09F733ECFC5D9AC0C7",
+      "Bytes": 124094
+    },
+    {
+      "Path": "prework/PW-08_备份恢复原则.md",
+      "SHA256": "23AEA3B9FEFB847D2BFB2D3F2EE357CEE24D161D7E5B1E666500F9C23EF0088F",
+      "Bytes": 75918
+    },
+    {
+      "Path": "prework/PW-09_V1实施计划骨架.md",
+      "SHA256": "FA42539F9AF7C34A720980C135C925DD6613A95D63F7016E4FD9EA7D2718CAD6",
+      "Bytes": 52628
+    }
+  ]
+}

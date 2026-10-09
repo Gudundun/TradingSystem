@@ -1,0 +1,83 @@
+{
+  "time": {
+    "current_time": "2026-10-01 08:06:26 UTC"
+  },
+  "completed": {
+    "PW01": {
+      "threadId": "01a0f099-2254-7e90-817b-7b98aab462ef",
+      "title": "PW-01 全系统契约审计",
+      "turnId": "01a0f613-42d5-7a02-9579-73240a253b32",
+      "status": "completed",
+      "message": {
+        "type": "agentMessage",
+        "id": "msg_0c1f3af315e45bc0016abdfbc8e3c487d199089889bf326e56",
+        "text": "PW-01 中断任务已收尾，当前版本为 **v0.6**。\n\n## 交付文件\n\n- [PW-01 首条主链契约收敛提案 v0.6](E:/ChatGPT/_Projects/TradingSystem/prework/PW-01_首条主链契约收敛提案.md)  \n  SHA-256：`07A14481D79C17B154BDB088E1AE960A082983A51A5C5ECD1E74A32CAF44B263`\n- [PW-01 全系统契约审计](E:/ChatGPT/_Projects/TradingSystem/prework/PW-01_全系统契约审计.md)  \n  SHA-256：`41C78F4F773258A3FE013D2F37A748B9B0F31D1CD5C74400EFF454C84BE04868`\n\n提案保留 v0.2–v0.5 历史内容；审计仅刷新状态与交接，F01–F11 的原发现、证据和建议保持不变。\n\n## 本轮收敛与核对\n\n- 合并 PW-06 v0.5 的规则候选、PW-05 v0.4 与独立审查 v0.1，以及 PA 首阶段基线、更正、规则补充和全物理覆盖索引。\n- 补记实际到达顺序：PW-09 v0.7 轮次于台账记录在 10:21 完成；PA 包 A 来源记录捕获时间为 10:22:25 Perth，晚于 PW-09。10:17 台账快照中的“active”是包 A 完成前的状态。PW-09 v0.7 记录的 PW-01 状态仍是 v0.5 已完成、v0.6 进行中，因此不作为 v0.6 最终稿的独立审查。\n- 将 PA 包 A §2.4 的 D&E-owned Data-domain Snapshot 映射为数据域内可用 Authority 集合，与各 Consumer 自己选择成员的 Snapshot 分开。它不增加 PW-05 正式 ID，也不成为固定 BYD 样例的额外必需输入。\n- 核对了 12 条主链边、12 项输出质量条件、20 项逻辑—物理映射、20 项角色签认行，以及审计中的 F01–F11。修正了 PA 基线 SHA-256 的抄录错误。\n- 本轮只更新授权的两份 PW-01 文件；未编码、实施或运行测试。只做了文档结构和输入指纹核对。\n\n## 采用的输入版本与指纹\n\n| 输入 | 版本 / 状态 | SHA-256 |\n|---|---|---|\n| PW-06 架构决策与冲突登记 | v0.5，§26 / §29 | `35FA92CA7AD29253B0ACE3088555F8C3CF187ACA4007FE9FBAD687E3BB31FC6E` |\n| PW-05 逻辑验收规范 | v0.4 | `D6285BB8C8C0D2EF5B5AC2E97B4B86A56CAC08AE49E45F44EB4AF4D3E24B3D61` |\n| PW-05 首阶段逻辑—物理双向审查 | v0.1；8 项“已定义设计”、12 项“部分覆盖” | `1A9D4BFB9C7404AB041B122A383E55500150F5837F229AAE140A8935D5C70505` |\n| PA 首阶段物理统一基线候选 | v1 CANDIDATE | `03C42AF8CC694E092B4ECFEBFD9646468B23077E60EFCB6E9D9727B94AB29B32` |\n| PA §16 20 项追溯矩阵更正版 | 仅替换原 §16 | `B55419243B64C9194A1AACAAFCEBDF0FB292731A45EDFCB8D09A7D76B1476BE6` |\n| PA 首阶段规则与映射补充 | v0.1 CANDIDATE | `9C39D79965E6CE14AB0DCBFEEBAA0393E1688326866DDD38F5E91DFE2D0A03DC` |\n| PA 全物理覆盖与分包索引 | v0.1 CANDIDATE | `547078D34EAF0A59ABA8B9CC430E8BF55566FED3310961C1EC2080A49E3A7988` |\n| PW-09 V1 实施计划骨架 | 本机 v0.7 | `D7B1E0B53D2DF4518CFAF12E6105C4D430E53DD369E2B9C6DD01B70667D3B4AC` |\n| PA 包 A 公共契约与全域 Data & Evidence | v0.1 CANDIDATE | `2B976B617BC79D530231EC335C10E5EEA97917719E0D2A81B20012C8A3E840C3` |\n\n## 剩余阻断与下一步依赖\n\nM0 仍未通过，M0-A 仍未批准；具名 Owner 签认、复核授权与时间规则、PIT 细则、估值责任及 Consumer continuation、来源使用条件和实现后证据计划仍未闭合。实际主体、用途、地域、接收方及外部模型路线仍未知。F01 继续阻断 M4，F04 阻断 M6，F06 阻断 M6 恢复与 M7。\n\n下一步由总调度刷新 PW-09，使其反映 PW-01 v0.6 已完成；随后安排 PW-05 对新增 v0.6 条款做独立增量复核，同时继续 PA 全物理互审。PA 包 A 自述的 PA-0/1 原文尚未逐条核验，包 A 与物理映射仍是候选设计，不代表冻结或运行证据。\n\n当前需要用户补充的一项事实是**实际处理路线**：处理主体与用途、处理地域、接收方及外部模型/Provider 路线。已选的 Workflow Review 记录方向沿用，不重复询问。",
+        "phase": "final_answer"
+      }
+    },
+    "PW04": {
+      "threadId": "01a0f099-3800-7293-942c-e7955e266cc6",
+      "title": "PW-04 边界与故障场景库",
+      "turnId": "01a0f618-85ad-77f0-b854-f56ed1623871",
+      "status": "completed",
+      "message": {
+        "type": "agentMessage",
+        "id": "msg_0f198d6b4befdaac016abdfe9e541087d2b7087940e1aa5290",
+        "text": "已在 [PW-04《边界与故障场景库》§15]（<E:/ChatGPT/_Projects/TradingSystem/prework/PW-04_边界与故障场景库.md:481>）追加包 A 的全域 Data & Evidence 场景。原 v0.3 正文保留，BYD-01–16 和 USE-01–07 映射未改。\n\n新增 **DATA-A-01–10** 临时发现号，覆盖修订与 Vintage、跨源身份、迟到与低精度 PIT、Raw/Derived 提交分离、未知提交与内容冲突、结果状态区分、双 Snapshot、Adapter 静默切换，以及用途限制和恢复风险。每个场景都列出精确 Ref 候选、Owner/Consumer、停止动作、保护证据、未来验收证据、PA 章节、现有编号映射、建议方案、替代方案、责任角色及关闭证据。临时发现号没有计入正式验收 ID。\n\n本节也明确了三个边界：`independent_source_copy` 本身不能证明事实来源独立；时间区间端点只是比较界限，不是实际来源事件时间；历史 as-of 重建须记录这次真实构建时间和模式，不能声称当时已选择该 Snapshot。\n\n**输入与状态：**完整版本、时间、字节数和 SHA-256 记录在 §15 的输入表中。主要输入包括 PA 包 A v0.1 CANDIDATE、PW-06 v0.5、PW-05 v0.4 及独立审查 v0.1、PW-09 v0.7。PW-01 v0.6 只登记为活动文件快照：台账记录其对应轮次失败、正式收尾待完成；本轮继续以 v0.5 作为最后已完成输入，不把 v0.6 当作正式交付。\n\n**核对结果：**10 个场景的必需字段检查无缺项；BYD 标题 16 项、USE 映射 7 行仍在原位；编辑前 60,924 字节的 SHA-256 与原 v0.3 完全一致。输入文件指纹复核一致。最终文件 SHA-256：`BBA899C041E3E5817C125BBDE869886ABE2CE88C0CE5BC14F21E52267E8B3C3B`。本轮是设计文档审阅，未运行测试或实施变更。\n\n**剩余阻断与后续依赖：**实际来源处理路线、主体/地域/接收方和外部模型路线仍待核实；Data、Consumer、Usage、Protection、Adapter 等责任人尚未具名签认；PA0/1 原始来源的完整核验未完成。下一步依赖 PW-01 v0.6 正式交付后进行 PW-05 独立增量复核，再由总调度汇合精确责任与政策条件。M0 仍未通过。",
+        "phase": "final_answer"
+      }
+    },
+    "PW07": {
+      "threadId": "01a0f099-53e0-7c21-9e33-f80724a01397",
+      "title": "PW-07 风险登记册",
+      "turnId": "01a0f618-8702-73f3-a0c6-828da776abd8",
+      "status": "completed",
+      "message": {
+        "type": "agentMessage",
+        "id": "msg_0edef29ed590bfad016abdff155fa487d19951fadd2ddbb843",
+        "text": "## 已完成：PW-07 v0.3 包 A 风险追加\n\n[PW-07_风险登记册.md](E:/ChatGPT/_Projects/TradingSystem/prework/PW-07_风险登记册.md) 已追加包 A 风险矩阵，文件已请求在 Codex 中打开审阅。\n\n保留了原 v0.2 的 §§1–7 与 R-01–R-19，**未改写历史内容**：原文件前 51,854 字节的 SHA-256 仍为 `F16F1FEA3350417C09FEEE1DF691405AA9552CB05AA3DFEA1FB66D7388C0B071`。新增 R-20–R-34 共 15 项，覆盖四个数据域、主体与跨源身份、Domain/Consumer Snapshot、Raw/Derived/PIT/Validation、Adapter/Provider、用途与安全、删除和恢复，以及未来 Consumer 越界风险。每项都记录了触发、影响与预警、候选控制、当前缺口、阶段/责任和关闭证据。\n\n当前文件为 96,057 字节，SHA-256：`2FF9DA9C1DB8C7E6F10E0FD9A921EF10BDFF0EFF17FE7CE0C696B4A34B5B9B41`。文档核对确认 R-01–R-34 编号唯一，新增 15 项的规定字段齐全；**未运行实现测试**。\n\n## 输入指纹\n\n完整指纹表已写入文档 §8.6。以下是本轮关键输入的 SHA-256：\n\n| 输入 | 读取状态 | SHA-256 |\n|---|---|---|\n| PA 包 A Markdown | v0.1 CANDIDATE | `2B976B617BC79D530231EC335C10E5EEA97917719E0D2A81B20012C8A3E840C3` |\n| PA 包 A 来源 JSON | 报告来源元数据 | `4AF9A77E8FF10E000EB9CEF6D2921048E9C41C5974DDE78AE3413E66E138B624` |\n| PW-06 | v0.5，§26/29 候选条款 | `35FA92CA7AD29253B0ACE3088555F8C3CF187ACA4007FE9FBAD687E3BB31FC6E` |\n| PW-05 逻辑验收规范 | v0.4 | `D6285BB8C8C0D2EF5B5AC2E97B4B86A56CAC08AE49E45F44EB4AF4D3E24B3D61` |\n| PW-05 双向审查 | v0.1，§6.1 残余仍有效 | `1A9D4BFB9C7404AB041B122A383E55500150F5837F229AAE140A8935D5C70505` |\n| PW-08 | 首阶段提案，现含包 A §11.1–11.9 补充；未签认、未演练 | `4AD050BFAFDA2DD65A16BD2E3A379E558EE8D65D73CB5B275E8048D803FBDD2D` |\n| PW-09 | v0.7，原 M0 七条件与全物理硬门不变 | `D7B1E0B53D2DF4518CFAF12E6105C4D430E53DD369E2B9C6DD01B70667D3B4AC` |\n| PW-01 | 文件头为 v0.6，但尚未正式交付；只用于临时候选映射 | `07A14481D79C17B154BDB088E1AE960A082983A51A5C5ECD1E74A32CAF44B263` |\n\nPW-01 v0.6 与 PW-08 在审阅期间发生文件更新。我复核了更新后的内容和指纹：PW-01 仍按未正式交付的工作文件处理；PW-08 的新增 §11.1–11.9 全域保护恢复候选已纳入 PW-07 映射。\n\n## 阻断与后续依赖\n\n- **M0 状态未变，仍未通过。**R-01 的真实用途适用性仍开放；来源/Provider、成本和路线未知；具名 Owner、Consumer 共签、残余风险接受及运行证据也仍缺。\n- 固定 BYD M1–M3 Proposal-only 范围未扩大。行情、宏观及扩展财务/文本能力仍是未来候选；没有把 UNKNOWN 写成法律禁止或自动外送批准，也没有填入费用、重试、RPO/RTO 等默认数值。\n- 后续依赖是 PW-01 正式交付后核对契约映射，PW-05 做独立增量复核，并继续完成 PW-06、PW-08 与 PA 的逐域责任、保护和 Consumer 合同衔接。\n\n需总调度汇总的人类事项不超过三项：确认实际数据处理主体、用途、地域、Provider/接收方及外部模型路线；明确具名领域责任、Consumer 共签与风险接受安排；在相应治理阶段确认保留、删除、恢复等实际要求。",
+        "phase": "final_answer"
+      }
+    },
+    "PW08": {
+      "threadId": "01a0f099-5a2b-7e42-8964-eef9980244db",
+      "title": "PW-08 备份恢复原则",
+      "turnId": "01a0f618-8819-74f1-98c8-ba0cd3944a39",
+      "status": "completed",
+      "message": {
+        "type": "agentMessage",
+        "id": "msg_022355d6eb665c26016abdfcae4f9087d1bb15aced38bfb0c5",
+        "text": "已完成全域 Data & Evidence 保护恢复候选的追加，写入 [PW-08《备份恢复原则》](E:/ChatGPT/_Projects/TradingSystem/prework/PW-08_备份恢复原则.md:181)。原 §1–10 的首阶段 A/B/C 与历史内容保留；新 §11 明确仍是候选设计，**M0 未通过状态不变**。\n\n**实质变化：**按对象补充来源身份与映射、原文和 SourceRecord、财务原值、行情及复权、宏观 Vintage、文本与模型输出、Validation/PIT、Domain Snapshot 与 Consumer Snapshot、Adapter/Contract/Policy/Profile、实际展示与评论，以及 Secret 的等级、Owner 候选、完整性关系和权限边界。新增逐操作权限闭包、恢复顺序和异常停止规则，明确未知提交先按权威 Commit/effect 对账，重建使用实际新时间，缺失 Consumer Snapshot 不能由 Domain Snapshot 推断历史选择。删除、备份残留、用途变化和 Secret 分别处理；禁止恢复的内容不得从备份带回。\n\n**输入版本与指纹：**\n\n| 输入 | SHA-256 |\n|---|---|\n| PA 包 A v0.1 CANDIDATE | `2B976B617BC79D530231EC335C10E5EEA97917719E0D2A81B20012C8A3E840C3` |\n| PA 包 A 来源 JSON | `4AF9A77E8FF10E000EB9CEF6D2921048E9C41C5974DDE78AE3413E66E138B624` |\n| PW-06 v0.5 | `35FA92CA7AD29253B0ACE3088555F8C3CF187ACA4007FE9FBAD687E3BB31FC6E` |\n| PW-05 规范 v0.4 | `D6285BB8C8C0D2EF5B5AC2E97B4B86A56CAC08AE49E45F44EB4AF4D3E24B3D61` |\n| PW-05 双向审查 v0.1 | `1A9D4BFB9C7404AB041B122A383E55500150F5837F229AAE140A8935D5C70505` |\n| PW-09 v0.7 | `D7B1E0B53D2DF4518CFAF12E6105C4D430E53DD369E2B9C6DD01B70667D3B4AC` |\n| AGENTS.md / 总调度台账.md | `8F4017265C22A172BEDFB07551CB9FFF75D09F86D6414375D90A70F7216787D6` / `DCBCF29884002E11BD88693A9356B8E80F11EEB3591C305080AA1A34456F7CED` |\n| PW-08 追加前 / 追加后 | `31283CDA2C8A20CB52C6924DA352FE03489ADE70CCC9BB28CBF45D2CE7E9BD0C` / `4AD050BFAFDA2DD65A16BD2E3A379E558EE8D65D73CB5B275E8048D803FBDD2D` |\n\nPW-01 v0.6 工作区快照指纹为 `2B6CCE8F022DB7E19309C4DC1C7C4DEB4345926A639E3ED247885D83FCF648BF`；按本轮分派及台账状态，它尚未正式交付，未作为本次输入。完整输入记录见文档 §11.1。\n\n**剩余阻断与依赖：**PA 包 A 仍为候选，完整 PA-0/1 基线及全物理映射尚未完成，具体 Owner、处理用途/地域/接收方、删除与残留规则仍待核验或签认。RPO/RTO、保留期、成本、地域、存储与 Secret 方案未赋值。后续依赖总调度协调正式输入和 Owner 签认、PA 完成映射，并维持原 M0 门审查。本轮未创建脚本、数据库或测试，也未实施备份或恢复演练。\n\n**后续需总调度统一提交的事项，最多三项：**\n\n1. 各类数据的实际处理操作、用途、地域、接收方与 Provider/模型路线。\n2. 领域 Owner、Consumer、授权与恢复责任（含 Secret 的独立责任）。\n3. 保留、删除和备份残留规则，以及 RPO/RTO、成本等治理要求。\n\n静态核对确认 §1–10 的章节结构仍在，§11 位于原文末尾之后。工作区没有 Git 元数据，因此无法提供仓库 diff；未运行测试。",
+        "phase": "final_answer"
+      }
+    }
+  },
+  "next": {
+    "PW05": {
+      "prompt": "总调度启动独立增量复核。先读AGENTS.md与总调度台账；PW-01 v0.6现已正式completed（轮次01a0f613-42d5-7a02-9579-73240a253b32，最终msg_0c1f3af315e45bc0016abdfbc8e3c487d199089889bf326e56），主链文件SHA256=07A14481D79C17B154BDB088E1AE960A082983A51A5C5ECD1E74A32CAF44B263。不得再把当前版本误记为未交付；其他PW旧输入状态保留其采集历史。\n仅写prework/PW-05_首阶段逻辑物理双向审查.md，追加有版本独立增量报告，保留v0.1和稳定LP01–13；规范PW-05_逻辑验收规范.md仅刷新输入/状态/交接及必要映射，20正式ID不变。输入实际PW01v0.6/PW06v0.5§26/29/PA统一基线+20项更正+规则补充+包A/PW09v0.7，以及PW04§15 DATA-A01–10、PW07v0.3 R20–34、PW08§11。\n重点逐项独立审查LP02/05/09/10/13与LP04/07/08：实际事件/低精度cutoff和Raw/Derived/System availability；review action/receipt/commit跨撤权过期及历史读当前写、未知action不捏造；Thesis建议与Valuation权威六分支及有限Proposal续行；逐边逐输出质量/失败技术诊断不伪造Result；Request/Attempt/effect各Authority作用域与重试；Intake/Claim/Bundle/Profile精确内容和实际输入Ref；真实影响判断的展示/模型输出保护。\n逐20ID输出最新设计覆盖判定、证据位置、相对v0.1差异，允许有证据地更新8/12分类，但候选合并不等于Pass，具名签认/实际路线/运行证据各自保留。包A独立来源副本不等于独立事实；领域Snapshot不代替Consumer实际选择；历史重建不补造旧时间。DATA-A临时号/R风险号不得新增正式验收ID；全域B候选未来到达前不预告审核完成，不扩大BYD首阶段。指出真实互不相容条款、建议修正、责任与关闭证据；已有实质解决的项不要重开。M0完整物理硬门及M0-A未批不变，无实现/数据库/测试/外部写入。最终报告路径版本输入指纹、实质变化、残余阻断、下一步依赖和最多3人类事项。",
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"threadId\":\"01a0f099-3f59-7450-913c-2399da6c6085\"}"
+          }
+        ],
+        "isError": false
+      }
+    },
+    "PA": {
+      "prompt": "总调度汇总包A局部审阅，继续A精化→B候选设计。你的最新包A报告源消息d5c9d4b0-5c4f-4e36-8d33-df25eca1eed6已完整接收12742字符，SHA256=2B976B617BC79D530231EC335C10E5EEA97917719E0D2A81B20012C8A3E840C3。你不能直接读取本机文件，下列为总调度核实的实际输入摘要，不得假装直接读过。\nPW01v0.6正式completed，最终msg_0c1f3af315e45bc0016abdfbc8e3c487d199089889bf326e56，SHA=07A14481D79C17B154BDB088E1AE960A082983A51A5C5ECD1E74A32CAF44B263：12边逐输出消费、20-ID/20角色签认候选；Data-domain Snapshot是D&E资格集合，Consumer拥有实际选择Snapshot，不使新DomainSnapshot成为BYD固定样例强制新增输入。PW06v0.5§29逐review/valuation/quality规则仍Candidate；PW05v0.4及独立reviewv0.1正式完成，20ID原8定义/12partial，增量复核本轮已派发，未交付。PW09v0.7正式completed，25职责/A–J和原7M0保持。\nPW04新增§15 DATA-A01–10（临时场景，不是正式验收号），SHA=BBA899C041E3E5817C125BBDE869886ABE2CE88C0CE5BC14F21E52267E8B3C3B：四域修订/宏观vintage与文本来源解释、主体/跨源、低精度/迟到撤回、rawderived分离、unknowncommit/内容冲突、质量无数据与技术失败、双snapshot、adapter漂移fallback、用途删除备份恢复。明确independent_source_copy不证明事实起源独立；同底层公告多刊载可独立校验副本但不能加权成独立事实；端点只是精度比较界限；as-of重建保留实际新时间模式。\nPW07v0.3已完成，R01–19保留、新增R20–34，共34开放风险，SHA=2FF9DA9C1DB8C7E6F10E0FD9A921EF10BDFF0EFF17FE7CE0C696B4A34B5B9B41；覆盖四域、主体/副本、双snapshot、rawderived/PIT/验证、状态消费、Adapter/Provider/成本、用途/删除恢复/日志、未来Consumer越界，R01实际用途不关闭。\nPW08§11已completed，SHA=4AD050BFAFDA2DD65A16BD2E3A379E558EE8D65D73CB5B275E8048D803FBDD2D：逐对象源身份/raw原文/财务页码原值/行情口径/宏观vintage/实际ModelRunPrompt输出/Validation/PIT/两个Snapshot/版本上下文/实际展示评论/Secret保护；未知commit先Authority/effect对账；新下载/重跑不是旧证据；限制删除传播到依赖/备份但UNKNOWN非全删全留；恢复DomainSnapshot不证明恢复Consumer旧选择。逐Consumer的完整性、必需可选Ref及状态/usage/cutoff接受矩阵、跨源事实独立性、删除传播/残留和实际展示精确Owner仍须物理精化/签认；RPO/RTO/保留/成本/地域/Provider未知。\n请先交付短的包A v0.2差异精化：明确上面关键边界、列逐域Authority/Consumer输入契约及权限/质量/恢复/未知commit责任，避免改写全稿；A1旧PA0/1仅摘要存在，提供你能实际定位的原章节/既有消息依据和最小必要原条款；不能定位写unknown，不把摘要当全量核验。\n随后继续包B v0.1 CANDIDATE：#2–7 Opportunity Sensing、Market Regime、Industry Research、Full Company Research、Expectations & Price Behavior、Theme/Mainline Lifecycle。每域唯一ResultOwner、exactInputSnapshot和Ref/Scope/Contract/Profile、evidence lineage、五责任轴分别表达、逐consumer状态续行、re-evaluation/closure、新Request与技术retry/Effect、ModelRun与真实输出、actual usage/display/protection/recovery闭包及未来反例证据；Data事实与Research解释分开、主题/线索/Attention不取得交易Action写权，Domain与ConsumerSnap不合并。给Producer→Consumer精确矩阵和六域覆盖表，缺命名依据保留候选，不发明万能新Owner。宏观/行情/外部数据数值来源未选，仅接口设计；当前BYD四指标Profile/不可执行Proposal人工复核终点/20ID都不扩大。\n分A精化和B报告两段或两条，每份尽量18000字符以下，需分段明确part/total和结尾避免截断，总调度将原文单独归档；不要做SQL/schema实施/编码/迁移/部署/运行测试，不外部写入不跨会话发消息，原完整M0未通过、M0-A未批准、具名签认/路线/运行证据尚缺。A精化交付不声称已通过PW05增量复核；B可独立设计但输入候选及开放条件需列明。最多3真正的人类事实事项，普通字段工程方案自行形成可审阅提案。",
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"threadId\":\"6abb52c3-3a94-83e8-8745-ed8abffd7fa5\"}"
+          }
+        ],
+        "isError": false
+      }
+    }
+  },
+  "queued": "PW09刷新等待PW05正式增量报告",
+  "gate": "original full M0 not passed"
+}

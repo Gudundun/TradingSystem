@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "sourceThreadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+  "sourceThreadTitle": "规划物理架构",
+  "sourceTurnId": "dd4c82c0-5b20-42b9-b7f7-86a149f66096",
+  "sourceTurnStatus": "completed",
+  "sourceMessageId": "91ffe0e4-e38a-41e2-9d19-4d07e452da65",
+  "truncated": true,
+  "returnedChars": 20000,
+  "missing": "第34节C统一Baseline条款中途至原消息结尾",
+  "completeness": "prefix_only",
+  "retrievedAtUTC": "2026-10-01 01:07:42 UTC",
+  "retrievedAtLocal": "2026-10-01 09:07 Australia/Perth",
+  "sourceBasis": "PA conversation plus synced PW summaries; local PW files not directly read by PA",
+  "scope": "Design self-review; no named-owner approval, original M0 or runtime evidence inferred"
+}
+

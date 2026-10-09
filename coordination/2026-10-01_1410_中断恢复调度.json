@@ -1,0 +1,79 @@
+{
+  "time": {
+    "current_time": "2026-10-01 06:14:03 UTC"
+  },
+  "purpose": "恢复中断任务",
+  "tasks": [
+    {
+      "key": "PW01",
+      "id": "01a0f099-2254-7e90-817b-7b98aab462ef",
+      "prompt": "总调度续办：上一轮因使用额度限制 failed，目前已核实 ordinaryUsageAllowed=true。先读 AGENTS.md 和总调度台账。保留已写 v0.6，从最后的逐输出状态矩阵、20-ID、UNKNOWN/PIT、输入指纹与实际写入范围复核继续，不重新大规模合并。仅写 prework/PW-01_首条主链契约收敛提案.md 及 PW-01_全系统契约审计.md 的状态/交接，保留 F01–11。PW-09 现已 completed v0.7；coordination/PA_包A公共契约与全域DataEvidence候选_2026-10-01.md及source.json已完整到达：补记真实到达顺序与相关映射，不把未来全域Data域Snapshot候选变成固定样例必需输入，ConsumerSnapshot与领域Snapshot保持各自Owner。继续使用 PW06v0.5§26/29、PW05规范v0.4/审查v0.1§6.1、PA规则及20项更正。首阶段BYD样例、20正式ID及原完整M0不变，候选不代表批准/签认/运行通过。完成文件收尾并给最终报告：路径、版本、输入指纹、实质变化、剩余阻断、下一步依赖、最多3项真实用户决定。不要编码、实施、测试或跨任务写入。",
+      "sendResult": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"threadId\":\"01a0f099-2254-7e90-817b-7b98aab462ef\"}"
+          }
+        ],
+        "isError": false
+      }
+    },
+    {
+      "key": "PW04",
+      "id": "01a0f099-3800-7293-942c-e7955e266cc6",
+      "prompt": "总调度派发包A局部场景审阅。先读AGENTS.md/总调度台账。只写prework/PW-04_边界与故障场景库.md，保留v0.3及BYD-01–16/USE-01–07。读取coordination/PA_包A公共契约与全域DataEvidence候选_2026-10-01.md及.source.json、PW06v0.5§26/29、PW05v0.4/双向审查v0.1§6.1、PW09v0.7；PW01v0.6尚待正式交付，应标输入状态。追加全域Data候选场景和真实差异：市场/财务修订/宏观vintage/文本、跨来源及主体历史、迟到撤回和精度未知、raw成功derived失败/未知提交/效果内容冲突、partial/degraded/无数据与技术失败、领域Snapshot与ConsumerSnapshot不匹配、静默fallback及单位/条款变更、使用限制/删除/备份残留/损坏恢复。每项记录触发、精确Ref、Owner/Consumer、约束、停止动作、保护证据、未来验收、PA章节及现有发现/ID映射。用DATA-A-*临时候选场景号，不增加正式20ID。重点核查independent_source_copy不能被当独立事实证据；区间端点不是真实源时间，历史重建不能冒充旧选择。给推荐修正/备选/责任/关闭证据，只登记有证据的缺口。当前固定样例范围不扩展，原M0未通过，无代码/数据库/测试/跨文件写入。最终报告路径版本输入指纹、变化阻断依赖及最多3项需用户决定。",
+      "sendResult": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"threadId\":\"01a0f099-3800-7293-942c-e7955e266cc6\"}"
+          }
+        ],
+        "isError": false
+      }
+    },
+    {
+      "key": "PW07",
+      "id": "01a0f099-53e0-7c21-9e33-f80724a01397",
+      "prompt": "总调度派发包A风险审阅。先读AGENTS.md/台账。只写prework/PW-07_风险登记册.md，保留v0.2和R01–19历史，追加包A风险矩阵，必要新风险用稳定编号。输入coordination/PA_包A公共契约与全域DataEvidence候选_2026-10-01.md及.source.json、PW06v0.5§26/29、PW05v0.4/双向审查v0.1§6.1、PW09v0.7；PW01v0.6未正式交付须如实标记。覆盖四数据域、主体/跨来源、领域与实际消费Snapshot、Adapter/Provider、raw/derived/PIT验证、使用条件/安全/恢复。逐项触发影响预警控制缺口阶段责任及关闭证据，区分固定样例、未来Data候选及后续研究/交易消费。R01实际用途仍开放；特别检查宏观修订后见、行情复权/交易时段/单位/停牌、公告副本伪独立证据、错误消费集合、失败后借用旧成功、Provider条款/模型成本未知、撤回删除与不可恢复/日志敏感内容。具名Owner/残余风险接受/运行证据未知保持待定，不设置数值或把UNKNOWN改为法律禁止/自动外送批准。将具体契约缺口映射PW01/PW05/PW08/PA。仅设计，无测试/实施/跨文件写入，原M0不变。最终列路径版本输入指纹、变化阻断依赖和最多3项用户决定。",
+      "sendResult": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"threadId\":\"01a0f099-53e0-7c21-9e33-f80724a01397\"}"
+          }
+        ],
+        "isError": false
+      }
+    },
+    {
+      "key": "PW08",
+      "id": "01a0f099-5a2b-7e42-8964-eef9980244db",
+      "prompt": "总调度派发包A保护恢复审阅。先读AGENTS.md/台账。仅写prework/PW-08_备份恢复原则.md，保留既有首阶段A/B/C和历史，追加全域Data保护恢复候选。输入coordination/PA_包A公共契约与全域DataEvidence候选_2026-10-01.md及.source.json、PW06v0.5§26/29、PW05v0.4/双向审查v0.1§6.1、PW09v0.7；PW01v0.6未正式交付须标明。覆盖Source/主体映射历史/raw原文与SourceRecord、财务原值单位页码、行情源/复权/时段方法、宏观release/vintage修订、真实文本模型输出/Prompt/ModelRun、验证/PIT、领域Snapshot与实际ConsumerSnapshot、Adapter/Contract/Policy/Profile、实际展示/评论/Secret。逐对象分类、原Owner、权限闭包、完整性与恢复顺序。原文/派生/真实模型结果不假定可复现；重下重跑不能冒充旧历史；A到C重建记录实际新时间不回填旧PIT。未知commit按Authority效果对账，错时间/成员/版本/缺失/受限输入恢复停止并记录缺口；恢复领域Snapshot不代表恢复历史Consumer选择。使用条件变化/删除/备份残留/Secret分别处理，UNKNOWN不得简化成全留或全删，禁止恢复受禁内容。RPO/RTO/保留期/成本/地域/存储未知不赋值，区分设计验收与未来实施证据，指出具体契约缺口。无脚本/演练/数据库/测试/跨文件写入，原M0不变。最终报告路径版本输入指纹、变化阻断依赖及最多3项用户决定。",
+      "sendResult": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"threadId\":\"01a0f099-5a2b-7e42-8964-eef9980244db\"}"
+          }
+        ],
+        "isError": false
+      }
+    }
+  ],
+  "pw01Failure": {
+    "turnId": "01a0f53d-0475-71e0-8cee-730d17680356",
+    "cause": "usage limit",
+    "fileVersion": "v0.6 written, final not completed",
+    "ordinaryUsageAllowedAtResume": true
+  },
+  "completed": {
+    "PW09": "v0.7",
+    "PA_A": "v0.1 CANDIDATE full 12742 chars"
+  },
+  "queued": [
+    "PW05 independent incremental review after PW01 final",
+    "PA package B after A local review"
+  ],
+  "m0": "not passed"
+}

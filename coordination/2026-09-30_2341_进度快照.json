@@ -1,0 +1,135 @@
+{
+  "schema_version": 1,
+  "observed_at_utc": "2026-09-30 15:41:37 UTC",
+  "observed_at_local": "2026-09-30 23:41:37",
+  "timezone": "Australia/Perth",
+  "coordinator_thread_id": "01a0f094-00b1-7422-8740-b1933679c5ae",
+  "m0_status": "not_passed",
+  "document_versions_at_read": {
+    "PW01": "mainchain v0.4",
+    "PW02": "scope v0.4, source use v0.1",
+    "PW03": "v0.4",
+    "PW04": "v0.3",
+    "PW05": "v0.3 completed consolidation",
+    "PW06": "v0.3, incremental follow-up now running",
+    "PW07": "v0.2, 19 risks",
+    "PW08": "first-stage proposal",
+    "PW09": "v0.4, matrix follow-up now running"
+  },
+  "completed_reports": {
+    "PW05": {
+      "thread_id": "01a0f099-3f59-7450-913c-2399da6c6085",
+      "title": "PW-05 逻辑验收规范",
+      "turn_id": "01a0f2da-3c2b-7ac1-ba11-34d9df96328e",
+      "turn_status": "completed",
+      "final_message_id": "msg_09796ad4dac4cf84016abd25a4b23c87d2b2b5e3a8a86fffa7",
+      "report": "已完成中断的汇合任务，交付 **PW-05 v0.3 第二轮首阶段汇合收敛稿**：\n\n[打开 PW-05_逻辑验收规范.md](E:/ChatGPT/_Projects/TradingSystem/prework/PW-05_逻辑验收规范.md)\n\n本轮只修改这一个文件。原有通用原则、完整 V1 模块矩阵和 M4+ 后续内容均保留；没有编码、数据库设计、迁移、部署，也没有新增或运行实现测试。完成了文档回读、表格结构和输入指纹核对，所有只读输入均未变化。\n\n**本版的实质更新：**\n\n- 保留 **M1-A01–A05、M2-A01–A04、M3-A01–A03 全部 12 个历史编号，以及 M0-P01**。逐项补齐 PW-01 契约／精确输入输出 Ref、PW-03 步骤、PW-04 反例、PW-07 风险、PW-08 保护对象与 PA 设计落点。见 [逐边追踪与成熟度分栏](E:/ChatGPT/_Projects/TradingSystem/prework/PW-05_逻辑验收规范.md:287)。\n- 新增 **7 个跨边验收点**：M1-U01 来源逐操作用途门、M1-U02 用途变化与恢复限制、M2-O01 调用费用与有界重试、M1-O02 来源／Provider 变化、M1-S01 信息与访问安全、M1-R01 中断与未知提交、M1-R02 原件损坏与闭包恢复。对应填补 R-07–R-11 的专项编号缺口，并展开 USE-01–07 与 BYD-16。见 [新增条款](E:/ChatGPT/_Projects/TradingSystem/prework/PW-05_逻辑验收规范.md:336)。\n- 保留四项财务数据的原指标名、单位、两期原值、披露同比、固定文件版本与第 2 页定位；明确它们只是来源核对值，不能转成投资目标、风险阈值或交易参数。\n- 将各项分别标为 **设计条件已定义、Contract／具名 Owner 待签、实现后证据待产**。真实 Intake、模型调用、PIT 回放、权限拒绝和恢复演练不要求提前存在，但其验收定义、责任和物理映射须在编码前齐备。\n- 刷新实际输入：PW-01 主链 v0.4、PW-02 两份范围 v0.4／来源核验 v0.1、PW-03 v0.4、PW-04 v0.3、PW-06 v0.3、PW-07 v0.2、PW-08 首阶段收敛稿、PW-09 v0.4，以及三份 PA 报告和对应来源快照。文档内记录了修改时间与 SHA-256，保留 PW-07／08 原有读取历史。\n\n已有充分依据的逻辑条款包括：固定公司和公告身份、禁止静默换成最新报告、精确版本与旧快照不覆写、Market／System PIT 分开、不补造时间精度、同公告双站不重复计独立证据、未经审计属性保真、公司说明与独立因果验证分开，以及 **M3 止于不可执行 Proposal 的精确版本人工复核**。这些依据足以定义验收条件，仍不能替代具体 Contract 签认。\n\n| 阻断范围 | 当前仍开放的事项 |\n|---|---|\n| **当前 M0** | 必需来源用途的实际适用性；F02／F03／F05／F07 与 F08 首阶段契约及具名签认；复核授权与失效规则；风险残余责任；保护恢复和完整物理映射；跨层差异处理 |\n| **后续 M4** | F01 PortfolioPlan 归属及创建契约；依赖投资目标／风险政策的计划能力 |\n| **后续 M5–M6** | 完整 F05 审批放行矩阵、F08 授权政策；F04 模式传播与隔离；PAPER 模拟参数 |\n| **后续 M6 恢复／M7** | F06 未知订单、成交核实与恢复、Ledger 接受规则 |\n| **后续 M8** | 评价基准、成熟窗口、样本及阈值 |\n\nF01／F04／F06 均记录为“**本阶段排除、后续仍开放**”。同时修正了旧版 N/A 差异表述：PW-05 v0.2 正文本来已区分阶段排除与全 V1 N/A，当前需要防止的是摘要或简写误用，不能把阶段排除写成已通过或永久不适用。\n\n本版交 PW-06 收口的主要争议是：\n\n- PW-01 四轴、PW-06 新五轴和 PA 四轴的对应，以及 `normal`／`success`／`needs_review` 的名称与位置；全部仍为候选。\n- 输入 Producer 主签与输出语义 Owner 主签的责任口径差异。\n- 日期／分钟精度区间比较，以及 PA 用单一 `ingested_at` 表述 System PIT 能否覆盖实际取得事件与快照成员资格。\n- PA 将上年同期抽取列为候选，而固定样例已要求两期原值的覆盖缺口。\n- Pre-Plan 的称呼与 DecisionProposal 的不可执行边界、权威历史保护要求。\n- 历史 Physical Freeze 中“测试通过”的顺序表述：M0 前应是设计／契约／映射审查，运行验证在获准实现后取得。\n\nPA 进度已按当前输入修正：**M1／M2 Core Review 和 PA-4.1 Thesis／可选 Valuation 完整设计均已见**；其后 Thesis／Valuation Freeze Review、Proposal／人工复核完整设计尚未见。PW-09 M2 包含 Thesis／估值，而 PA 将它们归物理 M3，本版保留业务编号并显式对照，没有重编号。具体映射和反向检查见 [PA 阶段对应与差异处置](E:/ChatGPT/_Projects/TradingSystem/prework/PW-05_逻辑验收规范.md:394)。\n\n给 PW-09 的下一轮汇合条件已写入 [M0 七项对应表](E:/ChatGPT/_Projects/TradingSystem/prework/PW-05_逻辑验收规范.md:425)：将 PW-05 更新为“v0.3 已交付、签认仍待”，刷新 PA 进度，继续补齐 Proposal／Review 与跨层设计审查。**原 M0 不变，M0-A 仍是未批准候选。**\n\n供总调度集中提交的真正用户决定仍压缩为三项，文件中已附推荐方案及理由：\n\n1. 明确实际处理主体、地域、用途与模型处理路线；按所选路线逐操作核验，不默认允许或排除外部模型。\n2. 采用分开的流程、结果质量、业务结论、估值分支及人工处置语义；限定消费按边签认，正常名称和复核标记位置由 Owner 收口。\n3. 指定具名责任与复核权限；推荐个人项目允许用户按角色兼任，首试点采用“用户本人唯一复核人”的候选方案，委托另登记。\n\n**这次完成的是首阶段验收汇合稿，不是整份 V1 验收规范最终化，也不是 M0 通过。** 所有实现、权限控制、来源受理和恢复能力继续等待对应的未来证据。"
+    },
+    "PW09": {
+      "thread_id": "01a0f099-7297-77c0-ab85-8a1b1fbf6ed3",
+      "title": "PW-09 V1 实施计划骨架",
+      "turn_id": "01a0f243-8964-7b20-b6e2-aaaf4c1c1e58",
+      "turn_status": "completed",
+      "final_message_id": "msg_0fb03c3cd9176465016abd03e53ef887d1b947cfd551aaa35f",
+      "report": "已更新 [PW-09_V1实施计划骨架.md](<E:\\ChatGPT\\_Projects\\TradingSystem\\prework\\PW-09_V1实施计划骨架.md>) 至 **v0.4**。本轮只改了这个文件，并检查了各 Markdown 表格的列结构。\n\n主要变化：\n\n- 固定试点明确为比亚迪 002594.SZ 的 2026 年 Q1 报告 2026-019；记录 SZSE 主来源、CNINFO 同源交叉核对、四项研究指标及未经审计属性。实际来源用途和业务 Intake 仍未确认。\n- 保留 PW-09 的 M1–M8 编号，补充与 PA 阶段的对应关系：PW-09 M2 的 Thesis/Valuation 与 M3 的 Proposal/复核跨入 PA M3。\n- 将七项 M0 条件扩展为证据矩阵，分别列出当前版本、已确认内容、缺口、责任角色、下一交付、设计冻结要求及实现后验证证据。\n- 保持完整物理架构冻结为原 M0 硬门；M0-A 仅列作候选。明确区分设计冻结材料和实现后才能取得的验收、回放及恢复证据。\n- 补充 F01–F08 的阶段阻断、未知政策值与责任决定，并记录 PW-04 当前实际版本为 v0.3。\n\n**M0 仍未通过。** PW-05 当前文件是 v0.2，本轮 v0.3 最终输入尚未交付；PA M2 Freeze Review 待完成，PA M3 设计也未完成。相关 Owner 签认、来源使用边界、风险处置和保护恢复映射仍是阻断项。本次未运行测试。\n\n下一步依赖是取得 PW-05 v0.3 最终稿、完成 PA M2 Freeze Review 和 M3 设计，再做跨层映射审查及 M0 逐项复核。\n\n待总调度集中提交的决定最多三项：\n\n1. 固定公告的实际使用目的、内部处理边界，以及是否采用外部模型或处理者。\n2. 是否将 M0-A 作为改变原全物理 M0 的候选提交裁决；当前仍执行原 M0。\n3. 指定并取得相关逻辑、物理、风险、来源使用、验收及复核权限 Owner 的签认；投资目标和风险数值另行确认。\n\n"
+    },
+    "PW06": {
+      "thread_id": "01a0f099-483b-7d40-8b66-c34000f1365d",
+      "title": "PW-06 架构决策与冲突登记",
+      "turn_id": "01a0f243-8b37-7272-8e79-a5b43b7c7364",
+      "turn_status": "completed",
+      "final_message_id": "msg_027fe3ede7dc905f016abd0327105c87d180a881a0d0551194",
+      "report": "## 已完成\n\n仅更新了 [PW-06_架构决策与冲突登记.md](E:/ChatGPT/_Projects/TradingSystem/prework/PW-06_架构决策与冲突登记.md:412)，保留 v0.2 原文并追加 v0.3 收敛补充；没有修改 PW-01、PW-05、其他任务文件或架构基线。\n\n登记明确了版本差异：任务说明预期 PW-01 v0.3，但实际提案已是 v0.4；PW-05 v0.2 和 PW-09 v0.3 仍有旧依赖快照；PW-04 实际为 v0.3，而总调度台账记录为 v0.2。各处按实际文件登记，没有改动台账。\n\n新增内容包括：\n\n- F02–F08 的裁决提案，分别列出推荐方案、理由、替代方案、影响与决定权限、未来验收证据。\n- 对 F05 提议分开 WorkflowStatus、ResultStatus、业务结论、估值分支和人工处置，并记录 `normal` / `success` 命名建议与旧提案之间的差异。状态矩阵仍是候选，未提升为已批准状态机。\n- 逐项关联 PW-05 的 M1-A01 至 M3-A03、PW01-F 和 C/G 条目；另登记 BYD-16、USE-01–07 及 PW-07 R-07–R-11 的验收覆盖缺口，没有擅自编造验收编号。\n- 区分来源许可等**实现前必须定义的要求**，与实际查询、取得时间、文件完整性、备份恢复等**实现后才能产生的运行证据**。\n- 明确“本阶段排除、后续待验收”与全 V1 N/A 的差别：F01 继续阻断 M4，F04 阻断 M6，F06 阻断 M6 恢复 / M7。\n- 列出 PW-01 合并项，以及交给 PW-05/PW-09 和“规划物理架构”会话的版本、阶段映射、设计冻结与实现测试顺序、验证证据交接清单。\n\n## 阶段状态\n\n已有充分依据的是固定样例、研究范围、M3 提案复核终点，以及精确版本引用、PIT 分离和接受提案不产生执行事实等已选方向。来源许可核验、逐边 Contract Owner 签认、复核授权与失效规则、PW-05/PW-09 依赖汇合和物理映射仍阻断原 M0；M0-A 仍是未批准候选。投资目标、风险限额、RPO/RTO、TTL、模拟成交参数和评价阈值继续待定。\n\nPW-06 登记不代表契约已签认或 M0 已通过；本轮未开始编码、数据库设计、迁移、部署或实现测试。\n\n人工复核是否暂限用户本人仍是先前提交、尚待回答的 U-03；建议在明确授权委托前按用户本人处理，理由是当前没有已确认的委托人名册。本轮没有重复询问。"
+    },
+    "PW01": {
+      "thread_id": "01a0f099-2254-7e90-817b-7b98aab462ef",
+      "title": "PW-01 全系统契约审计",
+      "turn_id": "01a0f220-68e1-77b0-afff-2e742ad6e3e4",
+      "turn_status": "completed",
+      "final_message_id": "msg_0c1f3af315e45bc0016abcfa1f546087d1aa039e7db7517124",
+      "report": "## 交付\n\n- [PW-01《首条主链契约收敛提案》v0.4](E:/ChatGPT/_Projects/TradingSystem/prework/PW-01_首条主链契约收敛提案.md)：新增 F02、F03、F05、F07、F08 候选条款，逐边 Registry、PW-05 验收 ID 映射、Owner 签认安排和当前 M0 余项。\n- [PW-01《全系统契约审计》](E:/ChatGPT/_Projects/TradingSystem/prework/PW-01_全系统契约审计.md)：只刷新状态并增加 v0.4 交接引用；保留原 F01–F11 发现。\n\n## 输入与核对\n\n本轮依据 PW-06 v0.2 §10–18、PW-05 v0.2 §5.6.2、PW-01 主链提案 v0.3，以及 PW-02、PW-03、PW-09 v0.3。提案中记录了 PW-02 的直接用户选择来源；已确认的固定样例、精确引用、Market/System PIT 分离和 Workflow 复核记录方向均按既定选择处理，没有重新提问。\n\n静态核对确认：12 个 PW-05 验收 ID 均出现在 Registry 和映射表；审计文件仍保留 F01–F11。所有 Owner 签认目前均标为“未签认”。M0 仍未通过；本轮没有进行实现或数据库设计。\n\n## 后续依赖\n\n来源许可与正式受理凭据、Reviewer 授权名册、逐边 Owner 签认、PW-05 最终验收、物理映射和 PW-09 其余 M0 条件仍待闭合。F01、F04、F06 维持首阶段排除，分别阻断后续 M4、M6、M6 恢复 / M7。\n\n**当前待用户确定的一项事项：** 指定个人项目中的具名 Owner、Reviewer 授权名册责任人和 Registry 管理责任人；同一人兼任多个角色时，仍需按各角色分别签认。"
+    },
+    "PW02": {
+      "thread_id": "01a0f099-263f-74a3-8e94-ee572c148cb4",
+      "title": "PW-02 V1 范围与非目标",
+      "turn_id": "01a0f220-6a93-7051-bd67-fd521e36ace0",
+      "turn_status": "completed",
+      "final_message_id": "msg_0c8994322af0b899016abcf997b25c87d197cf0b168ab71a44",
+      "report": "已完成本轮 PW-02 收敛与来源使用核验，交付三份可审阅文档。**固定试点已写入；来源使用、契约签认和其他 M0 条件继续开放，未将范围标为整体冻结。**\n\n## 交付文件\n\n| 文件 | 版本 | 本轮变化 |\n|---|---|---|\n| [PW-02_V1范围与非目标.md](E:/ChatGPT/_Projects/TradingSystem/prework/PW-02_V1范围与非目标.md) | v0.4 | 补齐固定比亚迪报告、四项研究指标、未经审计属性、同公告来源核对、时间与版本边界；更新过时的“市场/证券/来源待定”表述 |\n| [PW-02_V1范围决策摘要_第二轮提案.md](E:/ChatGPT/_Projects/TradingSystem/prework/PW-02_V1范围决策摘要_第二轮提案.md) | v0.4 | 刷新范围选择与剩余条件；区分结果状态、业务结论、估值状态和人工处置；保留 F01–F08 分阶段阻断 |\n| [PW-02_首阶段来源使用核验.md](E:/ChatGPT/_Projects/TradingSystem/prework/PW-02_首阶段来源使用核验.md) | v0.1 | 新增官方依据、访问时间、逐用途判断、USE-01–07 验收提案及跨任务交接清单 |\n\n本轮只写以上三份文件。输入核对涵盖 PW-03/PW-09 v0.3、PW-05 v0.2、PW-06 v0.2；PW-01 主链提案首读为 v0.3，交付回读时已更新至 **v0.4**，这一变化已记录。\n\n## 来源使用核验结论\n\n**已取得明确但有条件的依据：**深交所官网法律声明允许在遵守法律和声明的前提下，基于非商业目的浏览、下载网站内容。这能支持单份人工取得的窄用途分析，不能据此认定所有系统处理操作均已获许可。[深交所法律声明](https://www.szse.cn/application/laws/index.html)\n\n**尚未取得充分依据的用途：**用户提交至具体处理系统、原件及备份保留、文本抽取、必要派生材料保留，以及向外部模型发送内容。它们需要明确实际处理主体、用途、地域、保留与删除边界，再记录适用依据。巨潮查询页的免责声明主要涉及信息准确性和责任，不能作为上述用途的许可。[巨潮公告查询页](https://www.cninfo.com.cn/new/fulltextSearch)\n\n《著作权法》提供个人研究、适当引用等条件性规则；本轮将其列为用途审查依据，未直接裁决本系统的全部操作都符合例外。公司季度报告也没有因官方托管而被视为自由许可内容。[国家版权局《著作权法》正文](https://www.ncac.gov.cn/xxfb/flfg/flfg_532/202103/t20210309_50530.html)\n\n自动下载、API、批量取得、再分发及外送模型的许可保持 **unknown**。其中非必需操作建议首阶段排除；若实际研究必须依赖外送模型，该用途便成为当前 M0 的适用阻断。\n\n## 验收与阶段边界\n\n新增 USE-01–07 分别覆盖用途条件、固定身份与原件版本、PIT 与更正、未经审计及来源依赖、四指标研究、人工复核终点、许可变化下的保护与恢复。\n\n首阶段终点保持：\n\n**Evidence → 有限 Company Research → Thesis → 必要时 Valuation → 明确不可执行的 Decision Proposal → 人工复核。**\n\n人工接受不会提高原始证据质量，也不会生成 PortfolioPlan、Approval、PAPER 授权或台账。四项指标之外的深层因果保留待补证；估值依据不足时明确未形成及原因。\n\n本轮网页和 PDF 阅读属于资料核验，**没有冒充正式 Intake**。正式查询命中、用户来件精确字节版本、业务系统真实取得时间及恢复运行证据仍待实际产生。\n\n## 剩余阻断与下一步依赖\n\n| 事项 | 阻断位置 |\n|---|---|\n| 首阶段必需用途的适用性审查与来源使用记录 | 当前 M0、正式受理 |\n| F02/F03/F05/F07 具体契约及 F08 非执行边界签认 | 当前 M0 |\n| 复核人权限、委托凭据和版本绑定 | 当前 M0 / M3 |\n| PW-05 最终汇合、PW-08 保护恢复逻辑、物理映射及其他 M0 条件 | 当前 M0 |\n| F01 PortfolioPlan 唯一 Owner | M4 |\n| F04 模式隔离 | M6 |\n| F06 未知订单与重试 | M6 恢复 / M7 |\n\n后续任务应吸收：\n\n- **PW-07**：逐用途许可、外送、公开发布与许可变化风险，不能以“官方公开”关闭来源风险。\n- **PW-08**：原件、派生证据与历史结果的保护；许可删除条件对重放能力的影响。\n- **PW-05**：USE-01–07 及用途未知拒绝、同公告非独立、未经审计不升级等反例。\n- **PW-09**：登记必需用途开放条件，将排除用途保留为未来启用门，继续维持 M0 未通过。\n\n## 交总调度统一提交的两项选择\n\n1. **首阶段实际用途与处理边界**  \n   推荐限定为用户本人、私有个人研究，明确接收和访问主体。这样能让条款适用性审查更具体；用户确认用途仍不能替代来源权利依据。\n\n2. **首阶段是否使用外部模型处理原文或派生内容**  \n   推荐暂排除外送，采用人工或经确认的私有处理方式完成有限研究；代价是减少自动分析便利。若需要外部模型，应先明确服务、内容范围及留存、训练、删除条件，再纳入当前 M0 核验。\n\n投资目标、风险限额、模拟成交参数、保留期和恢复数值继续待定。本轮未开始编码、数据库设计、迁移或部署。"
+    }
+  },
+  "ongoing_after_dispatch": [
+    {
+      "thread_id": "01a0f099-483b-7d40-8b66-c34000f1365d",
+      "title": "PW-06 架构决策与冲突登记",
+      "thread_status": {
+        "type": "active",
+        "activeFlags": []
+      },
+      "latest_turn_id": "01a0f2fe-e6ba-72a1-a200-4c2107f5c950",
+      "latest_turn_status": "inProgress",
+      "last_message_id": "msg_027fe3ede7dc905f016abd2f0648d887d19e12b67a705dbb18",
+      "last_message": "台账与本轮实际文件确认：PW-05 已到 v0.3，且新增 7 个专项验收 ID；PW-01 仍为 v0.4，PW-09 为 v0.4。PW-05 与 PW-06 仅按旧快照复述差异会不准确，所以我会以 PW-05 新增条款、当前 PW-01 和 PA-4 Review 原文逐项比对后，追加可追溯的差异登记。",
+      "note": null
+    },
+    {
+      "thread_id": "01a0f099-7297-77c0-ab85-8a1b1fbf6ed3",
+      "title": "PW-09 V1 实施计划骨架",
+      "thread_status": {
+        "type": "active",
+        "activeFlags": []
+      },
+      "latest_turn_id": "01a0f2fe-e3c5-77b3-9e36-95d2b7d75b53",
+      "latest_turn_status": "inProgress",
+      "last_message_id": "msg_0fb03c3cd9176465016abd2ee1de3c87d1a238632a5993b91e",
+      "last_message": "我会按这轮调度重新读取 `AGENTS.md` 和总调度台账，再核对 PW-05 v0.3 的完成稿及 PA-4 本机材料；只更新 PW-09。会保留原 M0 硬门和 M0-A 候选状态，并把 PW-06 新发现标成待裁决候选，不把已派发的后续工作写成已完成。",
+      "note": null
+    },
+    {
+      "thread_id": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+      "title": "规划物理架构",
+      "thread_status": {
+        "type": "active",
+        "activeFlags": []
+      },
+      "latest_turn_id": "27416445-c93d-4b44-8266-71504169dfa4",
+      "latest_turn_status": "completed",
+      "last_message_id": null,
+      "last_message": null,
+      "note": "No PA5.1 completed assistant artifact observed; dispatch/active status is not delivery."
+    }
+  ],
+  "new_acceptance_ids": [
+    "M1-U01",
+    "M1-U02",
+    "M2-O01",
+    "M1-O02",
+    "M1-S01",
+    "M1-R01",
+    "M1-R02"
+  ],
+  "physical_latest_delivered": {
+    "title": "PA-4 Freeze Review",
+    "assistant_message_id": "15cf3418-e1e6-4a95-8bb6-3bbab9de52f8",
+    "source_file": "coordination/PA_4冻结审查_2026-09-30.source.json",
+    "remaining": [
+      "PA-5.1",
+      "PA-5.2",
+      "full-system physical architecture and cross-layer consistency review"
+    ],
+    "implementation_verified": false
+  },
+  "actions": [
+    "Confirmed PW05 v0.3 final and on-disk file",
+    "Imported complete PA4 Review with provenance",
+    "Updated master ledger and prework index",
+    "Dispatched PW09 matrix refresh, PW06 discrepancy proposals and PA5.1 continuation"
+  ],
+  "pending_decision_groups": [
+    "Actual actor, region, purpose, source usage and model route",
+    "State semantics and per-edge consumption contracts",
+    "Named owners, signoff roles and reviewer authorization"
+  ],
+  "note": "Version/delivery state is distinct from owner signature, M0 approval and runtime evidence. Re-read current state before next dispatch."
+}
+

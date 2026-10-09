@@ -1,0 +1,1590 @@
+{
+  "SchemaVersion": 1,
+  "PackageVersion": "1.0",
+  "SnapshotDate": "2026-10-06",
+  "Timezone": "Australia/Perth",
+  "Workspace": "E:\\ChatGPT\\_Projects\\TradingSystem",
+  "Status": "DRAFT_PENDING_FINAL_IMPLEMENTATION_SPEC_EXPORT",
+  "Purpose": "Pre-build documentation consolidation for conversation-independent project handoff",
+  "CodingStarted": false,
+  "ThreadsArchived": false,
+  "OriginalM0": "OPEN; no formal PASS claimed",
+  "IndependentIP8": "Source assistant records PASS; workspace execution-rule alignment required before coding",
+  "SourceAuthorityNote": "Candidate, direct user decision, Owner sign-off and implementation evidence remain distinct",
+  "KnownGaps": [
+    "IP-6D and T02-T24 full descriptions/approved DAG not visible in initial latest-five-turn tool snapshot; supplement pending human authorization",
+    "Main final message truncated at tool 20000-character cap; must not claim full verbatim capture",
+    "Original M0 formal wording provenance differs from local seven-condition tracking table",
+    "Current AGENTS M0 coding gate differs from later independent IP-8 planning result"
+  ],
+  "OriginalWorkspaceFiles": [
+    {
+      "Path": "前期工作清单.md",
+      "SHA256": "A884F013D3B93D63E893A46064D2BF231FEDCFFAADAB356CAEBDBD10FBE33355",
+      "Bytes": 10317
+    },
+    {
+      "Path": "总调度_首阶段待决审阅单_2026-10-01.md",
+      "SHA256": "FC748A81BC6F7ED64CA55B36E21E45FE72632CD242E1B2466D315D1895B0BA8C",
+      "Bytes": 9430
+    },
+    {
+      "Path": "总调度台账.md",
+      "SHA256": "6BCB2BB4145D0FE261273DEFE75449A0BAB56F88C6EF20FE07063800C1999AB4",
+      "Bytes": 53060
+    },
+    {
+      "Path": "AGENTS.md",
+      "SHA256": "8F4017265C22A172BEDFB07551CB9FFF75D09F86D6414375D90A70F7216787D6",
+      "Bytes": 1765
+    },
+    {
+      "Path": "coordination/2026-09-30_2108_进度快照.json",
+      "SHA256": "7F4FF9914FAF9B1272ED3F425294A4ED683A71EF42233011D8DE4865C9B3D9F2",
+      "Bytes": 16256
+    },
+    {
+      "Path": "coordination/2026-09-30_2341_进度快照.json",
+      "SHA256": "F000DCA2FF094CAFD1F6F1399CE2D9F3DEF0F323D9AAE48496510F1304D5E6B4",
+      "Bytes": 22442
+    },
+    {
+      "Path": "coordination/2026-09-30_调度快照.json",
+      "SHA256": "D3493E6D07414340CEBEB09E566D99A2EAED3D5361429DCFBB0BF1F913B124AF",
+      "Bytes": 17466
+    },
+    {
+      "Path": "coordination/2026-10-01_0024_下一步调度快照.json",
+      "SHA256": "BBBCB406F9DC0F32FBFABD31B2F1AC378167EA6913C0FDE0E22BD4860A7DE652",
+      "Bytes": 20513
+    },
+    {
+      "Path": "coordination/2026-10-01_0954_残余收敛调度快照.json",
+      "SHA256": "97916D398F9BD81F7BFBB669B6E9789C30D8620FB6FB514558778C65F1F2B938",
+      "Bytes": 27272
+    },
+    {
+      "Path": "coordination/2026-10-01_1017_继续进度与下一轮调度.json",
+      "SHA256": "45CC235A1B85B621FAAED1DA345B5B97DB2DB42CF25417E0DA6AEBEF84F4C7B4",
+      "Bytes": 59987
+    },
+    {
+      "Path": "coordination/2026-10-01_1410_中断恢复调度.json",
+      "SHA256": "5D4D28EA597CA1D1CDB1BFC63C50F87ABAB207B0A30A643FB5C2B29626D094CC",
+      "Bytes": 7024
+    },
+    {
+      "Path": "coordination/2026-10-01_1606_包A审阅汇合与下一轮调度.json",
+      "SHA256": "4DE560A34586835BDB6F142E07BCC4227FC845AFAB35BDC18DFA87175ED69FF4",
+      "Bytes": 21119
+    },
+    {
+      "Path": "coordination/2026-10-01_1607_新轮接收状态.json",
+      "SHA256": "5557FCE654308ECA3ED7347452691402E39F5B8A9ED956459787966F7A7904B8",
+      "Bytes": 1876
+    },
+    {
+      "Path": "coordination/2026-10-01_1645_增量审查与C包衔接调度.json",
+      "SHA256": "5AE47D4DD900AC9C48B3BD527EB8F5F9930FB844C7744FD38961387BA9C66699",
+      "Bytes": 10109
+    },
+    {
+      "Path": "coordination/2026-10-01_1736_正常交付接收与下一轮调度.json",
+      "SHA256": "65952ED082D419DFB7B89DD0FE8E1D0322245FF67A6CE103CD32A46A5594F1C6",
+      "Bytes": 20323
+    },
+    {
+      "Path": "coordination/2026-10-01_1928_C包统一与F01准备调度.json",
+      "SHA256": "414DA87C68240CC5E84BE73D297E9E8EB39EDEC306EA03A89E30A25EF58535E4",
+      "Bytes": 19154
+    },
+    {
+      "Path": "coordination/2026-10-01_2008_C独立复核与F01用户裁决.json",
+      "SHA256": "0AD5882660AAE4954ED49998AFAA1958135C5B6FECFFFE280E645D42F5E381CB",
+      "Bytes": 10701
+    },
+    {
+      "Path": "coordination/2026-10-01_2051_D局部审阅与E候选派单.json",
+      "SHA256": "05AA2B5D5A3CA1C9B551C8C2680915EF62902F255EB96A13BCC6DD3718552A31",
+      "Bytes": 20401
+    },
+    {
+      "Path": "coordination/2026-10-01_2221_CDE精化与独立审阅派单.json",
+      "SHA256": "FEA4F25B96D786B3CF6C4980D7BE59F318E1C6B98147BAA9CE4DE9314D069A6A",
+      "Bytes": 13161
+    },
+    {
+      "Path": "coordination/2026-10-01_下一轮接收确认.json",
+      "SHA256": "4D5E17654A6FA46A7C3993DC8AB72EF58550645DB6C53B6326B124595C7D70AE",
+      "Bytes": 6516
+    },
+    {
+      "Path": "coordination/2026-10-01_F01物理会话补送结果.json",
+      "SHA256": "221DA40A267D108401FCC5FD98E93B0AFFF3136EC9076235CBA2E0ADBA8E1604",
+      "Bytes": 1405
+    },
+    {
+      "Path": "coordination/F01_用户裁决_A_PortfolioPlan唯一Owner_2026-10-01.md",
+      "SHA256": "008525D42881DDEEBE147C95A460A0FEFF44F9A870A198B25C7D4F044CFEAA15",
+      "Bytes": 2436
+    },
+    {
+      "Path": "coordination/PA_4冻结审查_2026-09-30.md",
+      "SHA256": "7FAD7B3401B6EEF64BC11BA571099DB11941A5D50045E18280A109D5FBBB3DB5",
+      "Bytes": 10953
+    },
+    {
+      "Path": "coordination/PA_4冻结审查_2026-09-30.source.json",
+      "SHA256": "A851F0219B4F77D69182861C5A6F5BC6D977CE079B43B73D232DAAE86490B49B",
+      "Bytes": 11161
+    },
+    {
+      "Path": "coordination/PA_5_1补回与映射更正_2026-10-01.md",
+      "SHA256": "CF092312A7A5259E166A2F712FDDC6B6F01AA7E5181B4BD7736EBC8A92AECCBD",
+      "Bytes": 10385
+    },
+    {
+      "Path": "coordination/PA_5_1补回与映射更正_2026-10-01.source.json",
+      "SHA256": "F942EB1E85B48FECD4216F624D60D74F5FB7C1AE7BCE151A9F17A963B49023D1",
+      "Bytes": 971
+    },
+    {
+      "Path": "coordination/PA_5_1接收前段_2026-10-01.md",
+      "SHA256": "7060A2AA882F715D040690A9BEAA9B5216944009907566C480CBF33AF1421BE4",
+      "Bytes": 29637
+    },
+    {
+      "Path": "coordination/PA_5_1接收前段_2026-10-01.source.json",
+      "SHA256": "9EB5D5F1562A35F19382CE1F407F1F1782DF2C7F6D0CE1BE23B7674855826C69",
+      "Bytes": 658
+    },
+    {
+      "Path": "coordination/PA_5_2接收前段_2026-10-01.md",
+      "SHA256": "4483397D3ACF52BF4188A13852ACF2AE9749E1E4C2A348492A6D23604E711CC7",
+      "Bytes": 28895
+    },
+    {
+      "Path": "coordination/PA_5_2接收前段_2026-10-01.source.json",
+      "SHA256": "DF841C38937F3B2A5EC0CBAA54E6E009A7A2B4B99998F81AD8C9D61366C65646",
+      "Bytes": 727
+    },
+    {
+      "Path": "coordination/PA_5_2与跨切片审查补回_2026-10-01.md",
+      "SHA256": "460D5CECDFD2B23BC4BA06C4ACA45C5FCE415F56701E8C3C2C2E74BEC1E27E1A",
+      "Bytes": 6481
+    },
+    {
+      "Path": "coordination/PA_5_2与跨切片审查补回_2026-10-01.source.json",
+      "SHA256": "9874E165056EC88B1D3074426DDCC802AA85F31CDB3913CE76E2688028BA9151",
+      "Bytes": 1282
+    },
+    {
+      "Path": "coordination/PA_包A_v0.2忠实重述补回_2026-10-01.md",
+      "SHA256": "5D105137E09FA49F32F67671AAA551D25A3B4D1924209A98DC278084832B50D3",
+      "Bytes": 9179
+    },
+    {
+      "Path": "coordination/PA_包A_v0.2忠实重述补回_2026-10-01.source.json",
+      "SHA256": "EEFB06267EA6363A1D1F2A9C01E628638C03D0B3A5F1525427D1E428B6CB8E04",
+      "Bytes": 554
+    },
+    {
+      "Path": "coordination/PA_包A公共契约与全域DataEvidence候选_2026-10-01.md",
+      "SHA256": "2B976B617BC79D530231EC335C10E5EEA97917719E0D2A81B20012C8A3E840C3",
+      "Bytes": 18120
+    },
+    {
+      "Path": "coordination/PA_包A公共契约与全域DataEvidence候选_2026-10-01.source.json",
+      "SHA256": "4AF9A77E8FF10E000EB9CEF6D2921048E9C41C5974DDE78AE3413E66E138B624",
+      "Bytes": 5910
+    },
+    {
+      "Path": "coordination/PA_包B_v0.1忠实重述补回_2026-10-01.md",
+      "SHA256": "4C5D0A0366EB795E59692CA769F8CF1488649CFB51233DFCBD10743EB18975CC",
+      "Bytes": 9691
+    },
+    {
+      "Path": "coordination/PA_包B_v0.1忠实重述补回_2026-10-01.source.json",
+      "SHA256": "C0E688DD27C8102A530F9720CD28DCA43EA2FF7BBA4470FF4D13C13D94E85030",
+      "Bytes": 557
+    },
+    {
+      "Path": "coordination/PA_包C1完整Thesis候选_2026-10-01.md",
+      "SHA256": "0CCB085494F1B0B2660F1048058A07F858689D78F9AF12E1AD6C417F93C329AC",
+      "Bytes": 15299
+    },
+    {
+      "Path": "coordination/PA_包C1完整Thesis候选_2026-10-01.source.json",
+      "SHA256": "6E7582D05C636CB4E3D302005E31AA984DA5F7522CDA13C097D0738FB539D175",
+      "Bytes": 481
+    },
+    {
+      "Path": "coordination/PA_包C2完整Valuation候选_2026-10-01.md",
+      "SHA256": "27ADA936AEDB93EEFF6D36442417579E9087C3CFD82B63F58F48C2375EB4CA03",
+      "Bytes": 20583
+    },
+    {
+      "Path": "coordination/PA_包C2完整Valuation候选_2026-10-01.source.json",
+      "SHA256": "E033B18FD48CC7916408021E69F7409E53A3597FE5475883B794571282D4EFE6",
+      "Bytes": 481
+    },
+    {
+      "Path": "coordination/PA_包C3完整Decision候选_2026-10-01.md",
+      "SHA256": "1D98116DCFDEC4BC80B6F0E88888AABE84A3C68DC7CBAF93418C7FD71CD1122C",
+      "Bytes": 20082
+    },
+    {
+      "Path": "coordination/PA_包C3完整Decision候选_2026-10-01.source.json",
+      "SHA256": "D6E0458DFCB4D5B90770146AF46328ECCFF91A817EA7E548646E53BCBE951B43",
+      "Bytes": 451
+    },
+    {
+      "Path": "coordination/PA_包D组合构建与风险候选_2026-10-01.md",
+      "SHA256": "BF14A5BB69EB8786FED3993967E29B58BDAA777094E986C2B67C8279AB66533E",
+      "Bytes": 17729
+    },
+    {
+      "Path": "coordination/PA_包D组合构建与风险候选_2026-10-01.source.json",
+      "SHA256": "7AB0D2CCAF69F82AF73482F0EE853270053F179A6A2300552F0B96B6FAA1DF68",
+      "Bytes": 358
+    },
+    {
+      "Path": "coordination/PA_包E审批与安全门候选_2026-10-01.md",
+      "SHA256": "A9DF1D5EFD94E357F6CC777B7F1DBF3F927A15359EF292D532A8A647B2566075",
+      "Bytes": 22587
+    },
+    {
+      "Path": "coordination/PA_包E审批与安全门候选_2026-10-01.source.json",
+      "SHA256": "62928F19D141A2DF36753DD73580ABAFAA6EA9F652CFF123E98D56562A3956D4",
+      "Bytes": 320
+    },
+    {
+      "Path": "coordination/PA_全物理覆盖核验与分包索引_2026-10-01.md",
+      "SHA256": "547078D34EAF0A59ABA8B9CC430E8BF55566FED3310961C1EC2080A49E3A7988",
+      "Bytes": 16231
+    },
+    {
+      "Path": "coordination/PA_全物理覆盖核验与分包索引_2026-10-01.source.json",
+      "SHA256": "7F0F39491E5CAAC4310391C1B9BC44CA26879260A62657C8620B4E59F3AB98B8",
+      "Bytes": 7637
+    },
+    {
+      "Path": "coordination/PA_设计输出补充_2026-09-30.md",
+      "SHA256": "3D3F6F2ED33C9639804AD3E5661BD9D30B1DCFE59F8EF186BE8C8BB92F0D7BCE",
+      "Bytes": 59398
+    },
+    {
+      "Path": "coordination/PA_设计输出补充_2026-09-30.source.json",
+      "SHA256": "98FA0FB240DD7510751E4CF1A1E4AB6BE33B0B2B62D9D68069EDCC62E3FA8D5C",
+      "Bytes": 63312
+    },
+    {
+      "Path": "coordination/PA_首阶段20项追溯矩阵更正_2026-10-01.md",
+      "SHA256": "B55419243B64C9194A1AACAAFCEBDF0FB292731A45EDFCB8D09A7D76B1476BE6",
+      "Bytes": 11662
+    },
+    {
+      "Path": "coordination/PA_首阶段20项追溯矩阵更正_2026-10-01.source.json",
+      "SHA256": "0FDCD698E8E384BC739DFB6D47E41CC28A342718AD2F38E3CBA7DF8AB0096742",
+      "Bytes": 1048
+    },
+    {
+      "Path": "coordination/PA_首阶段规则与映射补充_2026-10-01.md",
+      "SHA256": "9C39D79965E6CE14AB0DCBFEEBAA0393E1688326866DDD38F5E91DFE2D0A03DC",
+      "Bytes": 22651
+    },
+    {
+      "Path": "coordination/PA_首阶段规则与映射补充_2026-10-01.source.json",
+      "SHA256": "CFC78607DA9CBBCA457400ADBC7C3BFA08B551F6558B5524DB3E35E3DD280C30",
+      "Bytes": 6931
+    },
+    {
+      "Path": "coordination/PA_首阶段进展_2026-09-30.md",
+      "SHA256": "135FF5F057DF9974247EAD0B08FEDEC39C4E2926EF01468077D8663F193CC379",
+      "Bytes": 72770
+    },
+    {
+      "Path": "coordination/PA_首阶段进展_2026-09-30.source.json",
+      "SHA256": "DD1535CF64C4AACFF658543F67E6EB7980B36DA11602D339052187C9AE77CCC2",
+      "Bytes": 76633
+    },
+    {
+      "Path": "coordination/PA_首阶段跨切片审查接收前段_2026-10-01.md",
+      "SHA256": "6D3F15883A485C2731752B594309B9DCC16E7640E92370994852609EF35FD77C",
+      "Bytes": 27076
+    },
+    {
+      "Path": "coordination/PA_首阶段跨切片审查接收前段_2026-10-01.source.json",
+      "SHA256": "0AC288E546E6E6F932389FF62B6A00B04151F1636EB060A96CE95FD8C4ACBDA3",
+      "Bytes": 741
+    },
+    {
+      "Path": "coordination/PA_首阶段统一基线候选_2026-10-01.md",
+      "SHA256": "03C42AF8CC694E092B4ECFEBFD9646468B23077E60EFCB6E9D9727B94AB29B32",
+      "Bytes": 28469
+    },
+    {
+      "Path": "coordination/PA_首阶段统一基线候选_2026-10-01.source.json",
+      "SHA256": "A49238FD7392B2724FD9A6311A39EBCAB380A9A684D4BA648F329333B2E3DA18",
+      "Bytes": 700
+    },
+    {
+      "Path": "coordination/PA_首阶段衔接_2026-09-30.md",
+      "SHA256": "65A786ECF0105D11207028EA98A8D65C7E14AE4991C1FD155BA45DE5F76FEE4E",
+      "Bytes": 29878
+    },
+    {
+      "Path": "coordination/PA_首阶段衔接_2026-09-30.source.json",
+      "SHA256": "D7B4652D60AEA1CCBAB5BAD33AA93D44E3E693063C572129D99B34F12D7E130D",
+      "Bytes": 30615
+    },
+    {
+      "Path": "coordination/PA_AB与C精化接收前段_2026-10-01.md",
+      "SHA256": "65436DBF91A9E3AA3FA7B09F1AAE6C6F5FDC964E51A60B76B4E3D3A510370963",
+      "Bytes": 25510
+    },
+    {
+      "Path": "coordination/PA_AB与C精化接收前段_2026-10-01.source.json",
+      "SHA256": "0E5005B66A6CD75ED791C4750BE815DFA30220D4DCE81B31D8FAC83C1E59A2E2",
+      "Bytes": 423
+    },
+    {
+      "Path": "coordination/PA_C1C2差异精化Part1完整_2026-10-01.md",
+      "SHA256": "612B78E3C79579EB7715F6088FDF8F18971EE21C70B3906161F82541753517A1",
+      "Bytes": 17980
+    },
+    {
+      "Path": "coordination/PA_C1C2差异精化Part1完整_2026-10-01.source.json",
+      "SHA256": "6A566588F54D55E8BBA1A824B64A400EDEEF751DBA5837EB40D601BC60B62DD2",
+      "Bytes": 461
+    },
+    {
+      "Path": "coordination/PA_C3差异精化Part2完整_2026-10-01.md",
+      "SHA256": "62A2580B2B0841459F4CB02405B0E4DD3DC8F8075496F737814DB07230F0E660",
+      "Bytes": 19122
+    },
+    {
+      "Path": "coordination/PA_C3差异精化Part2完整_2026-10-01.source.json",
+      "SHA256": "761FA57F8E9952EAD611CC7006A72BA94FEF96EBA430AAFF7927B1E19596FEF3",
+      "Bytes": 409
+    },
+    {
+      "Path": "coordination/PA_C3Part2_F01用户选择修订_2026-10-01.md",
+      "SHA256": "B0436D9E480769C6897AA5142E005BD2FA4B68D82F6FCCFD08F07327A6BDB5DD",
+      "Bytes": 8733
+    },
+    {
+      "Path": "coordination/PA_C3Part2_F01用户选择修订_2026-10-01.source.json",
+      "SHA256": "8D4C3415718EC37542BAC7AB080E88E6E833243D0E1C7EA60B3435997509D4D1",
+      "Bytes": 375
+    },
+    {
+      "Path": "prework/PW-01_全系统契约审计.md",
+      "SHA256": "D45DAEB2BCCC5965F35F1F561B584484F198D23B17F853DD5138B7864981CA8E",
+      "Bytes": 38213
+    },
+    {
+      "Path": "prework/PW-01_首条主链契约收敛提案.md",
+      "SHA256": "7C97B1C8B6CEBF8DA9BD83BF24D2050BC228B8C73FC72C4B27875854A42C862A",
+      "Bytes": 245396
+    },
+    {
+      "Path": "prework/PW-02_首阶段来源使用核验.md",
+      "SHA256": "E3C5C1524E345D951ED151FF1B7F951E8F8B70A175BD10B104869FF8AE33579A",
+      "Bytes": 16748
+    },
+    {
+      "Path": "prework/PW-02_V1范围决策摘要_第二轮提案.md",
+      "SHA256": "89D3C9B6F0F5420E81E7565340995288939FFB056B5821BC47233B597FE54B4C",
+      "Bytes": 13098
+    },
+    {
+      "Path": "prework/PW-02_V1范围与非目标.md",
+      "SHA256": "7BBF9F280999C2C22B7BF799B3A2714DC9794C5FBAA55E8A87FF121D7F55C093",
+      "Bytes": 27210
+    },
+    {
+      "Path": "prework/PW-03_首条业务闭环.md",
+      "SHA256": "E95E09DF4FD9F367B6BE78CEF6892411767C21035ADD4268D8A85753F90B5E7F",
+      "Bytes": 25327
+    },
+    {
+      "Path": "prework/PW-04_边界与故障场景库.md",
+      "SHA256": "26B44D58C238067F45F20CE6981814E3BAF9414D79F66D89E04869BA726AD288",
+      "Bytes": 180230
+    },
+    {
+      "Path": "prework/PW-05_逻辑验收规范.md",
+      "SHA256": "3E04A5ED18C8363BA1B26AC01104F61CB2E5B84AE35BE94931B6BAAD8BBDA2D1",
+      "Bytes": 133016
+    },
+    {
+      "Path": "prework/PW-05_首阶段逻辑物理双向审查.md",
+      "SHA256": "22E451FF354F9FC7871ED189757AA27F1FA260644E0A8EE62C47135443302D42",
+      "Bytes": 142782
+    },
+    {
+      "Path": "prework/PW-06_架构决策与冲突登记.md",
+      "SHA256": "031258857BC96AF154F7494FB73762344CE830D1428AF044A74BB9F3332B9E47",
+      "Bytes": 359427
+    },
+    {
+      "Path": "prework/PW-07_风险登记册.md",
+      "SHA256": "9134C262F371A6909FB87610D58D6C04761ABC55E508BD09F733ECFC5D9AC0C7",
+      "Bytes": 124094
+    },
+    {
+      "Path": "prework/PW-08_备份恢复原则.md",
+      "SHA256": "23AEA3B9FEFB847D2BFB2D3F2EE357CEE24D161D7E5B1E666500F9C23EF0088F",
+      "Bytes": 75918
+    },
+    {
+      "Path": "prework/PW-09_V1实施计划骨架.md",
+      "SHA256": "FA42539F9AF7C34A720980C135C925DD6613A95D63F7016E4FD9EA7D2718CAD6",
+      "Bytes": 52628
+    }
+  ],
+  "LocalBaselineCopies": [
+    {
+      "OriginalPath": "C:\\Users\\tanghulu\\Documents\\ChatGPT\\AI-Investment-Advisor\\AI投资研究系统_目标反馈自适应与治理讨论结论汇总.md",
+      "LocalPath": "docs/prebuild/sources/local-baselines/AI投资研究系统_目标反馈自适应与治理讨论结论汇总.md",
+      "SHA256": "CD5159642C73EBF23823BC9CD79022E78F5EA9F6FA5F9EA4F199EE76E083FF90",
+      "Bytes": 44387,
+      "ByteIdenticalCopy": true
+    },
+    {
+      "OriginalPath": "C:\\Users\\tanghulu\\Documents\\ChatGPT\\AI-Investment-Advisor\\AI投资研究系统_已达成结论汇总_吸收主线识别与目标反馈治理结论版.md",
+      "LocalPath": "docs/prebuild/sources/local-baselines/AI投资研究系统_已达成结论汇总_吸收主线识别与目标反馈治理结论版.md",
+      "SHA256": "E11E40953C6095BF05D474012D2534C6FFAFBAB743363B6D9D481539F2C87BBD",
+      "Bytes": 76132,
+      "ByteIdenticalCopy": true
+    },
+    {
+      "OriginalPath": "C:\\Users\\tanghulu\\Documents\\ChatGPT\\AI-Investment-Advisor\\docs\\architecture\\investment-research-architecture-v3.md",
+      "LocalPath": "docs/prebuild/sources/local-baselines/investment-research-architecture-v3.md",
+      "SHA256": "875745AB5B6DB6D73282F88E7CB8DFDF2289D0F6C81C83A6BAE52171292942FC",
+      "Bytes": 22623,
+      "ByteIdenticalCopy": true
+    }
+  ],
+  "ConversationSnapshots": [
+    {
+      "Path": "docs/prebuild/sources/conversations/approval.json",
+      "SHA256": "B97D7B2B81BB3B8A018C3A10FF7A11C8D52CE4A262EA57BD30B08E8802E79675",
+      "Bytes": 70321,
+      "ThreadId": "6ab4a784-f95c-83e8-872e-cbbf3188b73c",
+      "Title": "审批模块架构规划",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb21652-e41e-45fe-987e-57b5040e3181",
+          "MessageId": "443b9461-2ade-45ca-9978-44ed963b251c",
+          "Characters": 9678,
+          "Truncated": false,
+          "SourceStartedAt": 1790583409.79359
+        },
+        {
+          "TurnId": "bbb21f0c-5866-4216-85ce-4a5eb88e3c56",
+          "MessageId": "418253f5-28c8-43af-a48b-a758848e4858",
+          "Characters": 5224,
+          "Truncated": false,
+          "SourceStartedAt": 1790582754.282394
+        },
+        {
+          "TurnId": "bbb21100-8a73-4bfc-b2c6-9348d357c438",
+          "MessageId": "5d6bac38-f65e-4a5c-9a62-c04abb9b88aa",
+          "Characters": 8361,
+          "Truncated": false,
+          "SourceStartedAt": 1790581774.701209
+        },
+        {
+          "TurnId": "bbb21f18-6eb4-425b-8205-bf34af90bb74",
+          "MessageId": "bae67441-23cd-449b-adee-69bc98f9b457",
+          "Characters": 2377,
+          "Truncated": false,
+          "SourceStartedAt": 1790581694.399169
+        },
+        {
+          "TurnId": "bbb21ccd-7e3a-43d0-87da-09bb46fa904c",
+          "MessageId": "ba3f6ed8-dddb-43b4-a000-999c62468197",
+          "Characters": 8155,
+          "Truncated": false,
+          "SourceStartedAt": 1790580844.012146
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/architecture_p2.json",
+      "SHA256": "61A8E943ED005F4E4801E4497C5E669CA2CF0D80865F3FCB1AAF13F40894648A",
+      "Bytes": 36058,
+      "ThreadId": "6a79ef82-49e4-83e8-a9ae-0bd9b8b696a7",
+      "Title": "投资架构",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb21617-33c8-4b5e-9ef1-dd7bfe68dc29",
+          "MessageId": "3aa9a135-4e87-4ee6-acbe-77ca663297b7",
+          "Characters": 314,
+          "Truncated": false,
+          "SourceStartedAt": 1791174760.065365
+        },
+        {
+          "TurnId": "bbb217cc-6299-4583-a174-6e668ee3e17c",
+          "MessageId": "e2e25b57-642b-4aca-baa5-8a1a1630196e",
+          "Characters": 4647,
+          "Truncated": false,
+          "SourceStartedAt": 1791174544.374865
+        },
+        {
+          "TurnId": "bbb21145-2017-49bb-976c-62e7d5e6e3f9",
+          "MessageId": "7b3e0fad-8bc6-4d62-a2cc-aed0bec53ad4",
+          "Characters": 6941,
+          "Truncated": false,
+          "SourceStartedAt": 1791174284.150573
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/architecture.json",
+      "SHA256": "A9858580C38FAEDDF29CE68C8745CF2B23A1FF555974B405DA20B769A1AEE205",
+      "Bytes": 26187,
+      "ThreadId": "6a79ef82-49e4-83e8-a9ae-0bd9b8b696a7",
+      "Title": "投资架构",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 2,
+        "nextCursor": "bbb21d94-4328-4845-b302-e201033a00fb",
+        "hasMore": true
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb21470-fcb0-4f83-8401-96c09ae56868",
+          "MessageId": "661257ad-62a1-41b2-aed3-456559ce07bc",
+          "Characters": 5731,
+          "Truncated": false,
+          "SourceStartedAt": 1791174929.407837
+        },
+        {
+          "TurnId": "bbb21d94-4328-4845-b302-e201033a00fb",
+          "MessageId": "a12c94da-cab5-4e28-ab28-e54d65ca0509",
+          "Characters": 2888,
+          "Truncated": false,
+          "SourceStartedAt": 1791174846.623049
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/coordinator.json",
+      "SHA256": "A7F26D7C1AB5B1A0C7089BA06E51B6BBC5EBD3D7A9AF2B99B491644ACE16FBF8",
+      "Bytes": 18279,
+      "ThreadId": "01a0f094-00b1-7422-8740-b1933679c5ae",
+      "Title": "梳理投资架构前期工作",
+      "Kind": "codex",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 3,
+        "nextCursor": "{\"requestedThreadId\":\"01a0f094-00b1-7422-8740-b1933679c5ae\",\"rolloutOrdinal\":2388,\"includeAnchor\":false,\"scope\":{\"kind\":\"turns\"}}",
+        "hasMore": true
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "01a0f7d7-0c37-72b1-bd10-2f94f07bdbdf",
+          "MessageId": "msg_08a78465b848f77d016abe6c57ed6887d19e20c2cf05ec7a69",
+          "Characters": 57,
+          "Truncated": false,
+          "SourceStartedAt": 1790864460
+        },
+        {
+          "TurnId": "01a0f7d7-0c37-72b1-bd10-2f94f07bdbdf",
+          "MessageId": "msg_08a78465b848f77d016abe6c9ef3b487d1913f1ebb8de7f1d0",
+          "Characters": 199,
+          "Truncated": false,
+          "SourceStartedAt": 1790864460
+        },
+        {
+          "TurnId": "01a0f7d7-0c37-72b1-bd10-2f94f07bdbdf",
+          "MessageId": "msg_08a78465b848f77d016abe6d6f471087d184698a53549456af",
+          "Characters": 1466,
+          "Truncated": false,
+          "SourceStartedAt": 1790864460
+        },
+        {
+          "TurnId": "01a0f77e-ff9f-7e90-a526-4e0cf684f42c",
+          "MessageId": "msg_08a78465b848f77d016abe55c981a487d1878b20fa65f043bc",
+          "Characters": 71,
+          "Truncated": false,
+          "SourceStartedAt": 1790858690
+        },
+        {
+          "TurnId": "01a0f77e-ff9f-7e90-a526-4e0cf684f42c",
+          "MessageId": "msg_08a78465b848f77d016abe573d211887d1bfd4f425c43f263e",
+          "Characters": 117,
+          "Truncated": false,
+          "SourceStartedAt": 1790858690
+        },
+        {
+          "TurnId": "01a0f77e-ff9f-7e90-a526-4e0cf684f42c",
+          "MessageId": "msg_08a78465b848f77d016abe581a081c87d1a8c3aca9091bebd6",
+          "Characters": 176,
+          "Truncated": false,
+          "SourceStartedAt": 1790858690
+        },
+        {
+          "TurnId": "01a0f77e-ff9f-7e90-a526-4e0cf684f42c",
+          "MessageId": "msg_08a78465b848f77d016abe584d762c87d1aaafa2f97d607442",
+          "Characters": 1548,
+          "Truncated": false,
+          "SourceStartedAt": 1790858690
+        },
+        {
+          "TurnId": "01a0f759-88ff-7b40-9409-c992ea0202b9",
+          "MessageId": "msg_08a78465b848f77d016abe4c2ee98487d19215611a45f3257b",
+          "Characters": 71,
+          "Truncated": false,
+          "SourceStartedAt": 1790856235
+        },
+        {
+          "TurnId": "01a0f759-88ff-7b40-9409-c992ea0202b9",
+          "MessageId": "msg_08a78465b848f77d016abe4c8139e487d1ae790c9965868de1",
+          "Characters": 205,
+          "Truncated": false,
+          "SourceStartedAt": 1790856235
+        },
+        {
+          "TurnId": "01a0f759-88ff-7b40-9409-c992ea0202b9",
+          "MessageId": "call_Dh5h33KR0EGQKhUinvB2hoEh",
+          "Characters": 289,
+          "Truncated": false,
+          "SourceStartedAt": 1790856235
+        },
+        {
+          "TurnId": "01a0f759-88ff-7b40-9409-c992ea0202b9",
+          "MessageId": "msg_08a78465b848f77d016abe4d223e3c87d184bb2fb40049a61c",
+          "Characters": 201,
+          "Truncated": false,
+          "SourceStartedAt": 1790856235
+        },
+        {
+          "TurnId": "01a0f759-88ff-7b40-9409-c992ea0202b9",
+          "MessageId": "msg_08a78465b848f77d016abe4de3233c87d1b35a7c4030a50040",
+          "Characters": 1748,
+          "Truncated": false,
+          "SourceStartedAt": 1790856235
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/core_spine.json",
+      "SHA256": "C627F3861D1984DCD0FAB268B3835B264A507B725F71784FC585F51139ADA987",
+      "Bytes": 97845,
+      "ThreadId": "6a9c2358-8ab4-83e8-abc0-e19e69580f84",
+      "Title": "投资架构模块规划",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb217b3-bef7-4e67-b377-289b8945395e",
+          "MessageId": "c5005fed-a176-423b-96fe-82546d87c0c1",
+          "Characters": 17553,
+          "Truncated": false,
+          "SourceStartedAt": 1789976963.578172
+        },
+        {
+          "TurnId": "bbb21beb-dbcc-4a0d-bb6f-b41d371fa845",
+          "MessageId": "7a3d1e21-e6b6-4acd-ad7a-ce89e3be43a7",
+          "Characters": 4297,
+          "Truncated": false,
+          "SourceStartedAt": 1789733379.309723
+        },
+        {
+          "TurnId": "bbb210fa-98db-47b3-b9d2-2a3f81742f3f",
+          "MessageId": "e194c279-6806-4e97-be2a-8c3e6bd193b5",
+          "Characters": 17577,
+          "Truncated": false,
+          "SourceStartedAt": 1789733033.203932
+        },
+        {
+          "TurnId": "bbb21de4-cb4a-45dd-8be1-a33e21132d04",
+          "MessageId": "d24638ee-168b-4a36-a39e-ce69bb25daec",
+          "Characters": 351,
+          "Truncated": false,
+          "SourceStartedAt": 1789732987.560303
+        },
+        {
+          "TurnId": "bbb21d11-fdde-433d-9c4f-672868dd8107",
+          "MessageId": "3dd34be9-55f0-45c2-be75-c336ec6c7ca7",
+          "Characters": 2863,
+          "Truncated": false,
+          "SourceStartedAt": 1789732720.68395
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/decision.json",
+      "SHA256": "C353F2FF53AA8A07C6DE4C6359F339E9A313CC8299265D1F52BCE19B2B7D32BD",
+      "Bytes": 116481,
+      "ThreadId": "6ab0922c-d1a4-83e8-9236-ae552fa9abde",
+      "Title": "决策仓位模块规划",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb219ca-5edb-4443-b3e1-35b94b07cc06",
+          "MessageId": "9d20a0b5-e0b6-48ab-825e-4c3d362ade44",
+          "Characters": 14845,
+          "Truncated": false,
+          "SourceStartedAt": 1789976917.7788
+        },
+        {
+          "TurnId": "bbb2115b-55c0-41cd-b308-e4f08fcbf98d",
+          "MessageId": "65f446c7-5a16-4413-800a-5e26b1803aa2",
+          "Characters": 4413,
+          "Truncated": false,
+          "SourceStartedAt": 1789974804.43172
+        },
+        {
+          "TurnId": "bbb21aa3-35f3-4c5d-88fb-6b1cf63826e8",
+          "MessageId": "9a5d9d1f-e812-4f86-82fd-b0cad308f1d4",
+          "Characters": 14697,
+          "Truncated": false,
+          "SourceStartedAt": 1789974594.343375
+        },
+        {
+          "TurnId": "bbb211cb-2993-4d2f-85c5-8e75217a3911",
+          "MessageId": "64400337-71d7-48fa-b6ad-f68a818f446b",
+          "Characters": 11017,
+          "Truncated": false,
+          "SourceStartedAt": 1789974182.855614
+        },
+        {
+          "TurnId": "bbb215d0-7a5a-45c3-81bb-91592b157aef",
+          "MessageId": "db1b5465-b754-448a-8322-1c813d176b8d",
+          "Characters": 8033,
+          "Truncated": false,
+          "SourceStartedAt": 1789973876.909961
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/execution.json",
+      "SHA256": "AF03FC044D3560BE32CFF559C4B09325B571E191C0B52F92C2EAACC28C867BDC",
+      "Bytes": 62985,
+      "ThreadId": "6aba243a-3f3c-83e8-927a-ecd927a895ce",
+      "Title": "执行架构模块规划",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "6bc087a7-ad55-4ee8-be3f-a2dc1ad41c7e",
+          "MessageId": "d79404f7-7587-4394-890c-7f21ec9bcb0b",
+          "Characters": 9386,
+          "Truncated": false,
+          "SourceStartedAt": 1790608251.232
+        },
+        {
+          "TurnId": "d20bc466-c72f-4540-a79f-9b281c285afb",
+          "MessageId": "8a03e32c-e297-4d11-9cb1-c794c0b05ce5",
+          "Characters": 1919,
+          "Truncated": false,
+          "SourceStartedAt": 1790608120.821
+        },
+        {
+          "TurnId": "9194913a-d85f-4588-ae0d-8f7d94819b50",
+          "MessageId": "6f2c02d4-42b3-4aec-89f7-a49f90bb770a",
+          "Characters": 914,
+          "Truncated": false,
+          "SourceStartedAt": 1790608027.991
+        },
+        {
+          "TurnId": "189251d7-6fa8-45ab-a2ad-42ac50989d52",
+          "MessageId": "c7bfb882-28d2-499b-95b0-a67f89a5c18b",
+          "Characters": 3064,
+          "Truncated": false,
+          "SourceStartedAt": 1790607956.81
+        },
+        {
+          "TurnId": "3fb8563f-1aee-449d-a5a8-a4d902994afa",
+          "MessageId": "b6a869b7-3c8f-491c-aaf6-91f7dc6d3318",
+          "Characters": 6578,
+          "Truncated": false,
+          "SourceStartedAt": 1790607695.558
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/governance.json",
+      "SHA256": "5D8248E87BB7854B7EA3E56FF4A1DEBE518B73F53FF3BB8E44F9C963E932A0B8",
+      "Bytes": 118460,
+      "ThreadId": "6ab3aa1f-a244-83e8-bb12-07b6b728712c",
+      "Title": "绘制治理架构计划群",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb21984-6984-4cfa-a0db-9548b32ef924",
+          "MessageId": "f875321e-8f46-42eb-88ea-62dcfdfdaac8",
+          "Characters": 13830,
+          "Truncated": false,
+          "SourceStartedAt": 1790220198.516977
+        },
+        {
+          "TurnId": "bbb21ff0-4600-4edb-97a9-7df7375a6561",
+          "MessageId": "156be634-85ce-4a98-a477-fcc6499a8e31",
+          "Characters": 13326,
+          "Truncated": false,
+          "SourceStartedAt": 1790220053.497621
+        },
+        {
+          "TurnId": "bbb21ab8-ce33-4a74-8e28-269d8bc12a29",
+          "MessageId": "bc8df1a9-358c-4131-8019-5ef269fb340e",
+          "Characters": 10600,
+          "Truncated": false,
+          "SourceStartedAt": 1790219902.389172
+        },
+        {
+          "TurnId": "bbb21ea8-ea91-478f-beb7-675a77ce626a",
+          "MessageId": "0fc83be8-5fc7-4252-85d3-238a67f81cc6",
+          "Characters": 10302,
+          "Truncated": false,
+          "SourceStartedAt": 1790219511.926562
+        },
+        {
+          "TurnId": "bbb214ea-8bca-49d0-b505-0551b5710835",
+          "MessageId": "4edbdfb1-a7fb-4305-91d6-44a2846f58fc",
+          "Characters": 12119,
+          "Truncated": false,
+          "SourceStartedAt": 1790219127.305581
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/implementation_all.json",
+      "SHA256": "21D559D813D41C71B1CD5F8E5B78464AA76B6ACBF3AF9B443853EFD714195DB7",
+      "Bytes": 29798,
+      "ThreadId": "6abf8864-94dc-83e8-8d9c-52ad0bf06c61",
+      "Title": "实施规划阶段",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb21189-0170-482b-962f-7987869568e6",
+          "MessageId": "bfd0fe42-a4df-4c19-9f32-fa4983cb1278",
+          "Characters": 801,
+          "Truncated": false,
+          "SourceStartedAt": 1791136311.982013
+        },
+        {
+          "TurnId": "bbb21893-a321-42b2-ba22-809598c31bc9",
+          "MessageId": "1d2f1ea9-27a6-46a3-a1ed-71e52d7696e7",
+          "Characters": 1056,
+          "Truncated": false,
+          "SourceStartedAt": 1791136252.706766
+        },
+        {
+          "TurnId": "bbb2187d-b3d8-4a22-b195-f5f6d6233f02",
+          "MessageId": "048d1bc8-c43d-49da-b228-9d2e819036d2",
+          "Characters": 8428,
+          "Truncated": false,
+          "SourceStartedAt": 1791136144.736869
+        },
+        {
+          "TurnId": "bbb2148a-9781-4af7-952a-629d7fcc2068",
+          "MessageId": "806251a7-e979-4f1d-a577-761e581add73",
+          "Characters": 4753,
+          "Truncated": false,
+          "SourceStartedAt": 1791135217.255491
+        },
+        {
+          "TurnId": "bbb21aab-e59e-48e2-9599-4b0b752f744c",
+          "MessageId": "33423e78-d6c7-4ea2-9e99-2ddabcb18adc",
+          "Characters": 739,
+          "Truncated": false,
+          "SourceStartedAt": 1791135169.218747
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/interface_p2.json",
+      "SHA256": "F0E6276A5CEBA9615182305682992DAB6563CBDC29F7C6D7700551670732E310",
+      "Bytes": 63651,
+      "ThreadId": "6ab0da5b-fb9c-83e8-94a7-d84e45128f45",
+      "Title": "接口对接框架",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "f253cef6-f46f-4ab7-910e-a9711b3447d5",
+          "MessageId": "1f9be6fc-cb86-4365-81a5-6f8a025c599d",
+          "Characters": 13121,
+          "Truncated": false,
+          "SourceStartedAt": 1790658024.75
+        },
+        {
+          "TurnId": "10be0ff2-391e-4480-85d0-794b05c3c8f7",
+          "MessageId": "5bae6133-3f7f-4185-aac0-db25ff643434",
+          "Characters": 5866,
+          "Truncated": false,
+          "SourceStartedAt": 1790608066.526
+        },
+        {
+          "TurnId": "97cef907-5f0f-4510-ac59-a7df9c0152f5",
+          "MessageId": "141c0c19-0303-4885-b2a8-3b438e2b43fc",
+          "Characters": 20000,
+          "Truncated": true,
+          "SourceStartedAt": 1790607225.813
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/interface.json",
+      "SHA256": "2659E541EB0B7362E49A0C72BB063B317715A26331E11B24DEBF64B305983C7C",
+      "Bytes": 10712,
+      "ThreadId": "6ab0da5b-fb9c-83e8-94a7-d84e45128f45",
+      "Title": "接口对接框架",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 2,
+        "nextCursor": "8a42ff23-d27b-4cd3-989a-a375076c65fb",
+        "hasMore": true
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb21316-bc10-4b06-a2cd-e889a6b585b9",
+          "MessageId": "a42b73e2-014e-458a-9e7a-3df6576e9cd6",
+          "Characters": 2064,
+          "Truncated": false,
+          "SourceStartedAt": 1790662315.643078
+        },
+        {
+          "TurnId": "8a42ff23-d27b-4cd3-989a-a375076c65fb",
+          "MessageId": "05de9f73-961d-4e3e-8477-3fbc3ada0552",
+          "Characters": 642,
+          "Truncated": false,
+          "SourceStartedAt": 1790661224.522
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/jev_positioning.json",
+      "SHA256": "C9BD2CD48E16CD86AA018C8BB6B872997499D70E32A2F00AE05D42AF4D554064",
+      "Bytes": 50240,
+      "ThreadId": "6aacbb68-96c0-83e8-8a3c-57321e334059",
+      "Title": "Jev投资系统定位分析",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb2126b-de9e-47bc-b507-1aa64f7d8893",
+          "MessageId": "6136ba54-b57d-4b61-b0b6-d3022cb82d6c",
+          "Characters": 1930,
+          "Truncated": false,
+          "SourceStartedAt": 1789725039.025997
+        },
+        {
+          "TurnId": "bbb2191e-e804-4f4a-8a35-6ab6e78f6990",
+          "MessageId": "e4ebcb9a-d039-47c1-9dc5-74e7858af869",
+          "Characters": 9473,
+          "Truncated": false,
+          "SourceStartedAt": 1789724589.895664
+        },
+        {
+          "TurnId": "64738659-b5df-4b09-af76-7a98513e60c9",
+          "MessageId": "d5090c07-73af-487d-aa8d-ae647c47c471",
+          "Characters": 11213,
+          "Truncated": false,
+          "SourceStartedAt": 1789705098.619
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/learning.json",
+      "SHA256": "CEC667AA83BB3A3FC14E075D47B7CF1BC7CB32734DEAB8F9C4FDF25EBE10E2FE",
+      "Bytes": 88142,
+      "ThreadId": "6aba83d5-a7c8-83e8-a645-4c13b24e51fc",
+      "Title": "投资架构复盘进化架构",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bafb0c18-fbc6-4b40-a536-80326f8ee9a3",
+          "MessageId": "5670599e-a665-4d97-83a0-937e6c039917",
+          "Characters": 11227,
+          "Truncated": false,
+          "SourceStartedAt": 1790657727.275
+        },
+        {
+          "TurnId": "14d654de-aeeb-4833-b442-38f42e1ada1a",
+          "MessageId": "13a037a1-9d89-4655-89c8-9a0668541b83",
+          "Characters": 11780,
+          "Truncated": false,
+          "SourceStartedAt": 1790656084.71
+        },
+        {
+          "TurnId": "732c1194-834d-489a-b33e-6d07fd720b4f",
+          "MessageId": "e1ceb9eb-0a9e-4d76-9b70-e1fddf8d3880",
+          "Characters": 2385,
+          "Truncated": false,
+          "SourceStartedAt": 1790655893.939
+        },
+        {
+          "TurnId": "6e160c70-aad9-417e-a8da-dab24b6c349c",
+          "MessageId": "df254482-0ca8-4d7f-a3ed-fdf663f3f4fe",
+          "Characters": 1944,
+          "Truncated": false,
+          "SourceStartedAt": 1790655576.83
+        },
+        {
+          "TurnId": "bbb21a70-58b6-47c3-8e39-106c1575ec8c",
+          "MessageId": "703d20cb-1576-43a3-8420-99b00b896f3a",
+          "Characters": 14496,
+          "Truncated": false,
+          "SourceStartedAt": 1790652196.201152
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/monitoring.json",
+      "SHA256": "DE25402AF7DB5AC3CBDA650097DAAEC45FFB5168A650FDADD26A75151072CCC2",
+      "Bytes": 79592,
+      "ThreadId": "6ab1dd7a-8ce4-83e8-b90d-96dcf8056d6c",
+      "Title": "设计监控模块架构",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb21ddb-d8bc-46c0-ad94-4ca1d464fd13",
+          "MessageId": "f592e608-f253-49f4-b12a-9eef3a463e59",
+          "Characters": 9895,
+          "Truncated": false,
+          "SourceStartedAt": 1790061751.507094
+        },
+        {
+          "TurnId": "bbb21e5c-c45c-49a8-8391-56938af4c851",
+          "MessageId": "72bc63ef-1659-441c-85bf-6d8f96e8d052",
+          "Characters": 9244,
+          "Truncated": false,
+          "SourceStartedAt": 1790060809.208623
+        },
+        {
+          "TurnId": "bbb217b4-5ced-456b-9b2d-470fc070891d",
+          "MessageId": "4fed2c88-b06c-4bc2-aac0-be91ed1729da",
+          "Characters": 481,
+          "Truncated": false,
+          "SourceStartedAt": 1790060767.637379
+        },
+        {
+          "TurnId": "bbb21c1b-ddbd-4c8b-ae0b-f6fd61e2ae8a",
+          "MessageId": "4b8559d5-0396-488f-8564-1457d66a3806",
+          "Characters": 7761,
+          "Truncated": false,
+          "SourceStartedAt": 1790060390.981986
+        },
+        {
+          "TurnId": "bbb212d0-5353-493f-933a-49644b384495",
+          "MessageId": "82563a66-48f0-4366-b2d0-36090d9fd6fd",
+          "Characters": 10614,
+          "Truncated": false,
+          "SourceStartedAt": 1790059682.172451
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/physical_p2.json",
+      "SHA256": "D921571437C2D4ED26CE336BD13DFB05E19C5F25A1E0DEEB897331227E3EFF70",
+      "Bytes": 39739,
+      "ThreadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+      "Title": "规划物理架构",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb21e97-1e7b-4d53-bdc5-1946fa1b0906",
+          "MessageId": "4e56fbbd-2b31-4153-81cd-adfb173e85ad",
+          "Characters": 14255,
+          "Truncated": false,
+          "SourceStartedAt": 1790936856.440833
+        },
+        {
+          "TurnId": "bbb21052-36ac-439d-b967-dd7d4a8ebbe1",
+          "MessageId": "550f000d-01b3-41a5-91b1-adfd04e1d629",
+          "Characters": 7901,
+          "Truncated": false,
+          "SourceStartedAt": 1790936273.696982
+        },
+        {
+          "TurnId": "bbb21b1d-29c5-43bd-bd73-112d87271032",
+          "MessageId": "7ec480a6-4773-4f02-b899-28815b9d028c",
+          "Characters": 4700,
+          "Truncated": false,
+          "SourceStartedAt": 1790935996.462513
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/physical.json",
+      "SHA256": "C44EEE2098A01113D6F08055AE049C86FF4B40BF02E248A97C3953A2DBF2433F",
+      "Bytes": 12362,
+      "ThreadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+      "Title": "规划物理架构",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 2,
+        "nextCursor": "bbb2187c-ee47-4efc-b706-02aba2908f23",
+        "hasMore": true
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb2153a-7f55-4653-b185-cce8b05d6f69",
+          "MessageId": "9798dde6-9504-4294-b517-b42a5d2c0b8d",
+          "Characters": 769,
+          "Truncated": false,
+          "SourceStartedAt": 1790937161.05278
+        },
+        {
+          "TurnId": "bbb2187c-ee47-4efc-b706-02aba2908f23",
+          "MessageId": "ab1e79a8-b139-4d66-a1a8-d23a3835f383",
+          "Characters": 5814,
+          "Truncated": false,
+          "SourceStartedAt": 1790937088.288437
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/portfolio.json",
+      "SHA256": "D5F2C5E934E4CB8A762ED724742AF094C3ECDAD92234481C32092A93A8C37053",
+      "Bytes": 83367,
+      "ThreadId": "6ab34e5d-73d8-83e8-80cc-c21bd699f5f9",
+      "Title": "投资组合模块规划",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb216da-5848-493d-b74f-de08f45274fd",
+          "MessageId": "add0d6c5-1b2b-4c11-93dc-94c687928972",
+          "Characters": 2053,
+          "Truncated": false,
+          "SourceStartedAt": 1790150681.770408
+        },
+        {
+          "TurnId": "bbb21c18-c5b8-4a72-be5a-69152442487b",
+          "MessageId": "11cea99d-a669-4626-873b-1ee3d44151b3",
+          "Characters": 13095,
+          "Truncated": false,
+          "SourceStartedAt": 1790149442.948141
+        },
+        {
+          "TurnId": "bbb21e7b-3f2a-4fd5-9ac4-7ba87e67d3bd",
+          "MessageId": "1a4da031-a46d-4145-ae53-cbffca0afb24",
+          "Characters": 17634,
+          "Truncated": false,
+          "SourceStartedAt": 1790149156.239529
+        },
+        {
+          "TurnId": "bbb2159b-3a22-4607-ae87-460869317d44",
+          "MessageId": "faf3fccc-d325-4184-be16-9a5159deffde",
+          "Characters": 1723,
+          "Truncated": false,
+          "SourceStartedAt": 1790149131.086088
+        },
+        {
+          "TurnId": "bbb2182f-8fb4-4ad6-97b4-67d401bbba68",
+          "MessageId": "055d35ff-3623-4989-a7aa-7da391f4ed8b",
+          "Characters": 16921,
+          "Truncated": false,
+          "SourceStartedAt": 1790148625.615913
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/pw01.json",
+      "SHA256": "2611B7D34A18D4A2E3929E2746C82AC6E1A0F0FBCBB7DF3A4C6A73AF1E6E7B3E",
+      "Bytes": 7159,
+      "ThreadId": "01a0f099-2254-7e90-817b-7b98aab462ef",
+      "Title": "PW-01 全系统契约审计",
+      "Kind": "codex",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 1,
+        "nextCursor": "{\"requestedThreadId\":\"01a0f099-2254-7e90-817b-7b98aab462ef\",\"rolloutOrdinal\":2582,\"includeAnchor\":false,\"scope\":{\"kind\":\"turns\"}}",
+        "hasMore": true
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "01a0f7d9-eacb-72d2-b0a7-f7153f15b24c",
+          "MessageId": "msg_0c1f3af315e45bc0016abe6d109dc887d19dc9e30b6a683132",
+          "Characters": 98,
+          "Truncated": false,
+          "SourceStartedAt": 1790864648
+        },
+        {
+          "TurnId": "01a0f7d9-eacb-72d2-b0a7-f7153f15b24c",
+          "MessageId": "msg_0c1f3af315e45bc0016abe6d2a6ffc87d18ff32ebcc03c6bb5",
+          "Characters": 130,
+          "Truncated": false,
+          "SourceStartedAt": 1790864648
+        },
+        {
+          "TurnId": "01a0f7d9-eacb-72d2-b0a7-f7153f15b24c",
+          "MessageId": "msg_0c1f3af315e45bc0016abe6d6544bc87d1845344609cae3219",
+          "Characters": 83,
+          "Truncated": false,
+          "SourceStartedAt": 1790864648
+        },
+        {
+          "TurnId": "01a0f7d9-eacb-72d2-b0a7-f7153f15b24c",
+          "MessageId": "msg_0c1f3af315e45bc0016abe6d856d7087d1bdd26a263b909552",
+          "Characters": 203,
+          "Truncated": false,
+          "SourceStartedAt": 1790864648
+        },
+        {
+          "TurnId": "01a0f7d9-eacb-72d2-b0a7-f7153f15b24c",
+          "MessageId": "msg_0c1f3af315e45bc0016abe6dddc9ac87d1833cc36218c528e1",
+          "Characters": 132,
+          "Truncated": false,
+          "SourceStartedAt": 1790864648
+        },
+        {
+          "TurnId": "01a0f7d9-eacb-72d2-b0a7-f7153f15b24c",
+          "MessageId": "msg_0c1f3af315e45bc0016abe6e3c75f087d19f3e310fdc2eb2ca",
+          "Characters": 281,
+          "Truncated": false,
+          "SourceStartedAt": 1790864648
+        },
+        {
+          "TurnId": "01a0f7d9-eacb-72d2-b0a7-f7153f15b24c",
+          "MessageId": "msg_0c1f3af315e45bc0016abe6ee7ffa887d1b97175d0445f70ec",
+          "Characters": 125,
+          "Truncated": false,
+          "SourceStartedAt": 1790864648
+        },
+        {
+          "TurnId": "01a0f7d9-eacb-72d2-b0a7-f7153f15b24c",
+          "MessageId": "msg_0c1f3af315e45bc0016abe6f3fdbd087d184c95690b7993a20",
+          "Characters": 1423,
+          "Truncated": false,
+          "SourceStartedAt": 1790864648
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/pw04.json",
+      "SHA256": "6E036C53546E97301394E1943757B44E37035DA25FF92FF5447C80A070FC124B",
+      "Bytes": 4173,
+      "ThreadId": "01a0f099-3800-7293-942c-e7955e266cc6",
+      "Title": "PW-04 边界与故障场景库",
+      "Kind": "codex",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 1,
+        "nextCursor": "{\"requestedThreadId\":\"01a0f099-3800-7293-942c-e7955e266cc6\",\"rolloutOrdinal\":1440,\"includeAnchor\":false,\"scope\":{\"kind\":\"turns\"}}",
+        "hasMore": true
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "01a0f7d9-eed4-70b1-a5c0-034068f50f95",
+          "MessageId": "msg_0f198d6b4befdaac016abe6d1308ec87d292df0f519d26d723",
+          "Characters": 110,
+          "Truncated": false,
+          "SourceStartedAt": 1790864649
+        },
+        {
+          "TurnId": "01a0f7d9-eed4-70b1-a5c0-034068f50f95",
+          "MessageId": "msg_0f198d6b4befdaac016abe6dbf399c87d29f6d92165e30a52f",
+          "Characters": 165,
+          "Truncated": false,
+          "SourceStartedAt": 1790864649
+        },
+        {
+          "TurnId": "01a0f7d9-eed4-70b1-a5c0-034068f50f95",
+          "MessageId": "msg_0f198d6b4befdaac016abe6ee1485087d29478c1c98e568989",
+          "Characters": 1080,
+          "Truncated": false,
+          "SourceStartedAt": 1790864649
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/research.json",
+      "SHA256": "0EBBB6ECC4F386DECAF9C13F9F307297C671C0FFCAC9E8D8CE72C8FC04F60820",
+      "Bytes": 79206,
+      "ThreadId": "6a9c2127-7f2c-83e8-bb0a-449af68ea9fb",
+      "Title": "绘制研究模块架构",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb21f4c-0a98-4d9a-8c31-52b9e0da12b6",
+          "MessageId": "93e95282-efe4-48b3-b050-0d6742d5876c",
+          "Characters": 16131,
+          "Truncated": false,
+          "SourceStartedAt": 1789976929.354359
+        },
+        {
+          "TurnId": "bbb211e2-ccf3-412a-928c-d5731981d700",
+          "MessageId": "70f3518c-4ee7-40c7-ac9a-178ba024717a",
+          "Characters": 162,
+          "Truncated": false,
+          "SourceStartedAt": 1789831652.477362
+        },
+        {
+          "TurnId": "bbb21beb-5998-4a7d-adc4-1c75b0133e9d",
+          "MessageId": "85e2504a-9103-4233-b70e-ae59a3e9ed89",
+          "Characters": 2089,
+          "Truncated": false,
+          "SourceStartedAt": 1789831599.052739
+        },
+        {
+          "TurnId": "bbb2139d-3c08-4bdf-b0fd-f9302be460f3",
+          "MessageId": "bf133b44-9f59-4e36-bc73-23aada6b008b",
+          "Characters": 2881,
+          "Truncated": false,
+          "SourceStartedAt": 1789831457.522137
+        },
+        {
+          "TurnId": "48b699cf-661d-4778-862a-c4c3e1ca9299",
+          "MessageId": "b7301913-06d7-47bf-ae5f-e2ecc1ee8cc5",
+          "Characters": 10640,
+          "Truncated": false,
+          "SourceStartedAt": 1789830483.391
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/system_setup.json",
+      "SHA256": "1B592DA72912F73B5E12A09C866B4781F380166F289C67DE5B74ECD5960C8DB9",
+      "Bytes": 45139,
+      "ThreadId": "6aa5311c-cfb8-83e8-8511-8d42b4f1abf2",
+      "Title": "投资系统搭建方案",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "f5f86435-c0f8-4712-843a-4bfce6be8ca2",
+          "MessageId": "38033676-01cb-4e2e-aef6-f87b4155478c",
+          "Characters": 8723,
+          "Truncated": false,
+          "SourceStartedAt": 1789272899.881
+        },
+        {
+          "TurnId": "f6bd731b-affb-4fc7-9918-bbd6d7832b94",
+          "MessageId": "bb9b87ea-7104-4c14-9499-b4be2e46dac2",
+          "Characters": 6693,
+          "Truncated": false,
+          "SourceStartedAt": 1789211042.448
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/thesis.json",
+      "SHA256": "F12A7869B72963CC4A721E13B0779F7278541BB2C0512A4EAFAAB540F508874C",
+      "Bytes": 100222,
+      "ThreadId": "6aaea611-531c-83e8-9d42-543a1ce25d82",
+      "Title": "论点模块架构规划",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb21d1d-1176-4b67-a095-14c78bb82233",
+          "MessageId": "080932c8-829c-49ab-b231-dbecb82511df",
+          "Characters": 15615,
+          "Truncated": false,
+          "SourceStartedAt": 1789976956.232298
+        },
+        {
+          "TurnId": "bbb21976-a71e-4e45-93b8-ce1d3f389dfa",
+          "MessageId": "0b601653-4f3e-492c-af50-1b292e43f03c",
+          "Characters": 9012,
+          "Truncated": false,
+          "SourceStartedAt": 1789956285.677761
+        },
+        {
+          "TurnId": "bbb2138e-790f-4c2d-ac21-ed2945cbb842",
+          "MessageId": "8025134c-fd29-4800-bf0e-e8cf87a0db20",
+          "Characters": 1566,
+          "Truncated": false,
+          "SourceStartedAt": 1789956236.957388
+        },
+        {
+          "TurnId": "10d51931-d20b-40b2-83d1-a1b393e9eec4",
+          "MessageId": "cda0008b-cff7-4d68-8b35-14e72a0afab6",
+          "Characters": 13126,
+          "Truncated": false,
+          "SourceStartedAt": 1789918470.853
+        },
+        {
+          "TurnId": "f57b501c-30ef-4c9f-aa40-b01e5b9d6421",
+          "MessageId": "d892f826-5cef-43be-bf40-9c783ef469a3",
+          "Characters": 4653,
+          "Truncated": false,
+          "SourceStartedAt": 1789918326.081
+        }
+      ]
+    },
+    {
+      "Path": "docs/prebuild/sources/conversations/workflow.json",
+      "SHA256": "C786CD4E8FE7D6F81DF9A30AA2DA8743BCD3AFD4848DF1BDCCD7BC6EE8ECA7D0",
+      "Bytes": 101568,
+      "ThreadId": "6ab10a9a-1ce4-83e8-b570-7d5a78a0d08e",
+      "Title": "工作流模块架构规划",
+      "Kind": "chatgpt",
+      "ReadPage": {
+        "order": "newest_first",
+        "limit": 10,
+        "nextCursor": null,
+        "hasMore": false
+      },
+      "Completeness": "Only messages visible to read_thread; not a full conversation export",
+      "Messages": [
+        {
+          "TurnId": "bbb219ee-b063-48df-9a07-deafeb002a30",
+          "MessageId": "c13dc093-b5b1-4f3a-b151-71270f5e9037",
+          "Characters": 20000,
+          "Truncated": true,
+          "SourceStartedAt": 1790126960.991504
+        },
+        {
+          "TurnId": "bbb217d0-06fc-410c-8f2c-ee42f0a1fc9c",
+          "MessageId": "045ea040-0aca-4770-8d54-d6e04d276a51",
+          "Characters": 12019,
+          "Truncated": false,
+          "SourceStartedAt": 1790126790.564236
+        },
+        {
+          "TurnId": "bbb21c17-fa98-4ac5-b66f-d0abc9537020",
+          "MessageId": "0c426ad0-6acf-42cb-aa49-31f1986ca740",
+          "Characters": 7926,
+          "Truncated": false,
+          "SourceStartedAt": 1790126452.535494
+        },
+        {
+          "TurnId": "bbb21cd3-b315-49d0-9574-606fe6166ad9",
+          "MessageId": "6e8e8b68-46ee-4a2c-a20d-e4a319bb74cf",
+          "Characters": 2364,
+          "Truncated": false,
+          "SourceStartedAt": 1790126249.90563
+        },
+        {
+          "TurnId": "bbb211f7-ce72-4ad4-8364-aa0c81dea64c",
+          "MessageId": "cb5f7ee6-2ba4-483c-a870-c7b5a3be27ea",
+          "Characters": 3035,
+          "Truncated": false,
+          "SourceStartedAt": 1790126123.980643
+        }
+      ]
+    }
+  ],
+  "ReadableSourceAppendix": {
+    "Path": "docs/prebuild/sources/会话规范摘录.md",
+    "SHA256": "93E161F3711DA5A459F1351A3448C35AA8BEB7EB5C084A93D58F83EC3A0E04B2",
+    "Bytes": 298497,
+    "Groups": 18
+  }
+}

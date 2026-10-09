@@ -1,0 +1,16 @@
+{
+  "threadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+  "title": "规划物理架构",
+  "capturedAt": {
+    "current_time": "2026-10-01 11:25:33 UTC"
+  },
+  "turnId": "ecef5c1e-513b-4885-a409-9ff4d187b729",
+  "messageId": "c8ef5ac0-ae27-4ef9-8524-356eb7959a93",
+  "truncated": false,
+  "parentMessageTruncated": true,
+  "blockComplete": true,
+  "extractionStart": 7095,
+  "extractionEnd": 14931,
+  "nature": "faithful restatement; old original messageId unknown; not an original message export",
+  "status": "CANDIDATE, not signed or runtime evidence"
+}

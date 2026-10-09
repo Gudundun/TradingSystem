@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "sourceThreadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+  "sourceThreadTitle": "规划物理架构",
+  "sourceTurnId": "208636cf-3f4f-4daf-bca1-a7c4347e9395",
+  "sourceTurnStatus": "completed",
+  "sourceMessageId": "bb78567e-07a8-4abf-b4c2-d7adae405b35",
+  "returnedChars": 18846,
+  "truncated": false,
+  "completeness": "entire_returned_message",
+  "baseline": "First-stage Physical Core Baseline v1 CANDIDATE",
+  "localReceptionIssue": "Section16 has 10 unnamed mainchain slots though states 8; merges 3 special IDs. Exact 20-ID matrix remains incomplete until explicit amendment.",
+  "gate": "No PW05 final review, signoff, M0, M0-A or implementation pass inferred"
+}
+

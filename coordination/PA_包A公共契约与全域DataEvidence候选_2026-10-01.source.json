@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "source_thread": {
+    "id": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+    "title": "规划物理架构",
+    "kind": "chatgpt"
+  },
+  "source_turn": {
+    "id": "dd32ff91-7dd0-4f93-99d7-b1565fcd93a4",
+    "status": "completed"
+  },
+  "source_message": {
+    "id": "d5c9d4b0-5c4f-4e36-8d33-df25eca1eed6",
+    "character_count": 12742,
+    "truncated": false
+  },
+  "captured_at_utc": "2026-10-01 02:22:25 UTC",
+  "artifact_status": "包A Shared Contract Completion + Full Data & Evidence Physical Design v0.1 CANDIDATE",
+  "completeness": "A1+A2为单条完整assistant报告，12742字符未截断",
+  "authority_boundary": "仅候选设计/物理映射；PA基于其报告与总调度实际同步的PW06v0.5摘要，未直接读取本机PW。A1提供既有基础最小摘要，PA0/1全部旧原文尚未逐条取得；无具名签认/实现证据",
+  "scope": "扩展Data全域的候选能力设计，未扩大固定BYD实际试点",
+  "source_correction": "§0限定上一报告真实Vertical Slice完成仅为切片设计材料交付，未证明签认/冻结/运行",
+  "dispatch_prompt": "总调度依你的“全物理覆盖核验与分包索引v0.1 CANDIDATE”继续启动包A：Shared Contract Completion + Full Data & Evidence Physical Design。只进行可审阅设计提案/契约/验收与物理映射，不建库/SQL/编码/迁移/部署/运行测试，不外部项目写入。原M0完整物理硬门、M0-A未批、首阶段20ID与固定BYD非执行人工复核终点都不改。\n\n先在本轮明确上一报告§5“一个真实Vertical Slice完成”的限定：只是实际切片设计材料交付，未取得具名签认、最终冻结或任何运行闭环证明；总调度保存旧原文，不能据该措辞宣称已运行。\n\n本机已completed新逻辑输入（你不能直接读取，以以下总调度实际摘要为准）：\nPW06登记v0.5（turn01a0f529-32dd-7c93-9319-640df269e104，finalmsg_027fe3ede7dc905f016abdbfdf1a2887d1acea1ee6b7e8ca92）§29.1–29.4针对你的首阶段短补充进行了具体Consumer精化：D&E ownPITAssessment、CR ownResearchInputSnapshot真实成员；低精度区间用于比较不伪装timestamp、后取得/验证不回填旧SystemPIT；历史as-of重建Snapshot保持实际构建时间/模式不冒称当时已使用。复核actualaction未知保持null，receipt边界需已签Policy，action/receipt/commit各权限和输入有效性跨界默认停止；旧effect仅按当前读取权限核实，不新授权；Valuation保唯一Requirement/Branch，Thesis只具版本建议，FAILED/NOT_RUN等仅真实可证旧Branch/AttemptRef不造数值Result，各六分支消费受已签Policy约束。12主链按每实际输出success/partial/degraded/no_data/invalid/failed/review给了限定/停止候选，所有例外先具体Policy/Owner共签，尚无签名。PW01正在合并这些新具体候选，本轮A若需它的精确条款由总调度后续同步，不冒称已经读本机新稿。\n\n包A交付分两段（每段建议不超过15000字符，若总长超过20000请直接拆两个独立完整assistant消息或有准确章号的分段，以便总调度完整接收）：\nA1 基础来源核验与公共Data边界：列你已完成PA0/1/2的精确标题/版本/章节/Core或Candidate状态、用于包A的最小实际合同摘要（不编messageId，未知标unknown）。总调度尚未取得PA0/1全源，不能仅用“基础较强”代替可核事实。明确共享Ref/版本、Raw/Derived Commit、Validation、PIT与Snapshot、Request/Attempt/effect、SourceUsage/Capability/Protection责任。软件/存储如PostgreSQL/CAS如出现仍标设计候选，非实施事实；不预定最终表/ORM/SQL/迁移。\nA2 Full Data & Evidence候选：覆盖行情、结构化财务/公司披露、宏观、文本/公告以及跨源/主体/来源身份；给各域Authority/输入/输出/唯一Owner/Consumer契约、真实事件精度与Market/SystemPIT、晚到/修订/撤销、quality/validation、scope/用途/地域/receiver、Snapshot/Context、可重建索引与Adapter兼容/停机边界。只做通用能力设计，固定BYD不扩大实际试点；未选择Provider/报价/模型/个人用途/许可等真实事实不猜，不提出当前真实接入或抓取。同公告多刊载件不增加独立证据；来源事实和研究解释/主线判断分界保持。\n- 明确各Data-domain Snapshot与CompanyResearch/其他Consumer-owned snapshot的唯一责任，Context不成为万能隐藏写入者。\n- 正式源使用/保存/派生/备份/外送/显示/导出各操作独立Usage门。UNKNOWN不是法律DENY，但必需操作未知暂停；路线和用户事实未答，不默认本地或外部平台获准。\n- Adapter可替换且Contract/Schema/API/条款变化要显露不兼容，不能silent fallback。实际requested/actual/版本/费用/provenance要求可设计，Provider未定保持unknown。\n- 逐对象实际内容/manifest/原字节/原模型输出/版本闭包、A/B/C/Secret特殊及限制变化/删除备份残留/允许恢复范围；原件新下载不冒充旧历史。\n- 给每域正常/部分/降级/无数据/无正式commit/技术失败/未知提交/损坏/恢复等反例验收定义及PA→逻辑反向依据；不运行验收。已有首阶段M1A01–05/U01/U02/O02/S01/R01/R02/P01映射继续；新增其他Data能力验收用临时候选标签，不擅自扩写PW05正式ID。\n- 输出包A完成与开放清单、需PW01/04/05/07/08核对的边、供包B输入的精确合同提案及最多3项真需人类事实/决定。字段/载体/普通工程细节你先提出具体可审阅候选，不要求用户泛批准继续设计；无投资/风险/TTL/RPO/RTO/预算/重试数值默认值。不要裁决F01/F04/F06，不新增万能Agent或业务写权，不自行向其他会话发消息。本会话交付后总调度导入coordination并组织局部互审。"
+}

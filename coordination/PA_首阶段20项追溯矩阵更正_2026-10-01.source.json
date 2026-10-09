@@ -1,0 +1,45 @@
+{
+  "schemaVersion": 1,
+  "sourceThreadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+  "sourceThreadTitle": "规划物理架构",
+  "sourceTurnId": "47478aa9-74c1-4245-a92c-a53de52ab7e7",
+  "sourceMessageId": "cb15f484-8973-4c2d-be5e-737912a43cdd",
+  "sourceTurnStatus": "completed",
+  "truncated": false,
+  "returnedChars": 7132,
+  "replaces": {
+    "messageId": "bb78567e-07a8-4abf-b4c2-d7adae405b35",
+    "section": 16,
+    "sourceFile": "PA_首阶段统一基线候选_2026-10-01.md"
+  },
+  "idReceptionCheck": {
+    "rowIds": [
+      "M1-A01",
+      "M1-A02",
+      "M1-A03",
+      "M1-A04",
+      "M1-A05",
+      "M2-A01",
+      "M2-A02",
+      "M2-A03",
+      "M2-A04",
+      "M3-A01",
+      "M3-A02",
+      "M3-A03",
+      "M0-P01",
+      "M1-U01",
+      "M1-U02",
+      "M2-O01",
+      "M1-O02",
+      "M1-S01",
+      "M1-R01",
+      "M1-R02"
+    ],
+    "uniqueCount": 20,
+    "missing": [],
+    "extra": [],
+    "ok": true
+  },
+  "scope": "ID and row completeness only; no local PW05 pass, owner signoff, M0 or implementation inferred"
+}
+

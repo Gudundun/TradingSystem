@@ -1,0 +1,17 @@
+{
+  "schemaVersion": 1,
+  "sourceThreadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+  "sourceThreadTitle": "规划物理架构",
+  "sourceTurnId": "27416445-c93d-4b44-8266-71504169dfa4",
+  "sourceTurnStatus": "completed",
+  "sourceMessageId": "efd836c9-c6e9-44ca-a099-ca6b11878b59",
+  "retrievedAtLocal": "2026-10-01 00:08 Australia/Perth",
+  "tool": "mcp__codex_app__read_thread",
+  "maxOutputCharsPerItem": 20000,
+  "truncated": true,
+  "returnedChars": 20000,
+  "completeness": "prefix_only",
+  "missingFrom": "section 38 midrow through message end",
+  "scopeNote": "Design output; no owner signoff, approval, M0 pass or implementation proof inferred"
+}
+

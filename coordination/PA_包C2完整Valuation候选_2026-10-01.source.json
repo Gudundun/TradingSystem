@@ -1,0 +1,13 @@
+{
+  "threadId": "6abb52c3-3a94-83e8-8745-ed8abffd7fa5",
+  "title": "规划物理架构",
+  "turnId": "120ee1d0-b941-4ffe-9277-bc080a350be3",
+  "messageId": "e52b186b-222b-47c6-8d43-0c3440ebc3de",
+  "characterCount": 15854,
+  "truncated": false,
+  "capturedAt": {
+    "current_time": "2026-10-01 08:41:47 UTC"
+  },
+  "status": "CANDIDATE, source report not owner approval or runtime evidence",
+  "inputLimits": "A v0.2/B v0.1 cited by PA, original full reports not yet retrieved"
+}
