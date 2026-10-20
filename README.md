@@ -18,7 +18,7 @@
 | 新会话、派单与收尾 | 当前工作区可用的接续记录 | 带日期的成果、验收、问题与同步缺口索引；记录规则见 [ADR-006](docs/decisions/ADR-006_共享项目记忆与接续.md)，缺失时核对实时来源 |
 | 保存尚未采用的想法 | [想法日志](docs/ideas.md) | 记录来源、疑点和下一核验点；记录不代表采用或开工 |
 | 每次实现任务 | [不变量](invariants.md) | 12 条必须保留的边界 |
-| GitHub Issue 实施 | [Issue Git 开发流程 V1](docs/workflows/git-issue-development-v1.md) | 范围、隔离、Commit、验证、独立审查和远端操作的默认工作方式 |
+| Git/仓库任务实施 | [Issue Git 开发流程 V1](docs/workflows/git-issue-development-v1.md) | 范围、隔离、Commit、验证、独立审查和远端操作的默认工作方式 |
 | 规划和当前周任务 | [8 周路线](roadmap_8weeks.md) | 近期范围、物理方案、任务、验收与复审点；只展开当前周 |
 | 任务管理和依赖进度 | [ADR-003：GitHub 统一任务管理](docs/decisions/ADR-003_GitHub统一任务管理与依赖进度.md) | Issues、Milestones、原生依赖与 Projects 的权威关系 |
 | 开工前和第 1 周 | [第一周开工导读](docs/第一周开工导读_2026-10-08.md) | 项目目标、技术用途、补习顺序、人工报告与第一周验收 |
