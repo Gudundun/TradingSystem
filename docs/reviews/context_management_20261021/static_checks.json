@@ -1,0 +1,29 @@
+{
+  "at": "2026-10-21T13:24:16.538835+00:00",
+  "files": [
+    {
+      "path": "AGENTS.md",
+      "utf8": "PASS",
+      "links_checked": 6,
+      "sha256": "e189a37d0195c3b4ea455877200f37d6af059539d2a12386e3899cd9aedc2f2c"
+    },
+    {
+      "path": "docs/decisions/ADR-006_共享项目记忆与接续.md",
+      "utf8": "PASS",
+      "links_checked": 4,
+      "sha256": "60119f7e9cb56cc7a57b5ae3fa4e826ea09b5cb3b1efc89889affd08b781f221"
+    },
+    {
+      "path": "docs/workflows/issue-autonomous-execution-v1.md",
+      "utf8": "PASS",
+      "links_checked": 4,
+      "sha256": "116b3b5d79937526ddd18229c4d3f1cc80ed6d4c037eed1ca1082981e2b9c4ff"
+    }
+  ],
+  "link_errors": [],
+  "diff_check": {
+    "exit_code": 0,
+    "stdout": "",
+    "stderr": ""
+  }
+}
