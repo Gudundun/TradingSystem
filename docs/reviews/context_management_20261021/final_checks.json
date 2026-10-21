@@ -1,0 +1,23 @@
+{
+  "observed_at": "2026-10-21T13:34:52.059602+00:00",
+  "checked_files_excluding_this_receipt": 10,
+  "strict_utf8": "PASS",
+  "json_files": 6,
+  "relative_links_and_anchors": 20,
+  "errors": [],
+  "diff_check_exit": 0,
+  "diff_check_stderr": "warning: in the working copy of 'docs/reviews/2026-10-21_轻量上下文管理优化.md', LF will be replaced by CRLF the next time Git touches it\n",
+  "sha256": {
+    "AGENTS.md": "e189a37d0195c3b4ea455877200f37d6af059539d2a12386e3899cd9aedc2f2c",
+    "docs/decisions/ADR-006_共享项目记忆与接续.md": "60119f7e9cb56cc7a57b5ae3fa4e826ea09b5cb3b1efc89889affd08b781f221",
+    "docs/reviews/2026-10-21_轻量上下文管理优化.md": "ec9dc3e7fd2aed895ba50ae572b87917a52100052f246da8fc44df3b05c4114b",
+    "docs/reviews/context_management_20261021/audit_input.json": "ce9646e8d2f39ac85de70563c5aa4b4e3438f40e2b05683d5e3931af2600cc07",
+    "docs/reviews/context_management_20261021/independent_review_r1.json": "22e7a899770b79d3f51638a4e7c5c5a3094b5225e3220c1477b07de205d17050",
+    "docs/reviews/context_management_20261021/parent_verification.json": "b2dc48053ad0bbc673bc58830b0b5c034d6a56a57aa8ebd0a8ce8655621804a7",
+    "docs/reviews/context_management_20261021/simulation_evidence.json": "5596610f590f548f7a84472124374509c799523818312e6bfbc442697a782137",
+    "docs/reviews/context_management_20261021/simulation_result.json": "50a1993412598e155ea11533e5b87d75d381f23198c058d3593fb5f0e4f483ac",
+    "docs/reviews/context_management_20261021/static_checks.json": "b2682941812cc3ff8237ac4692fc3b822231d51dcf32245e670f6fe186de7fcb",
+    "docs/workflows/issue-autonomous-execution-v1.md": "116b3b5d79937526ddd18229c4d3f1cc80ed6d4c037eed1ca1082981e2b9c4ff"
+  },
+  "rules_unchanged_since_review": false
+}

@@ -1,0 +1,33 @@
+{
+  "observed_at": "2026-10-21T13:33:14.947663+00:00",
+  "sources": [
+    {
+      "path": "E:\\ChatGPT\\_Projects\\TradingSystem\\docs\\项目管理与依赖进度图.md",
+      "expected": "fc52fe176190407dba6b1ff75211d721612014f6e44f59fc986afabb5d56786f",
+      "actual": "fc52fe176190407dba6b1ff75211d721612014f6e44f59fc986afabb5d56786f",
+      "unchanged": true
+    },
+    {
+      "path": "E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\交付.md",
+      "expected": "e1639f138222baf474df069a35e10246054dae3a8ee5dbcbe8c2d780d6110b5d",
+      "actual": "e1639f138222baf474df069a35e10246054dae3a8ee5dbcbe8c2d780d6110b5d",
+      "unchanged": true
+    },
+    {
+      "path": "E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\evidence\\coord_20261019_1dc2_7f91_r3\\coordinator_acceptance.json",
+      "expected": "4c6255164c627dcfa74b7f79fa92191844e18b807abce2bdda41a21731ab8731",
+      "actual": "4c6255164c627dcfa74b7f79fa92191844e18b807abce2bdda41a21731ab8731",
+      "unchanged": true
+    },
+    {
+      "path": "E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\evidence\\continue_20261020_f29813ac_command.json",
+      "expected": "042ae449088ac4cd3c3cf79a32f180caba09b06dd6beb5ccc103d2621b2c0486",
+      "actual": "042ae449088ac4cd3c3cf79a32f180caba09b06dd6beb5ccc103d2621b2c0486",
+      "unchanged": true
+    }
+  ],
+  "main_status_same_as_audit": true,
+  "status_exit": 0,
+  "simulation_checkout_status": "# branch.oid 70ce8db8650aa934d014e0b46b4345227e4f6743\n# branch.head t3/issue-five-context-recovery\n",
+  "limit": "Four explicit source hashes and Git-visible status; not full-workspace byte audit. Parent observed actual child tool outputs stored separately."
+}

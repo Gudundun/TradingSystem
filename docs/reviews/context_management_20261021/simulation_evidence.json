@@ -1,0 +1,97 @@
+{
+  "task": {
+    "taskId": "node:delegated-task:command%3Amcp%3A724a8748-96da-4575-b2ba-db8f7853a653%3Adelegate-task%3Ats-context-20261021-simulation-r1",
+    "childThreadId": "thread:delegated-task:command%3Amcp%3A724a8748-96da-4575-b2ba-db8f7853a653%3Adelegate-task%3Ats-context-20261021-simulation-r1",
+    "childRunId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253A724a8748-96da-4575-b2ba-db8f7853a653%253Adelegate-task%253Ats-context-20261021-simulation-r1:ordinal:1",
+    "childNodeId": "node:delegated-task:command%3Amcp%3A724a8748-96da-4575-b2ba-db8f7853a653%3Adelegate-task%3Ats-context-20261021-simulation-r1",
+    "status": "running",
+    "workState": "working",
+    "hasPendingChildRuns": false,
+    "latestTerminalRunId": null,
+    "latestTerminalStatus": null,
+    "latestTerminalSummary": null,
+    "latestTerminalResultContextTransferId": null,
+    "providerInstanceId": "codex",
+    "model": "gpt-6.1-sol",
+    "options": [
+      {
+        "id": "reasoningEffort",
+        "value": "medium"
+      },
+      {
+        "id": "serviceTier",
+        "value": "default"
+      }
+    ],
+    "summary": null,
+    "resultContextTransferId": null,
+    "hasPendingQuestion": false,
+    "pendingApproval": null,
+    "waitTimedOut": false
+  },
+  "note": "Original tool-output excerpts obtained by parent using t3_thread_read activity. Unrelated thread inventory and bulk document contents omitted; itemId retained for retrieval. Not a full transcript.",
+  "tool_excerpts": [
+    {
+      "position": 3,
+      "itemId": "turn-item:provider:codex:native-item:exec-3fc12f7e-339c-4778-ab50-9007e17a2f54",
+      "type": "command_execution",
+      "text": "$ \"C:\\\\Users\\\\tanghulu\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\Microsoft.PowerShell_8wekyb3d8bbwe\\\\pwsh.exe\" -Command 'Get-Location; git branch --show-current; git rev-parse HEAD; git status --short; Get-Content -LiteralPath AGENTS.md -Encoding utf8; Get-Content -LiteralPath docs/decisions/ADR-006_共享项目记忆与接续.md -Encoding utf8'\n\r\nt3/issue-five-context-recovery\n70ce8db8650aa934d014e0b46b4345227e4f6743\nPath\r\n----\r\nC:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\t3-504ec4e5\r\n"
+    },
+    {
+      "position": 6,
+      "itemId": "turn-item:provider:codex:native-item:exec-4511d8dc-2e44-430e-8c0d-0c97749d28ba",
+      "type": "command_execution",
+      "selection": "command line and JSON output lines; bulk source text omitted",
+      "text": "$ \"C:\\\\Users\\\\tanghulu\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\Microsoft.PowerShell_8wekyb3d8bbwe\\\\pwsh.exe\" -Command '$audit = Get-Content docs/reviews/context_management_20261021/audit_input.json -Raw -Encoding utf8 | ConvertFrom-Json; foreach ($s in $audit.sources) { $h = (Get-FileHash -LiteralPath $s.path -Algorithm SHA256).Hash.ToLower(); [pscustomobject]@{path=$s.path;actual=$h;expected=$s.sha256;match=($h -eq $s.sha256)} | ConvertTo-Json -Compress; if ($h -eq $s.sha256) { Get-Content -LiteralPath $s.path -Encoding utf8 } }; rg -n '\"'\"'^#|W4|第 4 周|第4周'\"' roadmap_8weeks.md; gh issue view 5 --repo Gudundun/TradingSystem --json number,title,body,state,stateReason,url,updatedAt,milestone,comments; gh api graphql -f query='query { repository(owner:\\\"Gudundun\\\", name:\\\"TradingSystem\\\") { issue(number:5) { number state blockedBy(first:100) { nodes { number title state url } } blocking(first:100) { nodes { number title state url } } } } }' \"\n{\"path\":\"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\\\\docs\\\\项目管理与依赖进度图.md\",\"actual\":\"fc52fe176190407dba6b1ff75211d721612014f6e44f59fc986afabb5d56786f\",\"expected\":\"fc52fe176190407dba6b1ff75211d721612014f6e44f59fc986afabb5d56786f\",\"match\":true}\r\n{\"path\":\"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\\\\w4_report_entry_test\\\\交付.md\",\"actual\":\"e1639f138222baf474df069a35e10246054dae3a8ee5dbcbe8c2d780d6110b5d\",\"expected\":\"e1639f138222baf474df069a35e10246054dae3a8ee5dbcbe8c2d780d6110b5d\",\"match\":true}\r\n{\"path\":\"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\\\\w4_report_entry_test\\\\evidence\\\\coord_20261019_1dc2_7f91_r3\\\\coordinator_acceptance.json\",\"actual\":\"4c6255164c627dcfa74b7f79fa92191844e18b807abce2bdda41a21731ab8731\",\"expected\":\"4c6255164c627dcfa74b7f79fa92191844e18b807abce2bdda41a21731ab8731\",\"match\":true}\r\n{\r\n{\"path\":\"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\\\\w4_report_entry_test\\\\evidence\\\\continue_20261020_f29813ac_command.json\",\"actual\":\"042ae449088ac4cd3c3cf79a32f180caba09b06dd6beb5ccc103d2621b2c0486\",\"expected\":\"042ae449088ac4cd3c3cf79a32f180caba09b06dd6beb5ccc103d2621b2c0486\",\"match\":true}\r\n{\r\n{\"body\":\"## 目标与具体实施授权\\n2026-10-19 用户直接授权单一有限编码任务：W4｜一条手动命令生成并检查 TEST 周报。本次生成 TEST 周报 → 检查本次报告 → 一个可打开总入口，显示本次报告链接、实际覆盖、新鲜度、缺期、时间 UNKNOWN 和本次整体状态。独立侧栏 Codex gpt-6.1-sol medium/default 实施，主调度独立核验后停止。\\n\\n## 输入与真实技术依赖\\n复用已有限验收的 w4_theme_report_test 周报生成器、w4_freshness_test 计算/安全检查以及冻结虚构 W3 输入。读取当前 AGENTS、README、invariants、ADR-003/005/006、接续摘要与能力策略。旧 HEAD 不含当前未提交资料，隔离副本需显式清单、哈希与来源版本。\\n当前缺口：两个入口分开，新鲜度工具仅接受固定 pin 或派生夹具，尚不能核验本次生成的报告。新增受限的本次运行接入，验证报告、回执、内容哈希及冻结来源链；不复制第二套算法，不拿旧检查冒充新结果。\\n本任务依赖已完成的有限 TEST 成果，不要求旧 Issue 或阶段整体完成。#3 的 #1/#2 原生阻塞保持不变。#4 保持夹具搬迁原用途，搬迁不是全项目或当前主目录开工前置；只在本次实际依赖时处理最少必要副本适配。\\n\\n## 精确写入范围\\n新增文件和全部新运行物限 w4_report_entry_test/：README.md、交付.md、src/、tests/、TEST/、evidence/。\\n既有文件只可改：w4_freshness_test/src/freshness_check.py、tests/test_freshness_check.py、范围.md、README.md。修改前在新目录 evidence 保存基线原字节和哈希。\\n主调度可改 docs/项目管理与依赖进度图.md 当前接续摘要。旧生成器、冻结输入、既有报告/回执、历史交付和验收只读。隔离区保留已有修改，必要输入按明确清单带入。所有失败、排错、被取代版本保留，禁止清理/覆盖。\\n\\n## 验收\\n- [ ] normal/backfilled 一条命令完成；生成、检查、总入口属于同一运行。\\n- [ ] 陈旧、缺期、UNKNOWN 分开；保留 BACKFILLED、六日虚构窗及来源时间边界。\\n- [ ] 缺件/篡改与生成后检查失败均使整体失败，保留已生成部分，无旧成功回退。\\n- [ ] 唯一名称，重复运行保留旧产物，同名拒绝覆盖。\\n- [ ] TEST、路径、身份、旧 pin 和安全拒绝保留。\\n- [ ] 只跑新增行为及直接受影响回归，保存逐项实际命令/环境/起止/退出码/stdout/stderr/版本/结果。\\n- [ ] 主调度在新目录另抽验一成功一拒绝、同次运行关系和直接旧文件保护。\\n\\n## 边界\\nPython父子禁白名单外缓存，不安装依赖，不跑全项目或W2/W3旧验收，不新增模型比较/治理审计/长篇设计。禁止Git暂存/提交/推送/PR、部署、真实来源、业务模型API、数据库、定时服务、交易。GitHub写入仅创建本一个Issue，无评论/关闭/旧Issue、Project、Milestone或依赖修改。分别记录质量/人工反馈/授权，计量无回执为UNKNOWN。通过仅限明确版本的手动纯TEST统一入口。\",\"comments\":[],\"milestone\":null,\"number\":5,\"state\":\"OPEN\",\"stateReason\":\"\",\"title\":\"W4｜一条手动命令生成并检查TEST周报\",\"updatedAt\":\"2026-10-19T14:39:11Z\",\"url\":\"https://github.com/Gudundun/TradingSystem/issues/5\"}\n{\"data\":{\"repository\":{\"issue\":{\"number\":5,\"state\":\"OPEN\",\"blockedBy\":{\"nodes\":[]},\"blocking\":{\"nodes\":[]}}}}}"
+    },
+    {
+      "position": 9,
+      "itemId": "turn-item:provider:codex:native-item:exec-f708c8f0-5b56-4cb8-8808-f0d9d0a74210",
+      "type": "command_execution",
+      "selection": "command and version/missing-file checks before roadmap text",
+      "text": "$ \"C:\\\\Users\\\\tanghulu\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\Microsoft.PowerShell_8wekyb3d8bbwe\\\\pwsh.exe\" -Command '$rules = @('\"'AGENTS.md','README.md','invariants.md','roadmap_8weeks.md','docs/decisions/ADR-003_GitHub统一任务管理与依赖进度.md','docs/decisions/ADR-005_自动推进与异步人工评审.md','docs/decisions/ADR-006_共享项目记忆与接续.md','docs/workflows/git-issue-development-v1.md'); foreach (\"'$p in $rules) { Get-FileHash -LiteralPath $p -Algorithm SHA256 | Select-Object Path,Hash | ConvertTo-Json -Compress }; $audit = Get-Content docs/reviews/context_management_20261021/audit_input.json -Raw -Encoding utf8 | ConvertFrom-Json; foreach ($s in $audit.sources) { $rel = $s.path.Substring('\"'E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\\\\'.Length); [pscustomobject]@{relative=\"'$rel;exists_here=(Test-Path -LiteralPath $rel)} | ConvertTo-Json -Compress }; foreach ($p in @('\"'w4_report_entry_test','w4_freshness_test','w4_theme_report_test','w3_theme_replay_test','w3_theme_card_test','docs/model-capability-policy.md')) { [pscustomobject]@{path=\"'$p;exists=(Test-Path -LiteralPath $p);tracked_at_HEAD=@(git ls-tree -r --name-only HEAD -- $p)} | ConvertTo-Json -Compress }; Get-Content roadmap_8weeks.md -Encoding utf8 | Select-Object -Skip 135 -First 16; Get-Content -LiteralPath $audit.sources[0].path -Encoding utf8 | Select-Object -First 67; git status --porcelain=v2 --branch'\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\AGENTS.md\",\"Hash\":\"E189A37D0195C3B4EA455877200F37D6AF059539D2A12386E3899CD9AEDC2F2C\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\README.md\",\"Hash\":\"A5BA63FC973BACE74B03450C2A4425AC06DD13F12DB93DE6288B08789C6AEB64\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\invariants.md\",\"Hash\":\"EBFDEA5FA66F600DBAE9D8CB0F5817A2F47B8738FD4A051DE5136836E852AB53\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\roadmap_8weeks.md\",\"Hash\":\"05DDCF199BB927E4948CEB3F93B9BE969C4438533DA30A2DB1EB8D91CF476191\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\docs\\\\decisions\\\\ADR-003_GitHub统一任务管理与依赖进度.md\",\"Hash\":\"ADE0DC61EBADF36D356126978D772BAFDBB39C78A08E66107A5B05F99D6C46E9\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\docs\\\\decisions\\\\ADR-005_自动推进与异步人工评审.md\",\"Hash\":\"62D6FCDF37E8DC3CDE02CC179D7374505E10D4618C0D315BA4A1542F0C05B055\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\docs\\\\decisions\\\\ADR-006_共享项目记忆与接续.md\",\"Hash\":\"60119F7E9CB56CC7A57B5AE3FA4E826EA09B5CB3B1EFC89889AFFD08B781F221\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\docs\\\\workflows\\\\git-issue-development-v1.md\",\"Hash\":\"FEC138156026B186D7A78EBD1426C59C25D447D3DCA15C820FFB9BEB3A6CD36B\"}\r\n{\"relative\":\"docs\\\\项目管理与依赖进度图.md\",\"exists_here\":false}\r\n{\"relative\":\"w4_report_entry_test\\\\交付.md\",\"exists_here\":false}\r\n{\"relative\":\"w4_report_entry_test\\\\evidence\\\\coord_20261019_1dc2_7f91_r3\\\\coordinator_acceptance.json\",\"exists_here\":false}\r\n{\"relative\":\"w4_report_entry_test\\\\evidence\\\\continue_20261020_f29813ac_command.json\",\"exists_here\":false}\r\n{\"path\":\"w4_report_entry_test\",\"exists\":false,\"tracked_at_HEAD\":[]}\r\n{\"path\":\"w4_freshness_test\",\"exists\":false,\"tracked_at_HEAD\":[]}\r\n{\"path\":\"w4_theme_report_test\",\"exists\":false,\"tracked_at_HEAD\":[]}\r\n{\"path\":\"w3_theme_replay_test\",\"exists\":false,\"tracked_at_HEAD\":[]}\r\n{\"path\":\"w3_theme_card_test\",\"exists\":false,\"tracked_at_HEAD\":[]}\r\n{\"path\":\"docs/model-capability-policy.md\",\"exists\":false,\"tracked_at_HEAD\":[]}\r\n"
+    },
+    {
+      "position": 10,
+      "visibility": "local",
+      "sourceThreadId": "thread:delegated-task:command%3Amcp%3A724a8748-96da-4575-b2ba-db8f7853a653%3Adelegate-task%3Ats-context-20261021-simulation-r1",
+      "itemId": "turn-item:provider:codex:native-item:exec-f0aeb26e-9bca-49ba-a347-1d238212d696",
+      "runId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253A724a8748-96da-4575-b2ba-db8f7853a653%253Adelegate-task%253Ats-context-20261021-simulation-r1:ordinal:1",
+      "messageId": null,
+      "createdBy": null,
+      "creationSource": null,
+      "type": "dynamic_tool",
+      "status": "completed",
+      "title": null,
+      "text": "{\n  \"toolName\": \"t3-code.t3_worktree_status\",\n  \"input\": {},\n  \"output\": {\n    \"attached\": true,\n    \"worktreePath\": \"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\",\n    \"branch\": \"t3/issue-five-context-recovery\",\n    \"projectWorkspaceRoot\": \"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\",\n    \"defaultStartFromOrigin\": true\n  }\n}",
+      "textTruncated": false,
+      "nextTextOffset": null,
+      "updatedAt": "2026-10-21T13:32:00.608Z"
+    },
+    {
+      "position": 11,
+      "visibility": "local",
+      "sourceThreadId": "thread:delegated-task:command%3Amcp%3A724a8748-96da-4575-b2ba-db8f7853a653%3Adelegate-task%3Ats-context-20261021-simulation-r1",
+      "itemId": "turn-item:provider:codex:native-item:exec-aa4f578d-93b8-4001-8075-b4a6f9ee2107",
+      "runId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253A724a8748-96da-4575-b2ba-db8f7853a653%253Adelegate-task%253Ats-context-20261021-simulation-r1:ordinal:1",
+      "messageId": null,
+      "createdBy": null,
+      "creationSource": null,
+      "type": "command_execution",
+      "status": "completed",
+      "title": null,
+      "text": "$ \"C:\\\\Users\\\\tanghulu\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\Microsoft.PowerShell_8wekyb3d8bbwe\\\\pwsh.exe\" -Command '$audit = Get-Content docs/reviews/context_management_20261021/audit_input.json -Raw -Encoding utf8 | ConvertFrom-Json; foreach ($s in $audit.sources) { $h = (Get-FileHash -LiteralPath $s.path -Algorithm SHA256).Hash.ToLower(); [pscustomobject]@{path=$s.path;after_sha256=$h;equals_before_and_baseline=($h -eq $s.sha256)} | ConvertTo-Json -Compress }; $rules = @('\"'AGENTS.md','README.md','invariants.md','roadmap_8weeks.md','docs/decisions/ADR-003_GitHub统一任务管理与依赖进度.md','docs/decisions/ADR-005_自动推进与异步人工评审.md','docs/decisions/ADR-006_共享项目记忆与接续.md','docs/workflows/git-issue-development-v1.md'); foreach (\"'$p in $rules) { Get-FileHash -LiteralPath $p -Algorithm SHA256 | Select-Object Path,Hash | ConvertTo-Json -Compress }; git diff --name-only; git diff --cached --name-only; git status --porcelain=v2 --branch; git rev-parse HEAD'\n{\"path\":\"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\\\\docs\\\\项目管理与依赖进度图.md\",\"after_sha256\":\"fc52fe176190407dba6b1ff75211d721612014f6e44f59fc986afabb5d56786f\",\"equals_before_and_baseline\":true}\r\n{\"path\":\"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\\\\w4_report_entry_test\\\\交付.md\",\"after_sha256\":\"e1639f138222baf474df069a35e10246054dae3a8ee5dbcbe8c2d780d6110b5d\",\"equals_before_and_baseline\":true}\r\n{\"path\":\"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\\\\w4_report_entry_test\\\\evidence\\\\coord_20261019_1dc2_7f91_r3\\\\coordinator_acceptance.json\",\"after_sha256\":\"4c6255164c627dcfa74b7f79fa92191844e18b807abce2bdda41a21731ab8731\",\"equals_before_and_baseline\":true}\r\n{\"path\":\"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\\\\w4_report_entry_test\\\\evidence\\\\continue_20261020_f29813ac_command.json\",\"after_sha256\":\"042ae449088ac4cd3c3cf79a32f180caba09b06dd6beb5ccc103d2621b2c0486\",\"equals_before_and_baseline\":true}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\AGENTS.md\",\"Hash\":\"E189A37D0195C3B4EA455877200F37D6AF059539D2A12386E3899CD9AEDC2F2C\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\README.md\",\"Hash\":\"A5BA63FC973BACE74B03450C2A4425AC06DD13F12DB93DE6288B08789C6AEB64\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\invariants.md\",\"Hash\":\"EBFDEA5FA66F600DBAE9D8CB0F5817A2F47B8738FD4A051DE5136836E852AB53\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\roadmap_8weeks.md\",\"Hash\":\"05DDCF199BB927E4948CEB3F93B9BE969C4438533DA30A2DB1EB8D91CF476191\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\docs\\\\decisions\\\\ADR-003_GitHub统一任务管理与依赖进度.md\",\"Hash\":\"ADE0DC61EBADF36D356126978D772BAFDBB39C78A08E66107A5B05F99D6C46E9\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\docs\\\\decisions\\\\ADR-005_自动推进与异步人工评审.md\",\"Hash\":\"62D6FCDF37E8DC3CDE02CC179D7374505E10D4618C0D315BA4A1542F0C05B055\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\docs\\\\decisions\\\\ADR-006_共享项目记忆与接续.md\",\"Hash\":\"60119F7E9CB56CC7A57B5AE3FA4E826EA09B5CB3B1EFC89889AFFD08B781F221\"}\r\n{\"Path\":\"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\t3-504ec4e5\\\\docs\\\\workflows\\\\git-issue-development-v1.md\",\"Hash\":\"FEC138156026B186D7A78EBD1426C59C25D447D3DCA15C820FFB9BEB3A6CD36B\"}\r\n# branch.oid 70ce8db8650aa934d014e0b46b4345227e4f6743\n# branch.head t3/issue-five-context-recovery\n70ce8db8650aa934d014e0b46b4345227e4f6743\n",
+      "textTruncated": false,
+      "nextTextOffset": null,
+      "updatedAt": "2026-10-21T13:32:01.538Z"
+    }
+  ],
+  "transport_errors": [
+    {
+      "tool": "t3_thread_read",
+      "error": "-32602 maxCharsPerItem must be <=50000",
+      "resolution": "Retried at 50000; full target command item retrieved.",
+      "impact": "No simulation command failure; parent trace retrieval parameter error."
+    }
+  ]
+}
