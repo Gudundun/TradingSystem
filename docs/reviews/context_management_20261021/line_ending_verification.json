@@ -1,0 +1,31 @@
+{
+  "supersedes_check_only": "final_checks.json rules_unchanged_since_review raw worktree-vs-Git comparison",
+  "cause": "Git checkout uses CRLF; Git blob stores LF. Cross-representation raw byte comparison failed; rule Git blobs are unchanged.",
+  "rows": [
+    {
+      "path": "AGENTS.md",
+      "git_blob_unchanged": true,
+      "worktree_normalized_matches_git": true,
+      "disk_sha256": "e189a37d0195c3b4ea455877200f37d6af059539d2a12386e3899cd9aedc2f2c",
+      "git_blob_sha256": "507c08ea31edf20b9d7c4668c68525f53363032b21c045b2cee31e86538d3a50",
+      "crlf_in_worktree": true
+    },
+    {
+      "path": "docs/decisions/ADR-006_共享项目记忆与接续.md",
+      "git_blob_unchanged": true,
+      "worktree_normalized_matches_git": true,
+      "disk_sha256": "60119f7e9cb56cc7a57b5ae3fa4e826ea09b5cb3b1efc89889affd08b781f221",
+      "git_blob_sha256": "b36d4e01a02ab953c89bb31fa5ebd9e5b9bbb67e9bb1df80baa61f37c24a5ced",
+      "crlf_in_worktree": true
+    },
+    {
+      "path": "docs/workflows/issue-autonomous-execution-v1.md",
+      "git_blob_unchanged": true,
+      "worktree_normalized_matches_git": true,
+      "disk_sha256": "116b3b5d79937526ddd18229c4d3f1cc80ed6d4c037eed1ca1082981e2b9c4ff",
+      "git_blob_sha256": "6c9940591fa947e21068f67adcdba2917b9ab6e28622583d300a6bd2f3e15f2f",
+      "crlf_in_worktree": true
+    }
+  ],
+  "result": "PASS"
+}
