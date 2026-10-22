@@ -6,6 +6,7 @@ import pytest
 from sqlalchemy import create_engine, text
 from sqlalchemy.exc import OperationalError
 
+from tests.private_process import require_private_result
 from trading_system.kernel.primitives import DeploymentEnvironment
 from trading_system.platform.config import Settings, load_settings
 from trading_system.platform.database import BOOTSTRAP_REVISION, SCHEMAS, open_engine
@@ -49,7 +50,7 @@ def test_migration_from_empty_and_reentrant(settings: Settings) -> None:
             text=True,
             check=False,
         )
-        assert result.returncode == 0, "Migration failed (raw driver output withheld)"
+        require_private_result(result)
     engine = open_engine(settings, EnvironmentSecrets())
     try:
         with engine.connect() as connection:
@@ -111,8 +112,7 @@ def test_real_health_and_faults(settings: Settings, tmp_path: Path) -> None:
     result = subprocess.run(
         ["uv", "run", "--locked", "system", "health"], capture_output=True, text=True, check=False
     )
-    assert result.returncode == 0
-    assert os.environ["TS_DB_PASSWORD"] not in result.stdout + result.stderr
+    require_private_result(result)
     result = subprocess.run(
         ["uv", "run", "--locked", "system", "health"],
         env={**os.environ, "TS_DB_PORT": "1"},
@@ -120,8 +120,8 @@ def test_real_health_and_faults(settings: Settings, tmp_path: Path) -> None:
         text=True,
         check=False,
     )
-    assert result.returncode == 1
-    assert "HEALTH_FAILED" in result.stdout
+    output = require_private_result(result, expected=1)
+    assert "HEALTH_FAILED" in output
 
 
 def test_health_revision_mismatch(settings: Settings, monkeypatch: pytest.MonkeyPatch) -> None:
