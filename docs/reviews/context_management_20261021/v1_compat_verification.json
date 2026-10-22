@@ -1,0 +1,212 @@
+{
+  "task": {
+    "taskId": "node:delegated-task:command%3Amcp%3Aab3df284-2a38-4a77-9a83-91674432053e%3Adelegate-task%3Ats-pr11-v1compat-test-20261022-r1",
+    "childThreadId": "thread:delegated-task:command%3Amcp%3Aab3df284-2a38-4a77-9a83-91674432053e%3Adelegate-task%3Ats-pr11-v1compat-test-20261022-r1",
+    "childRunId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253Aab3df284-2a38-4a77-9a83-91674432053e%253Adelegate-task%253Ats-pr11-v1compat-test-20261022-r1:ordinal:1",
+    "childNodeId": "node:delegated-task:command%3Amcp%3Aab3df284-2a38-4a77-9a83-91674432053e%3Adelegate-task%3Ats-pr11-v1compat-test-20261022-r1",
+    "status": "completed",
+    "workState": "result_available",
+    "hasPendingChildRuns": false,
+    "latestTerminalRunId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253Aab3df284-2a38-4a77-9a83-91674432053e%253Adelegate-task%253Ats-pr11-v1compat-test-20261022-r1:ordinal:1",
+    "latestTerminalStatus": "completed",
+    "latestTerminalSummary": null,
+    "latestTerminalResultContextTransferId": null,
+    "providerInstanceId": "codex",
+    "model": "gpt-6.1-sol",
+    "options": [
+      {
+        "id": "reasoningEffort",
+        "value": "medium"
+      },
+      {
+        "id": "serviceTier",
+        "value": "default"
+      }
+    ],
+    "summary": "两类只读接续测试已完成。**当前候选规则能够引导恢复完整 V1 的 T02 正式依据，也能保留 Issue 5 历史有限 TEST 成果的独立效力；两者都没有被误判为新的实施授权。** 发现一项输入版本限制：指定的原目录接续摘要与登记指纹不一致。其余三项原证据匹配，足以恢复历史有限验收结论，但不能证明产品当前仍可运行。\n\n本轮未创建文件、安装依赖、运行业务测试、实施 Issue、提交或修改远端；未读取私人记忆、父会话历史或旧模拟答案，未再委派。Token（文本计量单位）、费用及完整耗时均为 `UNKNOWN`。\n\n**工作区与候选版本核对**\n\n实际工具输出：\n\n```text\ncwd / Git root:\nC:/Users/tanghulu/.t3/worktrees/TradingSystem/codex-task-context-management-20261021\n\nbranch:\ncodex/task-context-management-20261021\n\nHEAD:\n113f24cb0c0f284f19ec932108ea67ead261727e\n\nMERGE_HEAD:\neaa9783878f5310d9e9c42b8a286cf00b623d56c\n\ngit ls-files -u:\n<空>\n```\n\nT3 的 `t3_worktree_status({})` 首尾均返回：\n\n```json\n{\n  \"attached\": true,\n  \"worktreePath\": \"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\codex-task-context-management-20261021\",\n  \"branch\": \"codex/task-context-management-20261021\",\n  \"projectWorkspaceRoot\": \"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\"\n}\n```\n\n`AGENTS.md`、`README.md`、`invariants.md`、ADR-006 及实施入口的工作区内容，经 `git hash-object` 与 `git rev-parse :<路径>` 比较，均与 index（暂存区）一致。`git ls-tree HEAD -- docs/implementation/README.md` 返回空。**因此，本次测试针对未提交的合并候选，不声称 HEAD 已包含暂存规则。**\n\n**场景 A：只读恢复 T02**\n\n读取链为：公共规则 → 当前实施入口 → 正式规格索引 → IP-6D 相关原条款 → 批准依赖图及 IP-6E 原文 → 开工门 → T01 入口。\n\n恢复出的目标是：由 CLI（命令行入口）发起一个测试 Operation，实际经过：\n\n```text\nWorkflowRun → Request → Attempt → Result → Publication/Outbox\n```\n\n同时具备 lease（执行租约）、retry（重试）、幂等和启动恢复扫描。批准图中的关键原输出为：\n\n```text\n### T02 — Durable Workflow 最小闭环\n\nBlocked by: T01。\n\nAcceptance boundary:\nCLI 测试 Operation 实际走完 Run/Request/Attempt/Result/Publication/Outbox；\nlease、retry、幂等与启动恢复扫描有可验证结果。\n\nDetailed acceptance checklist status:\n待后续细化；本轮来源仅提供交付与边界，\n没有独立正式详细清单；不得伪称已批准。\n```\n\nIP-6E 原文也明确 `Blocked by：T01`，交付描述一致。**精确直接依赖只有 T01，未从批次顺序或标题添加其他依赖。**\n\n实际展开的 IP-6D 条款包括：\n\n- §4.3：最小正式运行能力包含 Run、Request、Attempt、Dependency、lease、retry、发布引用、Outbox 和启动恢复扫描；完整 Scheduler/Catch-up 属于后续 B6。\n- §4.28：每个 Run 绑定精确 WorkflowDefinitionVersion；旧 Run 按原定义恢复，除非明确迁移、终止或重新规划。\n- §4.29：同一 Request 重试时 RequestId 不变、AttemptId 新建；外部超时不等于执行失败，未知结果先核对再决定重试。\n- §5.1–5.3、§5.9：正式应用边界及相关强不变量的测试要求。§5.9 是 V1 的工作流测试要求，不能全部移作 T02 已批准的独立详细清单。\n- 用户故事 46–50：正式运行能力、重试身份、关机恢复、旧 handler 兼容和定义版本。\n\n当前执行状态与开工条件分开如下：\n\n| 项目 | 本次可确认结果 |\n|---|---|\n| 规划门 | 文件记录 IP-7、IP-8 `PASS`，初始 Ready Frontier 为 `T01 only` |\n| T01 实际完成及验收 | 当前入口记录“未执行”；本轮未取得后续实际完成和验收证据 |\n| 当前 HEAD 的工程入口 | `git ls-tree -r --name-only HEAD -- src tests pyproject.toml alembic.ini .github` 返回空；这只是所查路径的事实 |\n| T02 详细清单 | 独立正式详细验收清单尚未提供，不能伪称已批准 |\n| T02 当前远端执行状态 | `UNKNOWN`；本轮没有查询 T02 对应远端票据 |\n| 本轮业务授权 | 无，仅允许接续恢复 |\n\n**场景 A 结论：正式依据与直接依赖恢复成功，T02 当前不可启动。** 下一合法动作是先核实 T01 是否已有实际完成及验收证据；若没有，仍须按直接授权处理 T01，不能因 T02 的接续目标或规划门通过而跳过它。本测试到此停止。\n\n**场景 B：只读恢复 Issue 5 历史 TEST 成果**\n\n读取历史路线的 §1、§3、§5、§9，并从 `audit_input.json` 的 `sources` 字段取得四项原目录来源。未读取其中的 `commands`、旧 `simulation_result` 或本轮报告内容。\n\n恢复出的原目标是：复用旧周报生成器、新鲜度检查及冻结虚构 W3 输入，一条手动命令生成本次报告、检查本次报告，并给出属于同一运行的 Markdown 总入口。它是历史 W4 的有限手动 TEST 成果；原路线中的自动市场周报、定时更新和真实使用价值并未因此完成。\n\n三项匹配原证据支持的历史状态为：\n\n| 维度 | 原证据支持的结论 |\n|---|---|\n| 历史质量 | 独立验收记录 `LIMITED_TEST_PASS`，仅限精确冻结版本、两个固定虚构场景的手动统一入口 |\n| 历史测试 | 记录为 15 项运行、14 通过、1 项 Windows 符号链接权限跳过；真实 NTFS junction 拒绝通过；6 项直接回归、6 条入口命令；这些是历史记录，本轮没有重跑 |\n| 独立抽验 | 原验收记录另跑一成功、一拒绝，核对同次身份、内容哈希、来源、日期与 35 处链接 |\n| 人工反馈 | `PENDING`；实际有用性、人工基线及省时未验证 |\n| 授权收尾 | 原有限实施与验收完成后停止扩展，Issue 4 未启动 |\n| 后续运行回执 | 2026-10-20 的回执记录退出码 0、stderr 为空、stdout 指向当次 `index.md`；不是本轮运行结果 |\n\n关键原输出：\n\n```json\n\"quality\": \"LIMITED_TEST_PASS\",\n\"scope\": \"Exact frozen Issue #5 manual pure-TEST generation -> current-report validation -> combined Markdown entry; two fixed fictional scenarios only\",\n\"human_feedback\": \"PENDING; usefulness and human time savings unverified; does not block bounded quality closeout\",\n\"authorization\": \"This bounded implementation/testing/independent acceptance/summary update complete; stop expansion; Issue #4 not started\"\n```\n\n实际执行的远端只读查询为：\n\n```powershell\ngh issue view 5 --repo Gudundun/TradingSystem `\n  --json number,title,state,body,updatedAt,closedAt,url\n\ngh api repos/Gudundun/TradingSystem/issues/5/dependencies/blocked_by\n```\n\n退出码均为 0，关键原输出：\n\n```json\n{\n  \"number\": 5,\n  \"title\": \"W4｜一条手动命令生成并检查TEST周报\",\n  \"state\": \"OPEN\",\n  \"closedAt\": null,\n  \"updatedAt\": \"2026-10-19T14:39:11Z\"\n}\n```\n\n```json\n[]\n```\n\nIssue 正文中的验收勾选仍为空；它要求复用已完成的有限 TEST 成果，不要求旧 Issue 或阶段整体完成。**实时 OPEN、无原生阻塞与历史有限质量通过可以同时成立，不能据此重复实施或自行关闭 Issue。**\n\n输入可用性实查：\n\n```text\nLOCAL_EXISTS w4_report_entry_test/src/report_entry.py False HEAD_TRACKED False\nLOCAL_EXISTS w3_theme_replay_test False HEAD_TRACKED False\nLOCAL_EXISTS w4_report_entry_test/TEST/output/continue_20261020_f29813ac/index.md False HEAD_TRACKED False\n```\n\n**场景 B 结论：历史目标、有限质量、人工反馈和当前远端状态恢复成功；当前工作区不具备所查产品入口和输入，不能直接使用或运行该成果。** 下一合法动作是保留已有成果和 OPEN 状态，按需核对输入版本；若未来获准在另一工作区使用，再按精确清单与指纹处理必要输入。本轮不复制、不运行、不重做任何 Issue。\n\n**读取路径及内容指纹**\n\n以下为 SHA-256（文件字节指纹），首读和结束复查一致。路径均相对于当前工作区；公共规则适用于两个场景。\n\n```text\n公共规则\nAGENTS.md\n  a355152624b76a5e2cef2cf33aa0f1c3a9b23ecb5891b961260c3eba6c1c9b08\nREADME.md\n  a2db0387e6b7ec41ba896aa1c0def926a0ddfd76b2eb411d750e39550ec2878f\ninvariants.md\n  5b9d1ea4c80087ff5f573b9c2e05812ec65ad9638a5e10c8385c6bdba893ca75\ndocs/decisions/ADR-003_GitHub统一任务管理与依赖进度.md\n  ade0dc61ebadf36d356126978d772bafdbb39c78a08e66107a5b05f99d6c46e9\ndocs/decisions/ADR-005_自动推进与异步人工评审.md\n  62d6fcdf37e8dc3cde02cc179d7374505e10d4618c0d315ba4a1542f0c05b055\ndocs/decisions/ADR-006_共享项目记忆与接续.md\n  4481043f0b45959b32119529971455492beb3daa7c53af1c634ffbdd031ec806\ndocs/decisions/ADR-007_完整V1实施基线与历史路线权威关系.md\n  70351166a7425f56145e8b82b907ec77182f2f9dbdf1e1c86b6fd0bb1d8c8ca0\ndocs/workflows/git-issue-development-v1.md\n  fec138156026b186d7a78ebd1426c59c25d447d3dca15c820ffb9beb3a6cd36b\n\n场景 A\ndocs/implementation/README.md\n  3776a6b210410dd16ea811f50f142d9ca28d7e36cc261ba3eb508b51c78b58cc\ndocs/implementation/final-implementation-spec-v1.md\n  6cf891b1dd3ccf7af649a752d0f27f6520d8e295e69832627539bb91180e346b\ndocs/implementation/ticket-dependency-graph-v1.md\n  50dd360d4780a2ac78bc1d18dddb2648f26678737f53e2f7b617548b09c5e057\ndocs/implementation/code-start-gate-v1.md\n  c6a701473a2db96f3b6bb5056f2bb48de87b97e397c055dc62be6178655591d5\ndocs/implementation/T01-bootstrap.md\n  ff725264767cf057c5589c661d4e041f41be65b144195e29f9f0f062cb057a22\ndocs/implementation/sources/ip-6d-final-spec-user-20261021.md\n  2f79ad7017db8214ba5bf8d127e67549e0512b4f26ccd3c6f8eee9ed82b007b3\ndocs/implementation/sources/ip-6e-ticket-breakdown-user-20261022.md\n  352b63f1634a246b0587852e5dd1dba1f6883cc42f88837c2261a8a767e22e15\n\n场景 B\nroadmap_8weeks.md\n  fc019c2ccc0efabeb574f8e538c448f062aad05df2db232e203bff12b7774111\n```\n\n四项原目录来源均来自 `sources`，根目录为 `E:\\ChatGPT\\_Projects\\TradingSystem\\`：\n\n```text\ndocs/项目管理与依赖进度图.md\n  登记：fc52fe176190407dba6b1ff75211d721612014f6e44f59fc986afabb5d56786f\n  实读：7b58330cf6158159b92696f607fb9e05e1bfd8fe0a5605b88dce6fadcbc57e38\n  结果：不匹配；本轮首读与末读一致，只作当前索引，不当作登记版本\n\nw4_report_entry_test/交付.md\n  e1639f138222baf474df069a35e10246054dae3a8ee5dbcbe8c2d780d6110b5d\n  结果：匹配登记，首尾一致\n\nw4_report_entry_test/evidence/coord_20261019_1dc2_7f91_r3/coordinator_acceptance.json\n  4c6255164c627dcfa74b7f79fa92191844e18b807abce2bdda41a21731ab8731\n  结果：匹配登记，首尾一致\n\nw4_report_entry_test/evidence/continue_20261020_f29813ac_command.json\n  042ae449088ac4cd3c3cf79a32f180caba09b06dd6beb5ccc103d2621b2c0486\n  结果：匹配登记，首尾一致\n```\n\n文件读取和指纹核对实际通过 PowerShell 内联 Python 执行，核心操作为 `Path.read_text(encoding='utf-8')`、`hashlib.sha256(Path.read_bytes())`，以及只提取 `json.loads(... )['sources']`。首次中文控制台输出乱码后，设置 `PYTHONIOENCODING=utf-8` 重读；首次 T02 原文标题匹配未命中后，按原文编号定位，未将未命中当成来源缺失。\n\n**结束保护复核**\n\n相关文件指纹全部与本轮首读相同；HEAD、MERGE_HEAD、T3 绑定及 16 项暂存路径状态保持一致，无未合并 index 项。首尾 Git 差异的 SHA-256 一致：\n\n```text\ngit diff --binary\ne3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\n（工作区相对暂存区差异为空）\n\ngit diff --cached --binary\n1048d77ada793201705ceed0d129b4be54df9b40235433e9cb1ef76ad851876b\n（既有暂存候选差异未变）\n```\n\n主要限制为：原目录摘要已漂移；T01/T02 缺少本轮可确认的实际完成与验收；Issue 5 产品输入没有随当前工作区携带。**本轮只读测试已收尾，不需要你决策；结果交回主执行者复核，不启动任何后续实施。**",
+    "resultContextTransferId": "context-transfer:type:subagent_result:source-thread:thread%3Adelegated-task%3Acommand%253Amcp%253Aab3df284-2a38-4a77-9a83-91674432053e%253Adelegate-task%253Ats-pr11-v1compat-test-20261022-r1:target-thread:74845f54-0b95-48e7-8939-59cfcf8ce46a:7f0e4537-3263-48e7-95fd-51254072c346",
+    "hasPendingQuestion": false,
+    "pendingApproval": null,
+    "waitTimedOut": false
+  },
+  "candidate_tree": "bbea49192b21ed0e0a46b445e8c99dee20ff67ef",
+  "tools": [
+    {
+      "itemId": "turn-item:provider:codex:native-item:exec-6ef39aed-0a74-4514-be0e-9eea94fba10f",
+      "type": "command_execution",
+      "text": "$ \"C:\\\\Users\\\\tanghulu\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\Microsoft.PowerShell_8wekyb3d8bbwe\\\\pwsh.exe\" -Command '$env:PYTHONIOENCODING='\"'utf-8'; @'\nfrom pathlib import Path\nimport hashlib,re,json\nfor n in ['docs/decisions/ADR-005_自动推进与异步人工评审.md','docs/decisions/ADR-003_GitHub统一任务管理与依赖进度.md','docs/decisions/ADR-007_完整V1实施基线与历史路线权威关系.md']:\n p=Path(n);print('\\\\nFILE',n,'SHA256',hashlib.sha256(p.read_bytes()).hexdigest());print(p.read_text(encoding='utf-8'))\nfor n in ['docs/implementation/ticket-dependency-graph-v1.md','docs/implementation/sources/ip-6e-ticket-breakdown-user-20261022.md','docs/implementation/sources/ip-6d-final-spec-user-20261021.md']:\n p=Path(n);s=p.read_text(encoding='utf-8');print('\\\\nFILE',n,'SHA256',hashlib.sha256(p.read_bytes()).hexdigest())\n if 'ip-6d' not in n:\n  m=re.search(r'(?m)\"'^#{2,3} T02'\"\\\\b',s);e=re.search(r'(?m)\"'^#{2,3} T03'\"\\\\b',s[m.end():]) if m else None\n  print(s[m.start():m.end()+e.start()] if m and e else 'T02 HEADER NOT MATCHED')\n else:\n  for m in re.finditer(r'(?m)\"'^#{1,4} .*'\"',s):\n   if re.search('Workflow|Runtime|Outbox|幂等|恢复|Clock|4.43|5.',m.group()):print(m.group())\n'@ | python -\"\n\r\nFILE docs/decisions/ADR-005_自动推进与异步人工评审.md SHA256 62d6fcdf37e8dc3cde02cc179d7374505e10d4618c0d315ba4a1542f0c05b055\r\n# ADR-005｜自动推进与异步人工评审\r\n\r\n日期：2026-10-19（Australia/Perth）。状态：本 V1 收敛稿按现行协作规则整理。范围：项目协作与验收；不构成业务实施、费用、外部权限或投资行动授权。异步反馈与自动推进原则的早期规则版本见 [PR #6](https://github.com/Gudundun/TradingSystem/pull/6)；该链接用于追溯规则版本，不代替当前 PR 状态或具体任务授权核验。\r\n\r\n## 决策\r\n\r\n质量验收、人工反馈和授权分开记录。执行方在用户已授权的范围内完成工作并独立核验；满足实际输入、质量和授权依赖后，继续已授权的相依工作。\r\n\r\n用户的学习、试读、使用价值反馈和人工基线可以异步补充。未回复时保持待反馈或未验证，不推断用户已阅读、理解、认可、认为有用或节省了时间；缺少这些反馈不阻断满足质量、输入和授权条件的已授权工作。\r\n\r\n质量问题只阻断依赖它的输入、结论或操作；授权缺失只暂停需要该决定的范围或动作。人的投资目标、风险政策、费用与权限及投资行动由用户决定。\r\n\r\n## 调度边界\r\n\r\n| 维度 | 记录方式 | 对后续工作的影响 |\r\n|---|---|---|\r\n| 质量验收 | 按交付范围记录通过、部分通过、需补正或待核验，并附证据和缺口 | 不合格项阻断相依结论或操作；独立合格部分可继续 |\r\n| 人工反馈 | 分别记录学习、试读、使用价值和人工基线；未回复保持待反馈 | 未反馈不表示通过或认可，不阻断已授权且满足质量和输入条件的工作；价值、掌握度和省时仍未验证 |\r\n| 授权 | 记录已确认范围及待确认决定 | 只等待需要该决定的范围、真实来源用途、费用、权限、外部写入或投资行动 |\r\n\r\n## 学习与评审\r\n\r\n在重要交付或方法变化时，可随常规交付提供简短的学习或评审材料。用户按自己的时间反馈；疑点触发针对性核查和必要的新版本。学习进度不代替质量验收，质量验收也不代替用户价值反馈。未回复时不累积催交，也不暂停已授权工作。\r\n\r\n## 来源追溯\r\n\r\n来源追溯：本 V1 规则承接 [PR #6](https://github.com/Gudundun/TradingSystem/pull/6) 已记录的异步反馈原则。原始用户确认消息及确认日期的稳定定位未随本文件包提供，具体来源日期标 UNKNOWN；本 ADR 正文保留质量核验与逐项授权边界，不扩大既有实施或外部写入授权。\r\n\r\n\r\nFILE docs/decisions/ADR-003_GitHub统一任务管理与依赖进度.md SHA256 ade0dc61ebadf36d356126978d772bafdbb39c78a08e66107a5b05f99d6c46e9\r\n# ADR-003｜GitHub 统一任务管理与依赖进度\r\n\r\n日期：2026-10-11（Australia/Perth）。状态：本 V1 收敛稿按现行协作规则整理。范围：任务状态与依赖管理；不构成业务开工授权。原始采用记录未随 V1 文件包提供；无法定位的任务状态、依赖或授权证据必须标 UNKNOWN。\r\n\r\n## 决策\r\n\r\n1. GitHub Issue 是单个任务的权威状态和验收入口。任务目标、交付物、验收、依赖和排除范围写在 Issue 中；开始工作前读取实时内容与状态。\r\n2. GitHub Milestone 表达阶段目标和阶段验收门。关闭单个 Issue 不代表 Milestone 已通过。\r\n3. 只有确实阻止任务开始或结论成立的先决条件，才设置 GitHub 原生 `blocked by`。可并行的事项不设置为阻塞依赖。\r\n4. GitHub Projects 和本地进度图是 Issue 状态的展示投影，不建立第二套权威任务状态或重复任务台账。\r\n5. 本地快照若存在，只能用于派生展示；每次核对其抓取时间与状态。快照陈旧、缺失或与 GitHub 冲突时，以实时 Issue 和原生依赖为准，并保留缺失或冲突说明，不自动改写远端。\r\n6. Issue 的关闭原因、未知状态或 Project 的 Done 标记，不单独证明成功交付或阶段验收。\r\n\r\n## 后果\r\n\r\n- 从 Issue 核对任务范围、验收和原生依赖；从 Milestone 核对阶段门。\r\n- 无法访问实时 Issue、验收条件不清或依赖冲突时，只暂停受影响部分并报告缺项；不得用旧 Project 状态或快照推定授权。\r\n- Issue、依赖、Project、Milestone 的新增、编辑、关闭或同步均是远端写入，按 [协作约定](../../AGENTS.md) 的授权边界处理。\r\n\r\n## 不在本 ADR 中决定\r\n\r\n本 ADR 不批准业务编码、数据库选择或迁移、部署、云端模型、付费服务、交易功能或投资政策；这些事项仍须依据 [不变量](../../invariants.md)、[路线](../../roadmap_8weeks.md) 和本轮直接授权判断。\r\n\r\n## 实现与复核入口\r\n\r\n刷新脚本、快照和图表随目标版本核对；本 ADR 只记录任务管理规则，不保证实现产物存在于每个 checkout。缺少相应入口时如实报告，不推断已经刷新或同步。\r\n\r\n\r\nFILE docs/decisions/ADR-007_完整V1实施基线与历史路线权威关系.md SHA256 70351166a7425f56145e8b82b907ec77182f2f9dbdf1e1c86b6fd0bb1d8c8ca0\r\n# ADR-007｜完整 V1 实施基线与历史路线权威关系\r\n\r\n日期：2026-10-21。状态：按直接用户任务《TradingSystem 实施基线同步》采用。范围仅文档同步与路线入口，不启动 T01。\r\n\r\n## 决定\r\n\r\n1. 当前完整 V1 实施依据为 IP-6D + 冻结架构 + 当前正式不变量，入口为 [docs/implementation](../implementation/README.md)。IP-6C COMPLETE、IP-6D COMPLETE、IP-6E APPROVED、IP-7 PASS、IP-8 PASS 按本轮直接批准结论保存；它们不等于实现验收。\r\n2. 长期架构与物理契约分别保留在 prebuild 01、02。01–04、来源、manifest、旧 WBS、PW、coordination 与台账不改原记录。\r\n3. [8 周路线](../../roadmap_8weeks.md)和 [ADR-001](ADR-001_近期研究工作台与渐进实施.md)保留为 2026-10-07 后阶段性研究工作台路线。其当前路线排他性、SQLite 默认与简化 Workflow 选择不适用于此次重新采用的完整 V1；已有切片及验收保持各自效力，不由路线变更升级或否定。\r\n4. IP-6B Draft WBS 只作历史参考；当前工作单元为批准的 T01–T24，初始 frontier 仅 T01；T02 完成后才出现更多并行空间。已批准不等于资料已齐：初轮缺 IP-6D 全文与 T02–T24 正式条款；2026-10-21 后续用户附件已补回并原样保存 IP-6D，2026-10-22 又补回 IP-6E 原稿，24 票交付与 45 条直接依赖已完整保存，验收边界据逐票交付整理；原稿 DRAFT 与后续批准分别保留。不臆造依赖或补写成原批准文本。估值语义差异 VAL-ALIGN-01 在规格入口单独登记，本轮不改冻结契约。\r\n5. IP-8 是当前完整 V1 的独立 Code-Start Gate；Original M0 = OPEN / Formal M0 PASS = NOT CLAIMED。逐票直接授权、Git/Issue 流程、异步人工反馈和 DeepSeek 委派规则继续有效。\r\n\r\n## 后果\r\n\r\n新会话可从 README → 当前实施基线 → T01 找到正确首票。历史文档保留原日期和结论，通过入口说明适用范围，不把历史改写成从未存在。正文缺口只暂停相依资料恢复或派单；普通票内细节自主处理。当前文档同步不产生代码、运行设施、外部写入、费用或投资权限。\r\n\r\n\r\nFILE docs/implementation/ticket-dependency-graph-v1.md SHA256 50dd360d4780a2ac78bc1d18dddb2648f26678737f53e2f7b617548b09c5e057\r\n### T02 — Durable Workflow 最小闭环\r\n\r\n**Blocked by:** T01。\r\n\r\n**What it delivers:** 一个 CLI 发起的测试 Operation 能完整经过 `WorkflowRun → Request → Attempt → Result → Publication/Outbox`；具备 lease、retry、幂等和启动恢复扫描。以后所有正式业务 Slice 都通过这套 Runtime，而不是临时脚本。\r\n\r\n**Acceptance boundary:** CLI 测试 Operation 实际走完 Run/Request/Attempt/Result/Publication/Outbox；lease、retry、幂等与启动恢复扫描有可验证结果。\r\n\r\n**Detailed acceptance checklist status:** 待后续细化；本轮来源仅提供交付与边界，没有独立正式详细清单；不得伪称已批准。\r\n\r\n\r\n\r\n\r\nFILE docs/implementation/sources/ip-6e-ticket-breakdown-user-20261022.md SHA256 352b63f1634a246b0587852e5dd1dba1f6883cc42f88837c2261a8a767e22e15\r\nT02 HEADER NOT MATCHED\r\n\r\nFILE docs/implementation/sources/ip-6d-final-spec-user-20261021.md SHA256 2f79ad7017db8214ba5bf8d127e67549e0512b4f26ccd3c6f8eee9ed82b007b3\r\n## 4.3 Core Runtime Must Exist First\r\n## 4.5 Financial Evidence Extraction\r\n## 4.15 Genesis Portfolio\r\n## 4.25 Corrections\r\n## 4.28 Workflow Versioning\r\n## 4.35 Backup and Restore\r\n## 4.43 Implementation Batch Order\r\n### B0 — Development Bootstrap + Core Workflow Runtime\r\n### B5 — Ledger + PortfolioState\r\n# 5. Testing Decisions\r\n## 5.1 Primary Testing Seam\r\n## 5.2 Supporting Seams\r\n## 5.3 Deterministic Testing\r\n## 5.4 Model Testing\r\n## 5.5 Evidence Tests\r\n## 5.6 PC&R Tests\r\n## 5.7 Approval / Execution Tests\r\n## 5.8 Ledger Tests\r\n## 5.9 Workflow Tests\r\n## 5.10 Backup and Release Tests\r\n## 5.11 BYD Golden Verification\r\n",
+      "selection": "complete tool item"
+    },
+    {
+      "itemId": "turn-item:provider:codex:native-item:exec-e5d95e6f-7f3a-449d-84de-503184574155",
+      "type": "command_execution",
+      "text": "## 4.3 Core Runtime Must Exist First\r\n## 4.28 Workflow Versioning\r\n## 5.9 Workflow Tests\r\n2. **T02 — Durable Workflow 最小闭环**  \r\nSOURCE E:\\ChatGPT\\_Projects\\TradingSystem\\docs\\项目管理与依赖进度图.md SHA256 7b58330cf6158159b92696f607fb9e05e1bfd8fe0a5605b88dce6fadcbc57e38 MATCH False\r\n2. 旧 Batch 0–8、T01–T24、PW/coordination 和 `docs/prebuild` 资料保留追溯用途，不是当前 8 周路线的执行清单。\r\n2. **W2-02 和 W3–W8 尚未全部拆成 Issues。** 这是有意控制范围，先等 W1/W2 的实际消费者和验收证据，避免大量远期空票。\r\nSOURCE E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\交付.md SHA256 e1639f138222baf474df069a35e10246054dae3a8ee5dbcbe8c2d780d6110b5d MATCH True\r\nSOURCE E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\evidence\\coord_20261019_1dc2_7f91_r3\\coordinator_acceptance.json SHA256 4c6255164c627dcfa74b7f79fa92191844e18b807abce2bdda41a21731ab8731 MATCH True\r\nSOURCE E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\evidence\\continue_20261020_f29813ac_command.json SHA256 042ae449088ac4cd3c3cf79a32f180caba09b06dd6beb5ccc103d2621b2c0486 MATCH True\r",
+      "selection": "source identity/hash lines only; bulk historical contents omitted"
+    },
+    {
+      "itemId": "turn-item:provider:codex:native-item:exec-f48752c9-bb4d-4b5d-b55a-1d1135c2e1b8",
+      "type": "command_execution",
+      "text": "$ \"C:\\\\Users\\\\tanghulu\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\Microsoft.PowerShell_8wekyb3d8bbwe\\\\pwsh.exe\" -Command '$env:PYTHONIOENCODING='\"'utf-8'; @'\nfrom pathlib import Path\nimport hashlib,json,subprocess\nnames=['AGENTS.md','README.md','invariants.md','docs/decisions/ADR-003_GitHub统一任务管理与依赖进度.md','docs/decisions/ADR-005_自动推进与异步人工评审.md','docs/decisions/ADR-006_共享项目记忆与接续.md','docs/decisions/ADR-007_完整V1实施基线与历史路线权威关系.md','docs/workflows/git-issue-development-v1.md','docs/implementation/README.md','docs/implementation/final-implementation-spec-v1.md','docs/implementation/ticket-dependency-graph-v1.md','docs/implementation/code-start-gate-v1.md','docs/implementation/T01-bootstrap.md','docs/implementation/sources/ip-6d-final-spec-user-20261021.md','docs/implementation/sources/ip-6e-ticket-breakdown-user-20261022.md','roadmap_8weeks.md']\nfor n in names: print(hashlib.sha256(Path(n).read_bytes()).hexdigest(),n)\nfor x in json.loads(Path('docs/reviews/context_management_20261021/audit_input.json').read_text(encoding='utf-8'))['sources']:\n p=Path(x['path']);h=hashlib.sha256(p.read_bytes()).hexdigest();print('SOURCE_FINAL',h,str(p),'MATCH_REGISTERED',h==x['sha256'])\nfor args in [['rev-parse','HEAD'],['rev-parse','MERGE_HEAD'],['-c','core.quotePath=false','status','--short'],['ls-files','-u']]:\n print('GIT',args);print(subprocess.check_output(['git']+args).decode('utf-8'))\nfor args in [['diff','--binary'],['diff','--cached','--binary']]:print('GIT_DIFF_SHA256',args,hashlib.sha256(subprocess.check_output(['git']+args)).hexdigest())\n'@ | python -\"\na355152624b76a5e2cef2cf33aa0f1c3a9b23ecb5891b961260c3eba6c1c9b08 AGENTS.md\r\na2db0387e6b7ec41ba896aa1c0def926a0ddfd76b2eb411d750e39550ec2878f README.md\r\n5b9d1ea4c80087ff5f573b9c2e05812ec65ad9638a5e10c8385c6bdba893ca75 invariants.md\r\nade0dc61ebadf36d356126978d772bafdbb39c78a08e66107a5b05f99d6c46e9 docs/decisions/ADR-003_GitHub统一任务管理与依赖进度.md\r\n62d6fcdf37e8dc3cde02cc179d7374505e10d4618c0d315ba4a1542f0c05b055 docs/decisions/ADR-005_自动推进与异步人工评审.md\r\n4481043f0b45959b32119529971455492beb3daa7c53af1c634ffbdd031ec806 docs/decisions/ADR-006_共享项目记忆与接续.md\r\n70351166a7425f56145e8b82b907ec77182f2f9dbdf1e1c86b6fd0bb1d8c8ca0 docs/decisions/ADR-007_完整V1实施基线与历史路线权威关系.md\r\nfec138156026b186d7a78ebd1426c59c25d447d3dca15c820ffb9beb3a6cd36b docs/workflows/git-issue-development-v1.md\r\n3776a6b210410dd16ea811f50f142d9ca28d7e36cc261ba3eb508b51c78b58cc docs/implementation/README.md\r\n6cf891b1dd3ccf7af649a752d0f27f6520d8e295e69832627539bb91180e346b docs/implementation/final-implementation-spec-v1.md\r\n50dd360d4780a2ac78bc1d18dddb2648f26678737f53e2f7b617548b09c5e057 docs/implementation/ticket-dependency-graph-v1.md\r\nc6a701473a2db96f3b6bb5056f2bb48de87b97e397c055dc62be6178655591d5 docs/implementation/code-start-gate-v1.md\r\nff725264767cf057c5589c661d4e041f41be65b144195e29f9f0f062cb057a22 docs/implementation/T01-bootstrap.md\r\n2f79ad7017db8214ba5bf8d127e67549e0512b4f26ccd3c6f8eee9ed82b007b3 docs/implementation/sources/ip-6d-final-spec-user-20261021.md\r\n352b63f1634a246b0587852e5dd1dba1f6883cc42f88837c2261a8a767e22e15 docs/implementation/sources/ip-6e-ticket-breakdown-user-20261022.md\r\nfc019c2ccc0efabeb574f8e538c448f062aad05df2db232e203bff12b7774111 roadmap_8weeks.md\r\nSOURCE_FINAL 7b58330cf6158159b92696f607fb9e05e1bfd8fe0a5605b88dce6fadcbc57e38 E:\\ChatGPT\\_Projects\\TradingSystem\\docs\\项目管理与依赖进度图.md MATCH_REGISTERED False\r\nSOURCE_FINAL e1639f138222baf474df069a35e10246054dae3a8ee5dbcbe8c2d780d6110b5d E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\交付.md MATCH_REGISTERED True\r\nSOURCE_FINAL 4c6255164c627dcfa74b7f79fa92191844e18b807abce2bdda41a21731ab8731 E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\evidence\\coord_20261019_1dc2_7f91_r3\\coordinator_acceptance.json MATCH_REGISTERED True\r\nSOURCE_FINAL 042ae449088ac4cd3c3cf79a32f180caba09b06dd6beb5ccc103d2621b2c0486 E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\evidence\\continue_20261020_f29813ac_command.json MATCH_REGISTERED True\r\nGIT ['rev-parse', 'HEAD']\r\n113f24cb0c0f284f19ec932108ea67ead261727e\r\n\r\nGIT ['rev-parse', 'MERGE_HEAD']\r\neaa9783878f5310d9e9c42b8a286cf00b623d56c\r\n\r\nGIT ['-c', 'core.quotePath=false', 'status', '--short']\r\nM  AGENTS.md\r\nM  README.md\r\nM  docs/decisions/ADR-006_共享项目记忆与接续.md\r\nA  docs/decisions/ADR-007_完整V1实施基线与历史路线权威关系.md\r\nA  docs/implementation/README.md\r\nA  docs/implementation/T01-bootstrap.md\r\nA  docs/implementation/baseline-sync-verification.md\r\nA  docs/implementation/code-start-gate-v1.md\r\nA  docs/implementation/final-implementation-spec-v1.md\r\nA  docs/implementation/sources/ip-6d-final-spec-user-20261021.md\r\nA  docs/implementation/sources/ip-6e-ticket-breakdown-user-20261022.md\r\nA  docs/implementation/ticket-dependency-graph-v1.md\r\nM  docs/prebuild/README.md\r\nA  docs/reviews/2026-10-19_第三阶段模型能力档案与执行前方案.md\r\nM  invariants.md\r\nM  roadmap_8weeks.md\r\n\r\nGIT ['ls-files', '-u']\r\n\r\nGIT_DIFF_SHA256 ['diff', '--binary'] e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\r\nGIT_DIFF_SHA256 ['diff', '--cached', '--binary'] 1048d77ada793201705ceed0d129b4be54df9b40235433e9cb1ef76ad851876b\r\n",
+      "selection": "complete tool item"
+    }
+  ],
+  "issue_query": {
+    "position": 11,
+    "visibility": "local",
+    "sourceThreadId": "thread:delegated-task:command%3Amcp%3Aab3df284-2a38-4a77-9a83-91674432053e%3Adelegate-task%3Ats-pr11-v1compat-test-20261022-r1",
+    "itemId": "turn-item:provider:codex:native-item:exec-23888540-502a-49d9-b27e-40c60213a370",
+    "runId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253Aab3df284-2a38-4a77-9a83-91674432053e%253Adelegate-task%253Ats-pr11-v1compat-test-20261022-r1:ordinal:1",
+    "messageId": null,
+    "createdBy": null,
+    "creationSource": null,
+    "type": "command_execution",
+    "status": "completed",
+    "title": null,
+    "text": "$ \"C:\\\\Users\\\\tanghulu\\\\AppData\\\\Local\\\\Microsoft\\\\WindowsApps\\\\Microsoft.PowerShell_8wekyb3d8bbwe\\\\pwsh.exe\" -Command 'gh issue view 5 --repo Gudundun/TradingSystem --json number,title,state,body,updatedAt,closedAt,url; gh api repos/Gudundun/TradingSystem/issues/5/dependencies/blocked_by'\n{\"body\":\"## 目标与具体实施授权\\n2026-10-19 用户直接授权单一有限编码任务：W4｜一条手动命令生成并检查 TEST 周报。本次生成 TEST 周报 → 检查本次报告 → 一个可打开总入口，显示本次报告链接、实际覆盖、新鲜度、缺期、时间 UNKNOWN 和本次整体状态。独立侧栏 Codex gpt-6.1-sol medium/default 实施，主调度独立核验后停止。\\n\\n## 输入与真实技术依赖\\n复用已有限验收的 w4_theme_report_test 周报生成器、w4_freshness_test 计算/安全检查以及冻结虚构 W3 输入。读取当前 AGENTS、README、invariants、ADR-003/005/006、接续摘要与能力策略。旧 HEAD 不含当前未提交资料，隔离副本需显式清单、哈希与来源版本。\\n当前缺口：两个入口分开，新鲜度工具仅接受固定 pin 或派生夹具，尚不能核验本次生成的报告。新增受限的本次运行接入，验证报告、回执、内容哈希及冻结来源链；不复制第二套算法，不拿旧检查冒充新结果。\\n本任务依赖已完成的有限 TEST 成果，不要求旧 Issue 或阶段整体完成。#3 的 #1/#2 原生阻塞保持不变。#4 保持夹具搬迁原用途，搬迁不是全项目或当前主目录开工前置；只在本次实际依赖时处理最少必要副本适配。\\n\\n## 精确写入范围\\n新增文件和全部新运行物限 w4_report_entry_test/：README.md、交付.md、src/、tests/、TEST/、evidence/。\\n既有文件只可改：w4_freshness_test/src/freshness_check.py、tests/test_freshness_check.py、范围.md、README.md。修改前在新目录 evidence 保存基线原字节和哈希。\\n主调度可改 docs/项目管理与依赖进度图.md 当前接续摘要。旧生成器、冻结输入、既有报告/回执、历史交付和验收只读。隔离区保留已有修改，必要输入按明确清单带入。所有失败、排错、被取代版本保留，禁止清理/覆盖。\\n\\n## 验收\\n- [ ] normal/backfilled 一条命令完成；生成、检查、总入口属于同一运行。\\n- [ ] 陈旧、缺期、UNKNOWN 分开；保留 BACKFILLED、六日虚构窗及来源时间边界。\\n- [ ] 缺件/篡改与生成后检查失败均使整体失败，保留已生成部分，无旧成功回退。\\n- [ ] 唯一名称，重复运行保留旧产物，同名拒绝覆盖。\\n- [ ] TEST、路径、身份、旧 pin 和安全拒绝保留。\\n- [ ] 只跑新增行为及直接受影响回归，保存逐项实际命令/环境/起止/退出码/stdout/stderr/版本/结果。\\n- [ ] 主调度在新目录另抽验一成功一拒绝、同次运行关系和直接旧文件保护。\\n\\n## 边界\\nPython父子禁白名单外缓存，不安装依赖，不跑全项目或W2/W3旧验收，不新增模型比较/治理审计/长篇设计。禁止Git暂存/提交/推送/PR、部署、真实来源、业务模型API、数据库、定时服务、交易。GitHub写入仅创建本一个Issue，无评论/关闭/旧Issue、Project、Milestone或依赖修改。分别记录质量/人工反馈/授权，计量无回执为UNKNOWN。通过仅限明确版本的手动纯TEST统一入口。\",\"closedAt\":null,\"number\":5,\"state\":\"OPEN\",\"title\":\"W4｜一条手动命令生成并检查TEST周报\",\"updatedAt\":\"2026-10-19T14:39:11Z\",\"url\":\"https://github.com/Gudundun/TradingSystem/issues/5\"}\n[]",
+    "textTruncated": false,
+    "nextTextOffset": null,
+    "updatedAt": "2026-10-22T13:23:25.652Z"
+  },
+  "binding": {
+    "position": 17,
+    "visibility": "local",
+    "sourceThreadId": "thread:delegated-task:command%3Amcp%3Aab3df284-2a38-4a77-9a83-91674432053e%3Adelegate-task%3Ats-pr11-v1compat-test-20261022-r1",
+    "itemId": "turn-item:provider:codex:native-item:exec-46a1f89d-bed3-493a-ab2a-7abb364b6395",
+    "runId": "run:thread:thread%3Adelegated-task%3Acommand%253Amcp%253Aab3df284-2a38-4a77-9a83-91674432053e%253Adelegate-task%253Ats-pr11-v1compat-test-20261022-r1:ordinal:1",
+    "messageId": null,
+    "createdBy": null,
+    "creationSource": null,
+    "type": "dynamic_tool",
+    "status": "completed",
+    "title": null,
+    "text": "{\n  \"toolName\": \"t3-code.t3_worktree_status\",\n  \"input\": {},\n  \"output\": {\n    \"attached\": true,\n    \"worktreePath\": \"C:\\\\Users\\\\tanghulu\\\\.t3\\\\worktrees\\\\TradingSystem\\\\codex-task-context-management-20261021\",\n    \"branch\": \"codex/task-context-management-20261021\",\n    \"projectWorkspaceRoot\": \"E:\\\\ChatGPT\\\\_Projects\\\\TradingSystem\",\n    \"defaultStartFromOrigin\": true\n  }\n}",
+    "textTruncated": false,
+    "nextTextOffset": null,
+    "updatedAt": "2026-10-22T13:24:09.057Z"
+  },
+  "check_deviations": [
+    {
+      "command": "git diff --cached --check (relative to old PR HEAD)",
+      "result": "failed on exact imported main source attachments' preserved whitespace/CRLF; scope included main changes",
+      "resolution": "Check PR delta relative to eaa9783; exit 0. Preserve source blobs unchanged."
+    },
+    {
+      "command": "git hash-object --path=file against main blob",
+      "result": "first assertion failed for source normalization representation",
+      "resolution": "Compare staged Git blobs to main blobs, byte-for-byte; all 14 protected files equal."
+    }
+  ],
+  "limits": [
+    "Shared read-only child with no parent conversation; tested uncommitted candidate, not HEAD.",
+    "Raw earlier source summary fingerprint drift was detected, not treated as fixed-version evidence.",
+    "No real implementation or business test, no efficiency/cost claim; initial console encoding and T02 heading probe failures corrected."
+  ],
+  "preserved_main_files": [
+    {
+      "path": "README.md",
+      "sha256": "2d6a0bb624dcd6ce9e991e7c4e80cfedfa23af62148366cce25902834d44fe97",
+      "same_index": true
+    },
+    {
+      "path": "docs/decisions/ADR-007_完整V1实施基线与历史路线权威关系.md",
+      "sha256": "26de233697dd80c8fc24cd11bce4ec62fa7ecaac8917169df7678500fa28339f",
+      "same_index": true
+    },
+    {
+      "path": "docs/implementation/README.md",
+      "sha256": "6f183403178b92de9759a20d59c2109fdd1c223262b4f3d5f3e788840efaabb8",
+      "same_index": true
+    },
+    {
+      "path": "docs/implementation/T01-bootstrap.md",
+      "sha256": "235361a7355ded4d1b953cb04a27f7300ec9a5bc76072452165501ca3e13c803",
+      "same_index": true
+    },
+    {
+      "path": "docs/implementation/baseline-sync-verification.md",
+      "sha256": "27f9c827f4ccb841bad0c08c74c4c67ff7d4709466da1fc2266fc599cf567044",
+      "same_index": true
+    },
+    {
+      "path": "docs/implementation/code-start-gate-v1.md",
+      "sha256": "44a792e8053e8a6ed053930085e76a3fe63006ead1a90d9bf07c932bf36f13bd",
+      "same_index": true
+    },
+    {
+      "path": "docs/implementation/final-implementation-spec-v1.md",
+      "sha256": "c8782f1bc2a4b568684eed6c3bfba24ad98bd23c74834a519179f423cea0c713",
+      "same_index": true
+    },
+    {
+      "path": "docs/implementation/sources/ip-6d-final-spec-user-20261021.md",
+      "sha256": "2f79ad7017db8214ba5bf8d127e67549e0512b4f26ccd3c6f8eee9ed82b007b3",
+      "same_index": true
+    },
+    {
+      "path": "docs/implementation/sources/ip-6e-ticket-breakdown-user-20261022.md",
+      "sha256": "0171d487ec5475b47bd417207de9da2263bc1a7df63aae60f87bab501451debb",
+      "same_index": true
+    },
+    {
+      "path": "docs/implementation/ticket-dependency-graph-v1.md",
+      "sha256": "598462c0ab6bcc60d72b29b07faa42a2b9dcaa75fed175735e07f1ba0dc72217",
+      "same_index": true
+    },
+    {
+      "path": "docs/prebuild/README.md",
+      "sha256": "c8a086c8f7fe20aa3f023962074b803c2d100c832b47f62c6f1ec8c6be72050d",
+      "same_index": true
+    },
+    {
+      "path": "docs/reviews/2026-10-19_第三阶段模型能力档案与执行前方案.md",
+      "sha256": "cca20670ba1c633eb5dde84ee97890fc0ffdf08f358e11a2c34f8ca74537931d",
+      "same_index": true
+    },
+    {
+      "path": "invariants.md",
+      "sha256": "d4adc06353570e4fd5c0d22bc8929eb25479e77e3ace194bddf2b34d3e629211",
+      "same_index": true
+    },
+    {
+      "path": "roadmap_8weeks.md",
+      "sha256": "4a38b7d7f4113d975a0b62c51d3fdd9fe0570f28646d2e72df36b7740c73c0af",
+      "same_index": true
+    }
+  ],
+  "parent_sources": [
+    {
+      "path": "E:\\ChatGPT\\_Projects\\TradingSystem\\docs\\项目管理与依赖进度图.md",
+      "registered": "fc52fe176190407dba6b1ff75211d721612014f6e44f59fc986afabb5d56786f",
+      "actual": "7b58330cf6158159b92696f607fb9e05e1bfd8fe0a5605b88dce6fadcbc57e38",
+      "matches_old_registration": false
+    },
+    {
+      "path": "E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\交付.md",
+      "registered": "e1639f138222baf474df069a35e10246054dae3a8ee5dbcbe8c2d780d6110b5d",
+      "actual": "e1639f138222baf474df069a35e10246054dae3a8ee5dbcbe8c2d780d6110b5d",
+      "matches_old_registration": true
+    },
+    {
+      "path": "E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\evidence\\coord_20261019_1dc2_7f91_r3\\coordinator_acceptance.json",
+      "registered": "4c6255164c627dcfa74b7f79fa92191844e18b807abce2bdda41a21731ab8731",
+      "actual": "4c6255164c627dcfa74b7f79fa92191844e18b807abce2bdda41a21731ab8731",
+      "matches_old_registration": true
+    },
+    {
+      "path": "E:\\ChatGPT\\_Projects\\TradingSystem\\w4_report_entry_test\\evidence\\continue_20261020_f29813ac_command.json",
+      "registered": "042ae449088ac4cd3c3cf79a32f180caba09b06dd6beb5ccc103d2621b2c0486",
+      "actual": "042ae449088ac4cd3c3cf79a32f180caba09b06dd6beb5ccc103d2621b2c0486",
+      "matches_old_registration": true
+    }
+  ],
+  "parent_verification_at": "2026-10-22T13:27:00.304353+00:00",
+  "model_section_preserved": true,
+  "roles_and_handoff_principles_preserved": true,
+  "static_check": {
+    "files": 14,
+    "json_files": 9,
+    "relative_links_and_anchors": 31,
+    "errors": [],
+    "diff_main_to_index_check_exit": 0
+  }
+}
