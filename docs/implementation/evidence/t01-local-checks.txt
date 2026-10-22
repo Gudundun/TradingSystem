@@ -1,0 +1,28 @@
+COMMAND uv sync --locked
+Resolved 37 packages in 1ms
+Checked 37 packages in 3ms
+EXIT 0
+COMMAND uv run --locked ruff check src tests migrations scripts
+All checks passed!
+EXIT 0
+COMMAND uv run --locked ruff format --check src tests migrations scripts
+36 files already formatted
+EXIT 0
+COMMAND uv run --locked mypy
+Success: no issues found in 36 source files
+EXIT 0
+COMMAND uv run --locked pytest -q
+........................................                                 [100%]
+40 passed in 11.02s
+EXIT 0
+COMMAND uv run --locked system health
+{"timestamp": "2026-10-22T14:20:07.322840+00:00", "module": "platform", "operation": "system.health", "trace_id": "7dd78072-2be4-473c-9cf9-712befb88835", "workflow_run_id": null, "request_id": null, "attempt_id": null, "failure_category": null, "duration": 0.21556699999928242, "details": {"ok": true, "environment": "TEST", "identity": {"database": "ai_investment_test", "db_user": "ts_test", "storage_namespace": "test", "python": "3.14.7"}, "checks": {"configuration": {"ok": true}, "database": {"ok": true}, "identity": {"ok": true}, "revision": {"ok": true, "revision": "0001_bootstrap"}, "storage": {"ok": true}}}}
+EXIT 0
+COMMAND uv run --locked pre-commit run --all-files
+Ruff lint (locked).......................................................Passed
+Ruff format (locked).....................................................Passed
+mypy (locked)............................................................Passed
+architecture boundaries (locked).........................................Passed
+EXIT 0
+COMMAND git diff --check
+EXIT 0

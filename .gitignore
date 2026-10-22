@@ -20,3 +20,9 @@ __pycache__/
 Thumbs.db
 .idea/
 .vscode/
+
+# T01 generated build data and local hook directories
+dist/
+build/
+*.egg-info/
+.local-hooks/

@@ -1,0 +1,158 @@
+"""Create a NEW loopback-only, user-owned PostgreSQL 18 DEV/TEST instance.
+
+Never attach to or modify an existing cluster. No OS service or admin elevation.
+Secrets are generated privately under a restricted external runtime directory.
+"""
+
+import argparse
+import getpass
+import os
+import secrets
+import subprocess
+from pathlib import Path
+
+import psycopg
+from psycopg import sql
+
+
+def provision(bin_dir: Path, root: Path, port: int) -> None:
+    root = root.resolve()
+    checkout = Path(__file__).resolve().parents[1]
+    if root == checkout or checkout in root.parents:
+        raise ValueError("Runtime must be outside source checkout")
+    if root.exists():
+        raise ValueError("Refusing existing runtime root; use a new empty path")
+    root.mkdir(parents=True, mode=0o700)
+    if os.name == "nt":
+        subprocess.run(
+            ["icacls", str(root), "/inheritance:r", "/grant:r", f"{getpass.getuser()}:(OI)(CI)F"],
+            check=True,
+            capture_output=True,
+        )
+    executable = ".exe" if os.name == "nt" else ""
+    admin_password = secrets.token_urlsafe(36)
+    credentials = {env: secrets.token_urlsafe(36) for env in ("dev", "test")}
+    admin_file = root / ".admin-password"
+    admin_file.write_text(admin_password, encoding="utf-8")
+    admin_file.chmod(0o600)
+    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    subprocess.run(
+        [
+            str(bin_dir / f"initdb{executable}"),
+            "-D",
+            str(root / "cluster"),
+            "-U",
+            "ts_bootstrap_admin",
+            "--pwfile",
+            str(admin_file),
+            "--auth=scram-sha-256",
+            "--encoding=UTF8",
+            "--locale=C",
+        ],
+        check=True,
+        capture_output=True,
+        creationflags=flags,
+    )
+    with (root / "cluster" / "postgresql.conf").open("a", encoding="utf-8") as stream:
+        stream.write(f"\nlisten_addresses = '127.0.0.1'\nport = {port}\n")
+    # Windows server descendants inherit PIPE handles after pg_ctl exits.
+    # A file prevents communicate() waiting forever for their inherited handles.
+    with (root / "pg_ctl.log").open("w", encoding="utf-8") as control_log:
+        subprocess.run(
+            [
+                str(bin_dir / f"pg_ctl{executable}"),
+                "-D",
+                str(root / "cluster"),
+                "-l",
+                str(root / "postgres.log"),
+                "-w",
+                "start",
+            ],
+            check=True,
+            stdout=control_log,
+            stderr=control_log,
+            creationflags=flags,
+        )
+    with psycopg.connect(
+        host="127.0.0.1",
+        port=port,
+        user="ts_bootstrap_admin",
+        password=admin_password,
+        dbname="postgres",
+        autocommit=True,
+    ) as connection:
+        for env, password in credentials.items():
+            role = f"ts_{env}"
+            database = f"ai_investment_{env}"
+            connection.execute(
+                sql.SQL("CREATE ROLE {} LOGIN PASSWORD {}").format(
+                    sql.Identifier(role),
+                    sql.Literal(password),
+                )
+            )
+            connection.execute(
+                sql.SQL("CREATE DATABASE {} OWNER {}").format(
+                    sql.Identifier(database),
+                    sql.Identifier(role),
+                )
+            )
+            connection.execute(
+                sql.SQL("REVOKE ALL ON DATABASE {} FROM PUBLIC").format(
+                    sql.Identifier(database),
+                )
+            )
+            connection.execute(
+                sql.SQL("GRANT CONNECT ON DATABASE {} TO {}").format(
+                    sql.Identifier(database),
+                    sql.Identifier(role),
+                )
+            )
+            file = root / f".{env}.env"
+            file.write_text(
+                f"TS_ENVIRONMENT={env.upper()}\nTS_DB_HOST=127.0.0.1\nTS_DB_PORT={port}\n"
+                f"TS_DB_PASSWORD={password}\nTS_STORAGE_ROOT={root / 'storage'}\n",
+                encoding="utf-8",
+            )
+            file.chmod(0o600)
+        # Block public access to all maintenance DBs too.
+        for database in ("postgres", "template1"):
+            connection.execute(
+                sql.SQL("REVOKE CONNECT ON DATABASE {} FROM PUBLIC").format(
+                    sql.Identifier(database),
+                )
+            )
+    for env, password in credentials.items():
+        other = "test" if env == "dev" else "dev"
+        try:
+            with psycopg.connect(
+                host="127.0.0.1",
+                port=port,
+                user=f"ts_{env}",
+                password=password,
+                dbname=f"ai_investment_{other}",
+                connect_timeout=3,
+            ):
+                raise ValueError("Cross-environment connection was unexpectedly allowed")
+        except psycopg.OperationalError as exc:
+            # libpq connection failures may not expose a structured SQLSTATE.
+            # Locale C is fixed at initdb; inspect the message without printing it.
+            if exc.sqlstate != "42501" and "permission denied for database" not in str(exc):
+                raise ValueError("Cross-environment refusal could not be verified") from None
+    print("PostgreSQL DEV/TEST provisioned; DEV->TEST and TEST->DEV denied by PostgreSQL")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--bin-dir", type=Path, required=True)
+    parser.add_argument("--root", type=Path, required=True)
+    parser.add_argument("--port", type=int, default=55432)
+    args = parser.parse_args()
+    try:
+        provision(args.bin_dir.resolve(), args.root, args.port)
+    except Exception as exc:
+        # Never echo driver exceptions/SQL containing generated credentials.
+        raise SystemExit(f"Provisioning failed: {type(exc).__name__}; runtime preserved") from None
+
+
+if __name__ == "__main__":
+    main()

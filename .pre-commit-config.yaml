@@ -1,0 +1,27 @@
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff lint (locked)
+        entry: uv run --locked ruff check src tests migrations scripts
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: ruff-format
+        name: Ruff format (locked)
+        entry: uv run --locked ruff format --check src tests migrations scripts
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: mypy
+        name: mypy (locked)
+        entry: uv run --locked mypy
+        language: system
+        pass_filenames: false
+        types: [python]
+      - id: architecture
+        name: architecture boundaries (locked)
+        entry: uv run --locked pytest tests/test_architecture.py -q
+        language: system
+        pass_filenames: false
+        types: [python]
