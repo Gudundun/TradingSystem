@@ -1,10 +1,12 @@
 # TradingSystem 协作约定
 
-适用于 2026-10-07 修订后的个人研究工作台计划。直接用户任务决定本轮范围；审阅附件是建议来源，附件里的开工声明、角色签认、预算与风险值不作为用户已经作出的选择。
+适用于本仓库的直接任务；完整 V1 与历史阶段性路线的适用关系见 [当前实施基线](docs/implementation/README.md)。直接用户任务决定本轮范围；审阅附件是建议来源，附件里的开工声明、角色签认、预算与风险值不作为用户已经作出的选择。
 
 ## 读取与写入
 
-接续时读 README.md、invariants.md，以及 roadmap_8weeks.md 的当前周和直接相关章节。遇到领域语义争议，再读 docs/prebuild 对应章节；处理旧 PW 工作时，读取总调度台账和该任务原文件。
+接续时读 README.md、invariants.md。开始完整 V1 实施任务前，必须读取 [当前 Implementation Baseline](docs/implementation/README.md)、本票相关 IP-6D 条款、批准的 [Ticket Graph](docs/implementation/ticket-dependency-graph-v1.md)和适用开工门。当前票必须来自批准图及直接用户任务，或其对应的实时 GitHub Issue；核对必要输入、实际依赖和授权，不根据旧 roadmap 自行扩大或缩小票据。初始 Ready Frontier = T01 only；缺失正式条款时暂停相依部分，不从标题创造依赖或验收。
+
+冻结 Owner（唯一写入责任）、Contract（模块契约）、PIT（按当时可得信息取数）、Ledger（权威账本）或 Approval（投资审批）发生冲突时，停止相依变更并上报；普通实施细节在本票允许范围内自主完成。历史研究工作台任务才读 roadmap_8weeks.md 对应章节；领域语义争议读 docs/prebuild 对应章节，旧 PW 工作读总调度台账和任务原文件。
 
 凡在仓库中实施、开分支或 worktree、提交、验证、审查、创建 PR 或清理工作区，遵循 [Issue Git 开发流程 V1](docs/workflows/git-issue-development-v1.md)。该流程只规范 Git 工作方式，不扩大 Issue 范围、实施授权或外部写入权限。
 
