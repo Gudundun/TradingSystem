@@ -1,5 +1,7 @@
 # TradingSystem｜历史完整设计资料
 
+2026-10-21 接续入口说明：本目录 01–04、sources、manifest 保留当时快照。当前完整 V1 已由直接用户任务重新采用，实施入口为 [Implementation Baseline](../implementation/README.md)，首票 [T01](../implementation/T01-bootstrap.md)。以下“当前工作”“不复用旧票据”等表述保留 2026-10-07 阶段语境，不覆盖本轮路线选择。IP-6D 正文及 IP-6E 的 24 票交付与精确依赖已由用户补回并在新入口保存，验收边界据交付整理。以下来源缺口保留原日期记录，当前保存状态以新入口为准；Original M0 原文等未补回来源继续按真实缺口处理，不修改本目录历史来源。
+
 2026-10-07 起，本目录的 01–04、sources、source-manifest.json 和 documentation-checks.json 保留 2026-10-06 的整合快照，不继续扩写为近期任务。
 
 当前工作从 [项目入口](../../README.md)、[不变量](../../invariants.md) 和 [8 周路线](../../roadmap_8weeks.md) 接续。研究工作台的具体范围与技术选择以新路线为准；旧 T01 技术要求、BYD 首切片和 T02–T24 依赖不能直接搬入新任务。对长期领域语义的参考仍可读取本目录，不把旧材料中的 READY/PASS 当作新任务获批。
