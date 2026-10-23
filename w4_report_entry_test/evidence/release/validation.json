@@ -1,0 +1,962 @@
+{
+  "schema": "issue5-release-derived-summary-v1",
+  "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+  "branch": "codex/issue-5-test-report-entry-release",
+  "quality": "R3_HISTORICAL_CANDIDATE_APPROVED; CURRENT_ALIGNMENT_T01_INTERACTION_REVIEW_PENDING",
+  "human_feedback": "PENDING_USEFULNESS_TIME_SAVING_UNVERIFIED",
+  "authorization": "CANDIDATE_FREEZE_ONLY_NO_STAGING_COMMIT_PUSH_PR",
+  "python": "3.10.10 (tags/v3.10.10:aad5f6a, Feb  7 2023, 17:20:36) [MSC v.1929 64 bit (AMD64)]",
+  "commands": [
+    {
+      "label": "entry_tests",
+      "started_at": "2026-10-22T08:14:54.787940+08:00",
+      "ended_at": "2026-10-22T08:15:03.091733+08:00",
+      "exit_code": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "f17d5c23f748308debf4c8223b0e135d651d4620a63a22adebd079c11d7979c5",
+      "command": [
+        "python",
+        "-B",
+        "-m",
+        "unittest",
+        "discover",
+        "-s",
+        "w4_report_entry_test/tests",
+        "-v"
+      ],
+      "expected_exit_code": 0,
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "python_flag": "-B"
+      },
+      "timezone": "Australia/Perth (UTC+08:00)",
+      "raw_stdout_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/entry_tests.stdout",
+      "raw_stderr_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/entry_tests.stderr",
+      "raw_streams_submitted": false,
+      "stderr_decode_used": "gb18030",
+      "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+    },
+    {
+      "label": "direct_regression",
+      "started_at": "2026-10-22T08:15:03.094731+08:00",
+      "ended_at": "2026-10-22T08:15:03.256022+08:00",
+      "exit_code": 0,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "13a753746a1828919aa8d7f05fa44ab38bacbf18fda3a98532560f4d3b81645d",
+      "command": [
+        "python",
+        "-B",
+        "-m",
+        "unittest",
+        "-v",
+        "w4_freshness_test.tests.test_freshness_check.Issue5CurrentBoundary",
+        "w4_freshness_test.tests.test_freshness_check.Failures.test_run_id_rejections",
+        "w4_freshness_test.tests.test_freshness_check.Failures.test_invalid_run_id_creates_no_directory",
+        "w4_freshness_test.tests.test_freshness_check.PinnedReports.test_source_time_cells_keep_precision_and_invalid_values"
+      ],
+      "expected_exit_code": 0,
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "python_flag": "-B"
+      },
+      "timezone": "Australia/Perth (UTC+08:00)",
+      "raw_stdout_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/direct_regression.stdout",
+      "raw_stderr_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/direct_regression.stderr",
+      "raw_streams_submitted": false,
+      "stderr_decode_used": "utf-8",
+      "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+    },
+    {
+      "label": "normal",
+      "started_at": "2026-10-22T08:15:03.259021+08:00",
+      "ended_at": "2026-10-22T08:15:03.718993+08:00",
+      "exit_code": 0,
+      "stdout_sha256": "66781d12c09acabb0743dfd13c2b512454cc71cf44dc1a468193f1bcdd694ae2",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "command": [
+        "python",
+        "-B",
+        "w4_report_entry_test/src/report_entry.py",
+        "--scenario",
+        "normal",
+        "--run-id",
+        "rv_a66c46a60b3d_normal",
+        "--as-of",
+        "2026-10-19"
+      ],
+      "expected_exit_code": 0,
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "python_flag": "-B"
+      },
+      "timezone": "Australia/Perth (UTC+08:00)",
+      "raw_stdout_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/normal.stdout",
+      "raw_stderr_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/normal.stderr",
+      "raw_streams_submitted": false,
+      "stderr_decode_used": "utf-8",
+      "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+    },
+    {
+      "label": "backfilled",
+      "started_at": "2026-10-22T08:15:03.736990+08:00",
+      "ended_at": "2026-10-22T08:15:04.161858+08:00",
+      "exit_code": 0,
+      "stdout_sha256": "4f0e12973415847c854eeda98bb2525fa48b15cdbd7cb9fc714d3ee88a3be125",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "command": [
+        "python",
+        "-B",
+        "w4_report_entry_test/src/report_entry.py",
+        "--scenario",
+        "backfilled",
+        "--run-id",
+        "rv_a66c46a60b3d_backfilled",
+        "--as-of",
+        "2026-10-19"
+      ],
+      "expected_exit_code": 0,
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "python_flag": "-B"
+      },
+      "timezone": "Australia/Perth (UTC+08:00)",
+      "raw_stdout_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/backfilled.stdout",
+      "raw_stderr_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/backfilled.stderr",
+      "raw_streams_submitted": false,
+      "stderr_decode_used": "utf-8",
+      "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+    },
+    {
+      "label": "gap",
+      "started_at": "2026-10-22T08:15:04.178434+08:00",
+      "ended_at": "2026-10-22T08:15:04.588373+08:00",
+      "exit_code": 0,
+      "stdout_sha256": "c5f6c599e7cddafe7dd3dadd2de8a513b9fa884fd760b5dba9ed350d4fb23527",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "command": [
+        "python",
+        "-B",
+        "w4_report_entry_test/src/report_entry.py",
+        "--run-id",
+        "rv_a66c46a60b3d_gap",
+        "--as-of",
+        "2026-10-07",
+        "--expected-end",
+        "2026-10-07"
+      ],
+      "expected_exit_code": 0,
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "python_flag": "-B"
+      },
+      "timezone": "Australia/Perth (UTC+08:00)",
+      "raw_stdout_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/gap.stdout",
+      "raw_stderr_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/gap.stderr",
+      "raw_streams_submitted": false,
+      "stderr_decode_used": "utf-8",
+      "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+    },
+    {
+      "label": "post_generation_failure",
+      "started_at": "2026-10-22T08:15:04.607368+08:00",
+      "ended_at": "2026-10-22T08:15:04.861264+08:00",
+      "exit_code": 2,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "8dfd9ed2ef8ba796e0e02b2b17b8d4fd30184c64127b18083796067c2add0823",
+      "command": [
+        "python",
+        "-B",
+        "w4_report_entry_test/src/report_entry.py",
+        "--run-id",
+        "rv_a66c46a60b3d_postfail",
+        "--as-of",
+        "invalid"
+      ],
+      "expected_exit_code": 2,
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "python_flag": "-B"
+      },
+      "timezone": "Australia/Perth (UTC+08:00)",
+      "raw_stdout_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/post_generation_failure.stdout",
+      "raw_stderr_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/post_generation_failure.stderr",
+      "raw_streams_submitted": false,
+      "stderr_decode_used": "utf-8",
+      "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+    },
+    {
+      "label": "duplicate_refused",
+      "started_at": "2026-10-22T08:15:04.871262+08:00",
+      "ended_at": "2026-10-22T08:15:04.983853+08:00",
+      "exit_code": 2,
+      "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "stderr_sha256": "52b303396142dad2da74a17516c82dfabe4dea76245d52953f2e24125b6417f6",
+      "command": [
+        "python",
+        "-B",
+        "w4_report_entry_test/src/report_entry.py",
+        "--run-id",
+        "rv_a66c46a60b3d_normal"
+      ],
+      "expected_exit_code": 2,
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "python_flag": "-B"
+      },
+      "timezone": "Australia/Perth (UTC+08:00)",
+      "raw_stdout_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/duplicate_refused.stdout",
+      "raw_stderr_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/duplicate_refused.stderr",
+      "raw_streams_submitted": false,
+      "stderr_decode_used": "utf-8",
+      "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+    },
+    {
+      "label": "unique_repeat",
+      "started_at": "2026-10-22T08:15:04.990851+08:00",
+      "ended_at": "2026-10-22T08:15:05.397230+08:00",
+      "exit_code": 0,
+      "stdout_sha256": "a3be177488706c145a7394e64ef2919a91c6128c79a4e37bc2c681c55c78ee5d",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "command": [
+        "python",
+        "-B",
+        "w4_report_entry_test/src/report_entry.py",
+        "--run-id",
+        "rv_a66c46a60b3d_repeat"
+      ],
+      "expected_exit_code": 0,
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "python_flag": "-B"
+      },
+      "timezone": "Australia/Perth (UTC+08:00)",
+      "raw_stdout_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/unique_repeat.stdout",
+      "raw_stderr_path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d/unique_repeat.stderr",
+      "raw_streams_submitted": false,
+      "stderr_decode_used": "utf-8",
+      "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+    },
+    {
+      "label": "default_uuid",
+      "started_at": "2026-10-22T08:15:47.562309+08:00",
+      "ended_at": "2026-10-22T08:15:47.942686+08:00",
+      "exit_code": 0,
+      "stdout_sha256": "93bca495a83f886219c9c9f865008340365c120f8f14a2297f99bc665e3f60f7",
+      "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "command": [
+        "python",
+        "-B",
+        "w4_report_entry_test/src/report_entry.py",
+        "--scenario",
+        "normal",
+        "--as-of",
+        "2026-10-19"
+      ],
+      "expected_exit_code": 0,
+      "environment": {
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "python_flag": "-B",
+        "PYTHONIOENCODING": "utf-8"
+      },
+      "timezone": "Australia/Perth (UTC+08:00)",
+      "raw_stdout_path": "w4_report_entry_test/TEST/output/release_20261022_51b5/default_uuid.stdout",
+      "raw_stderr_path": "w4_report_entry_test/TEST/output/release_20261022_51b5/default_uuid.stderr",
+      "raw_streams_submitted": false,
+      "stderr_decode_used": "utf-8",
+      "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+    }
+  ],
+  "tests": {
+    "entry": {
+      "run": 15,
+      "passed": 14,
+      "skipped": 1,
+      "failed": 0,
+      "skip": "WinError 1314: symlink creation privilege unavailable",
+      "real_ntfs_junction_refusal": "PASS, distinct from symlink creation"
+    },
+    "direct_regression": {
+      "run": 6,
+      "passed": 6,
+      "failed": 0,
+      "selection": "Issue5CurrentBoundary (3), Failures.test_run_id_rejections, Failures.test_invalid_run_id_creates_no_directory, PinnedReports.test_source_time_cells_keep_precision_and_invalid_values"
+    }
+  },
+  "successful_runs": {
+    "normal": {
+      "run_id": "rv_a66c46a60b3d_normal",
+      "entry": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d_normal/index.md",
+      "entry_receipt_sha256": "fe72e4c8822ccde54cab65d011aca82ef67cefcba2dd6031ddfacb928a46de31",
+      "results": {
+        "coverage": "COMPLETE",
+        "freshness": "STALE",
+        "lag_days": 13,
+        "latest_period": "2026-10-06"
+      },
+      "source_time_verdict": "UNKNOWN",
+      "backfilled": [],
+      "frozen_reads": 12,
+      "verified_markdown_links": 22,
+      "artifacts_submitted": false
+    },
+    "backfilled": {
+      "run_id": "rv_a66c46a60b3d_backfilled",
+      "entry": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d_backfilled/index.md",
+      "entry_receipt_sha256": "09713c0d09c11cc78a89eab7bbb03c154aa85a29da60179ddb1284531b57323b",
+      "results": {
+        "coverage": "COMPLETE",
+        "freshness": "STALE",
+        "lag_days": 13,
+        "latest_period": "2026-10-06"
+      },
+      "source_time_verdict": "PARTIAL_UNKNOWN",
+      "backfilled": [
+        "TEST-RP2"
+      ],
+      "frozen_reads": 12,
+      "verified_markdown_links": 22,
+      "artifacts_submitted": false
+    },
+    "gap": {
+      "run_id": "rv_a66c46a60b3d_gap",
+      "entry": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d_gap/index.md",
+      "entry_receipt_sha256": "d6916ff6ad40239c435c6f98a37f1ce35247461ca9336830b2a580babffc665e",
+      "results": {
+        "coverage": "INCOMPLETE",
+        "freshness": "SATISFIED",
+        "lag_days": 1,
+        "latest_period": "2026-10-06"
+      },
+      "source_time_verdict": "UNKNOWN",
+      "backfilled": [],
+      "frozen_reads": 12,
+      "verified_markdown_links": 22,
+      "artifacts_submitted": false
+    },
+    "repeat": {
+      "run_id": "rv_a66c46a60b3d_repeat",
+      "entry": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d_repeat/index.md",
+      "entry_receipt_sha256": "66f7af2ae01af529de672cc606764ff113f485bcd79e40eb7b2f6e85f9389211",
+      "results": {
+        "coverage": "COMPLETE",
+        "freshness": "STALE",
+        "lag_days": 13,
+        "latest_period": "2026-10-06"
+      },
+      "source_time_verdict": "UNKNOWN",
+      "backfilled": [],
+      "frozen_reads": 12,
+      "verified_markdown_links": 22,
+      "artifacts_submitted": false
+    },
+    "default_uuid": {
+      "run_id": "entry_20bfcc47a26146d083b37abc971d31ec",
+      "entry": "w4_report_entry_test/TEST/output/entry_20bfcc47a26146d083b37abc971d31ec/index.md",
+      "entry_receipt_sha256": "356ea9e9bd5426dcc2f0f7f46b4295f198136aaf12861e0a3efe6765739294d1",
+      "results": {
+        "coverage": "COMPLETE",
+        "freshness": "STALE",
+        "lag_days": 13,
+        "latest_period": "2026-10-06"
+      },
+      "source_time_verdict": "UNKNOWN",
+      "backfilled": [],
+      "frozen_reads": 12,
+      "verified_markdown_links": 22,
+      "artifacts_submitted": false
+    }
+  },
+  "expected_negative_cli": {
+    "post_generation_failure": {
+      "exit": 2,
+      "status": "FAILED",
+      "new_report_retained": true,
+      "check_result": null,
+      "stdout_empty": true,
+      "path": "w4_report_entry_test/TEST/output/rv_a66c46a60b3d_postfail"
+    },
+    "duplicate_refused": {
+      "exit": 2,
+      "old_bytes_preserved": true
+    }
+  },
+  "negative_unit_cases": [
+    "missing report/receipt",
+    "content tamper even with recomputed hashes",
+    "missing generation source via isolated mock",
+    "receipt scenario/run identity and TEST markers",
+    "missing/extra/mismatched source closure",
+    "old pin and other-run impersonation",
+    "path traversal, absolute path, root lookalike",
+    "real NTFS junction/reparse refusal"
+  ],
+  "protection": {
+    "source_selected_files": 48,
+    "source_selected_hashes_unchanged": true,
+    "source_git_status_unchanged": true,
+    "source_not_full_byte_audit": true,
+    "target_baseline_tracked_diff_empty": true,
+    "staged_diff_empty": true,
+    "business_code_tests_generator_and_24_inputs_byte_unchanged": true
+  },
+  "excluded_optional_legacy_files": {
+    "count": 8,
+    "reason": "New full chain, original 15 tests and 6 selected direct regressions actually succeeded without them. No legacy 39 suite or portability claim."
+  },
+  "diagnostic_failure": {
+    "kind": "UnicodeDecodeError during auxiliary log inspection",
+    "impact": "No product/test failure; original bytes retained; UTF-8 decoding assumption corrected to gb18030 for original Windows test stderr",
+    "receipt": "w4_report_entry_test/TEST/output/release_20261022_51b5/diagnostic_decode.json",
+    "submitted": false
+  },
+  "metering": {
+    "actual_provider_model_usage": "UNKNOWN",
+    "tokens": "UNKNOWN",
+    "cost": "UNKNOWN",
+    "full_session_elapsed": "UNKNOWN"
+  },
+  "timing": {
+    "validation_started": "2026-10-22T08:14:54.787940+08:00",
+    "main_batch_ended": "2026-10-22T08:15:05.425441+08:00",
+    "main_batch_seconds": 10.637501,
+    "default_uuid_started": "2026-10-22T08:15:47.562309+08:00",
+    "default_uuid_ended": "2026-10-22T08:15:47.942686+08:00",
+    "default_uuid_seconds": 0.380377,
+    "scope": "Measured validation subprocess window, not full session or human savings"
+  },
+  "limitations": [
+    "Fixed fictional six-day TEST only; not real research, strict PIT or W4 completion",
+    "Trusted static local single writer; concurrency/crash consistency unverified",
+    "Symlink creation skipped; user value and metering unknown"
+  ],
+  "disclosure": "Derived summary; full local command records and raw streams are deliberately not submitted. Absolute generic frozen project identity and system Python path remain only in original fixed-byte inputs; no personal user path copied into release evidence.",
+  "candidate_static_audit": {
+    "strict_utf8_files": 38,
+    "candidate_markdown_links": 87,
+    "all_link_targets_in_exact_candidate": true,
+    "python_ast_and_json_parse": "PASS",
+    "fixed_W3_source_chain": "normal/backfilled 12 each; original index/audit pins and rows/calculations validated read-only",
+    "source_identical_copies": 29,
+    "edited_documents": 4,
+    "candidate_count": 38,
+    "secret_pattern_scan": "No matching known key/token/private-key/credential URL patterns; not a guarantee of all possible secrets",
+    "personal_user_path_scan": "No absolute personal home-directory paths in exact candidate",
+    "retained_generic_original_paths": "Fixed W3 original generic project identity and system Python installation path only, bytes unchanged",
+    "whitespace_check": "All 38 files: git diff --no-index --check with core.autocrlf=false and core.whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol. Exit 1 represents added-file differences; all stdout/stderr check streams empty. No staging.",
+    "cache_scan": "No __pycache__/.pyc/.pyo under the three release-owned task trees; junctions not traversed",
+    "executor_only": true,
+    "summary_wording_correction": "Audit example path labels initially matched the absolute-path scanner; removed examples, no underlying personal path found. Failed audit log retained locally."
+  },
+  "auxiliary_audit_failure": {
+    "kind": "Initial no-index whitespace check classified original CRLF as trailing whitespace",
+    "impact": "Product/source bytes unchanged; check repeated with explicit cr-at-eol and passed, no whitespace rule suppression beyond CRLF recognition",
+    "original_raw_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "original_raw_stderr_sha256": "4bebf742181faee5441736c1c5900996415a325a72ddaab806782c11ef466e5a",
+    "local_command_record": "w4_report_entry_test/TEST/output/release_20261022_51b5/freeze_attempt1.command.json",
+    "raw_logs_submitted": false
+  },
+  "byte_preservation_revision": {
+    "shared_autocrlf_observed": "true",
+    "observed_line_endings": {
+      "w4_freshness_test/src/freshness_check.py": {
+        "sha256": "c1e8f76fcecb6f04a3706f06d5305bcea24cb0787c420495c69d240406cdc8e8",
+        "crlf": 1380,
+        "lf_without_cr": 0
+      },
+      "w4_freshness_test/tests/test_freshness_check.py": {
+        "sha256": "84994e0eddd665632847ae84a6931c9fe6ee610478649fe574bc666281000615",
+        "crlf": 600,
+        "lf_without_cr": 23
+      }
+    },
+    "scope": "Packaging documentation/evidence only; no product retest",
+    "future_clone": "git clone -c core.autocrlf=false --branch codex/issue-5-test-report-entry-release <repository-url> <new-directory>; verify reviewed SHA-256 before execution",
+    "future_stage": "git -c core.autocrlf=false add -- <each exact approved path>",
+    "required_gates": [
+      "Compare every index blob SHA-256 and exact staged paths to independently reviewed candidate freeze before commit",
+      "Compare every new commit blob SHA-256 to same reviewed candidate before push/PR"
+    ],
+    "read_blob_bytes": "subprocess.run git cat-file blob with capture_output=True; no text decoding or shell pipe of blob bytes",
+    "behavior_verified": {
+      "fresh_clone": false,
+      "index_blob_comparison": false,
+      "commit_blob_comparison": false
+    },
+    "shared_git_config_modified": false,
+    "root_attributes_added": false,
+    "source_and_24_frozen_modified": false
+  },
+  "r2_mkdir_revision": {
+    "review_source": "Coordinator reported both R2 Spec and Standards reviews blocked only on same P2 missing parent directory; task/message IDs not supplied",
+    "defect": "validate_release.py local.mkdir() failed in fresh checkout lacking TEST/output",
+    "patch": "local.mkdir(parents=True); default exist_ok=False retained",
+    "old_validator_sha256": "770567acdad97c06577f206bea698babbb07a0ff9f0f4c7bf9f3a2b764e83535",
+    "new_validator_sha256": "b98931ec6a53b35481a85887c0cbf75f07a7a1b96373d54c92c799ca9121e617",
+    "checks": {
+      "original_missing_parent": {
+        "actual_exit": 1,
+        "exception": "FileNotFoundError",
+        "both_TEST_and_output_absent": true
+      },
+      "fixed_missing_parent": {
+        "actual_probe_exit": 0,
+        "both_TEST_and_output_initially_absent": true,
+        "run_directory_exclusively_created": true,
+        "reached": "first unittest subprocess.run call",
+        "subprocess_mocked_before_execution": true
+      },
+      "same_name": {
+        "actual_probe_exit": 0,
+        "exception": "FileExistsError",
+        "subprocess_calls": 0,
+        "old_marker_bytes_unchanged": true
+      }
+    },
+    "commands": [
+      {
+        "started_at": "2026-10-22T13:00:34.014442+08:00",
+        "ended_at": "2026-10-22T13:00:34.109689+08:00",
+        "exit_code": 1,
+        "expected_exit_code": 1,
+        "environment": {
+          "PYTHONDONTWRITEBYTECODE": "1",
+          "python_flag": "-B",
+          "PYTHONIOENCODING": "utf-8"
+        },
+        "stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "stderr_sha256": "958db9f387de56d5637e8a80469b7225fc6b3032a40d86c72ad56da6e8060039",
+        "script_sha256": "770567acdad97c06577f206bea698babbb07a0ff9f0f4c7bf9f3a2b764e83535",
+        "label": "before",
+        "timezone": "Australia/Perth (UTC+08:00)",
+        "command_summary": "python -B isolated-original/validate_release.py",
+        "raw_command_relative": "w4_report_entry_test/TEST/output/r2_mkdir_cd1529a29ba0/before.command.json",
+        "raw_stdout_relative": "w4_report_entry_test/TEST/output/r2_mkdir_cd1529a29ba0/before.stdout",
+        "raw_stderr_relative": "w4_report_entry_test/TEST/output/r2_mkdir_cd1529a29ba0/before.stderr",
+        "raw_logs_submitted": false,
+        "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+      },
+      {
+        "started_at": "2026-10-22T13:00:56.202824+08:00",
+        "ended_at": "2026-10-22T13:00:56.672938+08:00",
+        "exit_code": 0,
+        "expected_exit_code": 0,
+        "environment": {
+          "PYTHONDONTWRITEBYTECODE": "1",
+          "python_flag": "-B",
+          "PYTHONIOENCODING": "utf-8"
+        },
+        "stdout_sha256": "a6f42c59c288e1c26084b36bc6fe1c0982772b138191fe435c92ff95e6e58dc3",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "script_sha256": "b98931ec6a53b35481a85887c0cbf75f07a7a1b96373d54c92c799ca9121e617",
+        "label": "after_fresh",
+        "timezone": "Australia/Perth (UTC+08:00)",
+        "command_summary": "python -B local-probe.py isolated-fixed/validate_release.py fresh",
+        "raw_command_relative": "w4_report_entry_test/TEST/output/r2_mkdir_cd1529a29ba0/after_fresh.command.json",
+        "raw_stdout_relative": "w4_report_entry_test/TEST/output/r2_mkdir_cd1529a29ba0/after_fresh.stdout",
+        "raw_stderr_relative": "w4_report_entry_test/TEST/output/r2_mkdir_cd1529a29ba0/after_fresh.stderr",
+        "raw_logs_submitted": false,
+        "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+      },
+      {
+        "started_at": "2026-10-22T13:00:56.676937+08:00",
+        "ended_at": "2026-10-22T13:00:56.862151+08:00",
+        "exit_code": 0,
+        "expected_exit_code": 0,
+        "environment": {
+          "PYTHONDONTWRITEBYTECODE": "1",
+          "python_flag": "-B",
+          "PYTHONIOENCODING": "utf-8"
+        },
+        "stdout_sha256": "153ae6293fa4b9062158b7423f711f16aef5aa6950f6247c5757ca344fbd4e3a",
+        "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "script_sha256": "b98931ec6a53b35481a85887c0cbf75f07a7a1b96373d54c92c799ca9121e617",
+        "label": "after_duplicate",
+        "timezone": "Australia/Perth (UTC+08:00)",
+        "command_summary": "python -B local-probe.py isolated-fixed/validate_release.py duplicate",
+        "raw_command_relative": "w4_report_entry_test/TEST/output/r2_mkdir_cd1529a29ba0/after_duplicate.command.json",
+        "raw_stdout_relative": "w4_report_entry_test/TEST/output/r2_mkdir_cd1529a29ba0/after_duplicate.stdout",
+        "raw_stderr_relative": "w4_report_entry_test/TEST/output/r2_mkdir_cd1529a29ba0/after_duplicate.stderr",
+        "raw_logs_submitted": false,
+        "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+      }
+    ],
+    "local_targeted_receipt": "w4_report_entry_test/TEST/output/r2_mkdir_cd1529a29ba0/targeted_checks.json",
+    "local_targeted_receipt_sha256": "bfda812db47fb616f0b51a488d9c801c09b99e6506d9c56d920901520a3ced54",
+    "probe_sha256": "1241231bb15186763c75f2264124089121ca09e744e5b4dc866ff8a351039ae2",
+    "coverage_limit": "Bootstrap directory and collision guard only; original full product results remain prior-version evidence, product suites not rerun",
+    "independent_review": "R3_APPROVE_BOTH_AXES_ON_PREALIGN_FREEZE; per coordinator",
+    "no_source_frozen_product_or_test_changes": true,
+    "execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c"
+  },
+  "original_execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c",
+  "release_base_alignment": {
+    "old_base": "eaa9783878f5310d9e9c42b8a286cf00b623d56c",
+    "release_base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+    "upstream_commit_count": 4,
+    "upstream_commits": [
+      "166e78cca256ce9a12d2d5fc784a0580733efd24 docs: reconcile T01 completion across baseline entries (#16)",
+      "b0a0cc8e68d0b799a7e714011c7c18dd05669216 docs: 整合 AGENTS 接续入口与授权边界 (#15)",
+      "5a28044408ad16f0ba30b28961accb1897d11d2d feat(T01): 可运行工程 Bootstrap 与隔离数据库验收 (#14)",
+      "ff637b712c890162eb61151975aaf0114c1ce707 docs: 完善轻量上下文接续与会话分工规则 (#11)"
+    ],
+    "upstream_changed_paths": [
+      ".env.example",
+      ".github/workflows/t01-quality.yml",
+      ".gitignore",
+      ".pre-commit-config.yaml",
+      ".python-version",
+      "AGENTS.md",
+      "README.md",
+      "alembic.ini",
+      "docs/decisions/ADR-006_共享项目记忆与接续.md",
+      "docs/development/bootstrap.md",
+      "docs/implementation/README.md",
+      "docs/implementation/T01-bootstrap.md",
+      "docs/implementation/T01-delivery.md",
+      "docs/implementation/code-start-gate-v1.md",
+      "docs/implementation/evidence/t01-final-checks.txt",
+      "docs/implementation/evidence/t01-local-checks.txt",
+      "docs/reviews/2026-10-21_轻量上下文管理优化.md",
+      "docs/reviews/2026-10-22_PR11_V1接续兼容补正.md",
+      "docs/reviews/context_management_20261021/audit_input.json",
+      "docs/reviews/context_management_20261021/final_checks.json",
+      "docs/reviews/context_management_20261021/independent_review_r1.json",
+      "docs/reviews/context_management_20261021/line_ending_verification.json",
+      "docs/reviews/context_management_20261021/parent_verification.json",
+      "docs/reviews/context_management_20261021/simulation_evidence.json",
+      "docs/reviews/context_management_20261021/simulation_result.json",
+      "docs/reviews/context_management_20261021/static_checks.json",
+      "docs/reviews/context_management_20261021/v1_compat_verification.json",
+      "docs/workflows/issue-autonomous-execution-v1.md",
+      "migrations/env.py",
+      "migrations/versions/0001_bootstrap.py",
+      "pyproject.toml",
+      "scripts/__init__.py",
+      "scripts/provision_postgres.py",
+      "scripts/verify_bootstrap.py",
+      "scripts/with_local_env.py",
+      "src/trading_system/__init__.py",
+      "src/trading_system/approval/__init__.py",
+      "src/trading_system/cli.py",
+      "src/trading_system/de/__init__.py",
+      "src/trading_system/decision/__init__.py",
+      "src/trading_system/execution/__init__.py",
+      "src/trading_system/governance/__init__.py",
+      "src/trading_system/kernel/__init__.py",
+      "src/trading_system/kernel/primitives.py",
+      "src/trading_system/learning/__init__.py",
+      "src/trading_system/model/__init__.py",
+      "src/trading_system/monitoring/__init__.py",
+      "src/trading_system/pcr/__init__.py",
+      "src/trading_system/platform/__init__.py",
+      "src/trading_system/platform/cas.py",
+      "src/trading_system/platform/clock.py",
+      "src/trading_system/platform/config.py",
+      "src/trading_system/platform/database.py",
+      "src/trading_system/platform/health.py",
+      "src/trading_system/platform/observability.py",
+      "src/trading_system/platform/outbox.py",
+      "src/trading_system/platform/secrets.py",
+      "src/trading_system/portfolio/__init__.py",
+      "src/trading_system/research/__init__.py",
+      "src/trading_system/thesis/__init__.py",
+      "src/trading_system/workflow/__init__.py",
+      "tests/__init__.py",
+      "tests/architecture_guard.py",
+      "tests/private_process.py",
+      "tests/test_architecture.py",
+      "tests/test_foundation.py",
+      "tests/test_postgres.py",
+      "tests/test_postgres_diagnostics.py",
+      "tests/test_private_failure_output.py",
+      "uv.lock"
+    ],
+    "upstream_path_count": 70,
+    "not_documentation_only": true,
+    "description": "PR11 continuity, PR14 T01 bootstrap, PR15 AGENTS integration, PR16 entry reconciliation",
+    "is_fast_forward": true,
+    "exit_code": 0,
+    "object_already_local": true,
+    "fetch_executed": false,
+    "remote_path_overlap_with_candidate_or_local_untracked": false,
+    "candidate38_unchanged_immediately_after_ff": true,
+    "new_product_suite_execution": false,
+    "historical_product_and_R2_execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c",
+    "source_baseline": "Fresh this-turn snapshot, not yesterday hash expectations",
+    "source_git_visible_metadata_count": 12482,
+    "source_current_selected_hash_count": 40,
+    "source_head_index_main_ref_status_and_selected_current_bytes": "unchanged within this turn, checked before/after",
+    "local_evidence": "w4_report_entry_test/TEST/output/basealign_t01_8774365ce8cd",
+    "fast_forward_stdout_sha256": "91377ada4c695908f71816e72e8f934a09a001c7c808e9efb755bf06c76ec09a",
+    "fast_forward_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "independent_review": "TARGETED_ALIGNMENT_AND_T01_INTERACTION_REVIEW_PENDING"
+  },
+  "r3_review_summary": {
+    "source": "Coordinator direct report; review task IDs not supplied",
+    "spec": "APPROVE",
+    "standards": "APPROVE",
+    "blocking_findings": 0,
+    "P2": "CLOSED",
+    "reviewed_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c",
+    "reviewed_freeze_sha256": "3dd1ae14f535ec40991497bdf6871acc9cdc41fd96e606fac945c13c8826914d",
+    "reviewed_manifest_sha256": "1baf208d6d54689f85d002048537f8a7555f288ebae67872a03970de822fef9f",
+    "review_applies_to": "Exact pre-alignment 38-file candidate; does not assert independent review of later base-alignment metadata"
+  },
+  "base_alignment_history": [
+    {
+      "old_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c",
+      "release_base": "eaa9783878f5310d9e9c42b8a286cf00b623d56c",
+      "upstream_commits": [
+        "003002f",
+        "eaa9783"
+      ],
+      "upstream_summary": "PR12 capability governance and PR13 implementation baseline; 16 Markdown paths only",
+      "changed_paths": [
+        "AGENTS.md",
+        "README.md",
+        "docs/decisions/ADR-006_共享项目记忆与接续.md",
+        "docs/decisions/ADR-007_完整V1实施基线与历史路线权威关系.md",
+        "docs/implementation/README.md",
+        "docs/implementation/T01-bootstrap.md",
+        "docs/implementation/baseline-sync-verification.md",
+        "docs/implementation/code-start-gate-v1.md",
+        "docs/implementation/final-implementation-spec-v1.md",
+        "docs/implementation/sources/ip-6d-final-spec-user-20261021.md",
+        "docs/implementation/sources/ip-6e-ticket-breakdown-user-20261022.md",
+        "docs/implementation/ticket-dependency-graph-v1.md",
+        "docs/prebuild/README.md",
+        "docs/reviews/2026-10-19_第三阶段模型能力档案与执行前方案.md",
+        "invariants.md",
+        "roadmap_8weeks.md"
+      ],
+      "fast_forward_exit_code": 0,
+      "remote_changed_paths_disjoint_from_candidate_and_local_untracked": true,
+      "candidate38_unchanged_immediately_after_ff": true,
+      "object_already_local": true,
+      "fetch_executed": false,
+      "source_checkout_head_index_main_ref_status_and_git_visible_metadata_unchanged": true,
+      "source_git_visible_metadata_count": 12478,
+      "source_selected_hashes_unchanged": 48,
+      "no_product_tests_rerun": true,
+      "historical_test_execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c",
+      "r2_targeted_execution_base": "8f091148f47caa1af1c8edbf01870adc0a3aae9c",
+      "new_base_product_execution": "NOT_RUN; upstream docs only, original product/code/input bytes unchanged",
+      "rule_applicability": "Current direct authorization is bounded historical Issue5 package publication. ADR007 preserves existing TEST slice evidence. Full V1/T01 readiness is not authorization to start T01, Issue4 or any implementation here.",
+      "alignment_record_independent_review": "PENDING",
+      "local_alignment_evidence": "w4_report_entry_test/TEST/output/basealign_7dfe455a9413",
+      "raw_alignment_logs_submitted": false,
+      "fast_forward_stdout_sha256": "e2582fe871962162264934e0ab0fc4fd041245c29636633cc818628f93b6e26d",
+      "fast_forward_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    }
+  ],
+  "t01_interaction_checks": {
+    "rules_read": {
+      "AGENTS.md": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "268399810577ca484ebc26d6465f96432bef8a01ee394e9da33a67536499c411",
+        "blob_sha256": "e89383a651b73f8534fcba98eeb07ec113017471271f1de244ba24ece122eaeb",
+        "read": true
+      },
+      "README.md": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "ec49616542320a6e2d2f2421b61369db518475a4a2ba86eb8e4b139fee5a4279",
+        "blob_sha256": "8136f8ce04be697b2e3c0f98addb4bb82c3fd5887251a07b70d11b6ee371d8eb",
+        "read": true
+      },
+      "invariants.md": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "5b9d1ea4c80087ff5f573b9c2e05812ec65ad9638a5e10c8385c6bdba893ca75",
+        "blob_sha256": "d4adc06353570e4fd5c0d22bc8929eb25479e77e3ace194bddf2b34d3e629211",
+        "read": true
+      },
+      "docs/decisions/ADR-005_自动推进与异步人工评审.md": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "62d6fcdf37e8dc3cde02cc179d7374505e10d4618c0d315ba4a1542f0c05b055",
+        "blob_sha256": "bb6e92865a4ec20aefd446d402961e4b551a04fbee7196f45d8ea41b2768819c",
+        "read": true
+      },
+      "docs/decisions/ADR-006_共享项目记忆与接续.md": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "4481043f0b45959b32119529971455492beb3daa7c53af1c634ffbdd031ec806",
+        "blob_sha256": "e49c79e9d7f77736701ccf7fa165b2ec86f90c2a222311bd32c2f73c83966695",
+        "read": true
+      },
+      "docs/decisions/ADR-007_完整V1实施基线与历史路线权威关系.md": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "70351166a7425f56145e8b82b907ec77182f2f9dbdf1e1c86b6fd0bb1d8c8ca0",
+        "blob_sha256": "26de233697dd80c8fc24cd11bce4ec62fa7ecaac8917169df7678500fa28339f",
+        "read": true
+      },
+      "docs/implementation/README.md": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "23a01bc23fa43cc05aa97171f639c902bee3340c4df600d2891965bc9864ab9c",
+        "blob_sha256": "d081ad61b3d84438aa4ddd0db75d86b67198a917b70e869b5c2ca54017c7608c",
+        "read": true
+      },
+      "docs/workflows/git-issue-development-v1.md": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "fec138156026b186d7a78ebd1426c59c25d447d3dca15c820ffb9beb3a6cd36b",
+        "blob_sha256": "890639aa368c03b529f86e09110499f1a5f43d033e3e8ce229c88f58979a23e1",
+        "read": true
+      },
+      "docs/workflows/issue-autonomous-execution-v1.md": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "116b3b5d79937526ddd18229c4d3f1cc80ed6d4c037eed1ca1082981e2b9c4ff",
+        "blob_sha256": "6c9940591fa947e21068f67adcdba2917b9ab6e28622583d300a6bd2f3e15f2f",
+        "read": true
+      },
+      "pyproject.toml": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "b60e42899ab0ad6dbe5afdbb000007f34b36bf1288c85b3ebdde9047f0015040",
+        "blob_sha256": "50e830b41827615e9d2c84db3155c8cc709b10b7b12b2c151b974b3493cd7ac1",
+        "read": true
+      },
+      ".gitignore": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "a8910715358b22c6cf773cb730e0dc537b25fd4818dfa3d42b0902b7d73667ef",
+        "blob_sha256": "d5e8230c9c651695b77a6629c478994516ae043f759a4c6158af7a1f04c60343",
+        "read": true
+      },
+      ".github/workflows/t01-quality.yml": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "94a20e28b2ea1427e74f77536e66d983381c6b1ccd9dfaa402898d8d78325183",
+        "blob_sha256": "e3556912a0c704afc5a8ce11ef307a68be107291302e2f7674de8d979597c314",
+        "read": true
+      },
+      ".pre-commit-config.yaml": {
+        "base": "166e78cca256ce9a12d2d5fc784a0580733efd24",
+        "worktree_sha256": "0245cca4a41ef5fe836931412ba831c6898df1bd0ae7cd40c0d0c14c8eecb80c",
+        "blob_sha256": "d7cebd76bc4cbec5fa156df48a9975e9f8f76c56d8f7d0f7e67e6be1ad6b87d5",
+        "read": true
+      }
+    },
+    "governance_direct_link_missing": [],
+    "current_state_mechanism": "ADR006 minimal handoff stays in original Issue5 delivery; optional project summary absent is not replaced with stale source rules",
+    "optional_current_state_index_present": false,
+    "candidate38_ignored": false,
+    "ignore_command_exit": 1,
+    "ignore_stdout_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "ignore_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "stdlib_ast_imports": {
+      "w4_report_entry_test/src/report_entry.py": [
+        "__future__",
+        "argparse",
+        "datetime",
+        "hashlib",
+        "importlib",
+        "json",
+        "os",
+        "pathlib",
+        "sys",
+        "uuid"
+      ],
+      "w4_report_entry_test/tests/test_report_entry.py": [
+        "contextlib",
+        "importlib",
+        "io",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "subprocess",
+        "sys",
+        "unittest",
+        "urllib",
+        "uuid"
+      ],
+      "w4_report_entry_test/TEST/input/theme_report.py": [
+        "argparse",
+        "datetime",
+        "decimal",
+        "fractions",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "sys",
+        "urllib",
+        "uuid"
+      ],
+      "w4_freshness_test/src/freshness_check.py": [
+        "__future__",
+        "datetime",
+        "hashlib",
+        "importlib",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "sys",
+        "uuid"
+      ],
+      "w4_freshness_test/tests/test_freshness_check.py": [
+        "__future__",
+        "freshness_check",
+        "json",
+        "pathlib",
+        "re",
+        "shutil",
+        "sys",
+        "unittest",
+        "uuid"
+      ],
+      "w4_report_entry_test/evidence/release/validate_release.py": [
+        "datetime",
+        "hashlib",
+        "json",
+        "os",
+        "pathlib",
+        "re",
+        "subprocess",
+        "sys",
+        "urllib",
+        "uuid"
+      ]
+    },
+    "import_smoke": {
+      "python": "3.10.10 (tags/v3.10.10:aad5f6a, Feb  7 2023, 17:20:36) [MSC v.1929 64 bit (AMD64)]",
+      "entry_and_validator_imported": true,
+      "fallback_generator_exact_path": true,
+      "stdlib_and_legacy_only": true,
+      "product_main_run": false,
+      "t01_database_and_install_run": false
+    },
+    "import_stdout_sha256": "83c8a4ac04f6464be13e9e804aa8c62ab100b9b44775573d0c6a7f5308a0b66c",
+    "import_stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "scope": {
+      "legacy_python": "direct installed interpreter, stdlib, explicit file imports; no uv/pip/install/package entry",
+      "t01_python": "pyproject managed >=3.14,<3.15; not invoked by direct legacy script",
+      "wheel_packages": [
+        "src/trading_system"
+      ],
+      "pytest_testpaths": [
+        "tests"
+      ],
+      "mypy_files": [
+        "src",
+        "tests",
+        "migrations",
+        "scripts"
+      ],
+      "ci_ruff_and_precommit_commands": "explicit src tests migrations scripts; pass_filenames=false; architecture hook tests/test_architecture.py only",
+      "future_ci_trigger": "unfiltered push/pull_request triggers T01 quality including uv sync, PostgreSQL install/provision, migration/tests; not triggered in this turn and not Issue5 acceptance",
+      "local_precommit_hook_present": false,
+      "local_precommit_hook_executed": false
+    },
+    "limitations": "Static command/path selection and narrow stdlib import smoke only; future T01 CI outcomes not asserted",
+    "receipt_relative": "w4_report_entry_test/TEST/output/basealign_t01_8774365ce8cd/interaction_checks.json",
+    "receipt_sha256": "5cf4ff75c238b32e3e4b49fe9797dc82b921fe433dcd5c9acb8d790ba5723cbf",
+    "raw_commands_and_streams_submitted": false,
+    "applicability": "Issue5 historical TEST publication remains its own directly authorized task; T01 completion does not authorize T02/#4 or change financial contracts"
+  },
+  "source_protection_this_turn": {
+    "baseline_method": "Current-source snapshot from this turn, not yesterday hashes",
+    "baseline_relative": "w4_report_entry_test/TEST/output/basealign_t01_8774365ce8cd/before.json",
+    "raw_snapshot_submitted": false,
+    "head_index_main_status_git_visible_metadata_unchanged": true,
+    "metadata_count": 12482,
+    "selected_existing_file_hash_count": 40,
+    "full_byte_audit": false
+  }
+}
