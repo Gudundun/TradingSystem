@@ -1,6 +1,6 @@
 # T01｜可运行项目 Bootstrap（工程启动骨架）
 
-状态：唯一初始 Ready Ticket；Blocked by: None；**本次未执行**。后续新 Codex 会话获得 T01 任务后，从本入口读取受控资料，只完成 T01。
+当前状态（2026-10-23）：**T01 已完成限定工程验收，20/20 PASS；[PR #14](https://github.com/Gudundun/TradingSystem/pull/14) 已合并至 main，提交 `5a28044408ad16f0ba30b28961accb1897d11d2d`。** [最终 PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878199097) 与 [push CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878193113) 均为 SUCCESS；[T01 交付记录](T01-delivery.md)保留早期交付与失败现场，最终验收及合并结果见 PR #14。唯一初始 Ready Ticket、Blocked by: None 是规划时点的事实；本入口继续保留原任务包和验收范围供核对，不表示需要重新执行 T01。
 
 ## 受控上下文
 
@@ -21,4 +21,4 @@ TradingSystem 已有 Git 仓库、项目管理文档和未提交成果。T01 在
 
 T01 不实现 WorkflowRun 业务运行（属于 T02）、BYD intake（原件接收）、投资业务逻辑、模型/行情 Provider、Scheduler（调度器）或网页前端。冻结 Owner/契约冲突、以 SQLite 替代 PostgreSQL 集成语义、业务 Domain 依赖 ORM、秘密泄露或测试接触生产库时停止相依实施并上报。普通内部细节在本票授权内自主处理。
 
-历史原包的“创建仓库”按当前已有仓库事实处理，保留现有文件与历史；IP-6D 全文已从[规格入口](final-implementation-spec-v1.md)可读。规格入口中的 VAL-ALIGN-01 属于估值业务契约差异，不属于 T01 的业务范围；实现者不得顺手裁决。T01 完成并实际验收后收尾，T02 仍需新的直接任务；本轮只建议新会话执行 T01，不自动启动。
+历史原包的“创建仓库”按当前已有仓库事实处理，保留现有文件与历史；IP-6D 全文已从[规格入口](final-implementation-spec-v1.md)可读。规格入口中的 VAL-ALIGN-01 属于估值业务契约差异，不属于 T01 的业务范围；实现者不得顺手裁决。T01 已完成并实际验收，已满足 T02 的工程前置依赖；T02 尚未获得本轮实施授权，仍需新的直接任务及本票详细验收上下文。

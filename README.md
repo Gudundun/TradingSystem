@@ -2,7 +2,7 @@
 
 本地 T01 工程入口见 [开发环境复现说明](docs/development/bootstrap.md)。可安装并运行基础设施健康检查；业务能力尚未实现。实际验收状态和未运行项见 [T01 交付记录](docs/implementation/T01-delivery.md)。
 
-当前实施路线同步：2026-10-21。**完整 V1 的当前入口是 [Implementation Baseline（实施基线）](docs/implementation/README.md)，首个可执行 Ticket（开发任务）为 [T01 工程启动骨架](docs/implementation/T01-bootstrap.md)，Initial Ready Frontier = T01 only。** 2026-10-21 的同步仅涉及文档；2026-10-22 的 T01 本地实施与尚未通过的远端 CI 项见上方交付记录。IP-7/IP-8 规划门 PASS 不等于实现验收；Original M0 = OPEN / Formal M0 PASS = NOT CLAIMED。
+当前执行状态更新：2026-10-23（Australia/Perth）。**[T01 工程启动骨架](docs/implementation/T01-bootstrap.md)已完成限定工程验收，20/20 PASS；[PR #14](https://github.com/Gudundun/TradingSystem/pull/14) 已合并至 main，提交为 `5a28044408ad16f0ba30b28961accb1897d11d2d`。** [最终 PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878199097) 与 [push CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878193113) 均为 SUCCESS；[T01 交付记录](docs/implementation/T01-delivery.md)保留早期本地交付及失败现场，最终验收与合并结果见 PR #14。完整 V1 的当前入口是 [Implementation Baseline（实施基线）](docs/implementation/README.md)。2026-10-21 的文档同步及 Initial Ready Frontier（初始依赖上可启动的任务集合）= T01 only 是历史规划事实。T01 已满足 T02 的工程前置依赖；T02 尚未获得本轮实施授权。IP-7/IP-8 规划门 PASS 不等于实现验收；Original M0 = OPEN / Formal M0 PASS = NOT CLAIMED。
 
 后续实现以 **IP-6D + 冻结架构 + 当前正式不变量**为依据，旧 IP-6B Draft WBS 不作直接派单依据。IP-6D 全文现已[原样保存](docs/implementation/final-implementation-spec-v1.md)，IP-6E 的 [24 票交付、45 条直接依赖和验收边界](docs/implementation/ticket-dependency-graph-v1.md)已补齐；不得跳过依赖从 T02/T05/T06 等任意位置开始。估值语义差异及 T24/规划门命名说明均已登记，保留历史原文并限定适用范围。
 
