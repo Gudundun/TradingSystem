@@ -23,6 +23,8 @@ uv run --locked python scripts/provision_postgres.py --bin-dir $pgBin --root $ru
 
 Linux 可对已安装的 PostgreSQL 18 使用相同脚本，`--bin-dir /usr/lib/postgresql/18/bin`，以普通用户运行。Linux CI 的真实执行尚待远端验证。
 
+独立实例显式设置 `unix_socket_directories = ''`，只通过 127.0.0.1 TCP 接入；不使用发行版默认的系统 socket 目录，不要求放宽 `/var/run/postgresql` 权限。初始化脚本通过其现有的集群管理连接读取服务器实际设置，避免只写配置却没有生效；应用身份不增加查看受限设置的权限。
+
 脚本创建仅监听 127.0.0.1 的独立集群，生成独立密码和以下隔离身份：
 
 | 环境 | 数据库 | 数据库身份 | 存储路径 |

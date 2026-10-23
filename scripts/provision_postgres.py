@@ -78,7 +78,11 @@ def provision(bin_dir: Path, root: Path, port: int) -> None:
         )
         raise RuntimeError("PostgreSQL initdb failed")
     with (root / "cluster" / "postgresql.conf").open("a", encoding="utf-8") as stream:
-        stream.write(f"\nlisten_addresses = '127.0.0.1'\nport = {port}\n")
+        # All bootstrap clients use loopback TCP. Distribution builds may default
+        # Unix sockets to a system-owned directory unavailable to an ordinary user.
+        stream.write(
+            f"\nlisten_addresses = '127.0.0.1'\nport = {port}\nunix_socket_directories = ''\n"
+        )
     # Windows server descendants inherit PIPE handles after pg_ctl exits.
     # A file prevents communicate() waiting forever for their inherited handles.
     with (root / "pg_ctl.log").open("w", encoding="utf-8") as control_log:
@@ -108,6 +112,8 @@ def provision(bin_dir: Path, root: Path, port: int) -> None:
         dbname="postgres",
         autocommit=True,
     ) as connection:
+        if connection.execute("SHOW unix_socket_directories").fetchone() != ("",):
+            raise ValueError("Bootstrap requires loopback TCP without Unix sockets")
         for env, password in credentials.items():
             role = f"ts_{env}"
             database = f"ai_investment_{env}"
