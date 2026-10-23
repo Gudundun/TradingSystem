@@ -1,6 +1,6 @@
 # V1 开工门｜规划通过与实现验收分开
 
-2026-10-21；本轮直接用户任务确认以下状态。可核对的历史原件为[实施规划快照](../prebuild/sources/conversations/implementation_all.json)。
+历史规划状态：2026-10-21；当轮直接用户任务确认以下状态。可核对的历史原件为[实施规划快照](../prebuild/sources/conversations/implementation_all.json)。
 
 | 项目 | 正式状态 | 含义 |
 |---|---|---|
@@ -10,13 +10,15 @@
 | IP-7 Implementation Readiness Review | PASS | 实施准备审阅通过 |
 | 已知 Code-Start blocker | 0 | 是批准规划结论，不表示本地输入已无缺失 |
 | IP-8 Implementation Code-Start Gate | PASS | 独立实施开工门通过，不是实现验收 |
-| Initial Ready Frontier | T01 only | 当前首个任务是 T01，未执行 |
+| Initial Ready Frontier | T01 only | 历史规划的初始可启动集合；T01 当前已完成，见下方执行状态 |
 | Original M0 | OPEN | 历史门继续开放，来源债务保留 |
 | Formal M0 PASS | NOT CLAIMED | 不从 IP-8、后续编码或测试倒推原门通过 |
 
 ## 当前实际执行边界
 
-此次授权是实施基线同步，只允许文档、路线权威性和任务入口调整。没有 T01 编码、运行依赖安装、数据库、模型、行情、业务 schema、付费服务或投资行动。上述规划 PASS 也不代表任何 TEST/PROD、CI（自动检查流水线）、备份恢复、生产影子运行或投资效果已通过。
+2026-10-21 的实施基线同步仅授权文档、路线权威性和任务入口调整，当轮未执行 T01 或运行设施。上述规划 PASS 本身不代表实现或运行验收。
+
+截至 2026-10-23，T01 已完成限定工程验收，**20/20 PASS**；[PR #14](https://github.com/Gudundun/TradingSystem/pull/14) 已合并至 main，提交 `5a28044408ad16f0ba30b28961accb1897d11d2d`。[最终 PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878199097) 与 [push CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878193113) 均为 SUCCESS；[交付记录](T01-delivery.md)保留此前阶段，最终结果见 PR #14。T01 已满足 T02 的工程前置依赖；T02 尚未获得本轮实施授权，仍须核对本票详细验收上下文。本轮仅修正文档状态，不启动实施；T01 验收不扩大为生产、备份恢复或投资效果验收。
 
 后续新会话只执行获授权的单张票，按[Git 工作流](../workflows/git-issue-development-v1.md)核对实际工作区、输入、依赖和允许路径。T01 的独立完整包和 IP-6D 全文已保存在项目中，见[正式规格入口](final-implementation-spec-v1.md)。IP-6D 阶段退出的“尚不能编码”是 IP-7/IP-8 前的历史状态，不替代当前开工门。新发现的 VAL-ALIGN-01 只暂停相关估值契约定型与实施，不由同步者自行裁决，也未重做规划门评审。T02–T24 的完整直接依赖、交付与据此整理的验收边界已保存；仍按真实依赖和当前票直接授权推进，不提前启动。T24 原稿中 IP-7/IP-8 Code/Release 的命名差异见任务图 GATE-NAME-01，不回退规划门或冒充实现验收。
 
