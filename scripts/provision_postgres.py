@@ -13,6 +13,22 @@ from pathlib import Path
 
 import psycopg
 from psycopg import sql
+from pydantic import SecretStr
+
+from trading_system.platform.secrets import SecretRedactor
+
+
+def startup_diagnostics(root: Path, passwords: tuple[str, ...], detail: str = "") -> None:
+    """Only called before role creation; never print credential files or raw errors."""
+    redactor = SecretRedactor(tuple(SecretStr(value) for value in passwords))
+    if detail:
+        print(redactor.redact(detail))
+    for name in ("pg_ctl.log", "postgres.log"):
+        file = root / name
+        if file.is_file():
+            tail = "\n".join(file.read_text(encoding="utf-8", errors="replace").splitlines()[-30:])
+            print(f"POSTGRES_STARTUP_DIAGNOSTIC {name}")
+            print(redactor.redact(tail))
 
 
 def provision(bin_dir: Path, root: Path, port: int) -> None:
@@ -36,7 +52,7 @@ def provision(bin_dir: Path, root: Path, port: int) -> None:
     admin_file.write_text(admin_password, encoding="utf-8")
     admin_file.chmod(0o600)
     flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
-    subprocess.run(
+    initialized = subprocess.run(
         [
             str(bin_dir / f"initdb{executable}"),
             "-D",
@@ -49,16 +65,24 @@ def provision(bin_dir: Path, root: Path, port: int) -> None:
             "--encoding=UTF8",
             "--locale=C",
         ],
-        check=True,
+        check=False,
         capture_output=True,
         creationflags=flags,
     )
+    protected = (admin_password, *credentials.values())
+    if initialized.returncode:
+        startup_diagnostics(
+            root,
+            protected,
+            (initialized.stdout + initialized.stderr).decode("utf-8", errors="replace"),
+        )
+        raise RuntimeError("PostgreSQL initdb failed")
     with (root / "cluster" / "postgresql.conf").open("a", encoding="utf-8") as stream:
         stream.write(f"\nlisten_addresses = '127.0.0.1'\nport = {port}\n")
     # Windows server descendants inherit PIPE handles after pg_ctl exits.
     # A file prevents communicate() waiting forever for their inherited handles.
     with (root / "pg_ctl.log").open("w", encoding="utf-8") as control_log:
-        subprocess.run(
+        started = subprocess.run(
             [
                 str(bin_dir / f"pg_ctl{executable}"),
                 "-D",
@@ -68,11 +92,14 @@ def provision(bin_dir: Path, root: Path, port: int) -> None:
                 "-w",
                 "start",
             ],
-            check=True,
+            check=False,
             stdout=control_log,
             stderr=control_log,
             creationflags=flags,
         )
+    if started.returncode:
+        startup_diagnostics(root, protected)
+        raise RuntimeError("PostgreSQL pg_ctl start failed")
     with psycopg.connect(
         host="127.0.0.1",
         port=port,

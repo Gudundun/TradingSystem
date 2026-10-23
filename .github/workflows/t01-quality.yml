@@ -5,6 +5,7 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -12,7 +13,9 @@ jobs:
           version: "0.12.3"
       - run: uv sync --locked
       - name: Install PostgreSQL 18 client and server
+        timeout-minutes: 5
         run: |
+          printf 'Acquire::http::Timeout "20";\nAcquire::https::Timeout "20";\nAcquire::Retries "2";\n' | sudo tee /etc/apt/apt.conf.d/99-t01-network-bounds >/dev/null
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-18
       - name: Provision dedicated DEV and TEST

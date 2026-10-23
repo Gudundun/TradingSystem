@@ -1,5 +1,7 @@
 # T01 本地工程交付与验收记录
 
+本文件主体保留首次本地交付的授权和验收现场。2026-10-22 用户后续已批准本分支推送、创建 PR 和范围内 CI 修复；合并、清理与 T02 仍未授权。发布阶段记录追加在文末，不将此前未运行状态改写成当时已经通过。
+
 任务来源：2026-10-22 用户直接任务《TradingSystem — T01 工程 Bootstrap》。该任务正式授权 T01 工程实施、免费依赖、配置、测试、修复、独立只读审查和本地提交；没有关联 Issue，Issue 状态及原生依赖查询不适用。禁止 push、PR、merge、清理旧 worktree、真实交易、付费模型接口和 T02。
 
 开工声明：仅采用已批准 T01 包及其 20 项验收，技术路线为 Python 3.14、uv、PostgreSQL 18、SQLAlchemy、Alembic、Pydantic、CLI 与本地 CAS。保留冻结 Owner、契约和不变量。IP-8 规划门 PASS 不等于本票实现验收，Original M0 不变。
@@ -76,3 +78,14 @@ pre-commit 初次在候选文件尚未纳入 Git 时输出 `no files to check / 
 实际耗时：最早持久时间点为 2026-10-22 22:00:19 +08:00，最终检查带 UTC 时间戳；全会话完整计时 UNKNOWN。依赖免费，本轮未调用项目付费模型/行情 API；代理自身费用和 Token 用量无计量，UNKNOWN。
 
 建议下一可见成果是针对本地提交的 Git 发布审查，并在另获授权的推送后观察真实 CI；T01 完整验收前不宣称 T02 前置质量已全部满足，本轮不启动 T02。
+
+## Git 发布与远端 CI 续接（2026-10-23）
+
+PR 为 [#14](https://github.com/Gudundun/TradingSystem/pull/14)，head 分支 codex/t01-bootstrap，原始实现提交 358fba3、852145c 均保留。发布前核对最新 main 为 ff637b7（PR #11 已合并）；与最新 main、开放的 PR #9 的合并树检查均无冲突。51 个原始文件全部通过 UTF-8、范围与真实秘密值比对，无数据库/运行产物，源码无机器固定绝对路径。仓库 PRIVATE，未修改其他 PR 或主工作区。
+
+首次真实 CI：
+
+- [push 运行 39800328761](https://github.com/Gudundun/TradingSystem/actions/runs/39800328761)：Python/锁依赖安装和 PostgreSQL 18 安装成功；初始化阶段 `CalledProcessError`，数据库及质量测试尚未执行，结论 FAIL。当时输出不足以确定 initdb/pg_ctl 的具体失败原因，根因 UNKNOWN。
+- [PR 运行 39800330001](https://github.com/Gudundun/TradingSystem/actions/runs/39800330001)：PostgreSQL 安装的包索引获取约 6 小时后取消，后续全跳过，结论 CANCELLED。日志最后停在 Ubuntu 索引获取，不能据此诊断具体网络根因，也不能视为测试已执行。
+
+本轮先增加安装 5 分钟、整任务 20 分钟边界和 apt 连接超时/有限重试；并为 initdb/pg_ctl 失败增加仅在角色创建前调用的诊断输出，明确列出子步骤日志且遮盖本次生成的全部密码，不输出秘密文件。新增合成秘密诊断测试。待新一次真实 CI 返回后再定根因及修复，AC18 仍未通过。运行回执由 GitHub Actions 链接保留。
