@@ -2,7 +2,7 @@
 
 历史基线同步日期：2026-10-21（Australia/Perth）。采用来源：当轮直接用户任务《TradingSystem 实施基线同步》给出的批准结果。当前批准路线为完整 V1；Initial Ready Frontier（初始依赖上可启动的任务集合）= T01 only。该次同步仅涉及文档，未执行 T01；这不是当前执行状态。
 
-**当前执行状态（2026-10-23）：T01 已完成限定工程验收，20/20 PASS；[PR #14](https://github.com/Gudundun/TradingSystem/pull/14) 已合并至 main，提交 `5a28044408ad16f0ba30b28961accb1897d11d2d`。** [最终 PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878199097) 与 [push CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878193113) 均为 SUCCESS；[T01 交付记录](T01-delivery.md)保留早期交付和失败现场，最终结果以 PR #14 为接续证据。T01 已满足 T02 的工程前置依赖，T02 尚未获得本轮实施授权。
+**当前执行状态（2026-10-23）：T01 已完成限定工程验收，20/20 PASS；[PR #14](https://github.com/Gudundun/TradingSystem/pull/14) 已合并至 main，提交 `5a28044408ad16f0ba30b28961accb1897d11d2d`。** [最终 PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878199097) 与 [push CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878193113) 均为 SUCCESS；[T01 交付记录](T01-delivery.md)保留早期交付和失败现场，最终结果以 PR #14 为接续证据。T01 已满足 T02 的工程前置依赖，T02 已获 2026-10-23 用户直接实施授权；本地进度与实际验收见 [T02 交付记录](T02-delivery.md)，远端发布另核授权。
 
 T01–T24 是独立实施任务编号，不等于 GitHub Issue #1–#24，不按编号自动对应。T01 是无关联 Issue 的直接授权任务，由 PR #14 留证；既有研究工作台／有限 TEST Issues 不因 T01 完成而被标为完成或可启动。
 
@@ -35,4 +35,4 @@ IP-6C COMPLETE；IP-6D COMPLETE；IP-6E COMPLETE / APPROVED；IP-7 PASS，已知
 
 Original M0 = OPEN；Formal M0 PASS = NOT CLAIMED。新门不追溯改写旧门。Main／Workflow 正式冻结原文仍为 NOT RECOVERED，见[原来源完整性说明](../prebuild/04_证据索引与会话归档交接.md#8-来源完整性与归档前核对)；VAL-ALIGN-01 仍为 OPEN，沿用[既有登记](final-implementation-spec-v1.md#val-align-01估值必要性与非数值结果语义待澄清)，本轮不重新搜索或裁决。
 
-T01 已完成并通过验收，T02 的 T01 工程前置依赖已满足；这不构成 T02 实施授权。T02 尚未获得本轮实施授权，仍须核对本票详细验收上下文；T02 完成后才出现更多并行空间。T05/T06 的供应方选择最迟各自在对应票前确定，不允许跳过 T01/T02。派单按已保存的精确依赖和交付边界进行，不能只看标题；T09 的估值语义澄清条件另行保留。新实施会话还须核对当前直接授权、资料版本和本票边界；规划门 PASS 不授权本轮编码、安装依赖、数据库、服务、费用或外部写入。
+T01 已完成并通过验收，T02 的 T01 工程前置依赖已满足；这不构成 T02 实施授权。T02 本轮直接授权、清单和证据见 [T02 交付记录](T02-delivery.md)；T02 完成后才出现更多并行空间。T05/T06 的供应方选择最迟各自在对应票前确定，不允许跳过 T01/T02。派单按已保存的精确依赖和交付边界进行，不能只看标题；T09 的估值语义澄清条件另行保留。新实施会话还须核对当前直接授权、资料版本和本票边界；规划门 PASS 不授权本轮编码、安装依赖、数据库、服务、费用或外部写入。

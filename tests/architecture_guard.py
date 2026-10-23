@@ -102,7 +102,9 @@ def violations(root: Path) -> list[str]:
                 target = imported.split(".")
                 if (domain or kernel) and top != "trading_system" and top not in PURE_STDLIB:
                     errors.append(f"{relative}: impure import {imported}")
-                if owner in BUSINESS and top not in sys.stdlib_module_names | {
+                if owner in BUSINESS and top not in sys.stdlib_module_names | (
+                    {"sqlalchemy"} if "infrastructure" in parts else set()
+                ) | {
                     "trading_system",
                     "pydantic",
                 }:

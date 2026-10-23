@@ -21,6 +21,7 @@ def test_repository_boundaries() -> None:
         ("research/domain/bad.py", "open('file')"),
         ("research/domain/bad.py", "from ...platform import database"),
         ("research/application/bad.py", "import openai"),
+        ("workflow/application/bad.py", "from sqlalchemy import text"),
         ("research/application/bad.py", "from trading_system.de.infrastructure import repo"),
         ("research/application/bad.py", "from ...de import infrastructure"),
         ("research/application/bad.py", "from trading_system.de.domain import entity"),
@@ -43,4 +44,11 @@ def test_public_contract_allowed(tmp_path: Path) -> None:
     file = tmp_path / "research" / "application" / "legal.py"
     file.parent.mkdir(parents=True)
     file.write_text("from trading_system.de.contracts import Ref", encoding="utf-8")
+    assert violations(tmp_path) == []
+
+
+def test_orm_allowed_only_in_infrastructure(tmp_path: Path) -> None:
+    file = tmp_path / "workflow" / "infrastructure.py"
+    file.parent.mkdir(parents=True)
+    file.write_text("from sqlalchemy import text", encoding="utf-8")
     assert violations(tmp_path) == []

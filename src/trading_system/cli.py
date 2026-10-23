@@ -12,8 +12,30 @@ from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="system")
-    parser.add_argument("command", choices=["health"])
-    parser.parse_args()
+    parser.add_argument(
+        "command",
+        choices=[
+            "health",
+            "workflow-test",
+            "workflow-resume",
+            "workflow-status",
+            "workflow-recover",
+            "workflow-deliver",
+        ],
+    )
+    parser.add_argument("--key")
+    parser.add_argument("--value", type=int)
+    parser.add_argument("--run-id")
+    parser.add_argument("--max-attempts", type=int)
+    parser.add_argument("--elapsed-seconds", type=float)
+    parser.add_argument("--lease-seconds", type=float)
+    parser.add_argument("--backoff-seconds", type=float)
+    parser.add_argument("--limit", type=int)
+    args = parser.parse_args()
+    if args.command != "health":
+        from trading_system.workflow.entrypoint import workflow_command
+
+        return workflow_command(args, parser)
     started = perf_counter()
     secrets = EnvironmentSecrets()
     try:
