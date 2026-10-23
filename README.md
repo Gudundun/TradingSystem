@@ -1,6 +1,8 @@
 # TradingSystem｜证据驱动投资研究系统
 
-当前实施路线同步：2026-10-21。**完整 V1 的当前入口是 [Implementation Baseline（实施基线）](docs/implementation/README.md)，首个可执行 Ticket（开发任务）为 [T01 工程启动骨架](docs/implementation/T01-bootstrap.md)，Initial Ready Frontier = T01 only。** 本轮仅同步文档，没有执行 T01。IP-7/IP-8 规划门 PASS 不等于实现验收；Original M0 = OPEN / Formal M0 PASS = NOT CLAIMED。
+本地 T01 工程入口见 [开发环境复现说明](docs/development/bootstrap.md)。可安装并运行基础设施健康检查；业务能力尚未实现。实际验收状态和未运行项见 [T01 交付记录](docs/implementation/T01-delivery.md)。
+
+当前实施路线同步：2026-10-21。**完整 V1 的当前入口是 [Implementation Baseline（实施基线）](docs/implementation/README.md)，首个可执行 Ticket（开发任务）为 [T01 工程启动骨架](docs/implementation/T01-bootstrap.md)，Initial Ready Frontier = T01 only。** 2026-10-21 的同步仅涉及文档；2026-10-22 的 T01 本地实施与尚未通过的远端 CI 项见上方交付记录。IP-7/IP-8 规划门 PASS 不等于实现验收；Original M0 = OPEN / Formal M0 PASS = NOT CLAIMED。
 
 后续实现以 **IP-6D + 冻结架构 + 当前正式不变量**为依据，旧 IP-6B Draft WBS 不作直接派单依据。IP-6D 全文现已[原样保存](docs/implementation/final-implementation-spec-v1.md)，IP-6E 的 [24 票交付、45 条直接依赖和验收边界](docs/implementation/ticket-dependency-graph-v1.md)已补齐；不得跳过依赖从 T02/T05/T06 等任意位置开始。估值语义差异及 T24/规划门命名说明均已登记，保留历史原文并限定适用范围。
 
