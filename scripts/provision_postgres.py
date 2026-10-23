@@ -9,6 +9,7 @@ import getpass
 import os
 import secrets
 import subprocess
+import sys
 from pathlib import Path
 
 import psycopg
@@ -51,7 +52,10 @@ def provision(bin_dir: Path, root: Path, port: int) -> None:
     admin_file = root / ".admin-password"
     admin_file.write_text(admin_password, encoding="utf-8")
     admin_file.chmod(0o600)
-    flags = subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0
+    if sys.platform == "win32":
+        flags = subprocess.CREATE_NO_WINDOW
+    else:
+        flags = 0
     initialized = subprocess.run(
         [
             str(bin_dir / f"initdb{executable}"),

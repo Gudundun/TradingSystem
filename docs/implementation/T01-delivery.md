@@ -91,3 +91,5 @@ PR 为 [#14](https://github.com/Gudundun/TradingSystem/pull/14)，head 分支 co
 本轮先增加安装 5 分钟、整任务 20 分钟边界和 apt 连接超时/有限重试；并为 initdb/pg_ctl 失败增加仅在角色创建前调用的诊断输出，明确列出子步骤日志且遮盖本次生成的全部密码，不输出秘密文件。新增合成秘密诊断测试。待新一次真实 CI 返回后再定根因及修复，AC18 仍未通过。运行回执由 GitHub Actions 链接保留。
 
 后续 [42b2e3e 的 PR 运行 39877458596](https://github.com/Gudundun/TradingSystem/actions/runs/39877458596) 安装成功后在启动阶段失败；新诊断确认 PostgreSQL 18.6 已监听 127.0.0.1:55432，但报 `could not create lock file "/var/run/postgresql/.s.PGSQL.55432.lock": Permission denied`。根因为普通用户独立集群使用了发行版默认的系统 socket 目录。本票所有客户端均为本机 TCP，因此显式关闭 Unix socket，并通过初始化时已有的集群管理连接核验服务器实际设置；不提升应用身份权限、不修改系统目录或数据库隔离规则。最初把 SHOW 断言放在应用连接时实测得到 `InsufficientPrivilege`（无权查看受限设置），该反例保留于本轮执行记录，已将核验移到现有初始化管理连接。新提交仍以真实远端复验为准。
+
+[278f286 的运行 39877903408](https://github.com/Gudundun/TradingSystem/actions/runs/39877903408) 已实际通过 PostgreSQL 安装/独立实例启动、Ruff 和格式检查；随后 mypy 在 Linux 报 `Module has no attribute "CREATE_NO_WINDOW"`，迁移与测试仍未执行。本地 `mypy --platform linux` 复现同一错误后，将 Windows 专有常量访问放入 `sys.platform == 'win32'` 分支，使类型检查器按目标平台选择定义；保留原有 Windows 隐藏窗口行为和 Linux flags=0。修复后分别检查 Windows 与 Linux 目标。
