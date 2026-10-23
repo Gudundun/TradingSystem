@@ -20,14 +20,18 @@ class StopSignal(Protocol):
 class Runtime:
     def __init__(self, store: RuntimeStore) -> None:
         self.store = store
+        self.active_claim: Claim | None = None
 
     def tick(self, run_id: str, now: datetime, stop: StopSignal) -> Claim | None:
+        # This field is diagnostic context only; recovery uses durable records.
+        self.active_claim = None
         # Recovery always precedes dispatch; no in-memory retry queue or timer.
         self.store.recover(now)
         if stop.is_set():
             return None
         claim = self.store.claim(run_id, now)
         if claim is not None:
+            self.active_claim = claim
             self.store.publish(claim, now)
             self.store.complete(claim, now)
         return claim

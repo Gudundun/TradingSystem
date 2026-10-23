@@ -379,3 +379,61 @@ def test_actual_delivery_ack_gap_crash(store: PostgresRuntime, engine: Engine) -
         )
         == 2
     )
+
+
+@pytest.mark.parametrize("boundary", ["claim", "publish", "complete"])
+def test_cli_failure_diagnostics_correlate_known_identity(
+    store: PostgresRuntime,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    boundary: str,
+) -> None:
+    from trading_system.cli import main
+
+    key = str(uuid4())
+    # Intentionally include protected data in an exception; it must never be rendered.
+
+    def interrupted(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("synthetic-private-diagnostic " + os.environ["TS_DB_PASSWORD"])
+
+    with monkeypatch.context() as patch:
+        patch.setattr(PostgresRuntime, boundary, interrupted)
+        patch.setattr(
+            sys,
+            "argv",
+            [
+                "system",
+                "workflow-test",
+                "--key",
+                key,
+                "--value",
+                "7",
+                "--max-attempts",
+                "3",
+                "--elapsed-seconds",
+                "300",
+                "--lease-seconds",
+                "10",
+                "--backoff-seconds",
+                "2",
+                "--limit",
+                "3",
+            ],
+        )
+        code = main()
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    if os.environ["TS_DB_PASSWORD"] in output or "synthetic-private-diagnostic" in output:
+        pytest.fail("Workflow diagnostics disclosed protected details", pytrace=False)
+    assert code == 1
+    log = json.loads(captured.err)
+    assert log["module"] == "workflow" and log["operation"] == "workflow-test"
+    assert log["trace_id"] and log["workflow_run_id"]
+    assert log["failure_category"] == "RuntimeError" and log["duration"] >= 0
+    assert bool(log["request_id"]) == (boundary != "claim")
+    assert bool(log["attempt_id"]) == (boundary != "claim")
+    assert json.loads(captured.out) == {"ok": False, "failure_category": "RuntimeError"}
+    # Leave no ambiguous active fixture work: original identities continue after recovery.
+    later = datetime.now(UTC) + timedelta(seconds=13)
+    store.recover(later)
+    finish(store, log["workflow_run_id"], later + timedelta(seconds=2))

@@ -45,6 +45,26 @@ T01 工程依赖已由当前基线记录正式验收合并；本轮授权独立�
 自动恢复边界：仅已注册本地事务合成操作可以在写锁下确认无发布后重试。未知或缺失操作阻断，不伪装确认无外部效果。外部 effect reconciliation、审批等待、生产恢复、完整 Scheduler/Replay 和其他票业务未实现，历史 Main 全文来源债务保留。只证明此最小链与列明反例。
 
 
-最终本地检查：从全新 runtime-v3（127.0.0.1:52508）空 TEST 库运行 `TS_EXPECT_EMPTY_DB=1` 的完整检查入口，**69 passed in 18.18s**，含 22 项真实 PostgreSQL 集成测试；Ruff、format、严格 mypy（50 文件）、health、新迁移版本、四项 pre-commit 均退出 0。[原始脱敏检查回执](evidence/t02-local-checks.txt)。独立 Linux 目标 mypy 通过；没有运行 Linux 程序或远端 CI。本地精确暂存前，对 19 个 UTF-8 变更文件比对本次实例真实密码，无命中。新迁移建立 9 表，重复 upgrade 无新增变化，T01 空库前置与跨库隔离反例保持通过。
+日志修正前的全新空库检查：从全新 runtime-v3（127.0.0.1:52508）空 TEST 库运行 `TS_EXPECT_EMPTY_DB=1` 的完整检查入口，**69 passed in 18.18s**，含 22 项真实 PostgreSQL 集成测试；Ruff、format、严格 mypy（50 文件）、health、新迁移版本、四项 pre-commit 均退出 0。[原始脱敏检查回执](evidence/t02-local-checks.txt)。独立 Linux 目标 mypy 通过；没有运行 Linux 程序或远端 CI。本地精确暂存前，对 19 个 UTF-8 变更文件比对本次实例真实密码，无命中。新迁移建立 9 表，重复 upgrade 无新增变化，T01 空库前置与跨库隔离反例保持通过。
 
 验收清单 1–9 的实现/运行证据见 `tests/test_workflow.py`、`tests/test_workflow_policy.py`、T01 集成测试及上述回执；其中 graceful stop 验证的是 Runtime 协作停止，未实测 Windows 控制台外部发送 Ctrl+C。清单 10 的运行检查通过，独立复核待下方补录。没有使用测试计数外推生产或真实业务能力。
+
+
+## 独立审查及修正
+
+首轮固定审查对象 `999bd33d3f843762863bcc6d4eda33155323b275`，完整 base→HEAD 20 文件。使用 code-review 双轴独立只读流程，审查者均为未参与实现的 Codex / gpt-6.1-sol / medium / default；模型配置与返回一致，实际用量及费用 UNKNOWN。审查者未安装、运行测试或写任何文件；测试数量属于执行方运行证据。
+
+- Standards（规范）首轮：1 项 P2，0 项 P1。新增 Workflow 入口未接入 prebuild 02 §9 规定的结构化诊断，失败不能关联已知 Run/Request/Attempt。原写入者已沿用现有 StructuredLogger/SecretRedactor，诊断写 stderr，固定 trace、命令、耗时与已知身份，保持 stdout 机器结果和不输出异常正文。Runtime 的 active_claim 仅作诊断上下文，不参与恢复 Authority；每次 tick 前清空，避免误归属旧尝试。
+- Spec（规格）首轮：PASS，0 项确认 P1/P2/P3。稳定身份、未知先对账、并发隔离、原子发布、固定版本和来源债务边界符合本最小链；未要求提前完成其他票。
+
+首轮 taskId 后缀分别为 `t02-standards-r1-20261023`、`t02-spec-r1-20261023`，所属 orchestration command `73b27f5f-470a-4242-bd03-505ce1fcbe99`。修正后需要针对新提交的第二轮只读复审，使用新的 `t02-standards-r2-20261023` / `t02-spec-r2-20261023` clientRequestId；最终审查结论以这两轮实际固定 SHA 回执为准，不用首轮 PASS 覆盖改动。
+
+修正验证：领取/发布/完成三个失败边界注入包含受保护值的异常，输出先做秘密检查再断言，确认关联已知身份且无异常正文；配置失败也有 trace。专项 **29 passed in 11.76s**；完整复验 **73 passed in 29.84s**，含 **25 项 PostgreSQL 集成测试**，Ruff/format/mypy（50 文件）/health/四项 pre-commit 全部退出 0。Windows/Linux 目标 mypy 均通过。[修正后检查回执](evidence/t02-final-checks.txt)。该次用已迁移 TEST 库，空库证据仍来自前一回执，不混为一次执行。
+
+额外人工命令实跑：runtime-v3 DEV 先迁到 `0001_bootstrap`，health 正确报告 REVISION_MISMATCH；升级 head 后 health 正常且 revision=`0002_workflow`。TEST 上两次相同 `t02-local-acceptance-v3` CLI 命令返回同一 Run `a3c743bf-7698-45bb-be9c-206c75e3b6db`、同两 Request/Result 引用，各 1 Attempt；随后 `workflow-deliver --limit 100` 实际投递 2 项。该演示在日志修正前执行，修正后行为由完整回归覆盖。
+
+## 下一依赖与停止点
+
+T02 在本分支通过本地检查并完成独立复审后，依赖图下一集合为 T03、T05、T06、T07、T11（均直接依赖 T02；工程底座 T01 已满足）。它们均未启动，仍需逐票直接授权与必要输入。推荐下一可见成果为 T03 的人工 PDF→原件证据链；T05/T06 另有供应商选择/用途/费用边界，T07/T11 按各自正式契约复审。不得从本地 T02 候选推断远端 main 已具有该能力；新工作区需包含本地交付提交或另获授权发布后的版本。
+
+收尾保留当前 branch/worktree、runtime-v1 失败现场及 runtime-v2/v3；不清理，不推送、不建 PR、不改 Issue。当前本地能力限合成操作。整体 V1、生产/备份恢复、真实业务模型与投资效果未验收。人工使用价值未验证，不需要当前范围的用户决策；本任务后停止，不自动启动下游。

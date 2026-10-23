@@ -9,6 +9,8 @@ uv run --locked python scripts/with_local_env.py --root $runtime --environment T
 uv run --locked python scripts/with_local_env.py --root $runtime --environment TEST -- uv run --locked system workflow-test --key demo-001 --value 7 --max-attempts 3 --elapsed-seconds 300 --lease-seconds 10 --backoff-seconds 2 --limit 3
 ```
 
+诊断日志写入 stderr（标准错误流），含命令、trace_id、耗时、失败类别及已知 Run/Request/Attempt 身份，经过既有 SecretRedactor 脱敏；不输出异常正文。stdout（标准输出）保留机器可读结果。
+
 命令输出 Run ID、两个 Request ID、Attempt 数量、稳定 completion identity 与精确 result_ref。成功退出 0；尚未完成或处理器阻断退出 2；技术错误退出 1，只输出错误类别。第一次发布值 7，第二步依赖第一次已发布引用，发布 49。结果是合成测试 fixture（测试支架），不属于任何投资领域 Authority。初始输入、环境、定义和显式执行预算被固定保存；重试只增加 Attempt。此例不涉及 PIT、投资 Policy 或业务 Current，不能据此宣布它们已验收。
 
 相同 `--key` 及相同参数返回原 Run；同 key 异参数报 WorkflowConflict。`--limit` 是本次命令最多执行的步数，不是持久重试政策。CLI 没有后台定时循环，退避未到会退出，下次启动重新读取持久条件。
