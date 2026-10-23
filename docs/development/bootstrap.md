@@ -65,7 +65,9 @@ Alembic（数据库结构版本迁移工具）创建 14 个 Owner 命名空间�
 再次启动时 Windows 应隐藏窗口；用下列命令（Linux 用相同 pg_ctl 参数即可）：
 
 ```powershell
-Start-Process -WindowStyle Hidden -Wait -FilePath "$pgBin/pg_ctl.exe" -ArgumentList @('-D', "$runtime/cluster", '-l', "$runtime/postgres.log", '-w', 'start')
+$starter = Start-Process -WindowStyle Hidden -PassThru -FilePath "$pgBin/pg_ctl.exe" -ArgumentList @('-D', "$runtime/cluster", '-l', "$runtime/postgres.log", '-w', 'start')
+$starter.WaitForExit()
+if ($starter.ExitCode -ne 0) { throw 'PostgreSQL start failed; inspect external startup logs' }
 ```
 
 ## 配置与模块边界
