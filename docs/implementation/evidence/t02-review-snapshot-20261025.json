@@ -1,0 +1,24 @@
+{
+  "recorded_at": "2026-10-25T11:17:22.222979+00:00",
+  "review_input_head": "325fd89654949a85682c9ed1a86cdbcc19625fdc",
+  "code_reference_commit": "9d6a372c67f55966d9b7d543c404bb8e364e69a0",
+  "src_tests_migrations_equal": true,
+  "tree_listing_sha256": "ef5773b5738dc73d6e7ba6a6192f423213b0b95928a22500780af7c1d4ee6adc",
+  "git_blobs": {
+    "src/trading_system/workflow/application.py": "1bc68c3618a19fd2f4e00b566ae900818eb97393",
+    "src/trading_system/workflow/entrypoint.py": "78f8d97cdc82b2ed9b1523e2daffac2009171c44",
+    "src/trading_system/platform/observability.py": "0a38aa28bf3d3751852183db529cd704bcfa91c2",
+    "src/trading_system/platform/secrets.py": "34bda4a62d47fc1d8aea120b8448b03ea898e3f0",
+    "tests/test_workflow.py": "20db564e910314c03b6efd69237d499c5d43838f",
+    "tests/test_workflow_policy.py": "c3f6029732cf8432cd585b2cd57f545cba86c9b4",
+    "docs/implementation/evidence/t02-final-checks.txt": "1f8f279f00bb131babff36cc157d69e388205989"
+  },
+  "historical_test_receipt": {
+    "path": "docs/implementation/evidence/t02-final-checks.txt",
+    "reported_total": 73,
+    "reported_seconds": 29.84,
+    "execution_sha_in_original_receipt": "UNKNOWN",
+    "rerun_this_session": false
+  },
+  "purpose": "Bind current review inputs to Git blobs; does not retroactively prove an unrecorded historical execution hash."
+}
