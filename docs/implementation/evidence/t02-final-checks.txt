@@ -1,0 +1,32 @@
+T02 diagnostic correction verification; runtime-v3 existing TEST database.
+TS_EXPECT_EMPTY_DB not set; original fresh-empty receipt retained separately.
+2026-10-23 Australia/Perth; no migration changed since 999bd33.
+COMMAND uv sync --locked
+Resolved 37 packages in 1ms
+Checked 37 packages in 4ms
+EXIT 0
+COMMAND uv run --locked ruff check src tests migrations scripts
+All checks passed!
+EXIT 0
+COMMAND uv run --locked ruff format --check src tests migrations scripts
+50 files already formatted
+EXIT 0
+COMMAND uv run --locked mypy
+Success: no issues found in 50 source files
+EXIT 0
+COMMAND uv run --locked pytest -q
+........................................................................ [ 98%]
+.                                                                        [100%]
+73 passed in 29.84s
+EXIT 0
+COMMAND uv run --locked system health
+{"timestamp": "2026-10-23T09:53:37.157538+00:00", "module": "platform", "operation": "system.health", "trace_id": "412fdd1d-b2f5-41ff-b569-ae3b0e9c1101", "workflow_run_id": null, "request_id": null, "attempt_id": null, "failure_category": null, "duration": 0.33418089999759104, "details": {"ok": true, "environment": "TEST", "identity": {"database": "ai_investment_test", "db_user": "ts_test", "storage_namespace": "test", "python": "3.14.7"}, "checks": {"configuration": {"ok": true}, "database": {"ok": true}, "identity": {"ok": true}, "revision": {"ok": true, "revision": "0002_workflow"}, "storage": {"ok": true}}}}
+EXIT 0
+COMMAND uv run --locked pre-commit run --all-files
+Ruff lint (locked).......................................................Passed
+Ruff format (locked).....................................................Passed
+mypy (locked)............................................................Passed
+architecture boundaries (locked).........................................Passed
+EXIT 0
+COMMAND git diff --check
+EXIT 0

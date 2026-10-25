@@ -1,0 +1,535 @@
+"""PostgreSQL control repository. Run-row locking establishes one lock order.
+
+The only installed capability is the synthetic local-transaction fixture. An
+unavailable/unsupported handler blocks dispatch; no external effect is inferred absent.
+"""
+
+import json
+from dataclasses import asdict
+from datetime import datetime, timedelta
+from typing import Any, cast
+from uuid import uuid4
+
+from sqlalchemy import Connection, Engine, RowMapping, text
+
+from trading_system.platform import test_operation
+from trading_system.workflow.contracts import Claim, ExecutionPolicy, LeaseLost, WorkflowConflict
+
+DEFINITION = "t02.local-square@1"
+OPERATIONS = frozenset({"test.seed@1", "test.square@1"})
+TERMINAL = frozenset({"SUCCEEDED", "TERMINAL_FAILURE", "CANCELLED", "OBSOLETE"})
+
+
+def _one(c: Connection, sql: str, **params: Any) -> RowMapping:
+    return c.execute(text(sql), params).mappings().one()
+
+
+def _history(c: Connection, entity: str, state: str, reason: str, now: datetime) -> None:
+    c.execute(
+        text("""INSERT INTO workflow.transitions(entity_id,state,reason,recorded_at)
+        VALUES (:entity,:state,:reason,:now)"""),
+        {"entity": entity, "state": state, "reason": reason, "now": now},
+    )
+
+
+class PostgresRuntime:
+    def __init__(
+        self,
+        engine: Engine,
+        environment: str,
+        definitions: frozenset[str] = frozenset({DEFINITION}),
+        fixed_test_time: bool = False,
+    ) -> None:
+        if environment not in {"DEV", "TEST"}:
+            raise ValueError("T02 fixture refuses PROD")
+        with engine.connect() as c:
+            identity = c.execute(text("SELECT current_database(), current_user")).one()
+            if identity != (f"ai_investment_{environment.lower()}", f"ts_{environment.lower()}"):
+                raise ValueError("Runtime database identity mismatch")
+        self.engine = engine
+        self.environment = environment
+        self.definitions = definitions
+        if fixed_test_time and environment != "TEST":
+            raise ValueError("Fixed time is TEST-only")
+        self.fixed_test_time = fixed_test_time
+
+    def _time(self, c: Connection, requested: datetime) -> datetime:
+        if requested.tzinfo is None or requested.utcoffset() is None:
+            raise ValueError("Timezone-aware time required")
+        if self.fixed_test_time:
+            return requested
+        # Server wall clock read AFTER lock acquisition: lock waits cannot extend a lease.
+        return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+
+    def admit(self, intake_key: str, value: int, policy: ExecutionPolicy, now: datetime) -> str:
+        if not intake_key or len(intake_key) > 200 or abs(value) > 1_000_000:
+            raise ValueError("Invalid synthetic operation input")
+        specification = {
+            "value": value,
+            "policy": asdict(policy),
+            "environment": self.environment,
+            "definition": DEFINITION,
+        }
+        encoded = json.dumps(specification, sort_keys=True)
+        run_id = str(uuid4())
+        with self.engine.begin() as c:
+            now = self._time(c, now)
+            inserted = c.scalar(
+                text("""INSERT INTO workflow.runs
+                (id,intake_key,definition,specification,state,created_at,deadline)
+                VALUES (:id,:key,:definition,CAST(:spec AS jsonb),'PENDING',:now,:deadline)
+                ON CONFLICT (intake_key) DO NOTHING RETURNING id"""),
+                {
+                    "id": run_id,
+                    "key": intake_key,
+                    "definition": DEFINITION,
+                    "spec": encoded,
+                    "now": now,
+                    "deadline": now + timedelta(seconds=policy.elapsed_seconds),
+                },
+            )
+            if inserted is None:
+                old = _one(c, "SELECT * FROM workflow.runs WHERE intake_key=:key", key=intake_key)
+                if old["specification"] != specification:
+                    raise WorkflowConflict("Intake identity content conflict")
+                return str(old["id"])
+            previous = None
+            for step, operation in enumerate(("test.seed@1", "test.square@1")):
+                request_id = str(uuid4())
+                state = "READY" if previous is None else "PENDING"
+                c.execute(
+                    text("""INSERT INTO workflow.requests
+                    (id,run_id,step,operation,specification,completion_id,state)
+                    VALUES (:id,:run,:step,:op,CAST(:spec AS jsonb),:completion,:state)"""),
+                    {
+                        "id": request_id,
+                        "run": run_id,
+                        "step": step,
+                        "op": operation,
+                        "spec": encoded,
+                        "completion": str(uuid4()),
+                        "state": state,
+                    },
+                )
+                if previous:
+                    c.execute(
+                        text("""INSERT INTO workflow.dependencies
+                        (request_id,producer_id,state) VALUES (:id,:producer,'UNRESOLVED')"""),
+                        {"id": request_id, "producer": previous},
+                    )
+                _history(c, request_id, state, "ADMIT_NEW", now)
+                previous = request_id
+            _history(c, run_id, "PENDING", "ADMIT_NEW", now)
+        return run_id
+
+    def _run(self, c: Connection, run_id: str) -> RowMapping:
+        run = _one(c, "SELECT * FROM workflow.runs WHERE id=:id FOR UPDATE", id=run_id)
+        if run["specification"]["environment"] != self.environment:
+            raise ValueError("Execution environment mismatch")
+        return run
+
+    def _available(self, c: Connection, run: RowMapping) -> bool:
+        operations = set(
+            c.scalars(
+                text("SELECT operation FROM workflow.requests WHERE run_id=:id"), {"id": run["id"]}
+            )
+        )
+        return run["definition"] in self.definitions and operations <= OPERATIONS
+
+    def _finish(
+        self, c: Connection, request: RowMapping, attempt_id: str, result_id: str, now: datetime
+    ) -> None:
+        c.execute(
+            text("UPDATE workflow.attempts SET state='SUCCEEDED' WHERE id=:id"), {"id": attempt_id}
+        )
+        c.execute(
+            text("""UPDATE workflow.requests SET state='SUCCEEDED', result_ref=:ref,
+            retry_at=NULL WHERE id=:id"""),
+            {"ref": result_id, "id": request["id"]},
+        )
+        _history(c, attempt_id, "SUCCEEDED", "PUBLICATION_RECONCILED", now)
+        _history(c, str(request["id"]), "SUCCEEDED", "CANONICAL_COMPLETION", now)
+
+    def _retry(
+        self,
+        c: Connection,
+        run: RowMapping,
+        request: RowMapping,
+        attempt_id: str,
+        now: datetime,
+        reason: str,
+    ) -> None:
+        policy = run["specification"]["policy"]
+        retry_at = now + timedelta(seconds=policy["backoff_seconds"])
+        allowed = request["attempts"] < policy["max_attempts"] and retry_at < run["deadline"]
+        state = "RETRYABLE_FAILURE" if allowed else "TERMINAL_FAILURE"
+        c.execute(
+            text("""UPDATE workflow.requests SET state=:state,retry_at=:retry WHERE id=:id"""),
+            {"state": state, "retry": retry_at if allowed else None, "id": request["id"]},
+        )
+        _history(
+            c, attempt_id, "FAILED" if reason == "TECHNICAL_FAILURE" else "TIMED_OUT", reason, now
+        )
+        _history(c, str(request["id"]), state, reason, now)
+
+    def _refresh(self, c: Connection, run: RowMapping, now: datetime) -> None:
+        # Published result refs, not upstream success alone, satisfy dependencies.
+        c.execute(
+            text("""UPDATE workflow.dependencies d SET state='SATISFIED',result_ref=p.result_id
+            FROM workflow.requests r, platform.t02_publications p
+            WHERE d.producer_id=r.id AND r.run_id=:run AND r.state='SUCCEEDED'
+              AND p.completion_id=r.completion_id AND p.result_id=r.result_ref
+              AND d.state='UNRESOLVED'"""),
+            {"run": run["id"]},
+        )
+        ready = c.scalars(
+            text("""UPDATE workflow.requests r SET state='READY'
+            WHERE run_id=:run AND state='PENDING' AND NOT EXISTS
+            (SELECT 1 FROM workflow.dependencies d WHERE d.request_id=r.id AND d.state!='SATISFIED')
+            RETURNING id"""),
+            {"run": run["id"]},
+        ).all()
+        for request_id in ready:
+            _history(c, request_id, "READY", "DEPENDENCIES_PUBLISHED", now)
+        states = set(
+            c.scalars(
+                text("SELECT state FROM workflow.requests WHERE run_id=:id"), {"id": run["id"]}
+            )
+        )
+        state = "SUCCEEDED" if states == {"SUCCEEDED"} else "RUNNING"
+        if "TERMINAL_FAILURE" in states:
+            state = "TERMINAL_FAILURE"
+            c.execute(
+                text("""UPDATE workflow.dependencies d SET state='IMPOSSIBLE'
+                FROM workflow.requests r WHERE d.producer_id=r.id AND r.run_id=:run
+                AND r.state='TERMINAL_FAILURE' AND d.state='UNRESOLVED'"""),
+                {"run": run["id"]},
+            )
+            cancelled = c.scalars(
+                text("""UPDATE workflow.requests SET state='CANCELLED',retry_at=NULL
+                WHERE run_id=:run AND state IN ('PENDING','READY','RETRYABLE_FAILURE')
+                RETURNING id"""),
+                {"run": run["id"]},
+            ).all()
+            for request_id in cancelled:
+                _history(c, request_id, "CANCELLED", "WORKFLOW_TERMINAL_FAILURE", now)
+        if state != run["state"]:
+            c.execute(
+                text("UPDATE workflow.runs SET state=:state WHERE id=:id"),
+                {"state": state, "id": run["id"]},
+            )
+            _history(c, str(run["id"]), state, "COMPLETION_CONTRACT", now)
+
+    def recover(self, now: datetime) -> list[str]:
+        blocked: list[str] = []
+        with self.engine.begin() as c:
+            runs = (
+                c.execute(
+                    text("""SELECT * FROM workflow.runs
+                WHERE state NOT IN ('SUCCEEDED','TERMINAL_FAILURE','CANCELLED','OBSOLETE')
+                ORDER BY id FOR UPDATE SKIP LOCKED""")
+                )
+                .mappings()
+                .all()
+            )
+            for run in runs:
+                now = self._time(c, now)
+                if run["specification"]["environment"] != self.environment:
+                    raise ValueError("Execution environment mismatch")
+                if not self._available(c, run):
+                    c.execute(
+                        text(
+                            "UPDATE workflow.runs SET blocked_reason='HANDLER_UNAVAILABLE' "
+                            "WHERE id=:id"
+                        ),
+                        {"id": run["id"]},
+                    )
+                    blocked.append(str(run["id"]))
+                    continue
+                c.execute(
+                    text("UPDATE workflow.runs SET blocked_reason=NULL WHERE id=:id"),
+                    {"id": run["id"]},
+                )
+                requests = (
+                    c.execute(
+                        text("SELECT * FROM workflow.requests WHERE run_id=:id ORDER BY step"),
+                        {"id": run["id"]},
+                    )
+                    .mappings()
+                    .all()
+                )
+                for request in requests:
+                    if request["state"] in TERMINAL:
+                        continue
+                    active = (
+                        c.execute(
+                            text("""SELECT * FROM workflow.attempts WHERE request_id=:id
+                        AND state IN ('CREATED','DISPATCHED','RUNNING','RECONCILING')"""),
+                            {"id": request["id"]},
+                        )
+                        .mappings()
+                        .one_or_none()
+                    )
+                    if active is not None:
+                        # A committed publication can outlive its lost response.
+                        publication = c.execute(
+                            text("""SELECT result_id FROM platform.t02_publications
+                            WHERE completion_id=:id"""),
+                            {"id": request["completion_id"]},
+                        ).scalar()
+                        if publication is not None:
+                            self._finish(c, request, str(active["id"]), str(publication), now)
+                        elif active["lease_until"] <= now:
+                            c.execute(
+                                text(
+                                    "UPDATE workflow.attempts SET state='RECONCILING' WHERE id=:id"
+                                ),
+                                {"id": active["id"]},
+                            )
+                            _history(c, str(active["id"]), "RECONCILING", "LEASE_EXPIRED", now)
+                            # Only these registered local-transaction operations can prove absence.
+                            # The run lock fences every writer, so a late worker cannot publish.
+                            c.execute(
+                                text("""UPDATE workflow.attempts SET state='TIMED_OUT',
+                                failure_class='CONFIRMED_NO_LOCAL_PUBLICATION' WHERE id=:id"""),
+                                {"id": active["id"]},
+                            )
+                            self._retry(
+                                c,
+                                run,
+                                request,
+                                str(active["id"]),
+                                now,
+                                "CONFIRMED_NO_LOCAL_PUBLICATION",
+                            )
+                    elif now >= run["deadline"]:
+                        c.execute(
+                            text("""UPDATE workflow.requests SET state='TERMINAL_FAILURE',
+                            retry_at=NULL WHERE id=:id"""),
+                            {"id": request["id"]},
+                        )
+                        _history(c, str(request["id"]), "TERMINAL_FAILURE", "ELAPSED_BUDGET", now)
+                    elif request["state"] == "RETRYABLE_FAILURE" and request["retry_at"] <= now:
+                        c.execute(
+                            text(
+                                "UPDATE workflow.requests SET state='READY',retry_at=NULL "
+                                "WHERE id=:id"
+                            ),
+                            {"id": request["id"]},
+                        )
+                        _history(c, str(request["id"]), "READY", "RETRY_CONDITION_MET", now)
+                self._refresh(c, run, now)
+        return blocked
+
+    def claim(self, run_id: str, now: datetime) -> Claim | None:
+        with self.engine.begin() as c:
+            run = self._run(c, run_id)
+            now = self._time(c, now)
+            if run["state"] in TERMINAL or now >= run["deadline"] or not self._available(c, run):
+                return None
+            request = (
+                c.execute(
+                    text("""SELECT * FROM workflow.requests WHERE run_id=:run
+                AND state='READY' ORDER BY step LIMIT 1 FOR UPDATE"""),
+                    {"run": run_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if request is None:
+                return None
+            if request["attempts"] >= run["specification"]["policy"]["max_attempts"]:
+                raise ValueError("Attempt budget exhausted")
+            refs = c.scalars(
+                text("""SELECT result_ref FROM workflow.dependencies WHERE request_id=:id
+                AND state='SATISFIED' ORDER BY producer_id"""),
+                {"id": request["id"]},
+            ).all()
+            value = run["specification"]["value"]
+            if request["operation"] == "test.square@1":
+                value = int(
+                    c.scalar(
+                        text("SELECT value FROM platform.t02_results WHERE id=:id"), {"id": refs[0]}
+                    )
+                )
+            attempt_id = str(uuid4())
+            until = min(
+                now + timedelta(seconds=run["specification"]["policy"]["lease_seconds"]),
+                cast(datetime, run["deadline"]),
+            )
+            context = {
+                "definition": run["definition"],
+                "operation": request["operation"],
+                "value": value,
+                "input_refs": list(refs),
+                "environment": self.environment,
+                "policy": run["specification"]["policy"],
+            }
+            c.execute(
+                text("""INSERT INTO workflow.attempts
+                (id,request_id,ordinal,state,context,started_at,lease_until)
+                VALUES (:id,:request,:ordinal,'RUNNING',CAST(:context AS jsonb),:now,:until)"""),
+                {
+                    "id": attempt_id,
+                    "request": request["id"],
+                    "ordinal": request["attempts"] + 1,
+                    "context": json.dumps(context),
+                    "now": now,
+                    "until": until,
+                },
+            )
+            c.execute(
+                text(
+                    "UPDATE workflow.requests SET state='RUNNING',attempts=attempts+1 WHERE id=:id"
+                ),
+                {"id": request["id"]},
+            )
+            c.execute(text("UPDATE workflow.runs SET state='RUNNING' WHERE id=:id"), {"id": run_id})
+            _history(c, attempt_id, "RUNNING", "PERSIST_BEFORE_DISPATCH", now)
+            _history(c, str(request["id"]), "RUNNING", "ATTEMPT_CLAIMED", now)
+            return Claim(
+                run_id,
+                str(request["id"]),
+                attempt_id,
+                str(request["completion_id"]),
+                str(request["operation"]),
+                value,
+                until,
+            )
+
+    def _fence(self, c: Connection, claim: Claim, now: datetime) -> RowMapping:
+        run = self._run(c, claim.run_id)
+        now = self._time(c, now)
+        attempt = _one(c, "SELECT * FROM workflow.attempts WHERE id=:id", id=claim.attempt_id)
+        request = _one(c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id)
+        context = attempt["context"]
+        if (
+            run["state"] in TERMINAL
+            or request["state"] != "RUNNING"
+            or request["run_id"] != claim.run_id
+            or attempt["request_id"] != claim.request_id
+            or request["completion_id"] != claim.completion_id
+            or context["operation"] != claim.operation
+            or context["value"] != claim.value
+            or attempt["state"] != "RUNNING"
+            or attempt["lease_until"] <= now
+            or run["deadline"] <= now
+            or not self._available(c, run)
+        ):
+            raise LeaseLost("Attempt is no longer eligible")
+        return request
+
+    def renew(self, claim: Claim, now: datetime) -> datetime:
+        with self.engine.begin() as c:
+            self._fence(c, claim, now)
+            now = self._time(c, now)
+            run = self._run(c, claim.run_id)
+            until = min(
+                now + timedelta(seconds=run["specification"]["policy"]["lease_seconds"]),
+                cast(datetime, run["deadline"]),
+            )
+            c.execute(
+                text("UPDATE workflow.attempts SET lease_until=:until WHERE id=:id"),
+                {"until": until, "id": claim.attempt_id},
+            )
+            _history(c, claim.attempt_id, "RUNNING", "LEASE_RENEWED", now)
+            return until
+
+    def publish(self, claim: Claim, now: datetime) -> str:
+        with self.engine.begin() as c:
+            self._run(c, claim.run_id)
+            now = self._time(c, now)
+            self._fence(c, claim, now)
+            value = test_operation.compute(claim.operation, claim.value)
+            return test_operation.publish(
+                c, claim.completion_id, claim.attempt_id, claim.operation, value, now
+            )
+
+    def complete(self, claim: Claim, now: datetime) -> None:
+        with self.engine.begin() as c:
+            run = self._run(c, claim.run_id)
+            now = self._time(c, now)
+            request = _one(c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id)
+            if request["state"] == "SUCCEEDED":
+                return
+            self._fence(c, claim, now)
+            result = c.scalar(
+                text("SELECT result_id FROM platform.t02_publications WHERE completion_id=:id"),
+                {"id": claim.completion_id},
+            )
+            if result is None:
+                raise ValueError("No published result")
+            self._finish(c, request, claim.attempt_id, str(result), now)
+            self._refresh(c, run, now)
+
+    def fail(self, claim: Claim, now: datetime) -> None:
+        with self.engine.begin() as c:
+            self._run(c, claim.run_id)
+            now = self._time(c, now)
+            request = self._fence(c, claim, now)
+            # A lost publication response is not a confirmed technical failure.
+            if c.scalar(
+                text("SELECT result_id FROM platform.t02_publications WHERE completion_id=:id"),
+                {"id": claim.completion_id},
+            ):
+                raise ValueError("Publication exists; reconcile instead")
+            c.execute(
+                text(
+                    "UPDATE workflow.attempts SET state='FAILED',"
+                    "failure_class='TECHNICAL_FAILURE' WHERE id=:id"
+                ),
+                {"id": claim.attempt_id},
+            )
+            run = self._run(c, claim.run_id)
+            self._retry(c, run, request, claim.attempt_id, now, "TECHNICAL_FAILURE")
+            self._refresh(c, run, now)
+
+    def deliver(self, limit: int, now: datetime, *, acknowledge: bool = True) -> int:
+        if limit < 1:
+            raise ValueError("Delivery limit must be positive")
+        with self.engine.begin() as c:
+            now = self._time(c, now)
+            events = (
+                c.execute(
+                    text("""SELECT * FROM platform.t02_outbox
+                WHERE NOT acknowledged ORDER BY id LIMIT :limit FOR UPDATE SKIP LOCKED"""),
+                    {"limit": limit},
+                )
+                .mappings()
+                .all()
+            )
+            for event in events:
+                test_operation.delivered_effect(c, str(event["id"]), str(event["result_id"]), now)
+                c.execute(
+                    text("UPDATE platform.t02_outbox SET deliveries=deliveries+1 WHERE id=:id"),
+                    {"id": event["id"]},
+                )
+        # Deliberate separate delivery acknowledgement boundary: duplicate delivery is safe.
+        if acknowledge:
+            with self.engine.begin() as c:
+                for event in events:
+                    c.execute(
+                        text("UPDATE platform.t02_outbox SET acknowledged=true WHERE id=:id"),
+                        {"id": event["id"]},
+                    )
+        return len(events)
+
+    def status(self, run_id: str) -> dict[str, Any]:
+        with self.engine.connect() as c:
+            run = _one(c, "SELECT * FROM workflow.runs WHERE id=:id", id=run_id)
+            requests = (
+                c.execute(
+                    text("""SELECT id,step,state,attempts,completion_id,result_ref,retry_at
+                FROM workflow.requests WHERE run_id=:id ORDER BY step"""),
+                    {"id": run_id},
+                )
+                .mappings()
+                .all()
+            )
+            return {
+                "run_id": run_id,
+                "state": run["state"],
+                "definition": run["definition"],
+                "blocked_reason": run["blocked_reason"],
+                "requests": [dict(r) for r in requests],
+            }
