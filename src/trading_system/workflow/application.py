@@ -1,7 +1,7 @@
 """Bounded runtime use case. Persistence and capability adapters remain replaceable."""
 
 from datetime import datetime
-from typing import Protocol
+from typing import Any, Protocol
 
 from trading_system.workflow.contracts import Claim
 
@@ -35,3 +35,21 @@ class Runtime:
             self.store.publish(claim, now)
             self.store.complete(claim, now)
         return claim
+
+
+class LocalCapability(Protocol):
+    """Explicit local durable-artifact + DB capability, not an external-effect handler.
+
+    The composition root registers an owner adapter. Transaction is opaque here;
+    only infrastructure adapters interpret it. validate must reconcile durable
+    inputs before recovery is allowed to infer absence of a DB publication.
+    """
+
+    environment: str
+    definition: str
+
+    def validate(self, transaction: object, inputs: dict[str, Any]) -> None: ...
+    def publication(self, transaction: object, completion_id: str) -> str | None: ...
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str: ...

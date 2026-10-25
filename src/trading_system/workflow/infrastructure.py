@@ -1,7 +1,8 @@
 """PostgreSQL control repository. Run-row locking establishes one lock order.
 
-The only installed capability is the synthetic local-transaction fixture. An
-unavailable/unsupported handler blocks dispatch; no external effect is inferred absent.
+The synthetic fixture remains installed by default. The composition root may
+register explicit local-artifact/DB capabilities; missing handlers block dispatch.
+No external effect is inferred absent.
 """
 
 import json
@@ -13,6 +14,7 @@ from uuid import uuid4
 from sqlalchemy import Connection, Engine, RowMapping, text
 
 from trading_system.platform import test_operation
+from trading_system.workflow.application import LocalCapability
 from trading_system.workflow.contracts import Claim, ExecutionPolicy, LeaseLost, WorkflowConflict
 
 DEFINITION = "t02.local-square@1"
@@ -39,6 +41,7 @@ class PostgresRuntime:
         environment: str,
         definitions: frozenset[str] = frozenset({DEFINITION}),
         fixed_test_time: bool = False,
+        capabilities: dict[str, LocalCapability] | None = None,
     ) -> None:
         if environment not in {"DEV", "TEST"}:
             raise ValueError("T02 fixture refuses PROD")
@@ -49,6 +52,11 @@ class PostgresRuntime:
         self.engine = engine
         self.environment = environment
         self.definitions = definitions
+        self.capabilities = capabilities or {}
+        if any(cap.environment != environment for cap in self.capabilities.values()):
+            raise ValueError("Capability environment mismatch")
+        if set(self.capabilities) & OPERATIONS:
+            raise ValueError("Cannot replace installed T02 operations")
         if fixed_test_time and environment != "TEST":
             raise ValueError("Fixed time is TEST-only")
         self.fixed_test_time = fixed_test_time
@@ -70,6 +78,42 @@ class PostgresRuntime:
             "environment": self.environment,
             "definition": DEFINITION,
         }
+        return self._admit(intake_key, specification, policy, now, ("test.seed@1", "test.square@1"))
+
+    def admit_operation(
+        self,
+        intake_key: str,
+        definition: str,
+        operation: str,
+        inputs: dict[str, Any],
+        policy: ExecutionPolicy,
+        now: datetime,
+    ) -> str:
+        if (
+            not intake_key
+            or len(intake_key) > 200
+            or definition not in self.definitions
+            or operation not in self.capabilities
+            or self.capabilities[operation].definition != definition
+        ):
+            raise ValueError("Unregistered local operation or invalid intake key")
+        specification = {
+            "value": 0,
+            "policy": asdict(policy),
+            "environment": self.environment,
+            "definition": definition,
+            "inputs": inputs,
+        }
+        return self._admit(intake_key, specification, policy, now, (operation,))
+
+    def _admit(
+        self,
+        intake_key: str,
+        specification: dict[str, Any],
+        policy: ExecutionPolicy,
+        now: datetime,
+        operations: tuple[str, ...],
+    ) -> str:
         encoded = json.dumps(specification, sort_keys=True)
         run_id = str(uuid4())
         with self.engine.begin() as c:
@@ -82,7 +126,7 @@ class PostgresRuntime:
                 {
                     "id": run_id,
                     "key": intake_key,
-                    "definition": DEFINITION,
+                    "definition": specification["definition"],
                     "spec": encoded,
                     "now": now,
                     "deadline": now + timedelta(seconds=policy.elapsed_seconds),
@@ -94,7 +138,7 @@ class PostgresRuntime:
                     raise WorkflowConflict("Intake identity content conflict")
                 return str(old["id"])
             previous = None
-            for step, operation in enumerate(("test.seed@1", "test.square@1")):
+            for step, operation in enumerate(operations):
                 request_id = str(uuid4())
                 state = "READY" if previous is None else "PENDING"
                 c.execute(
@@ -134,7 +178,25 @@ class PostgresRuntime:
                 text("SELECT operation FROM workflow.requests WHERE run_id=:id"), {"id": run["id"]}
             )
         )
-        return run["definition"] in self.definitions and operations <= OPERATIONS
+        return (
+            run["definition"] in self.definitions
+            and operations <= OPERATIONS | self.capabilities.keys()
+            and all(
+                self.capabilities[op].definition == run["definition"]
+                for op in operations
+                if op in self.capabilities
+            )
+        )
+
+    def _publication(self, c: Connection, request: RowMapping) -> str | None:
+        capability = self.capabilities.get(str(request["operation"]))
+        if capability is not None:
+            return capability.publication(c, str(request["completion_id"]))
+        result = c.scalar(
+            text("SELECT result_id FROM platform.t02_publications WHERE completion_id=:id"),
+            {"id": request["completion_id"]},
+        )
+        return str(result) if result is not None else None
 
     def _finish(
         self, c: Connection, request: RowMapping, attempt_id: str, result_id: str, now: datetime
@@ -174,14 +236,22 @@ class PostgresRuntime:
 
     def _refresh(self, c: Connection, run: RowMapping, now: datetime) -> None:
         # Published result refs, not upstream success alone, satisfy dependencies.
-        c.execute(
-            text("""UPDATE workflow.dependencies d SET state='SATISFIED',result_ref=p.result_id
-            FROM workflow.requests r, platform.t02_publications p
-            WHERE d.producer_id=r.id AND r.run_id=:run AND r.state='SUCCEEDED'
-              AND p.completion_id=r.completion_id AND p.result_id=r.result_ref
-              AND d.state='UNRESOLVED'"""),
-            {"run": run["id"]},
+        producers = (
+            c.execute(
+                text("SELECT * FROM workflow.requests WHERE run_id=:run AND state='SUCCEEDED'"),
+                {"run": run["id"]},
+            )
+            .mappings()
+            .all()
         )
+        for producer in producers:
+            result = self._publication(c, producer)
+            if result == producer["result_ref"]:
+                c.execute(
+                    text("""UPDATE workflow.dependencies SET state='SATISFIED',
+                    result_ref=:result WHERE producer_id=:producer AND state='UNRESOLVED'"""),
+                    {"result": result, "producer": producer["id"]},
+                )
         ready = c.scalars(
             text("""UPDATE workflow.requests r SET state='READY'
             WHERE run_id=:run AND state='PENDING' AND NOT EXISTS
@@ -246,6 +316,28 @@ class PostgresRuntime:
                     )
                     blocked.append(str(run["id"]))
                     continue
+                try:
+                    items = (
+                        c.execute(
+                            text("SELECT * FROM workflow.requests WHERE run_id=:id"),
+                            {"id": run["id"]},
+                        )
+                        .mappings()
+                        .all()
+                    )
+                    for item in items:
+                        capability = self.capabilities.get(str(item["operation"]))
+                        if capability is not None:
+                            capability.validate(c, item["specification"]["inputs"])
+                except OSError, ValueError:
+                    c.execute(
+                        text(
+                            "UPDATE workflow.runs SET blocked_reason='INPUT_INTEGRITY' WHERE id=:id"
+                        ),
+                        {"id": run["id"]},
+                    )
+                    blocked.append(str(run["id"]))
+                    continue
                 c.execute(
                     text("UPDATE workflow.runs SET blocked_reason=NULL WHERE id=:id"),
                     {"id": run["id"]},
@@ -272,11 +364,7 @@ class PostgresRuntime:
                     )
                     if active is not None:
                         # A committed publication can outlive its lost response.
-                        publication = c.execute(
-                            text("""SELECT result_id FROM platform.t02_publications
-                            WHERE completion_id=:id"""),
-                            {"id": request["completion_id"]},
-                        ).scalar()
+                        publication = self._publication(c, request)
                         if publication is not None:
                             self._finish(c, request, str(active["id"]), str(publication), now)
                         elif active["lease_until"] <= now:
@@ -325,7 +413,12 @@ class PostgresRuntime:
         with self.engine.begin() as c:
             run = self._run(c, run_id)
             now = self._time(c, now)
-            if run["state"] in TERMINAL or now >= run["deadline"] or not self._available(c, run):
+            if (
+                run["state"] in TERMINAL
+                or run["blocked_reason"] is not None
+                or now >= run["deadline"]
+                or not self._available(c, run)
+            ):
                 return None
             request = (
                 c.execute(
@@ -440,6 +533,17 @@ class PostgresRuntime:
             self._run(c, claim.run_id)
             now = self._time(c, now)
             self._fence(c, claim, now)
+            capability = self.capabilities.get(claim.operation)
+            if capability is not None:
+                request = _one(
+                    c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id
+                )
+                inputs = request["specification"]["inputs"]
+                capability.validate(c, inputs)
+                result = capability.publish(c, inputs, claim, now)
+                # File work may consume the lease: recheck at the actual commit boundary.
+                self._fence(c, claim, now)
+                return result
             value = test_operation.compute(claim.operation, claim.value)
             return test_operation.publish(
                 c, claim.completion_id, claim.attempt_id, claim.operation, value, now
@@ -453,10 +557,7 @@ class PostgresRuntime:
             if request["state"] == "SUCCEEDED":
                 return
             self._fence(c, claim, now)
-            result = c.scalar(
-                text("SELECT result_id FROM platform.t02_publications WHERE completion_id=:id"),
-                {"id": claim.completion_id},
-            )
+            result = self._publication(c, request)
             if result is None:
                 raise ValueError("No published result")
             self._finish(c, request, claim.attempt_id, str(result), now)
@@ -468,10 +569,7 @@ class PostgresRuntime:
             now = self._time(c, now)
             request = self._fence(c, claim, now)
             # A lost publication response is not a confirmed technical failure.
-            if c.scalar(
-                text("SELECT result_id FROM platform.t02_publications WHERE completion_id=:id"),
-                {"id": claim.completion_id},
-            ):
+            if self._publication(c, request):
                 raise ValueError("Publication exists; reconcile instead")
             c.execute(
                 text(
