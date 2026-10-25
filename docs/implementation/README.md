@@ -4,6 +4,8 @@
 
 **当前执行状态（2026-10-23）：T01 已完成限定工程验收，20/20 PASS；[PR #14](https://github.com/Gudundun/TradingSystem/pull/14) 已合并至 main，提交 `5a28044408ad16f0ba30b28961accb1897d11d2d`。** [最终 PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878199097) 与 [push CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878193113) 均为 SUCCESS；[T01 交付记录](T01-delivery.md)保留早期交付和失败现场，最终结果以 PR #14 为接续证据。T01 已满足 T02 的工程前置依赖，T02 已获 2026-10-23 用户直接实施授权；本地进度与实际验收见 [T02 交付记录](T02-delivery.md)，远端发布另核授权。
 
+**2026-10-25 本地 T02 状态：最终独立复审完成，最小合成链 Gate=PASS_WITH_LIMITS，原日志关联 P2 关闭。** [交付记录](T02-delivery.md)与[R5独立回执](evidence/t02-final-independent-review-20261025.md)保留验收范围及三项P3限制；代码在独立任务分支，未推送/PR/合入远端main。此处的本地质量状态不表示远端版本已包含T02，也不授权任何下游票。
+
 T01–T24 是独立实施任务编号，不等于 GitHub Issue #1–#24，不按编号自动对应。T01 是无关联 Issue 的直接授权任务，由 PR #14 留证；既有研究工作台／有限 TEST Issues 不因 T01 完成而被标为完成或可启动。
 
 ## 先读什么
