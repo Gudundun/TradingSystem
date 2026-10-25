@@ -362,3 +362,83 @@ def test_evidence_cli_refuses_unrelated_workflow(engine: Engine) -> None:
     )
     require_private_result(response, expected=1)
     assert json.loads(response.stdout)["failure_category"] == "ValueError"
+
+
+@pytest.mark.parametrize(
+    ("raw", "precision", "zone_known"),
+    [
+        ("2026-04-30 18:30", "MINUTE", False),
+        ("2026-04-30T18:30+08:00", "MINUTE", True),
+        ("2026-04-30 18:30:12", "SECOND", False),
+        ("2026-04-30T18:30:12Z", "SECOND", True),
+    ],
+)
+def test_publication_time_preserves_source_precision_and_unknown_zone(
+    tmp_path: Path, raw: str, precision: str, zone_known: bool
+) -> None:
+    pdf, meta, usage = files(tmp_path)
+    data = manifest()
+    data.update(
+        published_at=raw, published_precision=precision, published_timezone_known=zone_known
+    )
+    meta.write_text(json.dumps(data), encoding="utf-8")
+    inputs = stage(LocalCAS(tmp_path / "cas"), pdf, meta, usage, "TEST")
+    restored = Submission.model_validate(inputs["submission"])
+    assert restored.published_at == raw
+    assert restored.published_precision == precision
+    assert restored.published_timezone_known is zone_known
+    assert restored.first_observed_at is None and restored.cutoff is None
+    data["published_timezone_known"] = not zone_known
+    with pytest.raises(ValueError, match="timezone"):
+        Submission.model_validate(data)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("damage", ["missing", "corrupt"])
+def test_run_integrity_uses_exact_submission_and_authority_origin(
+    engine: Engine, capability: EvidenceCapability, tmp_path: Path, damage: str
+) -> None:
+    pdf, meta, usage = files(tmp_path)
+    # Keep the already-published Authority's original U0 available in this private CAS.
+    stage(capability.cas, pdf, meta, usage, "TEST")
+    store = store_for(engine, capability)
+    usage.write_bytes(b"SYNTHETIC independent submission usage A")
+    a = stage(capability.cas, pdf, meta, usage, "TEST")
+    run_a = admit(store, a)
+    Runtime(store).tick(run_a, NOW, Event())
+    before_a = capability.inspect(engine, run_a)
+    usage.write_bytes(b"SYNTHETIC independent submission usage B")
+    b = stage(capability.cas, pdf, meta, usage, "TEST")
+    run_b = admit(store, b)
+    Runtime(store).tick(run_b, NOW, Event())
+    after_a = capability.inspect(engine, run_a)
+    assert before_a == after_a
+    row_a = after_a["evidence"][0]
+    row_b = capability.inspect(engine, run_b)["evidence"][0]
+    assert row_a["ref"] == row_b["ref"]
+    assert all(x["run_id"] == run_a for x in row_a["lineage"])
+    assert all(x["run_id"] == run_b for x in row_b["lineage"])
+    path_b = capability.cas.root / b["usage_basis_key"]
+    if damage == "missing":
+        path_b.unlink()
+    else:
+        path_b.write_bytes(b"corrupted")
+    assert capability.inspect(engine, run_a) == before_a
+    with pytest.raises((OSError, IntegrityError)):
+        capability.inspect(engine, run_b)
+    # A's own basis still gates A; restore it precisely afterwards.
+    path_a = capability.cas.root / a["usage_basis_key"]
+    original_a = path_a.read_bytes()
+    path_a.write_bytes(b"corrupted")
+    with pytest.raises(IntegrityError):
+        capability.inspect(engine, run_a)
+    path_a.write_bytes(original_a)
+    # The first Authority's immutable dependency remains mandatory for every receipt.
+    run_c = admit(store, a)
+    origin_key = row_a["authority_lineage"][0]["usage_basis_key"]
+    (capability.cas.root / origin_key).write_bytes(b"corrupted origin")
+    with pytest.raises(IntegrityError):
+        capability.inspect(engine, run_a)
+    assert run_c in store.recover(NOW)
+    assert store.status(run_c)["blocked_reason"] == "INPUT_INTEGRITY"
+    assert store.claim(run_c, NOW) is None

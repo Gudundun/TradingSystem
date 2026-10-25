@@ -75,7 +75,8 @@ class Submission(FrozenModel):
     sources: tuple[Source, ...]
     usage: SourceUsage
     published_at: str | None = None
-    published_precision: Literal["UNKNOWN", "DATE", "SECOND"] = "UNKNOWN"
+    published_precision: Literal["UNKNOWN", "DATE", "MINUTE", "SECOND"] = "UNKNOWN"
+    published_timezone_known: bool | None = None
     first_observed_at: datetime | None = None
     cutoff: datetime | None = None
 
@@ -90,21 +91,21 @@ class Submission(FrozenModel):
             if value is not None and value.utcoffset() is None:
                 raise ValueError("Aware time required")
         if self.published_precision == "UNKNOWN":
-            if self.published_at is not None:
+            if self.published_at is not None or self.published_timezone_known is not None:
                 raise ValueError("Unknown publication time must be null")
         elif self.published_precision == "DATE":
             if (
                 self.published_at is None
                 or date.fromisoformat(self.published_at).isoformat() != self.published_at
+                or self.published_timezone_known is not None
             ):
                 raise ValueError("Date-only publication must retain date precision")
-        elif (
-            self.published_at is None
-            or datetime.fromisoformat(self.published_at).utcoffset() is None
-        ):
-            raise ValueError("Second precision requires an aware timestamp")
-        if self.published_precision == "SECOND" and not re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:Z|[+-]\d{2}:\d{2})", self.published_at or ""
-        ):
-            raise ValueError("Keep the actual second precision; do not infer seconds")
+        else:
+            seconds = r":\d{2}" if self.published_precision == "SECOND" else ""
+            pattern = r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}" + seconds + r"(?:Z|[+-]\d{2}:\d{2})?"
+            if self.published_at is None or not re.fullmatch(pattern, self.published_at):
+                raise ValueError("Keep the actual publication precision; do not infer units")
+            parsed = datetime.fromisoformat(self.published_at)
+            if self.published_timezone_known is not (parsed.utcoffset() is not None):
+                raise ValueError("Explicitly preserve whether the source timezone is known")
         return self

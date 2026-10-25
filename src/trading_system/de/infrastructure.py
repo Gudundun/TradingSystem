@@ -68,6 +68,19 @@ class EvidenceCapability:
             submission.first_observed_at is not None and submission.first_observed_at > now
         ):
             raise ValueError("Future observation or Source Usage review")
+        origin = c.scalar(
+            text("SELECT origin_request_id FROM de.evidence WHERE sha256=:sha"),
+            {"sha": inputs["storage_key"].rsplit("/", 1)[-1]},
+        )
+        if origin is not None:
+            keys = c.scalars(
+                text("SELECT usage_basis_key FROM de.lineage WHERE request_id=:origin"),
+                {"origin": origin},
+            ).all()
+            if not keys:
+                raise IntegrityError("Authority origin lineage is missing")
+            for key in keys:
+                self.cas.verify(key)
 
     def publication(self, transaction: object, completion_id: str) -> str | None:
         c = cast(Connection, transaction)
@@ -127,14 +140,16 @@ class EvidenceCapability:
             )
             c.execute(
                 text("""INSERT INTO de.evidence
-                (id,version,owner,contract_version,sha256,document_identity,fixture,metadata,ingested_at)
-                VALUES (:id,'1','de','de.raw-evidence@1',:sha,:doc,:fixture,
+                (id,version,owner,contract_version,sha256,document_identity,fixture,
+                 origin_request_id,metadata,ingested_at)
+                VALUES (:id,'1','de','de.raw-evidence@1',:sha,:doc,:fixture,:origin,
                         CAST(:meta AS jsonb),:now)"""),
                 {
                     "id": evidence_id,
                     "sha": digest,
                     "doc": doc,
                     "fixture": submission.fixture,
+                    "origin": claim.request_id,
                     "meta": json.dumps(identity_metadata),
                     "now": now,
                 },
@@ -196,7 +211,7 @@ class EvidenceCapability:
             rows = (
                 c.execute(
                     text("""SELECT e.*,a.storage_key,a.byte_length,
-                r.id AS result_id,p.id AS publication_id,p.published_at
+                q.id AS request_id,r.id AS result_id,p.id AS publication_id,p.published_at
                 FROM de.evidence e JOIN de.raw_artifacts a ON a.sha256=e.sha256
                 JOIN de.results r ON r.evidence_id=e.id
                 JOIN de.publications p ON p.result_id=r.id
@@ -211,12 +226,27 @@ class EvidenceCapability:
                 self.cas.verify(row["storage_key"])
                 lineages = (
                     c.execute(
-                        text("SELECT * FROM de.lineage WHERE evidence_id=:id"), {"id": row["id"]}
+                        text(
+                            "SELECT * FROM de.lineage WHERE evidence_id=:id AND request_id=:request"
+                        ),
+                        {"id": row["id"], "request": row["request_id"]},
                     )
                     .mappings()
                     .all()
                 )
-                for lineage in lineages:
+                authority_lineage = (
+                    c.execute(
+                        text(
+                            "SELECT * FROM de.lineage WHERE evidence_id=:id AND request_id=:origin"
+                        ),
+                        {"id": row["id"], "origin": row["origin_request_id"]},
+                    )
+                    .mappings()
+                    .all()
+                )
+                if not lineages or not authority_lineage:
+                    raise IntegrityError("Required exact lineage is missing")
+                for lineage in [*lineages, *authority_lineage]:
                     self.cas.verify(lineage["usage_basis_key"])
                 results.append(
                     {
@@ -225,6 +255,7 @@ class EvidenceCapability:
                             Ref[Submission](StableId(row["id"]), VersionId(row["version"]))
                         ),
                         "lineage": [dict(item) for item in lineages],
+                        "authority_lineage": [dict(item) for item in authority_lineage],
                         "independent_evidence_count": 1,
                         "integrity": "VERIFIED",
                     }

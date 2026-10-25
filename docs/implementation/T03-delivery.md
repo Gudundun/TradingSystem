@@ -22,7 +22,7 @@
 
 ## 当前状态
 
-工程实现及必要测试完成，等待固定版本独立审核；Commit/PR 发布尚未完成。真实业务输入与用途证据 UNKNOWN。人工反馈、实际省时价值、可靠总耗时/费用 UNKNOWN。不自动启动 T04。
+工程候选已提交4090b461d057179dd1a9443787c3676c658dfb31；R2独立审核发现两项P2，主执行已修复并通过针对性验证，等待修正版本独立复核；push/PR发布尚未完成。真实业务输入与用途证据 UNKNOWN。人工反馈、实际省时价值、可靠总耗时/费用 UNKNOWN。不自动启动 T04。
 
 ## 已实现能力与入口
 
@@ -56,3 +56,15 @@
 3. D&E Outbox 是持久发布出口，尚无下游消费者/投递器；不把 T02 合成消费者当成真实业务消费者。生产/备份恢复/长期使用价值未验收。
 
 下一可见成果为固定 base/HEAD 的独立只读 Standards+Spec 审核，范围内修复后精确 Commit/push/PR；T04 仍需独立授权和必要真实输入，不自动启动。
+
+## R2 审核与修正
+
+完整只读报告保存于 [t03-r2-report.md](evidence/t03-r2-report.md)，审核过程及R1额度失败见 [独立回执](evidence/t03-independent-review-20261025.md)。受审4090b46的Standards/Spec均FAIL，两项P2，无P0/P1；不是因真实输入缺失而FAIL。
+
+- S1：时间入参增加MINUTE及published_timezone_known，原始字符串/空格或T分隔/真实秒精度保留，未知时区不补偏移，不给PIT可得性；原date/null语义保留。
+- F1：Evidence显式保存origin_request_id；当前Run查询只返回本Request的lineage，另返回最初Authority的authority_lineage。查询、重复提交/恢复均校验原始必需依据；其他独立提交的独有用途文件缺件不污染当前回执。
+- 本票0003迁移尚未远端发布，直接细化该候选迁移并用新隔离实例验证；旧runtime及历史原样保留，不对已用旧schema伪装升级成功。
+
+修正后真实TEST空库迁移及相关Evidence/Architecture：44 passed / 8.91s。补上原始依据损坏阻断恢复反例后最终Evidence/Architecture：43 passed / 5.19s。修正后另一个新TEST实例runtime-r3-incremental（57306）执行0002→旧T02成功链→0003→重复升级→原key原身份查询，全部退出0；精确命令/结果在 [t03-r3-checks.txt](evidence/t03-r3-checks.txt)。Ruff check/format、mypy、diff-check通过。未重新跑不受影响的T02全面测试。
+
+修正范围仅上述两项；无T04、无真实输入放行、无新增服务框架。待新的固定SHA独立复核，未预先宣布PASS。

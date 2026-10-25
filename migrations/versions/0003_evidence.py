@@ -21,6 +21,7 @@ def upgrade() -> None:
         owner text NOT NULL CHECK (owner='de'), contract_version text NOT NULL,
         sha256 text NOT NULL UNIQUE REFERENCES de.raw_artifacts(sha256),
         document_identity text NOT NULL UNIQUE, fixture boolean NOT NULL,
+        origin_request_id text NOT NULL REFERENCES workflow.requests(id),
         metadata jsonb NOT NULL, ingested_at timestamptz NOT NULL,
         available_at timestamptz, unit text,
         CHECK (available_at IS NULL AND unit IS NULL)
