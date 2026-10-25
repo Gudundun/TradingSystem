@@ -22,7 +22,7 @@
 
 ## 当前状态
 
-工程候选已提交4090b461d057179dd1a9443787c3676c658dfb31；R2独立审核发现两项P2，主执行已修复并通过针对性验证，等待修正版本独立复核；push/PR发布尚未完成。真实业务输入与用途证据 UNKNOWN。人工反馈、实际省时价值、可靠总耗时/费用 UNKNOWN。不自动启动 T04。
+R3独立只读审核完成：Standards=PASS、Spec=PASS，限T03合成工程闭环；受审固定HEAD为001dc0e11e57fca496b3e034d3b9493d3e907a94，R2两项P2关闭，无新的P2及以上工程阻断。后续收尾只保存审核文档，不改代码/迁移/测试。push/PR为本轮已授权发布动作，实际URL/远端HEAD以关联PR及本轮T3通知为准。真实业务输入与用途证据 UNKNOWN。人工反馈、实际省时价值、可靠总耗时/费用 UNKNOWN。不自动启动 T04。
 
 ## 已实现能力与入口
 
@@ -68,3 +68,14 @@
 修正后真实TEST空库迁移及相关Evidence/Architecture：44 passed / 8.91s。补上原始依据损坏阻断恢复反例后最终Evidence/Architecture：43 passed / 5.19s。修正后另一个新TEST实例runtime-r3-incremental（57306）执行0002→旧T02成功链→0003→重复升级→原key原身份查询，全部退出0；精确命令/结果在 [t03-r3-checks.txt](evidence/t03-r3-checks.txt)。Ruff check/format、mypy、diff-check通过。未重新跑不受影响的T02全面测试。
 
 修正范围仅上述两项；无T04、无真实输入放行、无新增服务框架。待新的固定SHA独立复核，未预先宣布PASS。
+
+## 最终独立工程验收
+
+[R3完整报告](evidence/t03-r3-report.md)已接收并由主执行对照实际修复与测试核验；R3 taskId为 `node:delegated-task:command%3Amcp%3A99709772-9724-4db4-b648-3705c5ef789a%3Adelegate-task%3At03-independent-review-r3-001dc0e`。实际codex/gpt-6.1-sol/medium/default；审核未写入、安装或重跑测试，覆盖base至001dc0e的完整16文件及R2修复差异。
+
+- Standards=PASS，Spec=PASS，S1/F1关闭；未发现P2及以上范围内遗留项。该PASS不扩展到真实Gate A、Strict PIT、生产或投资业务。
+- 修正后的最终Evidence/Architecture 43 passed有完整命令/退出；此前44 passed空库组合为摘要证据，不提升为完整原始日志。所有仍适用的早期回执按其版本及范围复用。
+- 本地基线/真实分支和T3绑定已重查；收尾前remote main仍为27514b7，无既有任务PR；不改main、不merge、不清理，不启动T04。
+- 本轮授权的下一动作：精确文档收尾提交、push本任务分支、创建并关联PR；不等待人工使用反馈。PR CI初始pending可交接，不轮询监控。
+
+真实业务仍因PDF/当前用途证据缺失为UNKNOWN；PDF仅envelope/hash、D&E Outbox无下游consumer，两项功能限制保留。用户实际反馈、可靠总耗时/费用UNKNOWN。工程代码、测试、独立审核、真实业务和实际价值分别判断。

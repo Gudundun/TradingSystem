@@ -35,3 +35,12 @@ S1 在本票未发布的入参中增加 MINUTE 及 published_timezone_known；pu
 F1 为 Evidence 保存不可变 origin_request_id（0003尚未远端发布），精确查询本 Request 的 lineage 与最初 Authority 的 authority_lineage；分别核验本次用途依据及原始必需依据，拒绝缺失血缘。validate 在新接收/恢复时也核验既存 Authority 的原始依据。新增两次独立提交不同用途依据的 missing/corrupt 反例，证明查询集合不被后续提交改变，B缺件不影响A，A/原始必需依赖缺件仍拒绝。
 
 使用新的隔离 TEST runtime-r3 验证修正后的空库迁移，旧 runtime-v1/runtime-empty 原样保留、不复用旧 schema。修复由原主执行完成，未启动T04。后续固定SHA、实际验证、独立复核结果另补，不提前宣布PASS。
+
+## R3 — 修正版本独立复核PASS
+
+- taskId：`node:delegated-task:command%3Amcp%3A99709772-9724-4db4-b648-3705c5ef789a%3Adelegate-task%3At03-independent-review-r3-001dc0e`
+- childThreadId：`thread:delegated-task:command%3Amcp%3A99709772-9724-4db4-b648-3705c5ef789a%3Adelegate-task%3At03-independent-review-r3-001dc0e`
+- 固定受审HEAD：`001dc0e11e57fca496b3e034d3b9493d3e907a94`；base不变。provider/model/options仍codex/gpt-6.1-sol/medium/default。
+- 实际完成结论：Standards=PASS、Spec=PASS，限T03合成工程闭环；S1/F1两个P2关闭，无新增P2+。审核覆盖完整16文件及修复，不只核对总结，未写入/安装/重跑测试。
+- 主执行已读取完整结果并对照实际差异核验；完整原报告见[t03-r3-report.md](t03-r3-report.md)。审核结束时工作区干净，HEAD未变。保存报告之后的文档提交不改受审代码、迁移或测试。
+- 真实PDF/Source Usage/GateA/StrictPIT/使用价值仍UNKNOWN；PDF envelope/hash及无下游consumer限制不删除。审核PASS不授权merge/清理/T04。
