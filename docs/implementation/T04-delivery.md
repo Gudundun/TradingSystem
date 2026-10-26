@@ -1,5 +1,11 @@
 # T04｜经过核验的财务 Evidence 与 Context freeze
 
+## 当前质量与交接结论
+
+R3固定 `284163fa33f2ef92f1304735f71cc31ee7aaa288` 独立只读审核：**Standards=PASS；Spec=PASS_WITH_LIMITS；F1=CLOSED，无新的范围内P0/P1/P2。** 通过范围仅为本轮批准的合成PDF工程闭环；真实PDF、当前解析用途、真人业务Verification、Gate A、真实Strict PIT与实际价值继续UNKNOWN。完整[R3报告](evidence/t04-r3-report.md)及实际复核见文末。
+
+规划/代码实现/合成工程验收已完成，真实业务功能完成与使用价值未获证明。[PR #22](https://github.com/Gudundun/TradingSystem/pull/22)已关联本T3主窗口，等待用户merge决定；不merge、不T05、不清理或归档历史。最后收尾只更新本文件和R3报告，代码/迁移/测试/依赖与受审版本一致，实际最终HEAD以PR及Git为准。未监控CI；最终远端检查状态由本轮收尾核对单独报告，不把独立审核等同GitHub人工Approve或CI。
+
 ## 开工声明（2026-10-26）
 
 来源：本轮直接用户任务，无关联 Issue，不创建 Issue。唯一主执行窗口为 `mcp:ab8d9937-c9c8-4c65-91ea-132625594403`；实际绑定 `C:/Users/tanghulu/.t3/worktrees/TradingSystem/codex-t04-verified-pit-evidence`，分支 `codex/t04-verified-pit-evidence`。开工 HEAD/base/live main 均为 `1df1eebfe0ab27dfd3c784a0dea0bf23067a7ac3`，初始 dirty 为空；T03 已合并，树预期 `2c2cb433f45fb92b0123254efe6281cf1f14824d`，另用 Git 核验。不读取旧主目录 dirty 资料。
@@ -20,11 +26,11 @@ UNKNOWN/停止点：本worktree未定位到已提交真实 BYD PDF；真实解�
 
 | 可验收开发工作包 | 实际 model/provider/options/taskId | 状态及解决问题 | Commit/测试/PR | 失败/重写/限制 |
 |---|---|---|---|---|
-| 窄抽取、校验、人工核验、Structured Evidence、Context与集成 | codex/gpt-6.1-sol; reasoningEffort=medium, serviceTier=default; 主窗口见上 | 实现与工程自检完成，待独立审核 | 6bbc774 / cc51817 / bfa1e10 / 6fb0cba / 6e4714d；见下方测试 | 修正主线PDF adapter位置、列头顺序；真实材料与业务核验UNKNOWN |
+| 窄抽取、校验、人工核验、Structured Evidence、Context与集成 | codex/gpt-6.1-sol; reasoningEffort=medium, serviceTier=default; 主窗口见上 | 实现及合成工程验收完成，R3限域通过 | cc51817主链；1a5ac4d/712f70c修正F1；见下方各SHA测试 | 修正主线adapter/列序和F1两部分；真实材料与业务核验UNKNOWN |
 | 独立合成PDF fixtures与局部边界测试 | magpie/auto/deepseek-v4.1-flash[1m]; effort=high, thinking=true; taskId见下 | 完成，Sol已读全部diff并复跑验收；真实中文PDF字节与81局部用例 | 原284a42c；精确cherry-pick 0eb4ccb；81 passed | 未重写副线交付；提出主线adapter问题由Sol修正。路由设置不证明底层/免费/Usage |
 | R1独立Standards+Spec审核（不计开发分母） | codex/gpt-6.1-sol medium/default；完整taskId见R1段 | 已查完整25文件，Standards=FAIL / Spec=FAIL，发现F1/P2 | 受审bbb608c；[报告](evidence/t04-r1-report.md) | 无P0/P1；不写入/安装/重跑；F1由Sol修正 |
 | R2独立复审（不计开发分母） | codex/gpt-6.1-sol medium/default；完整taskId见R2段 | 已查完整30文件，Standards/Spec均FAIL；TTL部分修复，F1系统时间残留OPEN | 受审ae432d8；[报告](evidence/t04-r2-report.md) | 无新增P0/P1；不写入/安装/重跑 |
-| R3独立复审（不计开发分母） | 计划codex/gpt-6.1-sol medium/default | 待新固定SHA复审完整范围及F1残留 | 代码修正712f70c | 不提前宣称关闭或PASS |
+| R3独立复审（不计开发分母） | codex/gpt-6.1-sol medium/default；完整taskId见最终验收段 | 完整34文件及错误路径/证据；Standards=PASS / Spec=PASS_WITH_LIMITS，F1关闭 | 固定受审284163f，代码712f70c | 无新P0/P1/P2；不写入/安装/重跑，不代表真实业务通过 |
 
 已完成且主执行验收的自然开发工作包：Sol 1/2（50%），DeepSeek 1/2（50%）；主链工程自检完成，独立质量审核另记。审核不入分母，比例不表示Token/耗时/贡献。没有按文件、Commit或工具调用拆任务。可靠Token/费用/总耗时 UNKNOWN。
 
@@ -95,3 +101,17 @@ Sol在 `712f70c03cdf71d0047bee15b63c1e304293f0d3` 修正：新发布先用固定
 - 712f70c Ruff check/format/mypy全部exit0，[回执](evidence/t04-r3-static.txt)。未变的空库迁移/解析算法/全T02/T03采用原SHA范围证据，不无故重跑。
 
 修复仍属原Sol开发包，不增开发包计数：Sol1/2、DeepSeek1/2各50%，审核另列。R1/R2失败、两次红灯与对应修正全部保留，不把旧PASS回执覆盖失败。F1尚需新delegate/new clientRequestId的R3独立判断；不send旧child续审，不宣称已关闭。真实业务、费用/Token/总耗时UNKNOWN、窄格式和无consumer限制不变；不merge/T05/cleanup。
+
+## 最终独立工程验收与停止点
+
+R3 taskId `node:delegated-task:command%3Amcp%3A155392a2-539b-4e52-b744-b1a8bfb29602%3Adelegate-task%3At04-independent-review-r3-284163f-20261026`。已读取完整返回及平台会话信息，实际codex/gpt-6.1-sol、reasoningEffort=medium、serviceTier=default，独立worktree `C:/Users/tanghulu/.t3/worktrees/TradingSystem/t3-a3efc137`，结束branch `t3/t04-r3-independent-review`，固定HEAD 284163f，开始/结束clean。报告记载开始临时branch `t3/a3efc137`、结束与T3 branch一致，审核者未执行Git写入、期间目录和HEAD未变；主执行已只读复核结束branch/HEAD/clean。分支名称变化原因未另行推断，不替代固定SHA证据。
+
+[R3完整报告](evidence/t04-r3-report.md)已原样保存。Standards=PASS，Spec=PASS_WITH_LIMITS；后者明确指批准的合成工程范围通过，不抹去真实业务UNKNOWN。F1两部分均关闭：RAW/后续写锁等待跨TTL拒绝，以及正常Outbox成功等待后系统时间和历史Context边界；无新增范围内P0/P1/P2或其他待修工程发现。主执行对照实际固定代码、39 passed原始回执和列/JSON/Context断言独立核对后接收，不因聊天completed直接验收。
+
+受审完整base→284163f共34文件；R3确认 `ae432d8..712f70c` 只有D&E实现/受影响测试/说明3文件，`712f70c..284163f`只有文档证据5文件。最后收尾仅本交付文件和R3报告，无代码/测试/迁移/依赖修改；不为保存报告重复测试或再次委派。最终提交后执行精确diff确认这一边界，并将实际HEAD/PR/远端状态主动通知总调度。
+
+实际工程入口仍为 `system financial-submit / financial-status / financial-resume`；新能力从真实合成PDF字节形成可核候选、显式模拟人工决定、版本化Structured Evidence及准确Context，不是手填财务值。保留T02/T03身份、发布与恢复边界；Outbox持久发布无consumer。真实HUMAN动作从未执行，用户仍须亲自完成实际业务核验；本轮不补真实材料或实际投资效果。
+
+最终开发包统计：Sol 1/2=50%，DeepSeek 1/2=50%，原副线交付无重写；两轮F1修复计入原Sol包，R1/R2/R3审核单列不入分母。比例不表示Token/时间/贡献率，实际下游路由/费用/用量/可靠总耗时UNKNOWN。R1/R2失败记录和红灯原始现场保留，不改写历史为一次通过。
+
+本票已到批准终点：**通过独立审核的PR等待用户merge决定**。按用户明确禁止merge/main和后续票授权边界停止；不merge、不自动监控CI、不清理branch/worktree/证据、不归档等待合并决定的主会话、不启动T05。真实业务未知、窄格式/原件更正接收限制及无consumer三项继续保留。若后续决定合并或处理最终CI，由对应直接授权另行推进。
