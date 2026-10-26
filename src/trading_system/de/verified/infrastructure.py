@@ -158,6 +158,9 @@ class VerifiedCapability:
             result = self._verify(c, command, claim, now)
         else:
             result = self._freeze(c, command, now)
+        # T02's dispatch time predates owner work/lock waits. Publication records
+        # use current server time after that work, never the stale dispatch time.
+        now = self._server_time(c)
         result_id, publication_id = str(uuid4()), str(uuid4())
         c.execute(
             text("""INSERT INTO de.t04_results(id,completion_id,content,created_at)
@@ -185,7 +188,20 @@ class VerifiedCapability:
             text("INSERT INTO de.t04_outbox(id,result_id) VALUES (:id,:result)"),
             {"id": publication_id, "result": result_id},
         )
+        if isinstance(command, Verify):
+            # An INSERT can itself wait (for example on an Outbox table lock).
+            # A crossing here rolls back the decision, evidence and publication.
+            expired = c.scalar(
+                text("""SELECT clock_timestamp() >= expires_at
+                        FROM de.extraction_candidates WHERE id=:id"""),
+                {"id": command.candidate_id},
+            )
+            if expired:
+                raise ValueError("Candidate expired before publication completed")
         return result_id
+
+    def _server_time(self, c: Connection) -> datetime:
+        return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
 
     def _lock(self, c: Connection, raw_id: str) -> None:
         c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:id,0))"), {"id": raw_id})
@@ -209,6 +225,7 @@ class VerifiedCapability:
         if cmd.usage.reviewed_at > now:
             raise ValueError("Future parse usage review")
         extraction = extract_pdf(self.cas.read(raw["storage_key"]))
+        now = self._server_time(c)
         payload = {
             "raw_ref": cmd.raw_ref.model_dump(),
             "raw_sha256": raw["sha256"],
@@ -249,8 +266,11 @@ class VerifiedCapability:
         }
 
     def _verify(self, c: Connection, cmd: Verify, claim: Claim, now: datetime) -> dict[str, Any]:
-        candidate = self._candidate(c, cmd.candidate_id)
+        candidate = one(
+            c, "SELECT raw_id FROM de.extraction_candidates WHERE id=:id", id=cmd.candidate_id
+        )
         self._lock(c, candidate["raw_id"])
+        candidate = self._candidate(c, cmd.candidate_id)
         payload = candidate["content"]
         if cmd.candidate_hash != candidate["content_hash"]:
             raise WorkflowConflict("Verification content hash conflict")
@@ -258,12 +278,6 @@ class VerifiedCapability:
             raise ValueError(
                 "Fixture verification must be synthetic; real verification must be HUMAN"
             )
-        if (
-            cmd.decided_at < candidate["created_at"]
-            or cmd.decided_at > now
-            or now >= candidate["expires_at"]
-        ):
-            raise ValueError("Verification time invalid or candidate expired")
         latest = c.scalar(
             text("SELECT max(version) FROM de.extraction_candidates WHERE raw_id=:id"),
             {"id": candidate["raw_id"]},
@@ -282,6 +296,15 @@ class VerifiedCapability:
         expected = ExactRef(object_id=identity, version=str(current)) if current else None
         if cmd.expected_evidence != expected:
             raise WorkflowConflict("Structured Evidence correction base conflict")
+        # Re-read only after the owner lock and potentially slow input checks.
+        # The candidate TTL is independent of T02's still-valid Attempt lease.
+        now = self._server_time(c)
+        if (
+            cmd.decided_at < candidate["created_at"]
+            or cmd.decided_at > now
+            or now >= candidate["expires_at"]
+        ):
+            raise ValueError("Verification time invalid or candidate expired")
         if cmd.market_available_at is not None and cmd.market_available_at > now:
             raise ValueError("Future available_at")
         if cmd.decision == "APPROVE" and candidate["validation"] != "PASS":

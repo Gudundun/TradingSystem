@@ -87,6 +87,8 @@ SYSTEM_AVAILABLE 使用 Structured Evidence 本次服务器发布时间；MARKET
 
 候选/核验/Structured Evidence/Context、Result、Publication、T04 Outbox 在同一个 T02 fenced 事务中一起提交；Outbox 前失败不能留下部分晋升。响应丢失后先核对同 completion_id 的已提交 publication，恢复原身份，不凭未收到响应重做；没有注册 T04 handler 时按 T02 的 HANDLER_UNAVAILABLE 阻断。原件、原始用途、解析用途和市场时间依据任一 CAS 缺件/损坏则阻断相依恢复或查询，准确恢复字节后可重新对账。T04 数据库触发器拒绝更新/删除这些历史记录。CAS 孤立字节、旧分支/worktree不自动清理。
 
+核验在取得D&E锁并完成输入核查后，重新读取数据库服务器当前时间判断候选有效期，写入对应系统时间；不把等待前的dispatch时间当作晋升时间。Outbox写入后再次检查候选有效期，覆盖后续数据库写入等待，越过TTL则整个事务回滚。候选TTL独立于T02租约：租约仍有效不能允许已过期候选晋升。恢复已确认的历史发布只对账，不因后来过期而重写既有结果。
+
 D&E T04 Outbox 仅持久发布，没有下游投递器或 ConsumerReceipt；T02 合成消费者不消费它。T03 既有原公告版本能力保持不变。生产、扫描 OCR、通用财报适配、真实 Gate A/Strict PIT/人工业务审核/投资价值均未验收。
 
 工程入口测试为 `tests/test_extraction_pdf.py`（独立副线）与 `tests/test_extraction_integration.py`（Sol 主线）。集成模块自行用既有 provisioner 创建独立 PostgreSQL TEST 实例：因为 T03 合成 envelope 与 T04 合成文字 PDF 不同，不能清除前者或伪造同一公告身份来复用同库。Windows 默认既有用户目录二进制，Linux 默认 `/usr/lib/postgresql/18/bin`，可用 `TS_T04_PG_BIN` 显式指定；runtime 保留于外部目录，不删历史。该模块实际执行 0003→T02/T03 原发布→0004→重复迁移并核对原回执，另由原 PostgreSQL 空库测试验证 empty→head。校验失败晋升反例使用明确标记的解析器故障注入；真实 malformed PDF 的解析失败由局部测试证明。完整原始命令/退出和受测 SHA 见 T04-delivery 的回执。

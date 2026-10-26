@@ -11,6 +11,7 @@ import socket
 import subprocess
 import sys
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 from threading import Event
@@ -361,9 +362,7 @@ def test_cli_pdf_to_verified_context_and_idempotency(harness: Harness, tmp_path:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize(
-    "change", ["hash", "future", "expired", "superseded", "actor", "base", "failed"]
-)
+@pytest.mark.parametrize("change", ["hash", "future", "superseded", "actor", "base", "failed"])
 def test_invalid_verification_never_promotes(
     harness: Harness, monkeypatch: pytest.MonkeyPatch, change: str
 ) -> None:
@@ -381,7 +380,7 @@ def test_invalid_verification_never_promotes(
             return result
 
         monkeypatch.setattr(infrastructure, "extract_pdf", failure)
-    _, candidate = h.run(h.extraction(verification_ttl_seconds=1 if change == "expired" else 600))
+    _, candidate = h.run(h.extraction())
     command = h.verification(candidate)
     if change == "hash":
         command["candidate_hash"] = "0" * 64
@@ -396,17 +395,10 @@ def test_invalid_verification_never_promotes(
     run = h.store.admit_operation(str(uuid4()), DEFINITION, OPERATION, command, POLICY, h.now())
     claim = h.store.claim(run, h.now())
     assert claim is not None
-    at = h.now() + timedelta(seconds=2) if change == "expired" else h.now()
-    # PostgresRuntime uses server time; expiration case invokes owner in same transaction
-    # with an explicit future test clock, while other cases exercise fenced publication.
     with h.engine.connect() as c:
         before = c.scalar(text("SELECT count(*) FROM de.structured_evidence"))
     with pytest.raises(ValueError):
-        if change == "expired":
-            with h.engine.begin() as c:
-                h.cap.publish(c, command, claim, at)
-        else:
-            h.store.publish(claim, at)
+        h.store.publish(claim, h.now())
     with h.engine.connect() as c:
         assert c.scalar(text("SELECT count(*) FROM de.structured_evidence")) == before
         assert (
@@ -649,3 +641,139 @@ def test_verification_and_context_outbox_failure_is_atomic(harness: Harness, act
     h.store.recover(h.now())
     assert h.store.status(run)["state"] == "SUCCEEDED"
     assert h.cap.inspect(h.engine, run)["results"][0]["result_id"] == result
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("lock_point", ["raw", "outbox"])
+def test_lock_wait_crossing_candidate_expiry_cannot_publish(
+    harness: Harness, lock_point: str
+) -> None:
+    h = harness
+    _, candidate = h.run(h.extraction(verification_ttl_seconds=5))
+    command = h.verification(candidate)
+    run = h.store.admit_operation(str(uuid4()), DEFINITION, OPERATION, command, POLICY, h.now())
+    claim = h.store.claim(run, h.now())
+    assert claim is not None
+    started = Event()
+
+    def observe(
+        conn: Any, cursor: Any, statement: str, params: Any, context: Any, many: bool
+    ) -> None:
+        target = "pg_advisory_xact_lock" if lock_point == "raw" else "INSERT INTO de.t04_outbox"
+        if target in statement:
+            started.set()
+
+    with h.engine.connect() as holder:
+        with holder.begin():
+            raw_id = candidate["content"]["raw_ref"]["object_id"]
+            before = holder.scalar(text("SELECT count(*) FROM de.structured_evidence"))
+            if lock_point == "raw":
+                holder.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtextextended(:id,0))"), {"id": raw_id}
+                )
+            else:
+                holder.execute(text("LOCK TABLE de.t04_outbox IN ACCESS EXCLUSIVE MODE"))
+            event.listen(h.engine, "before_cursor_execute", observe)
+            pool = ThreadPoolExecutor(max_workers=1)
+            future = pool.submit(h.store.publish, claim, h.now())
+            try:
+                assert started.wait(timeout=3), "publisher did not reach held lock"
+                expires = datetime.fromisoformat(candidate["expires_at"])
+                assert h.now() < expires < claim.lease_until
+                # Real server time crosses TTL while this transaction retains the
+                # lock. This is a bounded concurrency test, not delegate polling.
+                holder.execute(
+                    text("""SELECT pg_sleep(GREATEST(
+                    extract(epoch FROM (CAST(:expires AS timestamptz)
+                                       -clock_timestamp())),0)+0.05)"""),
+                    {"expires": expires},
+                )
+                released_at = holder.scalar(text("SELECT clock_timestamp()"))
+                assert expires <= released_at < claim.lease_until
+            finally:
+                holder.commit()
+                event.remove(h.engine, "before_cursor_execute", observe)
+        try:
+            with pytest.raises(ValueError, match="expired"):
+                future.result(timeout=5)
+        finally:
+            pool.shutdown(wait=True)
+    with h.engine.connect() as c:
+        assert c.scalar(text("SELECT count(*) FROM de.structured_evidence")) == before
+        assert (
+            c.scalar(
+                text("SELECT count(*) FROM de.human_verifications WHERE candidate_id=:id"),
+                {"id": candidate["candidate_id"]},
+            )
+            == 0
+        )
+        assert h.cap.publication(c, claim.completion_id) is None
+        assert (
+            c.scalar(
+                text("SELECT count(*) FROM de.t04_results WHERE completion_id=:id"),
+                {"id": claim.completion_id},
+            )
+            == 0
+        )
+    print(
+        json.dumps(
+            {
+                "case": lock_point,
+                "candidate_expires_at": str(expires),
+                "lock_released_at": str(released_at),
+                "lease_until": str(claim.lease_until),
+                "rejected_without_publication": True,
+            }
+        )
+    )
+
+
+@pytest.mark.integration
+def test_successful_lock_wait_records_post_lock_system_time(harness: Harness) -> None:
+    h = harness
+    _, candidate = h.run(h.extraction())
+    command = h.verification(candidate)
+    run = h.store.admit_operation(str(uuid4()), DEFINITION, OPERATION, command, POLICY, h.now())
+    claim = h.store.claim(run, h.now())
+    assert claim is not None
+    started = Event()
+
+    def observe(
+        conn: Any, cursor: Any, statement: str, params: Any, context: Any, many: bool
+    ) -> None:
+        if "pg_advisory_xact_lock" in statement:
+            started.set()
+
+    with h.engine.connect() as holder:
+        transaction = holder.begin()
+        holder.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:id,0))"),
+            {"id": candidate["content"]["raw_ref"]["object_id"]},
+        )
+        event.listen(h.engine, "before_cursor_execute", observe)
+        pool = ThreadPoolExecutor(max_workers=1)
+        future = pool.submit(h.store.publish, claim, h.now())
+        try:
+            assert started.wait(timeout=3)
+            released_at = holder.scalar(text("SELECT clock_timestamp()"))
+        finally:
+            transaction.commit()
+            event.remove(h.engine, "before_cursor_execute", observe)
+        try:
+            result = future.result(timeout=5)
+        finally:
+            pool.shutdown(wait=True)
+    h.store.recover(h.now())
+    published = h.cap.inspect(h.engine, run)["results"][0]
+    assert published["result_id"] == result
+    with h.engine.connect() as c:
+        row = (
+            c.execute(
+                text("SELECT * FROM de.structured_evidence WHERE candidate_id=:id"),
+                {"id": candidate["candidate_id"]},
+            )
+            .mappings()
+            .one()
+        )
+        assert row["created_at"] == row["system_available_at"] >= released_at
+        assert datetime.fromisoformat(row["content"]["time"]["system_available_at"]) >= released_at
