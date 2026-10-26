@@ -40,6 +40,34 @@ POLICY = ExecutionPolicy(3, 600, 30, 0)
 def private_run(args: list[str], env: dict[str, str]) -> str:
     result = subprocess.run(args, env=env, capture_output=True, text=True, check=False)
     require_private_result(result)
+    # Synthetic-only command receipts; never print the injected environment or secrets.
+    receipt: dict[str, Any] = {"command": args, "exit": result.returncode}
+    if "system" in args:
+        first = json.loads(result.stdout.splitlines()[0])
+        receipt["run_id"] = first["run_id"]
+        receipt["state"] = first["state"]
+        receipt["results"] = [
+            {
+                "result_id": row["result_id"],
+                "publication_id": row["publication_id"],
+                **{
+                    key: row["content"][key]
+                    for key in (
+                        "candidate_id",
+                        "candidate_hash",
+                        "validation",
+                        "verification_id",
+                        "decision",
+                        "structured_ref",
+                        "context_ref",
+                    )
+                    if key in row["content"]
+                },
+            }
+            for row in first.get("results", [])
+            if "content" in row
+        ]
+    print(json.dumps(receipt))
     return result.stdout.splitlines()[0] if result.stdout.strip() else ""
 
 
