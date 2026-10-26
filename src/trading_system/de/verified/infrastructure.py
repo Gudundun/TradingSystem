@@ -152,6 +152,21 @@ class VerifiedCapability:
         if old is not None:
             return old
         command = parse_command(inputs)
+        # Acquire this action's ordinary INSERT table locks before stamping any
+        # business availability. A maintenance/table-lock wait must not happen
+        # later, after Structured Evidence has recorded an earlier timestamp.
+        tables = ["de.t04_results", "de.t04_publications", "de.t04_outbox"]
+        if isinstance(command, Extract):
+            tables.append("de.extraction_candidates")
+        elif isinstance(command, Verify):
+            tables.extend(("de.human_verifications", "de.structured_evidence"))
+        else:
+            tables.append("de.research_contexts")
+        # Identifiers above are fixed owner literals, never command input.
+        # ROW EXCLUSIVE is compatible with other normal publishers; it does
+        # not serialize them or introduce a second scheduling mechanism.
+        c.execute(text("LOCK TABLE " + ",".join(sorted(tables)) + " IN ROW EXCLUSIVE MODE"))
+        now = self._server_time(c)
         if isinstance(command, Extract):
             result = self._extract(c, command, claim, now)
         elif isinstance(command, Verify):
@@ -189,8 +204,8 @@ class VerifiedCapability:
             {"id": publication_id, "result": result_id},
         )
         if isinstance(command, Verify):
-            # An INSERT can itself wait (for example on an Outbox table lock).
-            # A crossing here rolls back the decision, evidence and publication.
+            # Later work may still consume the remaining business TTL. A
+            # crossing rolls back the decision, evidence and publication.
             expired = c.scalar(
                 text("""SELECT clock_timestamp() >= expires_at
                         FROM de.extraction_candidates WHERE id=:id"""),

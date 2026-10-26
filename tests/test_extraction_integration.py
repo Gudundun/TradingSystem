@@ -660,7 +660,9 @@ def test_lock_wait_crossing_candidate_expiry_cannot_publish(
         conn: Any, cursor: Any, statement: str, params: Any, context: Any, many: bool
     ) -> None:
         target = "pg_advisory_xact_lock" if lock_point == "raw" else "INSERT INTO de.t04_outbox"
-        if target in statement:
+        if target in statement or (
+            lock_point == "outbox" and "LOCK TABLE" in statement and "de.t04_outbox" in statement
+        ):
             started.set()
 
     with h.engine.connect() as holder:
@@ -729,7 +731,10 @@ def test_lock_wait_crossing_candidate_expiry_cannot_publish(
 
 
 @pytest.mark.integration
-def test_successful_lock_wait_records_post_lock_system_time(harness: Harness) -> None:
+@pytest.mark.parametrize("lock_point", ["raw", "outbox"])
+def test_successful_lock_wait_records_post_lock_system_time(
+    harness: Harness, lock_point: str
+) -> None:
     h = harness
     _, candidate = h.run(h.extraction())
     command = h.verification(candidate)
@@ -741,21 +746,31 @@ def test_successful_lock_wait_records_post_lock_system_time(harness: Harness) ->
     def observe(
         conn: Any, cursor: Any, statement: str, params: Any, context: Any, many: bool
     ) -> None:
-        if "pg_advisory_xact_lock" in statement:
+        target = "pg_advisory_xact_lock" if lock_point == "raw" else "INSERT INTO de.t04_outbox"
+        if target in statement or (
+            lock_point == "outbox" and "LOCK TABLE" in statement and "de.t04_outbox" in statement
+        ):
             started.set()
 
     with h.engine.connect() as holder:
         transaction = holder.begin()
-        holder.execute(
-            text("SELECT pg_advisory_xact_lock(hashtextextended(:id,0))"),
-            {"id": candidate["content"]["raw_ref"]["object_id"]},
-        )
+        if lock_point == "raw":
+            holder.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:id,0))"),
+                {"id": candidate["content"]["raw_ref"]["object_id"]},
+            )
+        else:
+            holder.execute(text("LOCK TABLE de.t04_outbox IN ACCESS EXCLUSIVE MODE"))
         event.listen(h.engine, "before_cursor_execute", observe)
         pool = ThreadPoolExecutor(max_workers=1)
         future = pool.submit(h.store.publish, claim, h.now())
         try:
             assert started.wait(timeout=3)
+            waiting_cutoff = holder.scalar(text("SELECT clock_timestamp()"))
+            holder.execute(text("SELECT pg_sleep(0.1)"))
             released_at = holder.scalar(text("SELECT clock_timestamp()"))
+            assert released_at < datetime.fromisoformat(candidate["expires_at"])
+            assert released_at < claim.lease_until
         finally:
             transaction.commit()
             event.remove(h.engine, "before_cursor_execute", observe)
@@ -775,5 +790,25 @@ def test_successful_lock_wait_records_post_lock_system_time(harness: Harness) ->
             .mappings()
             .one()
         )
-        assert row["created_at"] == row["system_available_at"] >= released_at
-        assert datetime.fromisoformat(row["content"]["time"]["system_available_at"]) >= released_at
+        saved_time = row["system_available_at"]
+        saved_json_time = datetime.fromisoformat(row["content"]["time"]["system_available_at"])
+    print(
+        json.dumps(
+            {
+                "case": lock_point,
+                "waiting_cutoff": str(waiting_cutoff),
+                "released_at": str(released_at),
+                "saved_system_available_at": str(saved_time),
+                "lease_until": str(claim.lease_until),
+            }
+        )
+    )
+    h.rejected(
+        h.freeze(
+            published["content"]["structured_ref"],
+            cutoff_at=waiting_cutoff.isoformat(),
+            requested_as_of=waiting_cutoff.isoformat(),
+        )
+    )
+    assert row["created_at"] == saved_time >= released_at
+    assert saved_json_time >= released_at
