@@ -1,0 +1,48 @@
+COMMAND uv run --locked python scripts/with_local_env.py --root C:/Users/tanghulu/.local/share/tradingsystem-t03/runtime-r3-incremental --environment TEST -- uv run --locked alembic upgrade 0002_workflow
+
+EXIT 0
+COMMAND uv run --locked python scripts/with_local_env.py --root C:/Users/tanghulu/.local/share/tradingsystem-t03/runtime-r3-incremental --environment TEST -- uv run --locked system workflow-test --key t03-r3-migration --value 7 --max-attempts 3 --elapsed-seconds 600 --lease-seconds 30 --backoff-seconds 1 --limit 3
+{"run_id": "c02cf09b-6225-47cd-952f-970c35bf136c", "state": "SUCCEEDED", "definition": "t02.local-square@1", "blocked_reason": null, "requests": [{"id": "6276f9bc-9378-444f-ba6d-215442e40a05", "step": 0, "state": "SUCCEEDED", "attempts": 1, "completion_id": "d81c8e87-2ffe-4a68-ac51-4f0415994793", "result_ref": "107dbcbd-43da-4bbd-9e80-0435d8ec49c5", "retry_at": null}, {"id": "4b96aeae-8375-403f-8c6b-eb3731ce0fd1", "step": 1, "state": "SUCCEEDED", "attempts": 1, "completion_id": "6880829e-f929-4424-ba11-7b8e26d5e6ab", "result_ref": "43a40f24-f87e-4617-a8d2-ed8ec14a0aa8", "retry_at": null}]}
+{"timestamp": "2026-10-25T15:12:45.692452+00:00", "module": "workflow", "operation": "workflow-test", "trace_id": "37eb6f73-0d2b-43cb-8da2-c8edd83e380d", "workflow_run_id": "c02cf09b-6225-47cd-952f-970c35bf136c", "request_id": "6276f9bc-9378-444f-ba6d-215442e40a05", "attempt_id": "4cab199b-f2dc-4485-9241-e657db57be0a", "failure_category": null, "duration": 0.19732329999999365, "details": {"phase": "ATTEMPT_COMPLETED"}}
+{"timestamp": "2026-10-25T15:12:45.705825+00:00", "module": "workflow", "operation": "workflow-test", "trace_id": "37eb6f73-0d2b-43cb-8da2-c8edd83e380d", "workflow_run_id": "c02cf09b-6225-47cd-952f-970c35bf136c", "request_id": "4b96aeae-8375-403f-8c6b-eb3731ce0fd1", "attempt_id": "6b523ee6-e135-442e-a740-8f11c4076020", "failure_category": null, "duration": 0.2106968999999026, "details": {"phase": "ATTEMPT_COMPLETED"}}
+{"timestamp": "2026-10-25T15:12:45.708200+00:00", "module": "workflow", "operation": "workflow-test", "trace_id": "37eb6f73-0d2b-43cb-8da2-c8edd83e380d", "workflow_run_id": "c02cf09b-6225-47cd-952f-970c35bf136c", "request_id": null, "attempt_id": null, "failure_category": null, "duration": 0.21307329999990543, "details": {"phase": "COMMAND_COMPLETED"}}
+
+EXIT 0
+COMMAND uv run --locked python scripts/with_local_env.py --root C:/Users/tanghulu/.local/share/tradingsystem-t03/runtime-r3-incremental --environment TEST -- uv run --locked alembic upgrade head
+
+EXIT 0
+COMMAND uv run --locked python scripts/with_local_env.py --root C:/Users/tanghulu/.local/share/tradingsystem-t03/runtime-r3-incremental --environment TEST -- uv run --locked alembic upgrade head
+
+EXIT 0
+COMMAND uv run --locked python scripts/with_local_env.py --root C:/Users/tanghulu/.local/share/tradingsystem-t03/runtime-r3-incremental --environment TEST -- uv run --locked system workflow-test --key t03-r3-migration --value 7 --max-attempts 3 --elapsed-seconds 600 --lease-seconds 30 --backoff-seconds 1 --limit 3
+{"run_id": "c02cf09b-6225-47cd-952f-970c35bf136c", "state": "SUCCEEDED", "definition": "t02.local-square@1", "blocked_reason": null, "requests": [{"id": "6276f9bc-9378-444f-ba6d-215442e40a05", "step": 0, "state": "SUCCEEDED", "attempts": 1, "completion_id": "d81c8e87-2ffe-4a68-ac51-4f0415994793", "result_ref": "107dbcbd-43da-4bbd-9e80-0435d8ec49c5", "retry_at": null}, {"id": "4b96aeae-8375-403f-8c6b-eb3731ce0fd1", "step": 1, "state": "SUCCEEDED", "attempts": 1, "completion_id": "6880829e-f929-4424-ba11-7b8e26d5e6ab", "result_ref": "43a40f24-f87e-4617-a8d2-ed8ec14a0aa8", "retry_at": null}]}
+{"timestamp": "2026-10-25T15:12:48.664153+00:00", "module": "workflow", "operation": "workflow-test", "trace_id": "168f3563-17b0-41c1-96aa-019f0a1cd4b5", "workflow_run_id": "c02cf09b-6225-47cd-952f-970c35bf136c", "request_id": null, "attempt_id": null, "failure_category": null, "duration": 0.18623709999997118, "details": {"phase": "COMMAND_COMPLETED"}}
+
+EXIT 0
+
+Preceding revised-schema empty-TEST migration + evidence + architecture: 44 passed in 8.91s, EXIT 0. TS_EXPECT_EMPTY_DB=1, runtime-r3.
+COMMAND uv run --locked python scripts/with_local_env.py --root C:/Users/tanghulu/.local/share/tradingsystem-t03/runtime-r3 --environment TEST -- uv run --locked pytest -q tests/test_evidence.py tests/test_architecture.py
+...........................................                              [100%]
+43 passed in 5.19s
+
+EXIT 0
+COMMAND uv run --locked ruff check src tests migrations scripts
+All checks passed!
+
+EXIT 0
+COMMAND uv run --locked ruff format --check src tests migrations scripts
+55 files already formatted
+
+EXIT 0
+COMMAND uv run --locked mypy
+Success: no issues found in 55 source files
+
+EXIT 0
+COMMAND git diff --check
+warning: in the working copy of 'docs/development/evidence.md', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'migrations/versions/0003_evidence.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/trading_system/de/contracts.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'src/trading_system/de/infrastructure.py', LF will be replaced by CRLF the next time Git touches it
+warning: in the working copy of 'tests/test_evidence.py', LF will be replaced by CRLF the next time Git touches it
+
+EXIT 0

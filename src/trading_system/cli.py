@@ -16,6 +16,9 @@ def main() -> int:
         "command",
         choices=[
             "health",
+            "evidence-submit",
+            "evidence-status",
+            "evidence-resume",
             "workflow-test",
             "workflow-resume",
             "workflow-status",
@@ -31,7 +34,12 @@ def main() -> int:
     parser.add_argument("--lease-seconds", type=float)
     parser.add_argument("--backoff-seconds", type=float)
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--pdf")
+    parser.add_argument("--manifest")
+    parser.add_argument("--usage-basis")
     args = parser.parse_args()
+    if args.command.startswith("evidence-"):
+        return evidence_command(args, parser)
     if args.command != "health":
         from trading_system.workflow.entrypoint import workflow_command
 
@@ -64,3 +72,128 @@ def main() -> int:
         details=result,
     )
     return 0 if result["ok"] else 1
+
+
+def evidence_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    """Composition root: installs explicit D&E and Workflow infrastructure adapters."""
+    import json
+    from pathlib import Path
+    from threading import Event
+
+    from trading_system.de.contracts import DEFINITION, OPERATION
+    from trading_system.de.infrastructure import EvidenceCapability, stage
+    from trading_system.platform.cas import LocalCAS
+    from trading_system.platform.database import open_engine, verify_database
+    from trading_system.workflow.application import Runtime
+    from trading_system.workflow.contracts import ExecutionPolicy
+    from trading_system.workflow.infrastructure import DEFINITION as TEST_DEFINITION
+    from trading_system.workflow.infrastructure import PostgresRuntime
+
+    if args.command == "evidence-submit" and any(
+        x is None
+        for x in (
+            args.pdf,
+            args.manifest,
+            args.usage_basis,
+            args.key,
+            args.max_attempts,
+            args.elapsed_seconds,
+            args.lease_seconds,
+            args.backoff_seconds,
+        )
+    ):
+        parser.error(
+            "evidence-submit requires pdf, manifest, usage-basis, key and execution budget"
+        )
+    if args.command != "evidence-submit" and args.run_id is None:
+        parser.error("--run-id is required")
+    if args.command != "evidence-status" and (args.limit is None or args.limit < 1):
+        parser.error("--limit must be explicit and positive")
+    started = perf_counter()
+    clock = SystemClock()
+    secrets = EnvironmentSecrets()
+    try:
+        redactor = SecretRedactor((secrets.get("TS_DB_PASSWORD"),))
+    except ValueError:
+        redactor = SecretRedactor()
+    logger = StructuredLogger(sys.stderr, clock, redactor)
+    trace = str(uuid4())
+    engine = None
+    run_id = args.run_id
+    runtime = None
+    try:
+        settings = load_settings()
+        engine = open_engine(settings, secrets)
+        with engine.connect() as c:
+            verify_database(c, settings)
+        capability = EvidenceCapability(
+            LocalCAS(settings.storage_path / "objects"), settings.environment.value
+        )
+        store = PostgresRuntime(
+            engine,
+            settings.environment.value,
+            definitions=frozenset({TEST_DEFINITION, DEFINITION}),
+            capabilities={OPERATION: capability},
+        )
+        if args.command == "evidence-submit":
+            inputs = stage(
+                capability.cas,
+                Path(args.pdf),
+                Path(args.manifest),
+                Path(args.usage_basis),
+                settings.environment.value,
+            )
+            if inputs["submission"]["fixture"] and settings.environment.value != "TEST":
+                raise ValueError("Synthetic evidence is TEST-only")
+            run_id = store.admit_operation(
+                args.key,
+                DEFINITION,
+                OPERATION,
+                inputs,
+                ExecutionPolicy(
+                    args.max_attempts,
+                    args.elapsed_seconds,
+                    args.lease_seconds,
+                    args.backoff_seconds,
+                ),
+                clock.now(),
+            )
+        if args.command != "evidence-status":
+            if store.status(run_id)["definition"] != DEFINITION:
+                raise ValueError("Evidence commands require the exact T03 definition")
+            runtime = Runtime(store)
+            for _ in range(args.limit):
+                if runtime.tick(run_id, clock.now(), Event()) is None:
+                    break
+        status = store.status(run_id)
+        if status["definition"] != DEFINITION:
+            raise ValueError("Evidence commands require the exact T03 definition")
+        output = {**status, **capability.inspect(engine, run_id)}
+        print(json.dumps(output, default=str))
+        logger.emit(
+            "de",
+            args.command,
+            TraceContext(trace, run_id),
+            duration=perf_counter() - started,
+            details={"phase": "COMMAND_COMPLETED"},
+        )
+        return 0 if status["state"] == "SUCCEEDED" else 2
+    except Exception as exc:
+        claim = runtime.active_claim if runtime is not None else None
+        logger.emit(
+            "de",
+            args.command,
+            TraceContext(
+                trace,
+                run_id,
+                claim.request_id if claim else None,
+                claim.attempt_id if claim else None,
+            ),
+            failure_category=type(exc).__name__,
+            duration=perf_counter() - started,
+        )
+        print(json.dumps({"ok": False, "run_id": run_id, "failure_category": type(exc).__name__}))
+        return 1
+    finally:
+        if engine is not None:
+            engine.dispose()

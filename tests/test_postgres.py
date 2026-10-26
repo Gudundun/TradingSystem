@@ -68,7 +68,7 @@ def test_migration_from_empty_and_reentrant(settings: Settings) -> None:
                 ),
                 {"schemas": list(SCHEMAS)},
             )
-            assert business_tables == 9  # T02 control tables plus synthetic capability fixture
+            assert business_tables == 16  # T02 (9) + T03 RAW Authority (7)
     finally:
         engine.dispose()
 
