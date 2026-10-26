@@ -23,7 +23,8 @@ UNKNOWN/停止点：本worktree未定位到已提交真实 BYD PDF；真实解�
 | 窄抽取、校验、人工核验、Structured Evidence、Context与集成 | codex/gpt-6.1-sol; reasoningEffort=medium, serviceTier=default; 主窗口见上 | 实现与工程自检完成，待独立审核 | 6bbc774 / cc51817 / bfa1e10 / 6fb0cba / 6e4714d；见下方测试 | 修正主线PDF adapter位置、列头顺序；真实材料与业务核验UNKNOWN |
 | 独立合成PDF fixtures与局部边界测试 | magpie/auto/deepseek-v4.1-flash[1m]; effort=high, thinking=true; taskId见下 | 完成，Sol已读全部diff并复跑验收；真实中文PDF字节与81局部用例 | 原284a42c；精确cherry-pick 0eb4ccb；81 passed | 未重写副线交付；提出主线adapter问题由Sol修正。路由设置不证明底层/免费/Usage |
 | R1独立Standards+Spec审核（不计开发分母） | codex/gpt-6.1-sol medium/default；完整taskId见R1段 | 已查完整25文件，Standards=FAIL / Spec=FAIL，发现F1/P2 | 受审bbb608c；[报告](evidence/t04-r1-report.md) | 无P0/P1；不写入/安装/重跑；F1由Sol修正 |
-| R2独立复审（不计开发分母） | 计划codex/gpt-6.1-sol medium/default | 待新固定SHA复审F1及完整范围 | 代码修正1a5ac4d | 不提前宣称关闭或PASS |
+| R2独立复审（不计开发分母） | codex/gpt-6.1-sol medium/default；完整taskId见R2段 | 已查完整30文件，Standards/Spec均FAIL；TTL部分修复，F1系统时间残留OPEN | 受审ae432d8；[报告](evidence/t04-r2-report.md) | 无新增P0/P1；不写入/安装/重跑 |
+| R3独立复审（不计开发分母） | 计划codex/gpt-6.1-sol medium/default | 待新固定SHA复审完整范围及F1残留 | 代码修正712f70c | 不提前宣称关闭或PASS |
 
 已完成且主执行验收的自然开发工作包：Sol 1/2（50%），DeepSeek 1/2（50%）；主链工程自检完成，独立质量审核另记。审核不入分母，比例不表示Token/耗时/贡献。没有按文件、Commit或工具调用拆任务。可靠Token/费用/总耗时 UNKNOWN。
 
@@ -80,3 +81,17 @@ Sol于 `1a5ac4d023d9ede4802fbcd4041c027ff34a9d23` 最小修正：取得D&E锁后
 - 1a5ac4d Ruff check/format/mypy全部exit0，[回执](evidence/t04-r2-static.txt)。没有安装、真实材料处理、业务HUMAN签认、生产或额外模型调用。
 
 开发包计数仍Sol1、DeepSeek1各50%；R1发现修正在原Sol主链包内，不拆新包提高数量。DeepSeek交付没有重写，R1独立审核单列。R2须新delegate/new clientRequestId、固定新HEAD完整base范围并重点核查F1；不send旧审核child续审。F1独立关闭、PR最终质量与最新远端状态尚待R2，不预先声称PASS。费用/Token/总耗时继续UNKNOWN。
+
+## R2残留发现、修正与R3输入
+
+R2 taskId `node:delegated-task:command%3Amcp%3A155392a2-539b-4e52-b744-b1a8bfb29602%3Adelegate-task%3At04-independent-review-r2-ae432d8-20261026`，实际codex/gpt-6.1-sol medium/default，worktree `t3-bff9f473`、branch `t3/t04-r2-independent-review`、固定ae432d8，开始/结束clean；完整返回及平台绑定已读取。[R2原报告](evidence/t04-r2-report.md)原样保留。Standards/Spec仍FAIL，仅同一F1残留P2：RAW锁及Outbox跨TTL拒绝已有闭合证据，但Outbox等待成功、未跨TTL时仍保存等待前系统时间，等待期间cutoff可误收。主执行认可，上一轮只处理了RAW后的时间及晚期TTL，没有覆盖后续正常写锁等待的可得时间；不是因真实业务UNKNOWN失败。
+
+Sol在 `712f70c03cdf71d0047bee15b63c1e304293f0d3` 修正：新发布先用固定排序取得本动作实际写入业务表及Result/Publication/Outbox的 `ROW EXCLUSIVE` 表锁，维护锁等待在确定任何业务系统时间之前完成；随后仍按RAW advisory lock/输入核验后刷新时间，并保留最终TTL检查。普通发布的ROW EXCLUSIVE互相兼容，不引入全局发布串行器或新调度。只改原D&E实现/受影响测试/说明；无T02、contract、migration、解析算法或依赖修改。
+
+真实PG正式T02入口复验覆盖：RAW/Outbox跨TTL但未跨lease均拒绝且无部分发布；RAW/Outbox未跨TTL成功等待均保存不早于锁释放的数据库列和JSON时间；等待期间cutoff的SYSTEM_AVAILABLE Context均拒绝，无Context发布。与R2提出的残留反例直接对应，不仅检查metadata字符串。
+
+- 修正前 ae432d8生产代码＋新增Outbox成功等待/Context反例：实际 saved `23:35:42.859106` < waiting cutoff `23:35:42.866336` < release `23:35:42.967973`（+08），Context误收，1 failed / 12.36s、exit1。[完整红灯回执](evidence/t04-r2-red-outbox-time.txt)。
+- 修正后固定712f70c，受影响集成+Architecture：39 passed / 36.41s、exit0（20集成+19架构）。Outbox成功等待 saved `23:38:08.034902` > release `23:38:08.026992` > waiting cutoff `23:38:07.914700`，并且历史cutoff拒绝；RAW成功等待亦同。[原始命令/退出/精确引用/四种等待回执](evidence/t04-r3-checks.txt)。
+- 712f70c Ruff check/format/mypy全部exit0，[回执](evidence/t04-r3-static.txt)。未变的空库迁移/解析算法/全T02/T03采用原SHA范围证据，不无故重跑。
+
+修复仍属原Sol开发包，不增开发包计数：Sol1/2、DeepSeek1/2各50%，审核另列。R1/R2失败、两次红灯与对应修正全部保留，不把旧PASS回执覆盖失败。F1尚需新delegate/new clientRequestId的R3独立判断；不send旧child续审，不宣称已关闭。真实业务、费用/Token/总耗时UNKNOWN、窄格式和无consumer限制不变；不merge/T05/cleanup。
