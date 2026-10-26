@@ -22,7 +22,8 @@ UNKNOWN/停止点：本worktree未定位到已提交真实 BYD PDF；真实解�
 |---|---|---|---|---|
 | 窄抽取、校验、人工核验、Structured Evidence、Context与集成 | codex/gpt-6.1-sol; reasoningEffort=medium, serviceTier=default; 主窗口见上 | 实现与工程自检完成，待独立审核 | 6bbc774 / cc51817 / bfa1e10 / 6fb0cba / 6e4714d；见下方测试 | 修正主线PDF adapter位置、列头顺序；真实材料与业务核验UNKNOWN |
 | 独立合成PDF fixtures与局部边界测试 | magpie/auto/deepseek-v4.1-flash[1m]; effort=high, thinking=true; taskId见下 | 完成，Sol已读全部diff并复跑验收；真实中文PDF字节与81局部用例 | 原284a42c；精确cherry-pick 0eb4ccb；81 passed | 未重写副线交付；提出主线adapter问题由Sol修正。路由设置不证明底层/免费/Usage |
-| 独立Standards+Spec审核（不计开发分母） | 计划codex/gpt-6.1-sol medium/default | 待固定HEAD | 无 | 只读、不重跑测试 |
+| R1独立Standards+Spec审核（不计开发分母） | codex/gpt-6.1-sol medium/default；完整taskId见R1段 | 已查完整25文件，Standards=FAIL / Spec=FAIL，发现F1/P2 | 受审bbb608c；[报告](evidence/t04-r1-report.md) | 无P0/P1；不写入/安装/重跑；F1由Sol修正 |
+| R2独立复审（不计开发分母） | 计划codex/gpt-6.1-sol medium/default | 待新固定SHA复审F1及完整范围 | 代码修正1a5ac4d | 不提前宣称关闭或PASS |
 
 已完成且主执行验收的自然开发工作包：Sol 1/2（50%），DeepSeek 1/2（50%）；主链工程自检完成，独立质量审核另记。审核不入分母，比例不表示Token/耗时/贡献。没有按文件、Commit或工具调用拆任务。可靠Token/费用/总耗时 UNKNOWN。
 
@@ -62,6 +63,20 @@ DeepSeek taskId：`node:delegated-task:command%3Amcp%3A155392a2-539b-4e52-b744-b
 
 ## 当前交接与远端
 
-开工和收尾前实际root/branch均一致，Git核验base tree确为 `2c2cb433f45fb92b0123254efe6281cf1f14824d`。收尾前live main仍为1df1eeb，无本分支既有开放PR。下一已授权动作：精确文档提交、push任务分支、创建并关联PR，随后新的Sol6.1 medium/default独立只读Standards+Spec完整base→固定HEAD审核；需要的范围内修复继续。当前未宣称独立审核PASS，不merge、不启动T05。
+开工和发布前实际root/branch均一致，Git核验base tree确为 `2c2cb433f45fb92b0123254efe6281cf1f14824d`。首次发布前live main为1df1eeb，无本分支既有开放PR。已push并立即关联 [PR #22](https://github.com/Gudundun/TradingSystem/pull/22)，首个发布HEAD为bbb608c；首次CI读取两项quality为IN_PROGRESS，未watch/轮询。R1审核FAIL后继续范围内修正；下一动作是修正/证据push、新固定SHA独立复审。当前未宣称独立审核PASS，不merge、不启动T05。
 
 最多三个主要限制：①真实PDF/用途/人工GateA/StrictPIT/实际价值UNKNOWN；②窄文字表格式，扫描和未知真实版式不适配，原公告更正接收未扩展；③D&E Outbox尚无下游消费。使用反馈、投资效果、可靠费用/Token/总耗时UNKNOWN。缺真实业务输入不阻断本轮合成工程PR，但不能放行业务。
+
+## R1发现、修正与R2输入
+
+独立R1 taskId `node:delegated-task:command%3Amcp%3A155392a2-539b-4e52-b744-b1a8bfb29602%3Adelegate-task%3At04-independent-review-r1-bbb608c-20261026`；实际codex/gpt-6.1-sol medium/default，独立worktree `t3-1f99be45`，branch `t3/review-t04-pit-evidence`，HEAD bbb608c，开始/结束dirty为空。已读取完整返回、核对绑定与发现；[原始报告](evidence/t04-r1-report.md)和[原始审核简报](evidence/t04-review-original-brief.md)原样保存，不把聊天完成当通过。Standards/Spec均FAIL，唯一F1/P2：等待D&E锁后继续使用dispatch旧now，可在候选过期但T02租约仍有效时晋升，并把系统时间记早。主执行认可此控制流反例；没有把真实业务UNKNOWN当失败理由。
+
+Sol于 `1a5ac4d023d9ede4802fbcd4041c027ff34a9d23` 最小修正：取得D&E锁后重新核对候选和CAS输入，完成查询/校验后取PG `clock_timestamp()`检查有效期并记录晋升时间；Outbox写入后再次校验候选TTL，覆盖后续写入等待并整体回滚。候选创建和Publication记录亦采用对应工作后的服务器时间。T02、公共Contract、migration、解析算法、模型与依赖均未改。已确认的历史发布恢复只对账，不因后来过期改历史。
+
+新增真实PG反例通过正式T02 store.publish入口：独立事务持RAW advisory lock或Outbox表锁，发布方到达锁时未过期，释放锁时已经过TTL但尚未越过租约；确认HumanVerification、StructuredEvidence、Result/Publication均无部分发布。另一个未过期等待成功案例确认系统时间不早于锁释放。替换旧的仅注入未来时间的过期测试，不再把该旧证据当作等待覆盖。
+
+- 修正前：在bbb608c生产代码上新增真实RAW锁反例，`DID NOT RAISE ValueError`，1 failed / 21.34s、exit1，实证旧代码可晋升；[完整红灯回执](evidence/t04-r1-red-lock-wait.txt)。测试文件为新反例，非声称bbb608c本来包含该测试。
+- 修正后预检：3个锁等待目标用例通过（T3工具原始回执），随后固定1a5ac4d正式运行受影响集成+Architecture：38 passed / 36.27s、exit0；含19项集成、19项架构，以及旧T02/T03真实增量发布保留。无须重跑未变的抽取/空库/全T02/T03；原证据按旧SHA复用。[原始命令/退出/等待时间/精确CLI引用](evidence/t04-r2-checks.txt)。
+- 1a5ac4d Ruff check/format/mypy全部exit0，[回执](evidence/t04-r2-static.txt)。没有安装、真实材料处理、业务HUMAN签认、生产或额外模型调用。
+
+开发包计数仍Sol1、DeepSeek1各50%；R1发现修正在原Sol主链包内，不拆新包提高数量。DeepSeek交付没有重写，R1独立审核单列。R2须新delegate/new clientRequestId、固定新HEAD完整base范围并重点核查F1；不send旧审核child续审。F1独立关闭、PR最终质量与最新远端状态尚待R2，不预先声称PASS。费用/Token/总耗时继续UNKNOWN。
