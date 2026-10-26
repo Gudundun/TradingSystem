@@ -44,7 +44,7 @@ def private_run(args: list[str], env: dict[str, str]) -> str:
 
 
 @pytest.fixture(scope="module")
-def t04_env(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
+def t04_env() -> Iterator[dict[str, str]]:
     # Keep runtime/history outside pytest's rotating temporary directory.
     root = Path(
         os.environ.get("RUNNER_TEMP", str(Path.home() / ".local/share/tradingsystem-t04"))
@@ -145,7 +145,15 @@ def t04_env(tmp_path_factory: pytest.TempPathFactory) -> dict[str, str]:
         )
     )
     assert old == t02
-    return env
+    try:
+        yield env
+    finally:
+        # Stop only this fixture's own process; retain all database/history files.
+        executable = "pg_ctl.exe" if os.name == "nt" else "pg_ctl"
+        private_run(
+            [str(bin_dir / executable), "-D", str(runtime / "cluster"), "-m", "fast", "-w", "stop"],
+            env,
+        )
 
 
 @pytest.fixture
