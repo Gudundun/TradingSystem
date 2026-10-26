@@ -14,14 +14,54 @@
 
 最小验收：真实 PostgreSQL TEST 空库/0003增量/重复迁移与T02/T03身份保留；合成PDF经正式Workflow/CLI闭环；缺失/未披露/NULL/失败/0/false；损坏/替换原件、单位/期间/来源；未核验/校验失败/过期/绑定冲突拒绝；拒绝追溯、更正历史；精确Context与未来/未知可得时间反例；原子发布/响应丢失恢复；静态检查与固定SHA独立只读 Standards+Spec审核。
 
-UNKNOWN/停止点：本worktree未定位到已提交真实 BYD PDF；真实解析用途、Gate A、Strict PIT实证、真实人工确认、下游consumer、价值均 UNKNOWN。合成工程PASS不能消除这些未知。冻结Owner/Contract/PIT冲突暂停相依部分。费用无法核实仅暂停DeepSeek。无可靠Token/费用/总耗时证据则UNKNOWN。
+UNKNOWN/停止点：本worktree未定位到已提交真实 BYD PDF；真实解析用途、Gate A、Strict PIT实证、真实人工确认、下游consumer、价值均 UNKNOWN。合成工程PASS不能消除这些未知。冻结Owner/Contract/PIT冲突暂停相依部分。开工时因费用证据不足暂停DeepSeek；随后用户直接指定既有Magpie入口并授权本票调用，替代原official路由选择；不购买/充值/升级/改配置，明确新增费用要求才暂停。无可靠Token/费用/总耗时证据则UNKNOWN。
 
 ## 子任务与模型分工表
 
 | 可验收开发工作包 | 实际 model/provider/options/taskId | 状态及解决问题 | Commit/测试/PR | 失败/重写/限制 |
 |---|---|---|---|---|
-| 窄抽取、校验、人工核验、Structured Evidence、Context与集成 | codex/gpt-6.1-sol; reasoningEffort=medium, serviceTier=default; 主窗口见上 | 执行中 | 待交付 | 真实材料与业务核验UNKNOWN |
-| 独立合成PDF fixtures与局部边界测试（计划） | 指定DeepSeek V4 Flash，尚未调用 | 暂停：目录有路由但无既有额度/零新增费用证据 | 无 | 不改V4.1、不推断免费 |
+| 窄抽取、校验、人工核验、Structured Evidence、Context与集成 | codex/gpt-6.1-sol; reasoningEffort=medium, serviceTier=default; 主窗口见上 | 实现与工程自检完成，待独立审核 | 6bbc774 / cc51817 / bfa1e10 / 6fb0cba / 6e4714d；见下方测试 | 修正主线PDF adapter位置、列头顺序；真实材料与业务核验UNKNOWN |
+| 独立合成PDF fixtures与局部边界测试 | magpie/auto/deepseek-v4.1-flash[1m]; effort=high, thinking=true; taskId见下 | 完成，Sol已读全部diff并复跑验收；真实中文PDF字节与81局部用例 | 原284a42c；精确cherry-pick 0eb4ccb；81 passed | 未重写副线交付；提出主线adapter问题由Sol修正。路由设置不证明底层/免费/Usage |
 | 独立Standards+Spec审核（不计开发分母） | 计划codex/gpt-6.1-sol medium/default | 待固定HEAD | 无 | 只读、不重跑测试 |
 
-已完成且主执行验收的开发工作包：Sol/DeepSeek数量与占比均UNKNOWN（尚未完成）；审核不入分母，比例不表示Token/耗时/贡献。
+已完成且主执行验收的自然开发工作包：Sol 1/2（50%），DeepSeek 1/2（50%）；主链工程自检完成，独立质量审核另记。审核不入分母，比例不表示Token/耗时/贡献。没有按文件、Commit或工具调用拆任务。可靠Token/费用/总耗时 UNKNOWN。
+
+DeepSeek taskId：`node:delegated-task:command%3Amcp%3A155392a2-539b-4e52-b744-b1a8bfb29602%3Adelegate-task%3At04-synthetic-fixtures-magpie-r1-20261026`。实际独立 worktree `C:/Users/tanghulu/.t3/worktrees/TradingSystem/t3-2286d0f1`，branch `t3/t04-synthetic-pdf-tests`，base `6bbc774e1e7ce9674b745f30c1c4a57eb868ed7e`，交付 `284a42c2af0442ba0827178bfabdf9730bc635f9`。返回 provider/model/options 与指派一致；只新增四个白名单文件，无源代码/依赖/文档修改。原提交的 Claude Code co-author trailer 是调用 harness 的提交元数据，不作实际下游模型证据。主线于0eb4ccb整合，副线无PR/push，无新增模型调用或子委派。
+
+## 实际新增能力与边界
+
+相比 T03 只验 envelope/hash 并发布 RAW metadata，本票会从 CAS 中的真实 PDF 字节读取文字层，产生六类可核候选；不是用户手填财务JSON，也不调用LLM。确定性校验可失败并保留候选；只有显式人工动作才能晋升。TEST仅接受 `TEST:`/SYNTHETIC_TEST，真实HUMAN动作必须由用户亲自执行，当前没有真实签认。拒绝保留决定，更正追加新候选/Structured版本，过期/被替换/绑定冲突/FAIL不能晋升。实际PDF未知，当前窄格式适配与合成工程证明分开。
+
+正式入口 `system financial-submit / financial-status / financial-resume`；用法、action JSON、来源用途、时间与更正限制见 [verified-evidence.md](../development/verified-evidence.md)。精确成员进入不可变 `ResearchContextRef`，保留RAW/来源/候选/人工决议/版本/可得时间与coverage；SYSTEM_AVAILABLE与MARKET_AVAILABLE分别取实际记录，无证据时拒绝，历史重建标backfilled，不称真实StrictPIT。event_time/valid_from未知保留NULL，报告期间、published精度、ingested/created/两种available时间分别保存。
+
+所有业务写入仍在T02租约围栏事务中，Result/Publication/T04 Outbox原子提交；不引入第二个调度器。T04 Outbox目前只持久发布，无投递器/下游消费证明。当前更正范围是同一RAW的抽取/核验新版本；T03仍拒绝同公告更换原始字节，未擅增真实公告更正接收机制。
+
+## 最小跨路径调整
+
+- `cli.py` / `financial_cli.py` 是必要装配与本地操作入口，注册既有T02 capability；业务Owner仍是D&E，Workflow代码未改。
+- `pdf_adapter.py` 隔离唯一pypdf调用，架构守卫只允许这个准确adapter路径；没有放宽其余业务模块依赖。生产依赖新增pypdf，DEV新增reportlab生成合成字节，uv.lock精确锁定；没有OCR/模型/外部服务。
+- health revision更新0004、迁移表数预期16→23；保留原空库测试。新增migration仅expand，七张表及拒绝覆盖/删除的历史触发器，不修改0003或旧证据。
+- T04集成复用现有provisioner创建单独TEST实例，因T03 envelope与T04文字PDF不同，不能清除原库或伪造同一文档身份复用；本测试实例结束后只停止自己创建的进程，保留全部数据库/历史文件。未删除branch/worktree。
+
+## 工程验证与回执
+
+受测代码固定于 `cc51817`，后续 `bfa1e10` / `6fb0cba`只改测试实例停止/命令回执；`6e4714d`补充精确时间轴字段，针对完整CLI重验。不是把旧回执冒充新SHA全量测试。
+
+| 实际检查 | 结果与范围 | 原始回执 |
+|---|---|---|
+| Sol复跑DeepSeek局部交付 | 81 passed / 2.24s，0eb4ccb；实际PDF字段随字节变化，页位/单位/期间/空值/0/false/错误PDF等 | 本窗口工具原始回执；后续组合回执亦覆盖 |
+| 合成抽取/集成/架构 | cc51817，117 passed / 24.73s，exit0 | [t04-engineering-tests.txt](evidence/t04-engineering-tests.txt) |
+| 真实TEST空库→head→重复迁移，health/隔离、T02链、T03接收/并发重复/事务恢复 | cc51817，8 passed / 13.86s，exit0；专用runtime-v1，57401 | [t04-pg-empty-regression.txt](evidence/t04-pg-empty-regression.txt) |
+| 增量0003→旧T02/RAW实际发布→0004→重复，精确回执保留；完整CLI/关键反例 | 6fb0cba，17 passed / 23.68s，exit0，含实际命令/退出与精确Ref | [t04-final-integration.txt](evidence/t04-final-integration.txt) |
+| Ruff check/format、mypy、TEST health | 6fb0cba，exit0；revision=0004_verified_evidence | [t04-static-checks.txt](evidence/t04-static-checks.txt) |
+| 补充时间轴后的合成CLI闭环 | 6e4714d，1 passed / 17.66s，exit0；原始命令及Ref见回执 | [t04-time-axis-cli.txt](evidence/t04-time-axis-cli.txt) |
+
+反例覆盖：缺失/失败/未披露/NULL/UNKNOWN/0/false；损坏或替换原件；错单位/列顺序/报告身份/期间；未核验/FAIL/过期/替换/actor或hash绑定冲突；拒绝追溯、更正保留旧Context；未来或未知market/system available_at；exact member不存在/版本错误/父Context请求不匹配；候选、核验晋升、Context三种发布的Outbox前回滚、响应丢失恢复。过期低层反例在真实PG事务中注入明确测试时钟；FAIL晋升反例明确注入解析器故障，malformed真实PDF字节的解析失败由局部测试覆盖，不冒充真实业务故障。
+
+早期检查曾失败：静态行宽/导入和mypy提示已修；最初集成读T02多行输出时JSON Extra data，改读首条业务JSON；缺member由T02恢复标INPUT_INTEGRITY而非抛出，修正测试为核对明确阻断且无发布。完整早期失败现场在本窗口T3工具历史，以上摘要不冒充原始失败文件。没有改T02来迎合测试。未无故重跑T02/T03全量验收、未运行生产/真实来源/真实人工GateA/备份全演练/下游consumer；相关UNKNOWN保留。
+
+## 当前交接与远端
+
+开工和收尾前实际root/branch均一致，Git核验base tree确为 `2c2cb433f45fb92b0123254efe6281cf1f14824d`。收尾前live main仍为1df1eeb，无本分支既有开放PR。下一已授权动作：精确文档提交、push任务分支、创建并关联PR，随后新的Sol6.1 medium/default独立只读Standards+Spec完整base→固定HEAD审核；需要的范围内修复继续。当前未宣称独立审核PASS，不merge、不启动T05。
+
+最多三个主要限制：①真实PDF/用途/人工GateA/StrictPIT/实际价值UNKNOWN；②窄文字表格式，扫描和未知真实版式不适配，原公告更正接收未扩展；③D&E Outbox尚无下游消费。使用反馈、投资效果、可靠费用/Token/总耗时UNKNOWN。缺真实业务输入不阻断本轮合成工程PR，但不能放行业务。

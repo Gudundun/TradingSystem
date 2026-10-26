@@ -1,0 +1,13 @@
+SHA 6fb0cba
+command: uv run --locked ruff check src tests migrations scripts
+All checks passed!
+exit=0
+command: uv run --locked ruff format --check src tests migrations scripts
+67 files already formatted
+exit=0
+command: uv run --locked mypy
+Success: no issues found in 67 source files
+exit=0
+command: with_local_env TEST runtime-v1 system health
+{"timestamp": "2026-10-26T15:07:32.476168+00:00", "module": "platform", "operation": "system.health", "trace_id": "52ce0546-7628-4d00-bbbb-d144b902f781", "workflow_run_id": null, "request_id": null, "attempt_id": null, "failure_category": null, "duration": 0.22588920000271173, "details": {"ok": true, "environment": "TEST", "identity": {"database": "ai_investment_test", "db_user": "ts_test", "storage_namespace": "test", "python": "3.14.7"}, "checks": {"configuration": {"ok": true}, "database": {"ok": true}, "identity": {"ok": true}, "revision": {"ok": true, "revision": "0004_verified_evidence"}, "storage": {"ok": true}}}}
+exit=0
