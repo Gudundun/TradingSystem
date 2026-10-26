@@ -312,6 +312,19 @@ class VerifiedCapability:
                 "verification_id": verification_id,
                 "verified_action": action,
                 "facts": payload,
+                "time": {
+                    "event_period": "2026Q1",
+                    "event_time": None,
+                    "published_at": payload["raw_published_time"]["published_at"],
+                    "published_precision": payload["raw_published_time"]["published_precision"],
+                    "system_available_at": now.isoformat(),
+                    "market_available_at": cmd.market_available_at.isoformat()
+                    if cmd.market_available_at is not None
+                    else None,
+                    "ingested_at": payload["raw_ingested_at"],
+                    "valid_from": None,
+                    "created_at": now.isoformat(),
+                },
                 "supersedes": cmd.expected_evidence.model_dump() if cmd.expected_evidence else None,
             }
             c.execute(
