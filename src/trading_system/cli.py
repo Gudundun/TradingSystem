@@ -16,6 +16,9 @@ def main() -> int:
         "command",
         choices=[
             "health",
+            "financial-submit",
+            "financial-status",
+            "financial-resume",
             "evidence-submit",
             "evidence-status",
             "evidence-resume",
@@ -37,7 +40,13 @@ def main() -> int:
     parser.add_argument("--pdf")
     parser.add_argument("--manifest")
     parser.add_argument("--usage-basis")
+    parser.add_argument("--command-file")
+    parser.add_argument("--availability-basis")
     args = parser.parse_args()
+    if args.command.startswith("financial-"):
+        from trading_system.financial_cli import financial_command
+
+        return financial_command(args, parser)
     if args.command.startswith("evidence-"):
         return evidence_command(args, parser)
     if args.command != "health":

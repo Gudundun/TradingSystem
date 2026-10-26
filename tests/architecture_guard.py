@@ -104,7 +104,7 @@ def violations(root: Path) -> list[str]:
                     errors.append(f"{relative}: impure import {imported}")
                 if owner in BUSINESS and top not in sys.stdlib_module_names | (
                     {"sqlalchemy"} if "infrastructure" in parts else set()
-                ) | {
+                ) | ({"pypdf"} if relative.as_posix() == "de/pdf_adapter.py" else set()) | {
                     "trading_system",
                     "pydantic",
                 }:

@@ -4,10 +4,9 @@ import hashlib
 import json
 import re
 from decimal import Decimal, InvalidOperation
-from io import BytesIO
 from typing import Any
 
-from pypdf import PdfReader
+from trading_system.de.pdf_adapter import read_pdf_pages
 
 EXTRACTOR = "byd-text-pdf@1"
 LABELS = {
@@ -53,20 +52,29 @@ def extract_pdf(content: bytes) -> dict[str, Any]:
     """
     result: dict[str, Any] = {"extractor": EXTRACTOR, "pages": [], "fields": {}, "errors": []}
     try:
-        reader = PdfReader(BytesIO(content), strict=True)
-        if reader.is_encrypted:
-            raise ValueError("Encrypted PDF unsupported")
-        pages = [page.extract_text() or "" for page in reader.pages]
-        if not pages or not any(p.strip() for p in pages):
-            raise ValueError("No text layer")
+        pages = read_pdf_pages(content)
     except Exception:
         result["errors"] = ["PDF_PARSE_FAILED"]
         result["validation"] = "FAIL"
         return result
     result["pages"] = pages
     joined = "\n".join(pages)
-    identity = all(t in joined for t in ("002594", "2026-019", "2026年第一季度报告"))
-    period_ok = "本报告期" in joined and "上年同期" in joined and "同比" in joined
+    identity = all(
+        re.search(t, joined)
+        for t in (r"(?<!\d)002594(?!\d)", r"(?<!\d)2026-019(?!\d)", "2026年第一季度报告")
+    )
+    # Column order is semantic: seeing the same words in a reversed header
+    # must never relabel prior-period amounts as current-period amounts.
+    headers = [
+        line
+        for page in pages
+        for line in page.splitlines()
+        if "本报告期" in line and "上年同期" in line
+    ]
+    period_ok = bool(headers) and all(
+        re.fullmatch(r"\s*本报告期\s+上年同期\s+同比\s*", line) for line in headers
+    )
+    result["period_headers"] = headers
     if not identity:
         result["errors"].append("DOCUMENT_IDENTITY")
     if not period_ok:
