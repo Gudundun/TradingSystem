@@ -1,0 +1,10 @@
+SHA 712f70c03cdf71d0047bee15b63c1e304293f0d3
+command: uv run --locked ruff check src tests migrations scripts
+All checks passed!
+exit=0
+command: uv run --locked ruff format --check src tests migrations scripts
+67 files already formatted
+exit=0
+command: uv run --locked mypy
+Success: no issues found in 67 source files
+exit=0

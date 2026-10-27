@@ -1,0 +1,5 @@
+SHA cc51817; command: uv run --locked pytest -q tests/test_extraction_pdf.py tests/test_extraction_integration.py tests/test_architecture.py
+........................................................................ [ 61%]
+.............................................                            [100%]
+117 passed in 24.73s
+exit=0

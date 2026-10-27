@@ -1,0 +1,130 @@
+base ae432d8; new success-wait/Context counterexample before fix; command: uv run --locked pytest -q -s tests/test_extraction_integration.py::test_successful_lock_wait_records_post_lock_system_time[outbox]
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t04-verified-pit-evidence\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-a4e0c40b-2f4a-4305-ae35-6f10c9bfbaa0\\runtime", "--port", "60825"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t04-verified-pit-evidence\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "06c49cb7-44fe-453b-b772-46524e682e79", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-a4e0c40b-2f4a-4305-ae35-6f10c9bfbaa0\\synthetic.pdf", "--manifest", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-a4e0c40b-2f4a-4305-ae35-6f10c9bfbaa0\\raw.json", "--usage-basis", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-a4e0c40b-2f4a-4305-ae35-6f10c9bfbaa0\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "56677e97-3b1e-472c-9aa1-fac4fddc3d54", "state": "SUCCEEDED", "results": []}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t04-verified-pit-evidence\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t04-verified-pit-evidence\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "56677e97-3b1e-472c-9aa1-fac4fddc3d54"], "exit": 0, "run_id": "56677e97-3b1e-472c-9aa1-fac4fddc3d54", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "06c49cb7-44fe-453b-b772-46524e682e79"], "exit": 0, "run_id": "06c49cb7-44fe-453b-b772-46524e682e79", "state": "SUCCEEDED", "results": []}
+{"case": "outbox", "waiting_cutoff": "2026-10-26 23:35:42.866336+08:00", "released_at": "2026-10-26 23:35:42.967973+08:00", "saved_system_available_at": "2026-10-26 23:35:42.859106+08:00", "lease_until": "2026-10-26 23:36:12.766161+08:00"}
+F{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-a4e0c40b-2f4a-4305-ae35-6f10c9bfbaa0\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+================================== FAILURES ===================================
+_______ test_successful_lock_wait_records_post_lock_system_time[outbox] _______
+
+harness = <tests.test_extraction_integration.Harness object at 0x000002664DA78050>
+lock_point = 'outbox'
+
+    @pytest.mark.integration
+    @pytest.mark.parametrize("lock_point", ["raw", "outbox"])
+    def test_successful_lock_wait_records_post_lock_system_time(
+        harness: Harness, lock_point: str
+    ) -> None:
+        h = harness
+        _, candidate = h.run(h.extraction())
+        command = h.verification(candidate)
+        run = h.store.admit_operation(str(uuid4()), DEFINITION, OPERATION, command, POLICY, h.now())
+        claim = h.store.claim(run, h.now())
+        assert claim is not None
+        started = Event()
+    
+        def observe(
+            conn: Any, cursor: Any, statement: str, params: Any, context: Any, many: bool
+        ) -> None:
+            target = "pg_advisory_xact_lock" if lock_point == "raw" else "INSERT INTO de.t04_outbox"
+            if target in statement or (
+                lock_point == "outbox" and "LOCK TABLE" in statement and "de.t04_outbox" in statement
+            ):
+                started.set()
+    
+        with h.engine.connect() as holder:
+            transaction = holder.begin()
+            if lock_point == "raw":
+                holder.execute(
+                    text("SELECT pg_advisory_xact_lock(hashtextextended(:id,0))"),
+                    {"id": candidate["content"]["raw_ref"]["object_id"]},
+                )
+            else:
+                holder.execute(text("LOCK TABLE de.t04_outbox IN ACCESS EXCLUSIVE MODE"))
+            event.listen(h.engine, "before_cursor_execute", observe)
+            pool = ThreadPoolExecutor(max_workers=1)
+            future = pool.submit(h.store.publish, claim, h.now())
+            try:
+                assert started.wait(timeout=3)
+                waiting_cutoff = holder.scalar(text("SELECT clock_timestamp()"))
+                holder.execute(text("SELECT pg_sleep(0.1)"))
+                released_at = holder.scalar(text("SELECT clock_timestamp()"))
+                assert (
+                    released_at
+                    < datetime.fromisoformat(candidate["expires_at"])
+                    < claim.lease_until + timedelta(seconds=600)
+                )
+            finally:
+                transaction.commit()
+                event.remove(h.engine, "before_cursor_execute", observe)
+            try:
+                result = future.result(timeout=5)
+            finally:
+                pool.shutdown(wait=True)
+        h.store.recover(h.now())
+        published = h.cap.inspect(h.engine, run)["results"][0]
+        assert published["result_id"] == result
+        with h.engine.connect() as c:
+            row = (
+                c.execute(
+                    text("SELECT * FROM de.structured_evidence WHERE candidate_id=:id"),
+                    {"id": candidate["candidate_id"]},
+                )
+                .mappings()
+                .one()
+            )
+            saved_time = row["system_available_at"]
+            saved_json_time = datetime.fromisoformat(row["content"]["time"]["system_available_at"])
+        print(
+            json.dumps(
+                {
+                    "case": lock_point,
+                    "waiting_cutoff": str(waiting_cutoff),
+                    "released_at": str(released_at),
+                    "saved_system_available_at": str(saved_time),
+                    "lease_until": str(claim.lease_until),
+                }
+            )
+        )
+>       h.rejected(
+            h.freeze(
+                published["content"]["structured_ref"],
+                cutoff_at=waiting_cutoff.isoformat(),
+                requested_as_of=waiting_cutoff.isoformat(),
+            )
+        )
+
+tests\test_extraction_integration.py:809: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_extraction_integration.Harness object at 0x000002664DA78050>
+command = {'action': 'freeze', 'request_ref': {'object_id': 'TEST:research-request', 'version': '1'}, 'trace_id': '465b9cec-94c7...{'version': '1', 'object_id': 'structured:raw:f590e23a0cbd89a16310087a2014e7229235b55574b0db049a5069fdfa57a0fc'}], ...}
+
+    def rejected(self, command: dict[str, Any]) -> None:
+        run = self.store.admit_operation(
+            str(uuid4()),
+            DEFINITION,
+            OPERATION,
+            parse_command(command).model_dump(mode="json"),
+            POLICY,
+            self.now(),
+        )
+        try:
+            Runtime(self.store).tick(run, self.now(), Event())
+        except ValueError:
+            pass
+        else:
+>           assert self.store.status(run)["blocked_reason"] == "INPUT_INTEGRITY"
+E           AssertionError: assert None == 'INPUT_INTEGRITY'
+
+tests\test_extraction_integration.py:302: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_extraction_integration.py::test_successful_lock_wait_records_post_lock_system_time[outbox]
+1 failed in 12.36s
+exit=1 (expected red=1)

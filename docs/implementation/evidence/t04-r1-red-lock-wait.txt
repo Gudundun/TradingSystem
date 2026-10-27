@@ -1,0 +1,78 @@
+base bbb608c; new counterexample before production fix; command: uv run --locked pytest -q tests/test_extraction_integration.py::test_lock_wait_crossing_candidate_expiry_cannot_publish[raw]
+F                                                                        [100%]
+================================== FAILURES ===================================
+________ test_lock_wait_crossing_candidate_expiry_cannot_publish[raw] _________
+
+harness = <tests.test_extraction_integration.Harness object at 0x000002ABBF2C82F0>
+lock_point = 'raw'
+
+    @pytest.mark.integration
+    @pytest.mark.parametrize("lock_point", ["raw", "outbox"])
+    def test_lock_wait_crossing_candidate_expiry_cannot_publish(
+        harness: Harness, lock_point: str
+    ) -> None:
+        h = harness
+        _, candidate = h.run(h.extraction(verification_ttl_seconds=5))
+        command = h.verification(candidate)
+        run = h.store.admit_operation(str(uuid4()), DEFINITION, OPERATION, command, POLICY, h.now())
+        claim = h.store.claim(run, h.now())
+        assert claim is not None
+        started = Event()
+    
+        def observe(
+            conn: Any, cursor: Any, statement: str, params: Any, context: Any, many: bool
+        ) -> None:
+            target = "pg_advisory_xact_lock" if lock_point == "raw" else "INSERT INTO de.t04_outbox"
+            if target in statement:
+                started.set()
+    
+        with h.engine.connect() as holder:
+            with holder.begin():
+                raw_id = candidate["content"]["raw_ref"]["object_id"]
+                before = holder.scalar(text("SELECT count(*) FROM de.structured_evidence"))
+                if lock_point == "raw":
+                    holder.execute(
+                        text("SELECT pg_advisory_xact_lock(hashtextextended(:id,0))"), {"id": raw_id}
+                    )
+                else:
+                    holder.execute(text("LOCK TABLE de.t04_outbox IN ACCESS EXCLUSIVE MODE"))
+                event.listen(h.engine, "before_cursor_execute", observe)
+                pool = ThreadPoolExecutor(max_workers=1)
+                future = pool.submit(h.store.publish, claim, h.now())
+                try:
+                    assert started.wait(timeout=3), "publisher did not reach held lock"
+                    expires = datetime.fromisoformat(candidate["expires_at"])
+                    assert h.now() < expires < claim.lease_until
+                    # Real server time crosses TTL while this transaction retains the
+                    # lock. This is a bounded concurrency test, not delegate polling.
+                    holder.execute(
+                        text("""SELECT pg_sleep(GREATEST(
+                        extract(epoch FROM (CAST(:expires AS timestamptz)-clock_timestamp())),0)+0.05)"""),
+                        {"expires": expires},
+                    )
+                    released_at = holder.scalar(text("SELECT clock_timestamp()"))
+                    assert expires <= released_at < claim.lease_until
+                finally:
+                    holder.commit()
+                    event.remove(h.engine, "before_cursor_execute", observe)
+            try:
+>               with pytest.raises(ValueError, match="expired"):
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E               Failed: DID NOT RAISE ValueError
+
+tests\test_extraction_integration.py:705: Failed
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t04-verified-pit-evidence\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-afb8f67b-9994-4a46-99d3-1c62011cf603\\runtime", "--port", "50445"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t04-verified-pit-evidence\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "cc67f21b-ced3-42aa-ae18-764a2912a0c4", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-afb8f67b-9994-4a46-99d3-1c62011cf603\\synthetic.pdf", "--manifest", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-afb8f67b-9994-4a46-99d3-1c62011cf603\\raw.json", "--usage-basis", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-afb8f67b-9994-4a46-99d3-1c62011cf603\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "bc0435ad-a33a-4955-9612-8e9ddda09cef", "state": "SUCCEEDED", "results": []}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t04-verified-pit-evidence\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t04-verified-pit-evidence\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "bc0435ad-a33a-4955-9612-8e9ddda09cef"], "exit": 0, "run_id": "bc0435ad-a33a-4955-9612-8e9ddda09cef", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "cc67f21b-ced3-42aa-ae18-764a2912a0c4"], "exit": 0, "run_id": "cc67f21b-ced3-42aa-ae18-764a2912a0c4", "state": "SUCCEEDED", "results": []}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-afb8f67b-9994-4a46-99d3-1c62011cf603\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_extraction_integration.py::test_lock_wait_crossing_candidate_expiry_cannot_publish[raw]
+1 failed in 21.34s
+exit=1 (expected red=1)

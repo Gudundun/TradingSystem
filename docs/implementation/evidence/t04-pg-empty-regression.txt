@@ -1,0 +1,4 @@
+SHA cc51817; command: TS_EXPECT_EMPTY_DB=1 with_local_env TEST runtime-v1 pytest -q tests/test_postgres.py tests/test_evidence.py::test_cli_chain_and_exact_refs tests/test_evidence.py::test_duplicate_and_concurrent_mirrors_one_authority tests/test_evidence.py::test_transaction_rollback_then_recovery tests/test_workflow.py::test_full_chain_dependency_and_snapshots
+........                                                                 [100%]
+8 passed in 13.86s
+exit=0
