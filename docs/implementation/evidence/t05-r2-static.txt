@@ -1,0 +1,9 @@
+Command: uv run --locked ruff check src tests migrations scripts
+All checks passed!
+exit=0
+Command: uv run --locked ruff format --check src tests migrations scripts
+78 files already formatted
+exit=0
+Command: uv run --locked mypy
+Success: no issues found in 77 source files
+exit=0

@@ -1,0 +1,19 @@
+................................{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-2263b88a-977b-4a5b-86a3-d2253928c006\\runtime", "--port", "49974"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-2263b88a-977b-4a5b-86a3-d2253928c006\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+.{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-f906a664-e3b7-48bb-a7a1-5a4c8c200542\\runtime", "--port", "49982"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0004_verified_evidence"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+0004 -> 0005 repeated migration preserves actual T02/T03/T04 identities/results
+................{"case": "outbox", "expired": false, "cutoff": "2026-10-27 10:33:14.316260+08:00", "released_at": "2026-10-27 10:33:14.377529+08:00", "lease_until": "2026-10-27 10:33:44.135898+08:00", "system_available_at": "2026-10-27 10:33:14.382660+08:00"}
+.{"case": "identity", "expired": false, "cutoff": "2026-10-27 10:33:15.412034+08:00", "released_at": "2026-10-27 10:33:15.466030+08:00", "lease_until": "2026-10-27 10:33:45.335529+08:00", "system_available_at": "2026-10-27 10:33:15.470100+08:00"}
+.{"case": "outbox", "expired": true, "cutoff": "2026-10-27 10:33:16.530374+08:00", "released_at": "2026-10-27 10:33:17.526732+08:00", "lease_until": "2026-10-27 10:33:17.461231+08:00", "system_available_at": null}
+..S01 six cases mapped: 3 published / 3 PIT-blocked; null amount preserved
+.{"command": ["uv", "run", "--locked", "system", "market-submit", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-77\\test_market_cli_round_trip_and0\\command.json", "--key", "e1fa2206-e582-4c21-afb7-39b9af53566e", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "market-status", "--run-id", "4bd0a57a-75d9-4e81-91b1-a59712c6c753"], "exit": 0}
+{"run_id": "4bd0a57a-75d9-4e81-91b1-a59712c6c753", "snapshot_ref": {"version": "1", "object_id": "market-snapshot:9045db394ab67c86f086d03e0343b67c02cf752aa38534884d50ecadab000bf5"}}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-f906a664-e3b7-48bb-a7a1-5a4c8c200542\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+...................
+74 passed in 37.79s

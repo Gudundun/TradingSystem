@@ -16,6 +16,9 @@ def main() -> int:
         "command",
         choices=[
             "health",
+            "market-submit",
+            "market-status",
+            "market-resume",
             "financial-submit",
             "financial-status",
             "financial-resume",
@@ -43,6 +46,10 @@ def main() -> int:
     parser.add_argument("--command-file")
     parser.add_argument("--availability-basis")
     args = parser.parse_args()
+    if args.command.startswith("market-"):
+        from trading_system.market_cli import market_command
+
+        return market_command(args, parser)
     if args.command.startswith("financial-"):
         from trading_system.financial_cli import financial_command
 

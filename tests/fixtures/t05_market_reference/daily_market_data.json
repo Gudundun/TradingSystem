@@ -1,0 +1,265 @@
+{
+  "synthetic_fixture": {
+    "marker": "SYNTHETIC_TEST",
+    "origin": "Authored for T05-S01 boundary fixtures. All prices, volumes, times and statuses are fictional test labels.",
+    "rights": "No real market-data licence or redistribution right is claimed; no official exchange, provider or issuer record.",
+    "asserts_real_world_rules": false,
+    "author": "TEST:t05-s01-fixture-author",
+    "schema_status": "CANDIDATE_TEST_SHAPE_NOT_APPROVED_CONTRACT"
+  },
+  "snapshot": {
+    "snapshot_id": "SYNTHETIC-T05-SNAPSHOT@1",
+    "instrument_id": "002594.SZ",
+    "calendar_id": "SYNTHETIC-T05-CAL@1",
+    "price_semantics": "UNADJUSTED_ACTUAL",
+    "currency": "CNY",
+    "declared_units": {
+      "open": "CNY_PER_SHARE",
+      "high": "CNY_PER_SHARE",
+      "low": "CNY_PER_SHARE",
+      "close": "CNY_PER_SHARE",
+      "volume": "SHARES",
+      "turnover": "CNY"
+    },
+    "decimal_places": {
+      "open": 2,
+      "high": 2,
+      "low": 2,
+      "close": 2,
+      "turnover": 2
+    }
+  },
+  "time_semantics": {
+    "market_time_field": "market_date",
+    "published_at": "Provider publication label; null means unknown, not market_date.",
+    "available_at": "Earliest label at which the observation is available; null means unknown, not market_date.",
+    "ingested_at_field": "system_seen_at",
+    "valid_from_field": "market_date",
+    "note": "Field meanings are this fixture's own labels for test cases; they are not an approved production contract."
+  },
+  "observations": [
+    {
+      "case_id": "NORMAL_UNADJUSTED_BAR",
+      "instrument_id": "002594.SZ",
+      "market_date": "2026-03-02",
+      "status": "OBSERVED",
+      "price_adjustment": "UNADJUSTED_ACTUAL",
+      "provider_row_present": true,
+      "open": "10.01",
+      "high": "10.24",
+      "low": "9.98",
+      "close": "10.18",
+      "volume": "1842300",
+      "turnover": "18754614.00",
+      "published_at": "2026-03-02T15:05:00+08:00",
+      "available_at": "2026-03-02T15:10:00+08:00",
+      "system_seen_at": "2026-03-02T15:10:30+08:00",
+      "why_it_exists": "Baseline case: Decimal strings, CNY price, shares volume, CNY turnover, all four time labels distinguishable."
+    },
+    {
+      "case_id": "SUSPENDED_NO_TRADE",
+      "instrument_id": "002594.SZ",
+      "market_date": "2026-03-03",
+      "status": "SUSPENDED",
+      "suspension_reason": "SYNTHETIC_SUSPENSION_NOTICE",
+      "price_adjustment": "UNADJUSTED_ACTUAL",
+      "provider_row_present": true,
+      "open": null,
+      "high": null,
+      "low": null,
+      "close": null,
+      "volume": null,
+      "turnover": null,
+      "published_at": "2026-03-03T08:30:00+08:00",
+      "available_at": "2026-03-03T08:35:00+08:00",
+      "system_seen_at": "2026-03-03T08:36:00+08:00",
+      "why_it_exists": "Suspension is a known state reported by the provider: instrument identity and reason exist, prices do not. It must not collapse into unknown data."
+    },
+    {
+      "case_id": "MISSING_QUOTE",
+      "instrument_id": "002594.SZ",
+      "market_date": "2026-03-05",
+      "status": "MISSING_QUOTE",
+      "price_adjustment": "UNADJUSTED_ACTUAL",
+      "provider_row_present": false,
+      "open": null,
+      "high": null,
+      "low": null,
+      "close": null,
+      "volume": null,
+      "turnover": null,
+      "published_at": null,
+      "available_at": null,
+      "system_seen_at": "2026-03-05T16:00:00+08:00",
+      "why_it_exists": "Provider returned no row on a synthetic open session. Availability is unknown and the reason is unknown; this is not the same state as a reported suspension."
+    },
+    {
+      "case_id": "NULL_TURNOVER_NOT_ZERO",
+      "instrument_id": "002594.SZ",
+      "market_date": "2026-03-06",
+      "status": "OBSERVED",
+      "price_adjustment": "UNADJUSTED_ACTUAL",
+      "provider_row_present": true,
+      "open": "10.20",
+      "high": "10.31",
+      "low": "10.15",
+      "close": "10.27",
+      "volume": "990400",
+      "turnover": null,
+      "published_at": "2026-03-06T15:05:00+08:00",
+      "available_at": "2026-03-06T15:10:00+08:00",
+      "system_seen_at": "2026-03-06T15:10:30+08:00",
+      "why_it_exists": "The provider did not report turnover. Null must stay null and must never be stored or read as 0.00."
+    },
+    {
+      "case_id": "AVAILABLE_AT_UNKNOWN",
+      "instrument_id": "002594.SZ",
+      "market_date": "2026-03-10",
+      "status": "OBSERVED",
+      "price_adjustment": "UNADJUSTED_ACTUAL",
+      "provider_row_present": true,
+      "open": "10.30",
+      "high": "10.48",
+      "low": "10.26",
+      "close": "10.44",
+      "volume": "1218000",
+      "turnover": "12715920.00",
+      "published_at": null,
+      "available_at": null,
+      "system_seen_at": "2026-03-10T18:20:00+08:00",
+      "why_it_exists": "Prices exist but publication and availability labels are unknown. Unknown availability must not be replaced by market_date or by system_seen_at."
+    },
+    {
+      "case_id": "AVAILABLE_AFTER_AS_OF",
+      "instrument_id": "002594.SZ",
+      "market_date": "2026-03-09",
+      "status": "OBSERVED",
+      "price_adjustment": "UNADJUSTED_ACTUAL",
+      "provider_row_present": true,
+      "open": "10.26",
+      "high": "10.39",
+      "low": "10.22",
+      "close": "10.35",
+      "volume": "1105600",
+      "turnover": "11442960.00",
+      "published_at": "2026-03-11T07:50:00+08:00",
+      "available_at": "2026-03-11T08:00:00+08:00",
+      "system_seen_at": "2026-03-11T08:00:05+08:00",
+      "why_it_exists": "Late-published bar. Even for market_date before the as-of probe, it becomes available only after that probe and must stay outside an as-of context."
+    }
+  ],
+  "correction_chain": {
+    "correction_key": {
+      "instrument_id": "002594.SZ",
+      "market_date": "2026-03-02"
+    },
+    "versions": [
+      {
+        "version": 1,
+        "status": "OBSERVED",
+        "price_adjustment": "UNADJUSTED_ACTUAL",
+        "open": "10.01",
+        "high": "10.24",
+        "low": "9.98",
+        "close": "10.18",
+        "volume": "1842300",
+        "turnover": "18754614.00",
+        "published_at": "2026-03-02T15:05:00+08:00",
+        "available_at": "2026-03-02T15:10:00+08:00",
+        "system_seen_at": "2026-03-02T15:10:30+08:00"
+      },
+      {
+        "version": 2,
+        "supersedes": 1,
+        "status": "OBSERVED",
+        "price_adjustment": "UNADJUSTED_ACTUAL",
+        "open": "10.01",
+        "high": "10.24",
+        "low": "9.98",
+        "close": "10.12",
+        "volume": "1842300",
+        "turnover": "18644076.00",
+        "published_at": "2026-03-07T09:00:00+08:00",
+        "available_at": "2026-03-07T09:05:00+08:00",
+        "system_seen_at": "2026-03-07T09:06:00+08:00"
+      }
+    ],
+    "why_it_exists": "Provider correction of the same market date. Two versions coexist with different system_seen_at so a context frozen on version 1 keeps its close; nothing overwrites in place."
+  },
+  "adjusted_derived": {
+    "derived_series_id": "SYNTHETIC-T05-ADJUSTED@1",
+    "semantics": "ADJUSTED_DERIVED_ANALYSIS_ONLY",
+    "price_adjustment": "FORWARD_ADJUSTED_DERIVED",
+    "currency": "CNY",
+    "derived_from_snapshot": "SYNTHETIC-T05-SNAPSHOT@1",
+    "not_for_trading_or_accounting": true,
+    "adjustment_basis_note": "Synthetic factor labels only; no real corporate action is asserted.",
+    "bars": [
+      {
+        "market_date": "2026-03-02",
+        "adjustment_factor": "0.875000",
+        "open": "8.76",
+        "high": "8.96",
+        "low": "8.73",
+        "close": "8.91",
+        "volume": "1842300",
+        "turnover": null
+      },
+      {
+        "market_date": "2026-03-06",
+        "adjustment_factor": "0.875000",
+        "open": "8.93",
+        "high": "9.02",
+        "low": "8.88",
+        "close": "8.99",
+        "volume": "990400",
+        "turnover": null
+      }
+    ],
+    "why_it_exists": "Explicitly marked adjusted series kept apart from the unadjusted actuals; the same dates carry different prices and no turnover."
+  },
+  "as_of_probe": {
+    "as_of": "2026-03-09T16:00:00+08:00",
+    "note": "Recorded only so tests can show the labelled cases really differ in availability. The author's expected reading is described in this directory's README; production PIT decisions belong to the mainline.",
+    "known_available_case_ids": ["NORMAL_UNADJUSTED_BAR", "SUSPENDED_NO_TRADE", "NULL_TURNOVER_NOT_ZERO"],
+    "unknown_availability_case_ids": ["MISSING_QUOTE", "AVAILABLE_AT_UNKNOWN"],
+    "available_only_after_as_of_case_ids": ["AVAILABLE_AFTER_AS_OF"]
+  },
+  "invalid_counterexamples": [
+    {
+      "case_id": "UNIT_MISMATCH_TURNOVER_USD",
+      "defect": "UNIT_MISMATCH",
+      "instrument_id": "002594.SZ",
+      "market_date": "2026-03-02",
+      "close": "10.18",
+      "turnover": "18754614.00",
+      "turnover_unit": "USD",
+      "why_it_exists": "Turnover declared in USD inside a CNY snapshot. Unit disagreement must be rejected rather than silently converted."
+    },
+    {
+      "case_id": "INSTRUMENT_IDENTITY_MISMATCH",
+      "defect": "INSTRUMENT_IDENTITY_MISMATCH",
+      "instrument_id": "SYNTHETIC-OTHER-INSTRUMENT",
+      "market_date": "2026-03-02",
+      "close": "10.18",
+      "why_it_exists": "Rows carrying a different instrument identity must not be merged into the 002594.SZ snapshot."
+    },
+    {
+      "case_id": "NULL_FILLED_WITH_ZERO",
+      "defect": "NULL_FILLED_WITH_ZERO",
+      "instrument_id": "002594.SZ",
+      "market_date": "2026-03-06",
+      "turnover": "0.00",
+      "provider_reported_turnover": false,
+      "why_it_exists": "A synthetic zero substituted for unreported turnover. Zero is a value and cannot stand in for unknown."
+    },
+    {
+      "case_id": "BAR_ON_CLOSED_SESSION",
+      "defect": "BAR_ON_CLOSED_SESSION",
+      "instrument_id": "002594.SZ",
+      "market_date": "2026-03-04",
+      "close": "10.20",
+      "why_it_exists": "The fixture calendar marks this date closed, so a bar dated here must not be accepted as a session observation, whatever weekday it is."
+    }
+  ]
+}

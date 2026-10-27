@@ -1,0 +1,12 @@
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-922e5dfc-8177-4ebe-adfc-347e2022df2a\\runtime", "--port", "57613"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0004_verified_evidence"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+0004 -> 0005 repeated migration preserves actual T02/T03/T04 identities/results
+{"case": "outbox", "expired": false, "cutoff": "2026-10-27 10:46:48.111064+08:00", "released_at": "2026-10-27 10:46:48.166997+08:00", "lease_until": "2026-10-27 10:47:18.042105+08:00", "system_available_at": "2026-10-27 10:46:48.171813+08:00"}
+.{"case": "identity", "expired": false, "cutoff": "2026-10-27 10:46:48.744114+08:00", "released_at": "2026-10-27 10:46:48.805986+08:00", "lease_until": "2026-10-27 10:47:18.561519+08:00", "system_available_at": "2026-10-27 10:46:48.809789+08:00"}
+.{"case": "outbox", "expired": true, "cutoff": "2026-10-27 10:46:49.375829+08:00", "released_at": "2026-10-27 10:46:50.372970+08:00", "lease_until": "2026-10-27 10:46:50.305740+08:00", "system_available_at": null}
+.F1 known->unknown->earlier-known rejected; original Ref/Snapshot retained
+.....{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-922e5dfc-8177-4ebe-adfc-347e2022df2a\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+8 passed, 20 deselected in 11.71s

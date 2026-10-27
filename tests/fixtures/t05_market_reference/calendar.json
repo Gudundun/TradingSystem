@@ -1,0 +1,59 @@
+{
+  "synthetic_fixture": {
+    "marker": "SYNTHETIC_TEST",
+    "origin": "Authored for T05-S01 boundary fixtures; every date and open/closed decision below is a fictional test label.",
+    "rights": "No real market-data licence or rights are claimed; this is not an official exchange calendar.",
+    "asserts_real_world_rules": false,
+    "author": "TEST:t05-s01-fixture-author",
+    "schema_status": "CANDIDATE_TEST_SHAPE_NOT_APPROVED_CONTRACT"
+  },
+  "calendar_id": "SYNTHETIC-T05-CAL@1",
+  "time_zone_declaration": "Market-local labels use +08:00 for this fixture only; no exchange time zone is asserted.",
+  "sessions": [
+    {
+      "date": "2026-03-02",
+      "is_open": true,
+      "reason": "SYNTHETIC_OPEN_SESSION"
+    },
+    {
+      "date": "2026-03-03",
+      "is_open": true,
+      "reason": "SYNTHETIC_OPEN_SESSION"
+    },
+    {
+      "date": "2026-03-04",
+      "is_open": false,
+      "reason": "SYNTHETIC_CLOSED_WEEKDAY"
+    },
+    {
+      "date": "2026-03-05",
+      "is_open": true,
+      "reason": "SYNTHETIC_OPEN_SESSION"
+    },
+    {
+      "date": "2026-03-06",
+      "is_open": true,
+      "reason": "SYNTHETIC_OPEN_SESSION"
+    },
+    {
+      "date": "2026-03-07",
+      "is_open": false,
+      "reason": "SYNTHETIC_CLOSED_WEEKEND"
+    },
+    {
+      "date": "2026-03-08",
+      "is_open": true,
+      "reason": "SYNTHETIC_OPEN_WEEKEND"
+    },
+    {
+      "date": "2026-03-09",
+      "is_open": true,
+      "reason": "SYNTHETIC_OPEN_SESSION"
+    },
+    {
+      "date": "2026-03-10",
+      "is_open": true,
+      "reason": "SYNTHETIC_OPEN_SESSION"
+    }
+  ]
+}
