@@ -123,3 +123,46 @@ ruff/format/strict mypy全部exit0。src/migrations与R01完全相同；tests仅
 复用仍有效的262 pure/18 T07 PG/T02回归证据，不因这一行预期重复全部旧票本地验收。
 新R02独审会以新的固定候选核对完整范围并复用R01未变实现审查，确认表数最小适配与测试树。
 当前最终验收/最终SHA CI仍待完成，不能建议直接Merge。
+
+## R02最终限定验收与封存
+
+[T07-R02｜固定SHA独立复核｜Sol](t3-thread://v1/mcp:9d648b01-7d23-4667-b6f4-bdc368e8760d)
+已完成并由主线读取完整平台回执及核对：[原始最终报告](evidence/t07-r2-report.md)。
+实际codex/gpt-6.1-sol Medium/default，worktree/branch为codex-t07-r02-fixed-review，
+起止clean与固定受审HEAD=`e531dc83c5dcec39634c22bef33ea3d793e9f40a`一致。
+普通顶层关联，未编辑/安装/重跑/远端写入/再委派。
+**Standards PASS、Spec PASS_WITH_LIMITS，P0/P1/P2/P3均0。**
+R02确认35→44是必要且足够的表数同步，未删除/放宽断言，无实现/迁移/Owner变化。
+
+主线实时API核实e531dc8的[PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/40503652926)
+和[push CI](https://github.com/Gudundun/TradingSystem/actions/runs/40503645993)均SUCCESS。
+[原API回执](evidence/t07-ci-e531dc8.json)绑定SHA、步骤和URL；PR全套日志实际记录380 passed，
+另包含DEV迁移/health和全部静态/pre-commit步骤通过。旧0a5e62a失败不被删除或改写。
+
+受测修正874fee2与受审e531dc8的树：src=`ff62fce41f3684859ef48cb61263262a28c57f31`、
+tests=`a2094c2861b7be28be1dd18514caa35186cfbd5c`、migrations=`e11198e1b902dc228c485592f25f110adecb24c3`。
+最终封存只追加/更新T07交付、审核/CI回执和PR说明；提交后核对这三棵树以及pyproject/uv.lock与受审版本相等。
+最终封存SHA的CI须按其自身SHA实时核验，在最终回复给出结果，不把e531dc8的绿灯挪用为新SHA绿灯。
+未变代码/测试不再新开审核或重复本地全套；若最终CI出现新失败，继续范围内处理。
+
+相比原governance预留目录，本票新增能实际运行的TEST版本化规则、原子Admission冻结、
+ActiveHead并发控制、精确评估/读取/恢复及历史再计算闭环。工程实现/固定检查/独审已完成；
+真实业务功能和使用价值不因此完成，真实Policy仍未启用。
+当前无未处置的范围内工程发现；最多三项限制：真实政策/签认/生产晋升UNKNOWN；
+Outbox无consumer且下游送达未证；只读精确再计算不等于完整PIT/修正事实Replay或投资价值。
+在最终SHA CI成功且无新增发现的前提下，建议用户可Merge本TEST工程PR；本窗口没有Merge授权也不会执行。
+
+自然开发包共2个：Sol主线1/2（50%），DeepSeek S01 1/2（50%）；本次CI修正计原Sol包，
+R01/R02审核单列不入开发包分母。事后包数量不是贡献、token、时间或质量比例，不用于配额。
+主线一次整合导入排序红灯、一次旧表数覆盖遗漏；S01三次局部测试定义/格式/注解自修，
+无升级/接管/源实现重写，未观察到外部服务故障。底层路由/实际推理参数、Token、费用、可靠总耗时UNKNOWN。
+总调度在开工、S01/接口、PR/候选、CI修正、R02与封存节点收到主动消息。
+PR保持OPEN，实时main仍为原base；不Merge、不归档/清理、不启T08或下一票。
+
+## 模型表现与下一任务分配建议（5行）
+
+1. T04/T05局部fixtures、T06 Fake实现已有验收记录；T07在冻结接口后扩到纯确定性evaluator，S01原样通过主线验收，无接管重写。
+2. T07 S01三次自修属测试定义/格式/注解，未证明复杂并发/恢复/真实政策能力；全量无PG运行的37 errors属于其环境范围误选，不算实现回归。
+3. Sol主线T04/T05曾有锁等待/时间返工、T06漏路由映射、T07漏第二处旧表数预期；分别按实际证据记录，不能用模型名替代规格/集成检查。
+4. 继续让Sol主导公共契约、ActiveHead并发、Admission/恢复与独审；DeepSeek承担已冻结接口后的清晰局部实现/测试包，按质量逐步扩大，不按比例分配。
+5. 运行/审核通过不等于真实政策或投资价值；实际用量/费用UNKNOWN。本票结束即停止，后续任务须另有直接授权。
