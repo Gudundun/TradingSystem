@@ -71,6 +71,27 @@ class ScopeEvaluator(Protocol):
     def __call__(self, parameters: ScopeParameters, context: ScopeInput) -> ScopeDecision: ...
 
 
+class PolicyCheckResult(FrozenModel):
+    evaluation_ref: Ref[object]
+    policy_version_ref: Ref[object]
+    policy_snapshot_ref: Ref[object]
+    evaluation_context_ref: Ref[object]
+    input_hash: str
+    parameter_hash: str
+    method: str
+    decision: ScopeDecision
+    workflow_run_id: str
+    request_id: str
+    evaluated_at: datetime
+
+
+class ActiveHead(FrozenModel):
+    family: Literal["InvestmentScopePolicy"]
+    generation: int
+    policy_snapshot_ref: Ref[object] | None
+    event_id: str | None
+
+
 def exact(value: str) -> str:
     if (
         not value

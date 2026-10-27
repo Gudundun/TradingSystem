@@ -201,6 +201,15 @@ def test_freeze_new_head_old_run_recovery_and_exact_reevaluation(
     run = admit(cap, store, key=key)
     original = frozen(engine, run)
     install(engine, cap, allow=False)
+    # A new composition root has no process-local memory of the admitted policy.
+    cap = GovernanceStore(engine, cap.cas, "TEST", {METHOD: evaluate_scope}, cap.redactor)
+    store = PostgresRuntime(
+        engine,
+        "TEST",
+        definitions=frozenset({DEFINITION}),
+        capabilities={OPERATION: cap},
+        fixed_test_time=True,
+    )
     assert admit(cap, store, key=key) == run
     assert frozen(engine, run) == original
     result, outcome = finish(cap, store, run)
@@ -209,8 +218,19 @@ def test_freeze_new_head_old_run_recovery_and_exact_reevaluation(
     assert frozen(engine, new)["policy_snapshot_ref"] != original["policy_snapshot_ref"]
     assert finish(cap, store, new)[1] == "FAIL"
     assert cap.reevaluate(result).outcome == "PASS"
+    published = cap.result(result)
+    assert published is not None and published.policy_version_ref.version == old
+    assert published.policy_snapshot_ref.object_id == original["policy_snapshot_ref"]["object_id"]
+    assert len(published.input_hash) == 64 and len(published.parameter_hash) == 64
+    assert cap.result(str(uuid4())) is None
     # Restore is an explicit new head generation, never an overwrite of old snapshots.
     cap.activate_test(old, expected_generation=generation(engine), **ACTOR)
+    restored_head = cap.head()
+    assert restored_head is not None and restored_head.event_id is not None
+    assert restored_head.policy_snapshot_ref is not None
+    assert (
+        restored_head.policy_snapshot_ref.object_id != original["policy_snapshot_ref"]["object_id"]
+    )
     assert finish(cap, store, admit(cap, store))[1] == "PASS"
     assert cap.reevaluate(result).outcome == "PASS"
 
@@ -496,3 +516,89 @@ def test_corrupt_policy_and_snapshot_bytes_block(
         assert store.claim(run, NOW) is None
     finally:
         path.write_bytes(original)
+
+
+@pytest.mark.parametrize("first", ["ADMISSION", "ACTIVATION"])
+def test_head_lock_serializes_both_admission_orders(
+    setup: tuple[Engine, GovernanceStore, PostgresRuntime],
+    first: str,
+) -> None:
+    engine, cap, store = setup
+    install(engine, cap)
+    version = str(uuid4())
+    cap.register(version, parameters(allow=False), method=METHOD, **ACTOR)
+    cap.approve_test(version, **ACTOR)
+    base = generation(engine)
+    held, release, contender = Event(), Event(), Event()
+
+    def pause_after_lock(
+        conn: Any, cursor: Any, statement: str, params: Any, context: Any, many: bool
+    ) -> None:
+        if "SELECT * FROM governance.heads" in statement and not held.is_set():
+            held.set()
+            assert release.wait(10), "TEST lock release timed out"
+
+    def waiting(
+        conn: Any, cursor: Any, statement: str, params: Any, context: Any, many: bool
+    ) -> None:
+        if "SELECT * FROM governance.heads" in statement and held.is_set():
+            contender.set()
+
+    event.listen(engine, "after_cursor_execute", pause_after_lock)
+    event.listen(engine, "before_cursor_execute", waiting)
+    try:
+        with ThreadPoolExecutor(2) as pool:
+            if first == "ADMISSION":
+                admission = pool.submit(admit, cap, store)
+                assert held.wait(10)
+                activation = pool.submit(
+                    cap.activate_test, version, expected_generation=base, **ACTOR
+                )
+            else:
+                activation = pool.submit(
+                    cap.activate_test, version, expected_generation=base, **ACTOR
+                )
+                assert held.wait(10)
+                admission = pool.submit(admit, cap, store)
+            try:
+                assert contender.wait(10), "TEST contender did not reach the head lock"
+            finally:
+                release.set()
+            run, new_ref = admission.result(), activation.result()
+    finally:
+        release.set()
+        event.remove(engine, "after_cursor_execute", pause_after_lock)
+        event.remove(engine, "before_cursor_execute", waiting)
+    world = frozen(engine, run)
+    assert (world["policy_snapshot_ref"] == new_ref) == (first == "ACTIVATION")
+    assert finish(cap, store, run)[1] == ("FAIL" if first == "ACTIVATION" else "PASS")
+
+
+def test_activation_audit_and_head_are_atomic(
+    setup: tuple[Engine, GovernanceStore, PostgresRuntime],
+) -> None:
+    engine, cap, store = setup
+    install(engine, cap)
+    version = str(uuid4())
+    cap.register(version, parameters(allow=False), method=METHOD, **ACTOR)
+    cap.approve_test(version, **ACTOR)
+    base = generation(engine)
+    with engine.connect() as c:
+        before = c.scalar(text("SELECT count(*) FROM governance.events"))
+
+    def reject_snapshot(
+        conn: Any, cursor: Any, statement: str, params: Any, context: Any, many: bool
+    ) -> None:
+        if "INSERT INTO governance.snapshots" in statement:
+            raise ValueError("synthetic activation failure")
+
+    event.listen(engine, "before_cursor_execute", reject_snapshot)
+    try:
+        with pytest.raises(ValueError, match="activation"):
+            cap.activate_test(version, expected_generation=base, **ACTOR)
+    finally:
+        event.remove(engine, "before_cursor_execute", reject_snapshot)
+    assert generation(engine) == base
+    with engine.connect() as c:
+        assert c.scalar(text("SELECT count(*) FROM governance.events")) == before
+    assert finish(cap, store, admit(cap, store))[1] == "PASS"

@@ -16,12 +16,15 @@ from sqlalchemy import Connection, Engine, RowMapping, text
 from trading_system.governance.contracts import (
     DEFINITION,
     FAMILY,
+    ActiveHead,
+    PolicyCheckResult,
     ScopeDecision,
     ScopeEvaluator,
     ScopeInput,
     ScopeParameters,
     exact,
 )
+from trading_system.kernel.primitives import Ref, StableId, VersionId
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.secrets import SecretRedactor
 from trading_system.workflow.contracts import Claim, WorkflowConflict
@@ -74,6 +77,24 @@ class GovernanceStore:
 
     def _now(self, c: Connection) -> datetime:
         return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+
+    def head(self) -> ActiveHead | None:
+        with self.engine.connect() as c:
+            row = (
+                c.execute(text("SELECT * FROM governance.heads WHERE family=:f"), {"f": FAMILY})
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                return None
+            return ActiveHead(
+                family=FAMILY,
+                generation=int(row["generation"]),
+                policy_snapshot_ref=None
+                if row["snapshot_id"] is None
+                else Ref(StableId(str(row["snapshot_id"])), VersionId("1")),
+                event_id=row["event_id"],
+            )
 
     def _head(self, c: Connection) -> RowMapping:
         head = (
@@ -270,7 +291,7 @@ class GovernanceStore:
     ) -> None:
         with self.engine.begin() as c:
             head = self._head(c)
-            if head["generation"] != expected_generation:
+            if type(expected_generation) is not int or head["generation"] != expected_generation:
                 raise WorkflowConflict("ActiveHead expected base conflict")
             self._version(c, version)
             if self._state(c, version) == "REVOKED":
@@ -424,6 +445,37 @@ class GovernanceStore:
             {"id": publication_id, "result": result_id},
         )
         return result_id
+
+    def result(self, evaluation_id: str) -> PolicyCheckResult | None:
+        with self.engine.connect() as c:
+            row = (
+                c.execute(
+                    text("""SELECT e.*,s.policy_version,v.parameter_hash,c.content_hash
+                FROM governance.evaluations e
+                JOIN governance.snapshots s ON s.id=e.snapshot_id
+                JOIN governance.versions v ON v.family=s.family AND v.version=s.policy_version
+                JOIN governance.contexts c ON c.id=e.context_id
+                JOIN governance.publications p ON p.evaluation_id=e.id WHERE e.id=:id"""),
+                    {"id": exact(evaluation_id)},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                return None
+            return PolicyCheckResult(
+                evaluation_ref=Ref(StableId(str(row["id"])), VersionId("1")),
+                policy_version_ref=Ref(StableId(FAMILY), VersionId(str(row["policy_version"]))),
+                policy_snapshot_ref=Ref(StableId(str(row["snapshot_id"])), VersionId("1")),
+                evaluation_context_ref=Ref(StableId(str(row["context_id"])), VersionId("1")),
+                input_hash=str(row["content_hash"]),
+                parameter_hash=str(row["parameter_hash"]),
+                method=str(row["method"]),
+                decision=ScopeDecision.model_validate(row["decision"]),
+                workflow_run_id=str(row["run_id"]),
+                request_id=str(row["request_id"]),
+                evaluated_at=row["evaluated_at"],
+            )
 
     def reevaluate(self, evaluation_id: str) -> ScopeDecision:
         """Read-only historical calculation; grants no current execution eligibility."""
