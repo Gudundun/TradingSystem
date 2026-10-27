@@ -602,3 +602,12 @@ def test_activation_audit_and_head_are_atomic(
     with engine.connect() as c:
         assert c.scalar(text("SELECT count(*) FROM governance.events")) == before
     assert finish(cap, store, admit(cap, store))[1] == "PASS"
+
+
+def test_t02_admission_and_recovery_regression(governance_env: dict[str, str]) -> None:
+    # This ticket changes Main admission locking; verify the existing public
+    # runtime behaviors in the same private, migrated TEST database.
+    output = private(
+        [sys.executable, "-m", "pytest", "tests/test_workflow.py", "-q"], governance_env
+    )
+    assert "21 passed" in output
