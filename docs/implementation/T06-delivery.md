@@ -64,3 +64,5 @@ F1是主线规格遗漏：capability/alias原来只记录标签，未查配置�
 新增局部/真PG反例覆盖配置成功、未知/冲突路径调用前拒绝、固定alternate alias在默认配置的新实例恢复、被篡改解析目标阻断。开发中 targeted 77 pass见 [F1局部回执](evidence/t06-r1-f1-targeted.txt)，属于dirty预检；测试不可变断言初写触发strict mypy只读属性报错，调整为显式调用对象的`__setattr__`检验运行时拒绝，未增加ignore或放松配置。本次主线修复没有改S01白名单文件。
 
 当前质量：F1代码修复后待固定SHA检查和新的R02独立复核；尚不声明T06完整验收通过。最终仅文档封存仍须核对与受审src/tests/migrations相等，用户保留Merge决定。
+
+F1修复代码固定SHA=`0849459352aa400c79ab90ee9dcc406e72a7293a`；[原始复验回执](evidence/t06-r2-fixed-checks.txt)记录ruff/format/strict mypy、236 non-integration、16 Gateway真PG、pre-commit全部exit0。相对R01，0006迁移/T02实现/S01 fake.py及test_model_fake.py完全未变。后续封存候选只新增本文、回执和R02简报；R02待完成。
