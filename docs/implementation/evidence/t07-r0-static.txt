@@ -1,0 +1,56 @@
+COMMAND ['git', 'rev-parse', 'HEAD']
+4d8cd2bc36b6931f3ac3e602751ba2023aea0c0c
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'ruff', 'check', 'src', 'tests', 'migrations', 'scripts']
+I001 [*] Import block is un-sorted or un-formatted
+  --> tests\test_governance.py:3:1
+   |
+ 1 |   """Formal Main admission/publication against a private PG18 TEST cluster."""
+ 2 |
+ 3 | / import sys
+ 4 | | from collections.abc import Iterator
+ 5 | | from concurrent.futures import ThreadPoolExecutor
+ 6 | | from datetime import UTC, datetime, timedelta
+ 7 | | from threading import Event
+ 8 | | from typing import Any
+ 9 | | from uuid import uuid4
+10 | |
+11 | | import pytest
+12 | | from sqlalchemy import Engine, event, text
+13 | | from sqlalchemy.exc import DBAPIError
+14 | | from trading_system.governance.evaluator import evaluate_scope
+15 | |
+16 | | from tests.test_market_integration import migrate, private, provision, stop
+17 | | from trading_system.governance.contracts import (
+18 | |     DEFINITION,
+19 | |     FAMILY,
+20 | |     METHOD,
+21 | |     OPERATION,
+22 | |     ScopeParameters,
+23 | | )
+24 | | from trading_system.governance.infrastructure import GovernanceStore
+25 | | from trading_system.platform.cas import LocalCAS
+26 | | from trading_system.platform.config import load_settings
+27 | | from trading_system.platform.database import open_engine
+28 | | from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
+29 | | from trading_system.workflow.application import Runtime
+30 | | from trading_system.workflow.contracts import ExecutionPolicy, LeaseLost, WorkflowConflict
+31 | | from trading_system.workflow.infrastructure import PostgresRuntime
+   | |__________________________________________________________________^
+32 |
+33 |   pytestmark = pytest.mark.integration
+   |
+help: Organize imports
+   |
+13 | from sqlalchemy.exc import DBAPIError
+   - from trading_system.governance.evaluator import evaluate_scope
+14 |
+--------------------------------------------------------------------------------
+22 | )
+23 + from trading_system.governance.evaluator import evaluate_scope
+24 | from trading_system.governance.infrastructure import GovernanceStore
+   |
+
+Found 1 error.
+[*] 1 fixable with `--fix`.
+EXIT=1

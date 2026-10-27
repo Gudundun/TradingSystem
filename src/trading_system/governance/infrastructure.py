@@ -1,0 +1,505 @@
+"""TEST-only Governance authority; Main still owns all workflow writes.
+
+Lock order: admission intake -> family head; runtime run -> family head.
+Governance mutations take only family head, never workflow locks. A superseded
+policy remains usable by its frozen runs; revocation blocks further execution.
+"""
+
+import hashlib
+import json
+from datetime import datetime
+from typing import Any, cast
+from uuid import uuid4
+
+from sqlalchemy import Connection, Engine, RowMapping, text
+
+from trading_system.governance.contracts import (
+    DEFINITION,
+    FAMILY,
+    ActiveHead,
+    PolicyCheckResult,
+    ScopeDecision,
+    ScopeEvaluator,
+    ScopeInput,
+    ScopeParameters,
+    exact,
+)
+from trading_system.kernel.primitives import Ref, StableId, VersionId
+from trading_system.platform.cas import IntegrityError, LocalCAS
+from trading_system.platform.secrets import SecretRedactor
+from trading_system.workflow.contracts import Claim, WorkflowConflict
+
+
+def encoded(value: Any) -> bytes:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()
+
+
+def digest(value: bytes) -> str:
+    return hashlib.sha256(value).hexdigest()
+
+
+def connection(transaction: object) -> Connection:
+    if not isinstance(transaction, Connection):
+        raise TypeError("A local database transaction is required")
+    return transaction
+
+
+class GovernanceStore:
+    """Explicit synthetic bootstrap, not a production ChangePromotion platform."""
+
+    environment = "TEST"
+    definition = DEFINITION
+
+    def __init__(
+        self,
+        engine: Engine,
+        cas: LocalCAS,
+        environment: str,
+        evaluators: dict[str, ScopeEvaluator],
+        redactor: SecretRedactor,
+    ) -> None:
+        if environment != "TEST":
+            raise ValueError("T07 synthetic governance requires TEST")
+        with engine.connect() as c:
+            if c.execute(text("SELECT current_database(), current_user")).one() != (
+                "ai_investment_test",
+                "ts_test",
+            ):
+                raise ValueError("Governance database identity mismatch")
+        self.engine, self.cas = engine, cas
+        # Copy the registry; lookup is always by exact frozen method version.
+        self.evaluators = dict(evaluators)
+        self.redactor = redactor
+
+    def _safe(self, value: Any) -> None:
+        if self.redactor.redact(value) != value:
+            raise ValueError("Governance input contains secret material")
+
+    def _now(self, c: Connection) -> datetime:
+        return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+
+    def head(self) -> ActiveHead | None:
+        with self.engine.connect() as c:
+            row = (
+                c.execute(text("SELECT * FROM governance.heads WHERE family=:f"), {"f": FAMILY})
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                return None
+            return ActiveHead(
+                family=FAMILY,
+                generation=int(row["generation"]),
+                policy_snapshot_ref=None
+                if row["snapshot_id"] is None
+                else Ref(StableId(str(row["snapshot_id"])), VersionId("1")),
+                event_id=row["event_id"],
+            )
+
+    def _head(self, c: Connection) -> RowMapping:
+        head = (
+            c.execute(
+                text("SELECT * FROM governance.heads WHERE family=:f FOR UPDATE"), {"f": FAMILY}
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if head is None:
+            raise ValueError("Policy family unavailable")
+        return head
+
+    def _version(self, c: Connection, version: str) -> RowMapping:
+        row = (
+            c.execute(
+                text("SELECT * FROM governance.versions WHERE family=:f AND version=:v"),
+                {"f": FAMILY, "v": exact(version)},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ValueError("Exact policy version unavailable")
+        return row
+
+    def _state(self, c: Connection, version: str) -> str:
+        state = c.scalar(
+            text("""SELECT state FROM governance.events
+            WHERE family=:f AND version=:v ORDER BY sequence DESC LIMIT 1"""),
+            {"f": FAMILY, "v": version},
+        )
+        if state is None:
+            raise IntegrityError("Policy lifecycle missing")
+        return str(state)
+
+    def _event(
+        self, c: Connection, version: str, state: str, action: str, actor: str, reason: str
+    ) -> str:
+        self._safe({"actor": actor, "reason": reason})
+        event_id = str(uuid4())
+        c.execute(
+            text("""INSERT INTO governance.events
+            (id,family,version,state,action,actor,reason,recorded_at)
+            VALUES (:id,:f,:v,:s,:a,:actor,:reason,:now)"""),
+            {
+                "id": event_id,
+                "f": FAMILY,
+                "v": version,
+                "s": state,
+                "a": action,
+                "actor": exact(actor),
+                "reason": exact(reason),
+                "now": self._now(c),
+            },
+        )
+        return event_id
+
+    def _parameters(self, row: RowMapping) -> ScopeParameters:
+        raw = self.cas.read(str(row["parameter_key"]))
+        if digest(raw) != row["parameter_hash"]:
+            raise IntegrityError("Policy parameter hash mismatch")
+        return ScopeParameters.model_validate_json(raw)
+
+    def register(
+        self, version: str, parameters: ScopeParameters, *, method: str, actor: str, reason: str
+    ) -> None:
+        self._safe(
+            {
+                "version": version,
+                "method": method,
+                "parameters": parameters.model_dump(mode="json"),
+                "actor": actor,
+                "reason": reason,
+            }
+        )
+        version, method = exact(version), exact(method)
+        if method not in self.evaluators:
+            raise ValueError("Exact evaluator unavailable")
+        raw = encoded(parameters.model_dump(mode="json"))
+        key = self.cas.put_bytes(raw)
+        with self.engine.begin() as c:
+            c.execute(
+                text("""INSERT INTO governance.families VALUES (:f,'SYNTHETIC_TEST')
+                ON CONFLICT DO NOTHING"""),
+                {"f": FAMILY},
+            )
+            c.execute(
+                text("""INSERT INTO governance.heads(family,generation)
+                VALUES (:f,0) ON CONFLICT DO NOTHING"""),
+                {"f": FAMILY},
+            )
+            self._head(c)
+            old = (
+                c.execute(
+                    text("SELECT * FROM governance.versions WHERE family=:f AND version=:v"),
+                    {"f": FAMILY, "v": version},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if old is not None:
+                if (old["method"], old["parameter_key"], old["parameter_hash"]) != (
+                    method,
+                    key,
+                    digest(raw),
+                ):
+                    raise WorkflowConflict("Policy version content conflict")
+                self._parameters(old)
+                return
+            c.execute(
+                text("""INSERT INTO governance.versions
+                VALUES (:f,:v,:m,:key,:hash,:now)"""),
+                {
+                    "f": FAMILY,
+                    "v": version,
+                    "m": method,
+                    "key": key,
+                    "hash": digest(raw),
+                    "now": self._now(c),
+                },
+            )
+            self._event(c, version, "DRAFT", "REGISTER_SYNTHETIC", actor, reason)
+
+    def approve_test(self, version: str, *, actor: str, reason: str) -> None:
+        with self.engine.begin() as c:
+            self._head(c)
+            row = self._version(c, version)
+            if self._state(c, version) != "DRAFT":
+                raise WorkflowConflict("Only DRAFT can be TEST approved")
+            self._parameters(row)
+            self._event(c, version, "APPROVED", "APPROVE_SYNTHETIC", actor, reason)
+
+    def activate_test(
+        self, version: str, *, expected_generation: int, actor: str, reason: str
+    ) -> dict[str, Any]:
+        with self.engine.begin() as c:
+            head = self._head(c)
+            if type(expected_generation) is not int or head["generation"] != expected_generation:
+                raise WorkflowConflict("ActiveHead expected base conflict")
+            row = self._version(c, version)
+            state = self._state(c, version)
+            if state not in {"APPROVED", "SUPERSEDED"}:
+                raise ValueError("Policy is not eligible for TEST activation")
+            self._parameters(row)
+            if row["method"] not in self.evaluators:
+                raise ValueError("Exact evaluator unavailable")
+            if head["snapshot_id"] is not None:
+                old = c.execute(
+                    text("SELECT policy_version FROM governance.snapshots WHERE id=:id"),
+                    {"id": head["snapshot_id"]},
+                ).scalar_one()
+                self._event(c, str(old), "SUPERSEDED", "SUPERSEDE", actor, reason)
+            event_id = self._event(
+                c,
+                version,
+                "ACTIVE",
+                "RESTORE" if state == "SUPERSEDED" else "ACTIVATE",
+                actor,
+                reason,
+            )
+            body = {
+                "family": FAMILY,
+                "policy_version": version,
+                "method": row["method"],
+                "parameter_key": row["parameter_key"],
+                "parameter_hash": row["parameter_hash"],
+                "provenance": "SYNTHETIC_TEST",
+                "event_id": event_id,
+            }
+            raw = encoded(body)
+            snapshot_id = str(uuid4())
+            c.execute(
+                text("""INSERT INTO governance.snapshots
+                VALUES (:id,'1',:f,:v,:key,:hash,:event)"""),
+                {
+                    "id": snapshot_id,
+                    "f": FAMILY,
+                    "v": version,
+                    "key": self.cas.put_bytes(raw),
+                    "hash": digest(raw),
+                    "event": event_id,
+                },
+            )
+            c.execute(
+                text("""UPDATE governance.heads SET generation=generation+1,
+                snapshot_id=:id,event_id=:event WHERE family=:f"""),
+                {"id": snapshot_id, "event": event_id, "f": FAMILY},
+            )
+            return {"object_id": snapshot_id, "version": "1"}
+
+    def revoke_test(
+        self, version: str, *, expected_generation: int, actor: str, reason: str
+    ) -> None:
+        with self.engine.begin() as c:
+            head = self._head(c)
+            if type(expected_generation) is not int or head["generation"] != expected_generation:
+                raise WorkflowConflict("ActiveHead expected base conflict")
+            self._version(c, version)
+            if self._state(c, version) == "REVOKED":
+                raise WorkflowConflict("Policy already revoked")
+            event_id = self._event(c, version, "REVOKED", "REVOKE", actor, reason)
+            # Revocation invalidates the head generation even for an older member.
+            c.execute(
+                text("""UPDATE governance.heads SET generation=generation+1,event_id=:event,
+                snapshot_id=CASE WHEN snapshot_id IN
+                  (SELECT id FROM governance.snapshots WHERE family=:f AND policy_version=:v)
+                  THEN NULL ELSE snapshot_id END WHERE family=:f"""),
+                {"f": FAMILY, "v": version, "event": event_id},
+            )
+
+    def _snapshot(
+        self, c: Connection, ref: dict[str, Any], *, historical: bool = False
+    ) -> tuple[RowMapping, ScopeParameters]:
+        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
+            raise ValueError("Exact PolicySnapshotRef required")
+        snap = (
+            c.execute(
+                text("SELECT * FROM governance.snapshots WHERE id=:id"), {"id": ref["object_id"]}
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if snap is None:
+            raise ValueError("Policy snapshot unavailable")
+        raw = self.cas.read(str(snap["content_key"]))
+        if digest(raw) != snap["content_hash"]:
+            raise IntegrityError("Policy snapshot hash mismatch")
+        row = self._version(c, str(snap["policy_version"]))
+        expected = {
+            "family": FAMILY,
+            "policy_version": row["version"],
+            "method": row["method"],
+            "parameter_key": row["parameter_key"],
+            "parameter_hash": row["parameter_hash"],
+            "provenance": "SYNTHETIC_TEST",
+            "event_id": snap["event_id"],
+        }
+        if json.loads(raw) != expected:
+            raise IntegrityError("Policy snapshot member mismatch")
+        if row["method"] not in self.evaluators:
+            raise ValueError("Exact evaluator unavailable")
+        if not historical and self._state(c, str(row["version"])) == "REVOKED":
+            raise ValueError("Revoked policy cannot execute")
+        return row, self._parameters(row)
+
+    def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        c = connection(transaction)
+        self._safe(inputs)
+        context = ScopeInput.model_validate(inputs)
+        head = self._head(c)
+        if head["snapshot_id"] is None:
+            raise ValueError("No active policy")
+        ref = {"object_id": head["snapshot_id"], "version": "1"}
+        self._snapshot(c, ref)
+        raw = encoded(context.model_dump(mode="json"))
+        context_id = str(uuid4())
+        c.execute(
+            text("INSERT INTO governance.contexts VALUES (:id,'1',:key,:hash,:now)"),
+            {
+                "id": context_id,
+                "key": self.cas.put_bytes(raw),
+                "hash": digest(raw),
+                "now": self._now(c),
+            },
+        )
+        return {
+            "policy_snapshot_ref": ref,
+            "evaluation_context_ref": {"object_id": context_id, "version": "1"},
+            "head_generation": head["generation"],
+        }
+
+    def _load(
+        self, c: Connection, inputs: dict[str, Any], *, historical: bool = False
+    ) -> tuple[RowMapping, ScopeParameters, ScopeInput]:
+        if set(inputs) != {"policy_snapshot_ref", "evaluation_context_ref", "head_generation"}:
+            raise ValueError("Frozen governance inputs required")
+        self._head(c)  # fence revocation through the outer publication commit
+        row, parameters = self._snapshot(c, inputs["policy_snapshot_ref"], historical=historical)
+        ref = inputs["evaluation_context_ref"]
+        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
+            raise ValueError("Exact PolicyEvaluationContextRef required")
+        context = (
+            c.execute(
+                text("SELECT * FROM governance.contexts WHERE id=:id"), {"id": ref["object_id"]}
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if context is None:
+            raise ValueError("Evaluation context unavailable")
+        raw = self.cas.read(str(context["content_key"]))
+        if digest(raw) != context["content_hash"]:
+            raise IntegrityError("Evaluation context hash mismatch")
+        return row, parameters, ScopeInput.model_validate_json(raw)
+
+    def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
+        self._load(connection(transaction), inputs)
+
+    def publication(self, transaction: object, completion_id: str) -> str | None:
+        result = connection(transaction).scalar(
+            text("""SELECT evaluation_id
+            FROM governance.publications WHERE completion_id=:id"""),
+            {"id": completion_id},
+        )
+        return str(result) if result is not None else None
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = connection(transaction)
+        row, parameters, context = self._load(c, inputs)
+        old = self.publication(c, claim.completion_id)
+        if old is not None:
+            return old
+        decision = self.evaluators[str(row["method"])](parameters, context)
+        result_id, publication_id = str(uuid4()), str(uuid4())
+        c.execute(
+            text("""INSERT INTO governance.evaluations
+            VALUES (:id,:completion,:snapshot,:context,:method,CAST(:decision AS jsonb),
+                    :request,:run,:attempt,:now)"""),
+            {
+                "id": result_id,
+                "completion": claim.completion_id,
+                "snapshot": inputs["policy_snapshot_ref"]["object_id"],
+                "context": inputs["evaluation_context_ref"]["object_id"],
+                "method": row["method"],
+                "decision": decision.model_dump_json(),
+                "request": claim.request_id,
+                "run": claim.run_id,
+                "attempt": claim.attempt_id,
+                "now": self._now(c),
+            },
+        )
+        c.execute(
+            text("""INSERT INTO governance.publications
+            VALUES (:id,:completion,:result,:attempt,:now)"""),
+            {
+                "id": publication_id,
+                "completion": claim.completion_id,
+                "result": result_id,
+                "attempt": claim.attempt_id,
+                "now": self._now(c),
+            },
+        )
+        c.execute(
+            text("INSERT INTO governance.outbox VALUES (:id,:result)"),
+            {"id": publication_id, "result": result_id},
+        )
+        return result_id
+
+    def result(self, evaluation_id: str) -> PolicyCheckResult | None:
+        with self.engine.connect() as c:
+            row = (
+                c.execute(
+                    text("""SELECT e.*,s.policy_version,v.parameter_hash,c.content_hash
+                FROM governance.evaluations e
+                JOIN governance.snapshots s ON s.id=e.snapshot_id
+                JOIN governance.versions v ON v.family=s.family AND v.version=s.policy_version
+                JOIN governance.contexts c ON c.id=e.context_id
+                JOIN governance.publications p ON p.evaluation_id=e.id WHERE e.id=:id"""),
+                    {"id": exact(evaluation_id)},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if row is None:
+                return None
+            return PolicyCheckResult(
+                evaluation_ref=Ref(StableId(str(row["id"])), VersionId("1")),
+                policy_version_ref=Ref(StableId(FAMILY), VersionId(str(row["policy_version"]))),
+                policy_snapshot_ref=Ref(StableId(str(row["snapshot_id"])), VersionId("1")),
+                evaluation_context_ref=Ref(StableId(str(row["context_id"])), VersionId("1")),
+                input_hash=str(row["content_hash"]),
+                parameter_hash=str(row["parameter_hash"]),
+                method=str(row["method"]),
+                decision=ScopeDecision.model_validate(row["decision"]),
+                workflow_run_id=str(row["run_id"]),
+                request_id=str(row["request_id"]),
+                evaluated_at=row["evaluated_at"],
+            )
+
+    def reevaluate(self, evaluation_id: str) -> ScopeDecision:
+        """Read-only historical calculation; grants no current execution eligibility."""
+        with self.engine.begin() as c:
+            result = (
+                c.execute(
+                    text("SELECT * FROM governance.evaluations WHERE id=:id"),
+                    {"id": exact(evaluation_id)},
+                )
+                .mappings()
+                .one()
+            )
+            row, parameters, context = self._load(
+                c,
+                {
+                    "policy_snapshot_ref": {"object_id": result["snapshot_id"], "version": "1"},
+                    "evaluation_context_ref": {"object_id": result["context_id"], "version": "1"},
+                    "head_generation": 0,
+                },
+                historical=True,
+            )
+            if row["method"] != result["method"]:
+                raise IntegrityError("Evaluation method mismatch")
+            decision = self.evaluators[str(row["method"])](parameters, context)
+            if decision.model_dump(mode="json") != result["decision"]:
+                raise IntegrityError("Exact evaluator result mismatch")
+            return decision

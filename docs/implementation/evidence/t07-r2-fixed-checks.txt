@@ -1,0 +1,31 @@
+COMMAND ['git', 'rev-parse', 'HEAD']
+874fee29e29c8b4819c10423f4e840c4ba6c0a4c
+EXIT=0
+COMMAND ['git', 'diff', '0a5e62a7d761a5cca7fe30604040769b34e4e90d', 'HEAD', '--', 'src', 'tests', 'migrations']
+diff --git a/tests/test_market_integration.py b/tests/test_market_integration.py
+index c7e75cc..cd1cb3e 100644
+--- a/tests/test_market_integration.py
++++ b/tests/test_market_integration.py
+@@ -312,7 +312,7 @@ def test_empty_migration_and_reentrant() -> None:
+                             "table_schema NOT IN ('public','pg_catalog','information_schema')"
+                         )
+                     )
+-                    == 35  # Includes T06's seven Model Services history tables.
++                    == 44  # T02–T06 (35) plus T07's nine Governance tables.
+                 )
+             engine.dispose()
+     finally:
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'pytest', 'tests/test_market_integration.py::test_empty_migration_and_reentrant', '-q']
+.                                                                        [100%]
+1 passed in 7.27s
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'ruff', 'check', 'src', 'tests', 'migrations', 'scripts']
+All checks passed!
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'ruff', 'format', '--check', 'src', 'tests', 'migrations', 'scripts']
+94 files already formatted
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'mypy']
+Success: no issues found in 93 source files
+EXIT=0

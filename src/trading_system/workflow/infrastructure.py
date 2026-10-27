@@ -14,7 +14,7 @@ from uuid import uuid4
 from sqlalchemy import Connection, Engine, RowMapping, text
 
 from trading_system.platform import test_operation
-from trading_system.workflow.application import LocalCapability
+from trading_system.workflow.application import AdmissionFreeze, LocalCapability
 from trading_system.workflow.contracts import Claim, ExecutionPolicy, LeaseLost, WorkflowConflict
 
 DEFINITION = "t02.local-square@1"
@@ -88,6 +88,8 @@ class PostgresRuntime:
         inputs: dict[str, Any],
         policy: ExecutionPolicy,
         now: datetime,
+        *,
+        admission: AdmissionFreeze | None = None,
     ) -> str:
         if (
             not intake_key
@@ -97,6 +99,11 @@ class PostgresRuntime:
             or self.capabilities[operation].definition != definition
         ):
             raise ValueError("Unregistered local operation or invalid intake key")
+        capability = self.capabilities[operation]
+        if isinstance(capability, AdmissionFreeze):
+            if admission is not None and admission is not capability:
+                raise ValueError("Cannot replace the registered owner admission adapter")
+            admission = capability
         specification = {
             "value": 0,
             "policy": asdict(policy),
@@ -104,7 +111,7 @@ class PostgresRuntime:
             "definition": definition,
             "inputs": inputs,
         }
-        return self._admit(intake_key, specification, policy, now, (operation,))
+        return self._admit(intake_key, specification, policy, now, (operation,), admission)
 
     def _admit(
         self,
@@ -113,10 +120,36 @@ class PostgresRuntime:
         policy: ExecutionPolicy,
         now: datetime,
         operations: tuple[str, ...],
+        admission: AdmissionFreeze | None = None,
     ) -> str:
-        encoded = json.dumps(specification, sort_keys=True)
         run_id = str(uuid4())
         with self.engine.begin() as c:
+            # Serialize duplicate intake before resolving any mutable owner head.
+            # Every admission follows intake -> owner locks; activation takes no
+            # workflow locks. Repeated intake preserves its original frozen world.
+            c.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 7))"),
+                {"key": intake_key},
+            )
+            old = (
+                c.execute(
+                    text("SELECT * FROM workflow.runs WHERE intake_key=:key"), {"key": intake_key}
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if old is not None:
+                stored = old["specification"]
+                if stored.get("admission_specification", stored) != specification:
+                    raise WorkflowConflict("Intake identity content conflict")
+                return str(old["id"])
+            if admission is not None:
+                specification = {
+                    **specification,
+                    "inputs": admission.freeze(c, specification["inputs"]),
+                    "admission_specification": specification,
+                }
+            encoded = json.dumps(specification, sort_keys=True)
             now = self._time(c, now)
             inserted = c.scalar(
                 text("""INSERT INTO workflow.runs
