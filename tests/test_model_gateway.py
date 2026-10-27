@@ -43,8 +43,36 @@ def model_env() -> Iterator[dict[str, str]]:
     root, binary, env = provision()
     try:
         migrate(env, "0005_market_reference")
+        # Seed actual T02 and T05 histories on 0005 using unchanged public test
+        # harnesses, then compare every pre-existing row through 0006.
+        seed = """from datetime import UTC, datetime
+from threading import Event
+from tests.test_market_integration import Harness, POLICY
+from trading_system.de.market.infrastructure import MarketCapability
+from trading_system.de.market_contracts import DEFINITION, OPERATION
+from trading_system.platform.cas import LocalCAS
+from trading_system.platform.config import load_settings
+from trading_system.platform.database import open_engine
+from trading_system.platform.secrets import EnvironmentSecrets
+from trading_system.workflow.infrastructure import PostgresRuntime
+from trading_system.workflow.application import Runtime
+s=load_settings()
+e=open_engine(s,EnvironmentSecrets())
+store=PostgresRuntime(e,'TEST')
+now=datetime.now(UTC)
+run=store.admit('t06-preserve-t02',7,POLICY,now)
+for _ in range(2): Runtime(store).tick(run,now,Event())
+assert store.status(run)['state']=='SUCCEEDED'
+cap=MarketCapability(LocalCAS(s.storage_path/'objects'),'TEST')
+store=PostgresRuntime(e,'TEST',definitions=frozenset({DEFINITION}),capabilities={OPERATION:cap})
+h=Harness(e,cap,store)
+h.run(h.chain())
+e.dispose()
+"""
+        private([sys.executable, "-c", seed], env)
         # Preserve exact existing table/column identities across incremental upgrade.
-        script = """from sqlalchemy import text
+        script = """import hashlib, json
+from sqlalchemy import text
 from trading_system.platform.config import load_settings
 from trading_system.platform.database import open_engine
 from trading_system.platform.secrets import EnvironmentSecrets
@@ -53,6 +81,12 @@ with e.connect() as c:
  print(c.execute(text(\"SELECT table_schema,table_name,column_name,data_type \"
  \"FROM information_schema.columns WHERE table_schema IN ('workflow','de','platform') \"
  \"ORDER BY 1,2,3\")).all())
+ tables=c.execute(text("SELECT table_schema,table_name FROM information_schema.tables "
+ "WHERE table_schema IN ('workflow','de','platform') ORDER BY 1,2")).all()
+ for schema,table in tables:
+  rows=c.execute(text('SELECT row_to_json(t)::text FROM '+schema+'.'+table+' t')).scalars()
+  body=json.dumps(sorted(rows),separators=(',',':')).encode()
+  print(schema+'.'+table,hashlib.sha256(body).hexdigest())
 e.dispose()
 """
         before = private([sys.executable, "-c", script], env)
