@@ -142,6 +142,8 @@ class Provenance(FrozenModel):
     # Preserve unknown/DATE/SECOND source precision without inventing a midnight.
     published_at: str | None
     published_precision: Literal["UNKNOWN", "DATE", "SECOND"]
+    published_date_timezone: Literal["Asia/Shanghai"] | None = None
+    published_date_timezone_basis_key: str | None = None
     available_at: datetime | None
     availability_basis_key: str | None
     first_observed_at: datetime
@@ -153,6 +155,12 @@ class Provenance(FrozenModel):
 
     @model_validator(mode="after")
     def times(self) -> Self:
+        if (self.published_date_timezone is None) != (
+            self.published_date_timezone_basis_key is None
+        ):
+            raise ValueError("Publication date timezone requires explicit evidence")
+        if self.published_precision != "DATE" and self.published_date_timezone is not None:
+            raise ValueError("Date timezone applies only to date-precision publication")
         if self.available_at is not None:
             aware(self.available_at)
         if (self.available_at is None) != (self.availability_basis_key is None):

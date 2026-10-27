@@ -5,6 +5,7 @@ import json
 from datetime import datetime
 from typing import Any, cast
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, Engine, text
 
@@ -74,8 +75,18 @@ class MarketCapability:
             if p.available_at is not None and published > p.available_at:
                 raise ValueError("Available before publication")
         elif p.published_precision == "DATE":
-            if p.available_at is not None and p.available_at.date().isoformat() < cast(
-                str, p.published_at
+            if p.published_date_timezone is None or p.published_date_timezone_basis_key is None:
+                raise ValueError("Published DATE timezone unknown; related qualification blocked")
+            self._basis(p.published_date_timezone_basis_key)
+            zone = ZoneInfo(p.published_date_timezone)
+            published_date = cast(str, p.published_at)
+            # Compare date ranges in the evidenced source timezone, never manufacture midnight.
+            if published_date > now.astimezone(zone).date().isoformat():
+                raise ValueError("Future publication date")
+            if published_date > p.first_observed_at.astimezone(zone).date().isoformat():
+                raise ValueError("Observation before publication date")
+            if p.available_at is not None and p.available_at.astimezone(zone).date().isoformat() < (
+                published_date
             ):
                 raise ValueError("Available before publication date")
         if isinstance(record.data, DailyBar):
@@ -97,7 +108,7 @@ class MarketCapability:
         )
         record = self._record(row["record_key"], now)
         if (
-            record.model_dump(mode="json") != row["content"]
+            json.loads(self.cas.read(row["record_key"])) != row["content"]
             or record.identity != row["id"]
             or record.data.kind != row["kind"]
         ):
@@ -254,19 +265,35 @@ class MarketCapability:
                 raise WorkflowConflict("Revision cannot change the market business identity")
             p, q = prior.provenance, record.provenance
             if (
+                prior.data == record.data
+                and prior.valid_from == record.valid_from
+                and prior.valid_to == record.valid_to
+            ):
+                raise WorkflowConflict(
+                    "Availability-only promotion is unsupported; do not invent a changed fact/time"
+                )
+            known_times: list[datetime] = []
+            for row in old:
+                available = MarketRecord.model_validate(row["content"]).provenance.available_at
+                if available is not None:
+                    known_times.append(available)
+            known_floor = max(known_times, default=None)
+            if (
                 q.provider != p.provider
-                or q.source_version == p.source_version
+                or q.source_version
+                in {row["content"]["provenance"]["source_version"] for row in old}
                 or q.first_observed_at <= p.first_observed_at
                 or (
                     q.available_at is not None
-                    and p.available_at is not None
-                    and q.available_at <= p.available_at
+                    and known_floor is not None
+                    and q.available_at <= known_floor
                 )
             ):
                 raise WorkflowConflict(
                     "Correction needs a new source version and later time evidence"
                 )
         version = len(old) + 1
+        original_payload = self.cas.read(cmd.record_key).decode("utf-8")
         # Stamp after all lock waits, provenance reads and origin checks.
         now = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
         c.execute(
@@ -279,7 +306,7 @@ class MarketCapability:
                 "v": version,
                 "kind": record.data.kind,
                 "key": cmd.record_key,
-                "content": encoded(record.model_dump(mode="json")),
+                "content": original_payload,
                 "now": now,
                 "q": claim.request_id,
             },
@@ -344,7 +371,7 @@ class MarketCapability:
                     "ref": ref.model_dump(mode="json"),
                     "record_key": row["record_key"],
                     "system_available_at": row["system_available_at"].isoformat(),
-                    "record": record.model_dump(mode="json"),
+                    "record": row["content"],
                 }
                 for ref, (row, record) in zip(refs, members, strict=True)
             ],

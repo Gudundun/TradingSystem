@@ -547,6 +547,8 @@ def test_atomic_failure_and_response_loss_recovery(h: Harness, action: str) -> N
     "lock_point,expire", [("outbox", False), ("identity", False), ("outbox", True)]
 )
 def test_real_lock_wait_system_time_and_lease(h: Harness, lock_point: str, expire: bool) -> None:
+    # All other members must predate the waiting cutoff; only the target bar may fail it.
+    snap = h.chain()
     record = h.record("DAILY_BAR")
     cmd = {"action": "ingest", "record_key": stage(h.cap.cas, record), "expected_previous": None}
     run = h.admit(cmd, ExecutionPolicy(3, 600, 1 if expire else 30, 0))
@@ -623,11 +625,13 @@ def test_real_lock_wait_system_time_and_lease(h: Harness, lock_point: str, expir
     )
     if not expire:
         # An input saved only after this held lock must fail a waiting-time cutoff.
-        snap = h.chain()
         snap["bar_ref"] = {"object_id": record.identity, "version": "1"}
         snap["cutoff_at"] = snap["requested_as_of"] = waiting_cutoff.isoformat()
         blocked = h.admit(snap)
         assert blocked in h.store.recover(h.now())
+        snap["cutoff_at"] = snap["requested_as_of"] = h.now().isoformat()
+        _, result = h.run(snap)
+        assert result["snapshot"]["input"]["bar_ref"]["object_id"] == record.identity
 
 
 def test_history_cannot_be_updated_or_deleted(h: Harness) -> None:
@@ -784,3 +788,174 @@ def test_market_cli_round_trip_and_private_bad_input(h: Harness, tmp_path: Path)
     )
     assert result.returncode == 1 and sentinel not in result.stdout + result.stderr
     assert "ValidationError" in result.stdout
+
+
+def test_revision_unknown_cannot_reset_known_availability_floor(h: Harness) -> None:
+    cmd = h.chain()
+    record = h.record("DAILY_BAR")
+    data = record.model_dump(mode="json")
+    data["provenance"].update(
+        {
+            "available_at": "2024-01-08T15:00:00+08:00",
+            "first_observed_at": "2024-01-08T16:00:00+08:00",
+        }
+    )
+    v1 = h.ingest(MarketRecord.model_validate(data))
+    cmd["bar_ref"] = v1
+    cmd["cutoff_at"] = cmd["requested_as_of"] = h.now().isoformat()
+    run1, snapshot1 = h.run(cmd)
+    data["data"]["close"] = "12.005"
+    data["provenance"].update(
+        {
+            "source_version": "correction-v2",
+            "available_at": None,
+            "availability_basis_key": None,
+            "first_observed_at": "2024-01-09T16:00:00+08:00",
+        }
+    )
+    v2 = h.ingest(MarketRecord.model_validate(data), v1)
+    cmd["bar_ref"] = v2
+    cmd["pit_mode"] = "MARKET_AVAILABLE"
+    unknown_run = h.admit(cmd)
+    assert unknown_run in h.store.recover(h.now())
+    data["data"]["close"] = "12.006"
+    data["provenance"].update(
+        {
+            "source_version": "correction-v3",
+            "available_at": "2024-01-07T15:00:00+08:00",
+            "availability_basis_key": record.provenance.availability_basis_key,
+            "first_observed_at": "2024-01-10T16:00:00+08:00",
+        }
+    )
+    rejected_run = h.admit(
+        {
+            "action": "ingest",
+            "expected_previous": v2,
+            "record_key": stage(h.cap.cas, MarketRecord.model_validate(data)),
+        }
+    )
+    claim = h.store.claim(rejected_run, h.now())
+    assert claim is not None
+    with pytest.raises(WorkflowConflict, match="Correction"):
+        h.store.publish(claim, h.now())
+    assert h.cap.inspect(h.engine, run1)["results"][0]["content"] == snapshot1
+    with h.engine.connect() as c:
+        assert (
+            c.scalar(
+                text("SELECT count(*) FROM de.market_versions WHERE id=:id"),
+                {"id": record.identity},
+            )
+            == 2
+        )
+    print("F1 known->unknown->earlier-known rejected; original Ref/Snapshot retained")
+
+
+def test_date_future_with_unknown_availability_rejected(h: Harness) -> None:
+    record = h.record("RULE")
+    data = record.model_dump(mode="json")
+    data["provenance"].update(
+        {
+            "published_precision": "DATE",
+            "published_at": "2099-01-01",
+            "available_at": None,
+            "availability_basis_key": None,
+        }
+    )
+    data["provenance"].update(
+        {
+            "published_date_timezone": "Asia/Shanghai",
+            "published_date_timezone_basis_key": h.cap.cas.put_bytes(
+                b"SYNTHETIC source DATE labels use Asia/Shanghai"
+            ),
+        }
+    )
+    run = h.admit(
+        {
+            "action": "ingest",
+            "expected_previous": None,
+            "record_key": stage(h.cap.cas, MarketRecord.model_validate(data)),
+        }
+    )
+    assert run in h.store.recover(h.now())
+    assert h.cap.inspect(h.engine, run)["results"] == []
+
+
+def test_date_timezone_equivalent_availability_has_same_result(h: Harness) -> None:
+    cmd = h.chain()
+    for available in ("2024-01-06T00:01:00+08:00", "2024-01-05T16:01:00Z"):
+        record = h.record("RULE")
+        data = record.model_dump(mode="json")
+        data["provenance"].update(
+            {"published_precision": "DATE", "published_at": "2024-01-06", "available_at": available}
+        )
+        data["provenance"].update(
+            {
+                "published_date_timezone": "Asia/Shanghai",
+                "published_date_timezone_basis_key": h.cap.cas.put_bytes(
+                    b"SYNTHETIC source DATE labels use Asia/Shanghai"
+                ),
+            }
+        )
+        # Date labels in this test are explicitly SYNTHETIC Asia/Shanghai labels.
+        rule_ref = h.ingest(MarketRecord.model_validate(data))
+        instrument = {**values()["INSTRUMENT"], "rule_ref": rule_ref}
+        cmd["rule_ref"] = rule_ref
+        cmd["instrument_ref"] = h.ingest(h.record("INSTRUMENT", data=instrument))
+        cmd["cutoff_at"] = cmd["requested_as_of"] = h.now().isoformat()
+        _, result = h.run(cmd)
+        assert (
+            result["snapshot"]["members"][1]["record"]["provenance"]["published_at"] == "2024-01-06"
+        )
+
+
+def test_unknown_revision_cannot_be_promoted_by_provenance_only(h: Harness) -> None:
+    record = h.record("DAILY_BAR")
+    data = record.model_dump(mode="json")
+    data["provenance"].update({"available_at": None, "availability_basis_key": None})
+    previous = h.ingest(MarketRecord.model_validate(data))
+    data["provenance"].update(
+        {
+            "source_version": "SYNTHETIC-new-proof-only",
+            "available_at": "2024-01-07T15:00:00+08:00",
+            "availability_basis_key": record.provenance.availability_basis_key,
+            "first_observed_at": "2024-01-08T16:00:00+08:00",
+        }
+    )
+    run = h.admit(
+        {
+            "action": "ingest",
+            "expected_previous": previous,
+            "record_key": stage(h.cap.cas, MarketRecord.model_validate(data)),
+        }
+    )
+    claim = h.store.claim(run, h.now())
+    assert claim is not None
+    with pytest.raises(WorkflowConflict, match="Availability-only"):
+        h.store.publish(claim, h.now())
+
+
+def test_date_unknown_timezone_blocks_qualification(h: Harness) -> None:
+    data = h.record("RULE").model_dump(mode="json")
+    data["provenance"].update({"published_precision": "DATE", "published_at": "2024-01-06"})
+    run = h.admit(
+        {
+            "action": "ingest",
+            "expected_previous": None,
+            "record_key": stage(h.cap.cas, MarketRecord.model_validate(data)),
+        }
+    )
+    assert run in h.store.recover(h.now())
+
+
+def test_additive_date_fields_preserve_original_cas_payload(h: Harness) -> None:
+    cmd = h.chain()
+    original = h.record("DAILY_BAR").model_dump(mode="json")
+    # A pre-F2 record omits the new optional fields; retain and verify those actual bytes.
+    original["provenance"].pop("published_date_timezone")
+    original["provenance"].pop("published_date_timezone_basis_key")
+    key = h.cap.cas.put_bytes(json.dumps(original).encode())
+    _, result = h.run({"action": "ingest", "record_key": key, "expected_previous": None})
+    cmd["bar_ref"] = result["member_ref"]
+    cmd["cutoff_at"] = cmd["requested_as_of"] = h.now().isoformat()
+    _, snapshot = h.run(cmd)
+    assert snapshot["snapshot"]["members"][3]["record"] == original

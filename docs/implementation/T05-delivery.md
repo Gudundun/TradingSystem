@@ -33,8 +33,8 @@
 
 | 自然可验收开发包 | 主责与实际平台配置 | 状态/整合 | Commit/证据 |
 |---|---|---|---|
-| 市场对象/Port/Workflow 快照及 PG 边界 | 主窗口 codex/gpt-6.1-sol Medium/default | 实施中 | 待补 |
-| 自足合成 fixtures 与载入一致性测试 | S01 magpie/auto/deepseek-v4.1-flash[1m] high/thinking=true | 总调度派发，待接收核验；主线不编辑其白名单 | 待补 |
+| 市场对象/Port/Workflow 快照及 PG 边界 | 主窗口 codex/gpt-6.1-sol Medium/default | 已实现/验证，R01修复仍属此包 | 9e69094；后续修复见下 |
+| 自足合成 fixtures 与载入一致性测试 | S01 magpie/auto/deepseek-v4.1-flash[1m] high/thinking=true | 完整diff核验、18项复跑、无重写 | 原4e377ab→精确整合94e981c |
 
 [主窗口](t3-thread://v1/mcp:93e56fe8-90ab-4b6f-ac85-26dc29d2900e)；[S01](t3-thread://v1/mcp:8e730842-3b2e-43e5-ac14-7faebdd13b0c)；[总调度](t3-thread://v1/a4b4bd32-c462-4592-87e0-ff1b34adda3d)。均可用 T3 定位；原生 Codex 侧栏可见性 UNKNOWN。审核待候选 HEAD 后新开窗口，另列不入开发包分母。未完成时已完成包占比 UNKNOWN，不代表 Token/耗时/实际贡献；真实后端、用量、费用和可靠总耗时 UNKNOWN。
 
@@ -53,3 +53,19 @@ S01 的原 Commit `4e377ab2a43b2f89757899ea5205e6be386cf08a` 经完整 diff/路�
 当前两个开发包均完成主执行核验：Sol 1/2（50%），DeepSeek 1/2（50%）；所有主链编码、S01 生产映射和普通修复属原 Sol 包，不拆微操作刷数量。DeepSeek 包无整合重写；S01 Commit 的协作署名不作为实际模型证据，实际配置以平台返回为准。独立审核另列。比例不代表 Token、耗时或实际贡献，真实后端/用量/费用/可靠总耗时 UNKNOWN。
 
 质量：合成工程候选测试通过，独立审核待进行。人工反馈/实际价值未验证。授权：已覆盖 Commit/push/PR/范围内修复；未授权 merge、真实服务注册/费用、清理、归档、下一票。供应方选择问题尚待用户决定；当前真实接入仍暂停，本票完整业务完成不宣称。最多三个主要限制：真实供应方/许可/规则/日历/数据及 Strict PIT 未证明；当前只支持单标的 SYNTHETIC TEST；Outbox 无下游消费，不能形成交易/账务或投资能力。
+
+## R01 FAIL、实际红灯与最小修复
+
+候选 `9e690946f3000d3cc96611b2b2b98a145249bab5` 已 push 并立即 link [PR #23](https://github.com/Gudundun/TradingSystem/pull/23)。[R01 可见窗口](t3-thread://v1/mcp:d9cb6386-34f9-4958-af9b-55a26069b444)，runId `run:thread:mcp%3Ad9cb6386-34f9-4958-af9b-55a26069b444:ordinal:1`；平台返回 codex/gpt-6.1-sol、reasoningEffort=medium、serviceTier=default；实际 worktree `C:/Users/tanghulu/.t3/worktrees/TradingSystem/codex-t05-r01-independent-review`、同名分支，开始/结束 clean、固定 HEAD。普通顶层关联，不是原生子节点。[原始简报](evidence/t05-review-original-brief.md)与[完整原报告](evidence/t05-r1-report.md)保存；主执行已读取平台完整最终报告，不用聊天状态替代验收。
+
+Standards=FAIL、Spec=FAIL：F1/P2 是 known→unknown→earlier-known 可以绕过相邻版可得时间检查；F2/P2 是 future DATE+availability=null 未拒绝，且日期直接 `.date()` 受时区表示影响；F3/P3 是锁等待反例的其他成员在 cutoff 后创建，不能单独证明目标 Bar。主执行接受三项，原先 74 passed 和两项 CI SUCCESS 不能关闭发现。R01未重跑测试/安装/写入/委派，真实供应方缺口本身不作为工程FAIL。
+
+先在未修正的 9e69094 代码上增加三个正式 Workflow 反例，实际 **3 failed / 14.52s，exit1**：[完整红灯](evidence/t05-r1-red-time-boundaries.txt)。F1预期改价倒入旧边界被拒却未拒；F2未来DATE未被恢复阻断、等价UTC表示被错误阻断。没有把静态推导冒充运行反例。
+
+Sol 最小修复仍在原包：F1 对整链已知可得时间取下界、禁止来源版本复用；unknown 不清空历史下界且仍无 MARKET_AVAILABLE 资格。证明补充与改事实分开，当前明确拒绝 provenance-only 资格晋升，原 unknown 不变；不伪造可得/观察时间。F2 保留 DATE，新增可选显式来源日期时区及 CAS 依据，未知阻断；在有据时区按日期范围比较当前/观察/available，不补午夜。同一时刻用 UTC/+08:00 一致。新依据全为 SYNTHETIC 声明，未加入真实金融规则默认值或新官方事实。F3 在等待前准备其他成员，等待反例只替换目标 Bar，并用相同输入的晚 cutoff 成功作正对照。
+
+新字段读取保留原 CAS 实际 JSON，不向旧原始成员补 optional 字段；新增兼容用例验证旧形状成员可发布/冻结且原内容保持。0001–0005、T02 runtime、真实服务/费用/模型路由无改变。上述修正后先跑 [8项目标复验](evidence/t05-r2-targeted-tests.txt)：8 passed / 11.71s、exit0；完整受影响集与新固定 SHA/R02结果继续在下方追加。R02必须新可见窗口，完整base差异+R01原报告/回复/未决项，不续用R01。当前不宣称F1/F2已独立关闭。
+
+完整受影响复验：[t05-r2-checks.txt](evidence/t05-r2-checks.txt)，同一正式命令 **80 passed / 51.36s、exit0**（新增6项真实PG边界，其他成员与S01路径仍覆盖）；[t05-r2-static.txt](evidence/t05-r2-static.txt)的Ruff check/format、mypy均exit0，diff --check通过。没有因文档收尾重复全量测试。F2两项修复后测试增加显式SYNTHETIC日期时区依据，红灯原代码尚无该字段；原始红灯与修复后证据分别保留，不伪称原代码已经支持此新证据字段。F1/F3相同触发/正反对照在新代码上复验。
+
+最后自检将兼容原 payload 的 CAS 读取明确放到 system_available_at 取时之前，避免新兼容读取晚于记录时间；仅这一步顺序调整，再复验锁等待/旧形状兼容四项，见 [t05-r2-final-time-checks.txt](evidence/t05-r2-final-time-checks.txt)。其余有效 80 项证据复用，无关全量未重复。

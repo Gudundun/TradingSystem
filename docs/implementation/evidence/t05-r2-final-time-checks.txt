@@ -1,0 +1,11 @@
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-555a289b-b1e6-48e5-b9a7-6403e9c460cf\\runtime", "--port", "56775"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0004_verified_evidence"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t05-market-reference\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+0004 -> 0005 repeated migration preserves actual T02/T03/T04 identities/results
+{"case": "outbox", "expired": false, "cutoff": "2026-10-27 10:50:41.656539+08:00", "released_at": "2026-10-27 10:50:41.719931+08:00", "lease_until": "2026-10-27 10:51:11.579510+08:00", "system_available_at": "2026-10-27 10:50:41.725579+08:00"}
+.{"case": "identity", "expired": false, "cutoff": "2026-10-27 10:50:42.202679+08:00", "released_at": "2026-10-27 10:50:42.263735+08:00", "lease_until": "2026-10-27 10:51:12.132895+08:00", "system_available_at": "2026-10-27 10:50:42.267895+08:00"}
+.{"case": "outbox", "expired": true, "cutoff": "2026-10-27 10:50:42.832949+08:00", "released_at": "2026-10-27 10:50:43.822110+08:00", "lease_until": "2026-10-27 10:50:43.760929+08:00", "system_available_at": null}
+..{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-555a289b-b1e6-48e5-b9a7-6403e9c460cf\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+4 passed, 25 deselected in 10.54s
