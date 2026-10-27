@@ -11,7 +11,6 @@ from uuid import uuid4
 import pytest
 from sqlalchemy import Engine, event, text
 from sqlalchemy.exc import DBAPIError
-from trading_system.governance.evaluator import evaluate_scope
 
 from tests.test_market_integration import migrate, private, provision, stop
 from trading_system.governance.contracts import (
@@ -21,6 +20,7 @@ from trading_system.governance.contracts import (
     OPERATION,
     ScopeParameters,
 )
+from trading_system.governance.evaluator import evaluate_scope
 from trading_system.governance.infrastructure import GovernanceStore
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.config import load_settings
