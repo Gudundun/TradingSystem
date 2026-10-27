@@ -60,3 +60,22 @@ class Provider(Protocol):
     """Adapter boundary; runtime only registers the reviewed local Fake in T06."""
 
     def generate(self, request: ProviderRequest) -> ProviderReply: ...
+
+
+@dataclass(frozen=True)
+class ModelResponse:
+    """Published model output for a consumer to assess; never business Authority."""
+
+    model_run_id: str
+    call_id: str
+    prompt_version: str
+    snapshot_ref: str
+    snapshot_hash: str
+    content: str
+    actual_provider: str
+    actual_model: str
+    usage: Usage
+
+
+class ModelGateway(Protocol):
+    def response(self, request_id: str) -> ModelResponse | None: ...

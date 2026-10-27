@@ -20,14 +20,25 @@
 
 ## 当前状态与 UNKNOWN
 
-规划与接口定型中；实现/工程验收/独审/PR 尚未完成。真实 Provider、业务调用、底层型号、账单/额度、Token、成本、总耗时、实际业务使用价值均 UNKNOWN 或未授权。Fake 字符计数只标 DETERMINISTIC_FAKE，不冒充真实 tokenizer/账单；未知不填零。
+本地实现完成，准备固定 SHA 工程验收；独审/PR 尚未完成。真实 Provider、业务调用、底层型号、账单/额度、Token、成本、总耗时、实际业务使用价值均 UNKNOWN 或未授权。Fake 字符计数只标 DETERMINISTIC_FAKE，不冒充真实 tokenizer/账单；未知不填零。
 
 ## 窗口与开发包索引
 
 | 包 | 写入者/窗口 | 输入与输出 | 验收 |
 |---|---|---|---|
 | 主线接口与持久化/Workflow/CLI | 上述 Sol 主窗口 | base → 待提交 | 待验证 |
-| S01 Fake Provider与局部测试 | 接口 Commit 后创建 | 精确白名单 adapter/tests | 待创建 |
+| S01 Fake Provider与局部测试 | [可见窗口](t3-thread://v1/mcp:4a7e4d5a-e638-42af-be41-703db04940b4)，magpie/auto/deepseek-v4.1-flash[1m] effort=high/thinking=true（平台配置） | base `309d147` → `0b274ab`，主线原样 cherry-pick `8c019c8`；仅 fake.py/test_model_fake.py | 主线读完整 diff 后复跑与契约/架构合计75 pass；未接管重写 |
 | R01 独审（不计开发包比例） | 候选 HEAD 后创建 | base→固定 HEAD 只读 | 待创建 |
 
 自然开发包占比未完成，UNKNOWN；实际 token/费用/总耗时 UNKNOWN。模型表现与下一任务分配建议待实际验收后填写，不以包占比评价质量。
+
+## 实现入口与限制
+
+- `system model-submit --command-file <json> --key <identity> --max-attempts 3 --elapsed-seconds 60 --lease-seconds 20 --backoff-seconds 0 --limit 1`，以及 `model-status/model-resume --run-id <id>`（resume 须显式 `--limit`）。使用既有外部 TEST/DEV 秘密注入入口，先 `alembic upgrade head`。
+- JSON 契约见 `model.application.Command`：显式 capability/alias 对应固定 provider/model 配置，prompt_name/prompt_version/template（恰好一个 `${input}`）、input 对象、module/operation/trace_id、provider_max_attempts 和 synthetic=true。真实 provider/model 值在类型准入时拒绝。公开只读 `ModelGateway.response(RequestId)` 返回带精确快照引用的 `ModelResponse`，未发布时为 None；CLI 只打印引用和安全遥测。
+- 0006 新增七张 Model Services 表：Prompt 版本、ModelRun、调用开始、调用 outcome（含 Usage 事件）、Result、Publication、Outbox。均禁止 UPDATE/DELETE；调用 journal 独立提交，发布沿用 T02 事务/租约 fence。ModelRun 经 Request FK 关联 Workflow；run_id 另保留并校验，避免 journal 的独立事务与 T02 已持有的 Run 行锁形成 FK 等待。
+- 每次 Provider 调用有新 call_id；同一 Workflow Request 重试保留逻辑身份，新的 Workflow Attempt 再获得显式 Provider 次数上限。已成功 outcome 可复用；非重试型错误不再调用。仅 PROVIDER_ERROR/TIMEOUT 允许局部 Provider 重试，Fake 中断保留 UNKNOWN outcome 后新 call_id。真实外部 adapter 不注册，恢复标阻断，不推导外部 exactly-once 或账单对账。
+- 延迟由实际 perf_counter 单调计时（不随 FixedClock 改变）；created/recorded/published 时间由 Clock 提供，测试的固定可得时间不是实际墙钟。真实执行的租约由 T02 服务器时间前后 fence 核验。
+- 精确输入/Prompt 以 CAS 字节保存；先拒绝已知秘密与秘密字段，再冻结，绝不把 redaction 后文本当作原输入。日志只存白名单 call/trace/Workflow 身份、阶段、失败类别和延迟，不输出输入/响应/异常正文。不是任意个人数据的自动发现器；仅 synthetic 输入准入，无真实材料外送授权。
+- S01 本地完成回执：49 Fake tests，连架构68 pass，全量 strict mypy；主线独立复跑75 pass。S01自修3轮（PEP695枚举获取/截断前缀断言/Literal测试参数类型），未接管，未改公共契约；配置不证明下游推理参数/真实用量。
+- 主线初轮红灯：诊断 SELECT 错把 Result.id 写成 result_id；随后测试对 T02 retry promotion 需下一轮 recover 及 CLI 入口假设不符；增补双输入测试后日志断言索引错误。原始回执 `evidence/t06-r0-*` 保留，均为候选提交前 dirty 执行，不冒称固定 SHA 验收。

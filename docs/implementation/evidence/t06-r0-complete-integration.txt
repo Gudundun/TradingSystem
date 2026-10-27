@@ -1,0 +1,20 @@
+F..............                                                          [100%]
+================================== FAILURES ===================================
+_____________ test_workflow_response_trace_and_immutable_history ______________
+tests\test_model_gateway.py:134: in test_workflow_response_trace_and_immutable_history
+    assert logs[-1]["request_id"] == claim.request_id
+E   AssertionError: assert 'af777a55-0fb...-fe5ea2c5b287' == '7389b730-5ea...-5c0a8f4f6924'
+E     
+E     - 7389b730-5ea0-4dec-8b13-5c0a8f4f6924
+E     + af777a55-0fbc-4015-bd30-fe5ea2c5b287
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-f05fde9a-bcff-423c-9e96-25445786138a\\runtime", "--port", "57403"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0005_market_reference"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "-c", "from sqlalchemy import text\nfrom trading_system.platform.config import load_settings\nfrom trading_system.platform.database import open_engine\nfrom trading_system.platform.secrets import EnvironmentSecrets\ne=open_engine(load_settings(),EnvironmentSecrets())\nwith e.connect() as c:\n print(c.execute(text(\"SELECT table_schema,table_name,column_name,data_type \"\n \"FROM information_schema.columns WHERE table_schema IN ('workflow','de','platform') \"\n \"ORDER BY 1,2,3\")).all())\ne.dispose()\n"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "-c", "from sqlalchemy import text\nfrom trading_system.platform.config import load_settings\nfrom trading_system.platform.database import open_engine\nfrom trading_system.platform.secrets import EnvironmentSecrets\ne=open_engine(load_settings(),EnvironmentSecrets())\nwith e.connect() as c:\n print(c.execute(text(\"SELECT table_schema,table_name,column_name,data_type \"\n \"FROM information_schema.columns WHERE table_schema IN ('workflow','de','platform') \"\n \"ORDER BY 1,2,3\")).all())\ne.dispose()\n"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_model_gateway.py::test_workflow_response_trace_and_immutable_history
+1 failed, 14 passed in 15.09s
+exit=1

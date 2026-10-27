@@ -1,0 +1,62 @@
+F
+================================== FAILURES ===================================
+_____________ test_workflow_response_trace_and_immutable_history ______________
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1958: in _exec_single_context
+    self.dialect.do_execute(
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv\Lib\site-packages\psycopg\cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   psycopg.errors.UndefinedColumn: column p.result_id does not exist
+E   LINE 3:                 p.result_id FROM model.runs r LEFT JOIN mode...
+E                           ^
+
+The above exception was the direct cause of the following exception:
+tests\test_model_gateway.py:114: in test_workflow_response_trace_and_immutable_history
+    details = cap.inspect(run)["model_calls"]
+              ^^^^^^^^^^^^^^^^
+src\trading_system\model\infrastructure.py:362: in inspect
+    rows = c.execute(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1463: in execute
+    return meth(
+.venv\Lib\site-packages\sqlalchemy\sql\elements.py:533: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1683: in _execute_clauseelement
+    ret = self._execute_context(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1837: in _execute_context
+    return self._exec_single_context(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self._handle_dbapi_exception(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:2347: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1958: in _exec_single_context
+    self.dialect.do_execute(
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv\Lib\site-packages\psycopg\cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   sqlalchemy.exc.ProgrammingError: (psycopg.errors.UndefinedColumn) column p.result_id does not exist
+E   LINE 3:                 p.result_id FROM model.runs r LEFT JOIN mode...
+E                           ^
+E   [SQL: SELECT r.id AS model_run_id,r.context,c.id AS call_id,
+E                   c.workflow_attempt_id,c.ordinal,o.content - 'response' AS telemetry,
+E                   p.result_id FROM model.runs r LEFT JOIN model.calls c ON c.model_run_id=r.id
+E                   LEFT JOIN model.outcomes o ON o.call_id=c.id
+E                   LEFT JOIN model.results p ON p.model_run_id=r.id
+E                   WHERE r.workflow_run_id=%(run)s ORDER BY c.ordinal]
+E   [SQL parameters hidden due to hide_parameters=True]
+E   (Background on this error at: https://sqlalche.me/e/21/f405)
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-a47a738e-3d06-4946-b484-487ff23a4c21\\runtime", "--port", "63497"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0005_market_reference"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "-c", "from sqlalchemy import text\nfrom trading_system.platform.config import load_settings\nfrom trading_system.platform.database import open_engine\nfrom trading_system.platform.secrets import EnvironmentSecrets\ne=open_engine(load_settings(),EnvironmentSecrets())\nwith e.connect() as c:\n print(c.execute(text(\"SELECT table_schema,table_name,column_name,data_type FROM information_schema.columns WHERE table_schema IN ('workflow','de','platform') ORDER BY 1,2,3\")).all())\ne.dispose()\n"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t06-model-gateway\\.venv\\Scripts\\python.exe", "-c", "from sqlalchemy import text\nfrom trading_system.platform.config import load_settings\nfrom trading_system.platform.database import open_engine\nfrom trading_system.platform.secrets import EnvironmentSecrets\ne=open_engine(load_settings(),EnvironmentSecrets())\nwith e.connect() as c:\n print(c.execute(text(\"SELECT table_schema,table_name,column_name,data_type FROM information_schema.columns WHERE table_schema IN ('workflow','de','platform') ORDER BY 1,2,3\")).all())\ne.dispose()\n"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-a47a738e-3d06-4946-b484-487ff23a4c21\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_model_gateway.py::test_workflow_response_trace_and_immutable_history
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 11.28s
+exit=1

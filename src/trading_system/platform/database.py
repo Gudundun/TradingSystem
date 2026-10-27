@@ -20,7 +20,7 @@ SCHEMAS = (
     "model",
     "platform",
 )
-BOOTSTRAP_REVISION = "0005_market_reference"
+BOOTSTRAP_REVISION = "0006_model_gateway"
 
 
 def verify_database(connection: Connection, settings: Settings) -> None:

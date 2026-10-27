@@ -1,0 +1,30 @@
+..FF.....FFF                                                             [100%]
+================================== FAILURES ===================================
+__________ test_failures_and_missing_metadata[error-PROVIDER_ERROR] ___________
+tests\test_model_gateway.py:213: in test_failures_and_missing_metadata
+    assert next_claim is not None and next_claim.attempt_id != claim.attempt_id
+E   assert (None is not None)
+________ test_failures_and_missing_metadata[timeout-PROVIDER_TIMEOUT] _________
+tests\test_model_gateway.py:213: in test_failures_and_missing_metadata
+    assert next_claim is not None and next_claim.attempt_id != claim.attempt_id
+E   assert (None is not None)
+____________ test_publication_rollback_and_lost_response_reconcile ____________
+tests\test_model_gateway.py:244: in test_publication_rollback_and_lost_response_reconcile
+    assert next_claim is not None
+E   assert None is not None
+_______________ test_interrupted_fake_and_unknown_adapter_block _______________
+tests\test_model_gateway.py:274: in test_interrupted_fake_and_unknown_adapter_block
+    assert next_claim is not None
+E   assert None is not None
+__________________ test_cli_frozen_input_and_private_output ___________________
+Private subprocess returned an unexpected exit code
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-cd08c4b0-7bed-4207-bc6e-9d1dd47e2c48\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_model_gateway.py::test_failures_and_missing_metadata[error-PROVIDER_ERROR]
+FAILED tests/test_model_gateway.py::test_failures_and_missing_metadata[timeout-PROVIDER_TIMEOUT]
+FAILED tests/test_model_gateway.py::test_publication_rollback_and_lost_response_reconcile
+FAILED tests/test_model_gateway.py::test_interrupted_fake_and_unknown_adapter_block
+FAILED tests/test_model_gateway.py::test_cli_frozen_input_and_private_output
+5 failed, 7 passed in 12.18s
+exit=1
