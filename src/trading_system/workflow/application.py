@@ -1,7 +1,7 @@
 """Bounded runtime use case. Persistence and capability adapters remain replaceable."""
 
 from datetime import datetime
-from typing import Any, Protocol
+from typing import Any, Protocol, runtime_checkable
 
 from trading_system.workflow.contracts import Claim
 
@@ -53,3 +53,15 @@ class LocalCapability(Protocol):
     def publish(
         self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
     ) -> str: ...
+
+
+@runtime_checkable
+class AdmissionFreeze(Protocol):
+    """Owner freezes exact inputs inside Main's admission transaction.
+
+    Called only for a new intake, before Run/Request commit. The adapter must not
+    acquire workflow row locks or perform external effects. Intake lock precedes
+    owner locks; activation never takes workflow locks.
+    """
+
+    def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]: ...

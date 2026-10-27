@@ -25,6 +25,9 @@ class ScopeParameters(FrozenModel):
 
     @model_validator(mode="after")
     def unambiguous(self) -> ScopeParameters:
+        for ref in (*self.allowed, *self.denied):
+            exact(ref.object_id)
+            exact(ref.version)
         if (
             len(set(self.allowed)) != len(self.allowed)
             or len(set(self.denied)) != len(self.denied)
@@ -39,6 +42,13 @@ class ScopeInput(FrozenModel):
     subject_ref: Ref[object] | None
     as_of: datetime
     evaluation_type: Literal["DECISION_PREFLIGHT"]
+
+    @model_validator(mode="after")
+    def exact_subject(self) -> ScopeInput:
+        if self.subject_ref is not None:
+            exact(self.subject_ref.object_id)
+            exact(self.subject_ref.version)
+        return self
 
     @field_validator("as_of")
     @classmethod
