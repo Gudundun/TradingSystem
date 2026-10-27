@@ -1,0 +1,29 @@
+COMMAND ['git', 'rev-parse', 'HEAD']
+0237c23e7e9973afdb0a825748c0b5484eb00458
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'ruff', 'check', 'src', 'tests', 'migrations', 'scripts']
+All checks passed!
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'ruff', 'format', '--check', 'src', 'tests', 'migrations', 'scripts']
+94 files already formatted
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'mypy']
+Success: no issues found in 93 source files
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'pytest', '-m', 'not integration', '-q']
+........................................................................ [ 27%]
+........................................................................ [ 54%]
+........................................................................ [ 82%]
+..............................................                           [100%]
+262 passed, 118 deselected in 3.81s
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'pytest', 'tests/test_governance.py', '-q']
+..................                                                       [100%]
+18 passed in 29.05s
+EXIT=0
+COMMAND ['uv', 'run', '--locked', 'pre-commit', 'run', '--all-files']
+Ruff lint (locked).......................................................Passed
+Ruff format (locked).....................................................Passed
+mypy (locked)............................................................Passed
+architecture boundaries (locked).........................................Passed
+EXIT=0

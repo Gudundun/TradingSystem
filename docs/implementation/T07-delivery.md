@@ -47,3 +47,55 @@ Outbox 若无消费者只声明持久发布。模型底层路由/实际参数、
 先提交公共契约再以该 SHA 创建独立可见 S01，白名单仅 evaluator.py 与 test_policy_evaluator.py；
 主线不触碰这两个文件。完成后读完整 diff、独立复跑并精确整合。候选 SHA 后创建独立 Sol 只读审核。
 普通顶层关联窗口，不虚称原生父子；Codex 原生侧栏 UNKNOWN。当前质量=实施中，PR/独审尚未开始。
+
+## 已实现入口与版本
+
+主线接口 `cfcceee`；核心存储/Admission `da91e5f`；结果读取与竞争反例 `e347b8e`。
+S01 [可见窗口](t3-thread://v1/mcp:7d163033-5d6c-4a3d-ae03-ea13289c8f50)，
+实际独立路径 `C:/Users/tanghulu/.t3/worktrees/TradingSystem/codex-t07-s01-scope-evaluator`，
+branch `codex/t07-s01-scope-evaluator`，平台 model/options 为
+magpie/auto/deepseek-v4.1-flash[1m] effort=high/thinking=true。
+其 `34566a5d5fc4a18b85092b1c587e4a69fde9b897` 仅两份白名单文件，主线读完整 diff 后
+原样 cherry-pick 为 `2bc3b86`，独立复跑目标+相关84 pass、全套strict mypy93 files、ruff通过。
+未接管或改写 S01 两文件。S01 自修3轮均为测试定义/格式/注解；实现文件未因失败改动。
+S01 全量测试误含未配置PG的旧票，37个fixture error与排除新文件基线一致，不能记全套通过；
+本票主线另用实际私有PG18验证，不重复其无环境全套运行。
+
+入口是 Python composition root（装配入口），本票没有新增 CLI 或后台服务：
+`GovernanceStore(engine, cas, "TEST", {"investment-scope@1": evaluate_scope}, redactor)`。
+先 `register` 显式版本/ScopeParameters/method，再 `approve_test`、`activate_test`，
+每次 mutation 显式 actor/reason；这些是合成操作标签，不是人的签名。
+`head()` 返回 generation、精确快照 Ref 和审计事件；`activate_test`/`revoke_test` 要求 expected_generation。
+ACTIVE不可改参数；SUPERSEDED可显式恢复为新快照/新generation，REVOKED不可重新激活。
+所有生命周期和切换审计在同一事务追加；审计/快照失败则切换不生效。heads是唯一可变当前投影。
+
+把该实例注册为 T02 `governance.scope-check@1` LocalCapability，definition为`t07.investment-scope@1`；
+用 `PostgresRuntime.admit_operation` 提交 ScopeInput 的JSON数据。注册Owner的freeze自动执行，
+不能省略参数绕过，不能把缓存快照当新输入传入。Main在intake锁之后锁Governance head，
+冻结PolicySnapshotRef和PolicyEvaluationContextRef，再原子提交Run/Request；Governance不跨写Workflow表。
+重复intake比较原始输入，返回原Run，不重新解析今日head。运行只消费已冻结Ref；切换不修改旧Context。
+执行时锁序run→head，激活只锁head；服务器时间由T02在锁后和实际发布末端核对lease。
+
+`PolicyChecks` 公开只读 `result(evaluation_id)` / `reevaluate(evaluation_id)` / `head()`。
+Result含精确PolicyVersion/Snapshot/Context/Evaluation Ref、输入与参数hash、方法、判定理由、Run/Request/时间。
+`reevaluate` 只重新计算并比对原判定，不产生新权威业务结果或新执行资格。
+SUPERSEDED旧版可继续旧Run；REVOKED阻断继续执行，历史只读再计算仍可复现原结果。
+精确handler不存在、CAS字节/记录hash不一致、Snapshot成员或方法不一致均明确拒绝，不使用新规则兜底。
+Outbox只做本地事务内持久发布，无consumer。回滚可能留下未引用CAS字节，不形成权威记录，不自动清理。
+运行SUCCEEDED不意味着政策PASS；FAIL/INDETERMINATE是正常形成的业务判定，质量与实际投资价值另记。
+
+## 固定版本检查与已知红灯
+
+代码/测试固定SHA=`0237c23e7e9973afdb0a825748c0b5484eb00458`。
+[原始检查回执](evidence/t07-fixed-sha-checks.txt)保留命令、SHA、退出结果：
+ruff check/format、全套strict mypy（93 files）、262 non-integration、18 T07真PG测试、pre-commit均exit0。
+PG测试含0006→0007已有T02实际历史行与旧表/列身份hash不变、重复升级、另一空库全链重复升级；
+并在专用已迁移PG库中子进程运行既有T02全21项，断言21 passed。
+不重做T03–T06全面验收；远端CI将按其既有配置运行整套检查。
+17项首次PG预检亦通过，见[原始回执](evidence/t07-r0-pg.txt)，对应2bc3b86；它不覆盖后来新增的T02回归项。
+首次固定检查在4d8cd2b因整合后evaluator导入排序红灯即停止，见[原回执](evidence/t07-r0-static.txt)；
+主线0237c23只调整test_governance导入排序后完成上述检查，不改S01或业务行为。
+主线未发生功能测试红灯；S01自修及无PG全套限制如前文。测试集群/秘密均在Git外，脚本结束只停止本次私有PG服务，保留目录和证据。
+
+质量状态：工程实现与固定版本检查完成，独审和PR/最终SHA CI待完成。人工反馈/实际使用价值UNKNOWN。
+封存文档提交须核对src/tests/migrations树与上述受测版本相同；不为纯文档追加重复跑同套测试。
