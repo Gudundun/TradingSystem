@@ -6,7 +6,7 @@ import sys
 from pathlib import Path
 from threading import Event
 
-from trading_system.model.application import Command
+from trading_system.model.application import FAKE_ROUTING, Command
 from trading_system.model.contracts import DEFINITION, OPERATION
 from trading_system.model.infrastructure import GatewayCapability, stage
 from trading_system.platform.cas import LocalCAS
@@ -65,7 +65,14 @@ def model_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> 
         )
         if args.command == "model-submit":
             command = Command.model_validate_json(Path(args.command_file).read_bytes())
-            inputs = stage(engine, capability.cas, command, settings.environment.value, redactor)
+            inputs = stage(
+                engine,
+                capability.cas,
+                command,
+                settings.environment.value,
+                redactor,
+                routing=FAKE_ROUTING,
+            )
             run_id = store.admit_operation(
                 args.key,
                 DEFINITION,

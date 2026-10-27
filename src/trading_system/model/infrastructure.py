@@ -13,7 +13,14 @@ from uuid import uuid4
 
 from sqlalchemy import Connection, Engine, text
 
-from trading_system.model.application import Command, canonical, digest, snapshot
+from trading_system.model.application import (
+    FAKE_ROUTING,
+    Command,
+    RoutingConfig,
+    canonical,
+    digest,
+    snapshot,
+)
 from trading_system.model.contracts import (
     DEFINITION,
     OPERATION,
@@ -44,11 +51,16 @@ def _safe(value: object, redactor: SecretRedactor) -> None:
 
 
 def stage(
-    engine: Engine, cas: LocalCAS, command: Command, environment: str, redactor: SecretRedactor
+    engine: Engine,
+    cas: LocalCAS,
+    command: Command,
+    environment: str,
+    redactor: SecretRedactor,
+    routing: RoutingConfig = FAKE_ROUTING,
 ) -> dict[str, Any]:
     if environment not in {"DEV", "TEST"}:
         raise ValueError("Fake Gateway refuses PROD")
-    content = snapshot(command)
+    content = snapshot(command, routing)
     _safe(content, redactor)
     encoded = canonical(content)
     ref = cas.put_bytes(encoded)
@@ -103,7 +115,9 @@ class GatewayCapability:
             raise ValueError("Snapshot hash mismatch")
         content = json.loads(encoded)
         command = Command.model_validate(content["command"])
-        if canonical(snapshot(command)) != encoded:
+        # Recover using the exact admitted configuration, never today's alias map.
+        routing = RoutingConfig.model_validate_json(canonical(content["routing"]))
+        if canonical(snapshot(command, routing)) != encoded:
             raise ValueError("Noncanonical or inconsistent snapshot")
         _safe(content, self.redactor)
         return command, content
@@ -144,6 +158,8 @@ class GatewayCapability:
                 "prompt_name": command.prompt_name,
                 "prompt_version": command.prompt_version,
                 "input_hash": frozen["input_hash"],
+                "routing_version": frozen["routing"]["version"],
+                "routing_hash": frozen["routing_hash"],
             }
             c.execute(
                 text("""INSERT INTO model.runs
@@ -234,8 +250,8 @@ class GatewayCapability:
                 command.prompt_version,
                 frozen["rendered_prompt"],
                 frozen["input_json"],
-                command.provider,
-                command.model,
+                frozen["resolved_route"]["provider"],
+                frozen["resolved_route"]["model"],
                 command.mode,
             )
             started = perf_counter()

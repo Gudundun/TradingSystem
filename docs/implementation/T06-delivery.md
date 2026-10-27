@@ -52,3 +52,15 @@
 所有代码检查通过；base→HEAD 的 diff whitespace 检查仅原始红灯回执一行 pytest 输出尾随空白，保留原始文本；src/tests/migrations 无尾随空白。固定版本测试没有修改代码或安装任何新依赖；复用锁文件。原始证据不含秘密、真实研究数据或异常输入正文。
 
 工程实现与限定工程检查完成；独审、PR、CI 状态待后文更新，未宣称已验收或合并。
+
+## R01 独审与 F1 修复
+
+PR [#24](https://github.com/Gudundun/TradingSystem/pull/24) 已创建并关联主窗口；候选 `0251d4caa0a989f05a6691f4fcf6f4e33a09d09f` 的 [PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/40478377580) 与 [push CI](https://github.com/Gudundun/TradingSystem/actions/runs/40478325585) 均 SUCCESS；PR CI 全部步骤原始API回执见 [JSON](evidence/t06-ci-0251d4c.json)。这不覆盖后续新SHA。
+
+[T06-R01｜独立审核｜Sol](t3-thread://v1/mcp:db0f4e45-ea9d-4f64-af4e-3cdb01ab336a) 对完整base→0251d4c只读审核，实际codex/gpt-6.1-sol Medium/default，独立worktree `codex-t06-r01-independent-review`、同名分支，起止clean、普通顶层。未安装/重跑/写入/再委派。**Standards=PASS；Spec=FAIL；1项P2 F1，无P1/P3**。[原始最终回执](evidence/t06-r1-report.md)保留，不用绿CI覆盖失败。
+
+F1是主线规格遗漏：capability/alias原来只记录标签，未查配置映射。主线接受并修复：不可变小型RoutingConfig（tuple/frozen对象），默认仅`summarize → local-ci → deterministic-local-fake/fake-text@1`。CLI装配注入配置；stage在CAS/Prompt/Workflow写入前解析并拒绝未知能力、未知别名、错误配对及目标冲突；完整配置、配置hash与解析目标一起冻结。执行/恢复重建该固定配置并核对解析结果，从冻结目标构造ProviderRequest，不使用今天的映射替代旧Run。重复能力/别名、悬空alias在配置构造时拒绝；不新增表、SDK、动态选择或真实调用。
+
+新增局部/真PG反例覆盖配置成功、未知/冲突路径调用前拒绝、固定alternate alias在默认配置的新实例恢复、被篡改解析目标阻断。开发中 targeted 77 pass见 [F1局部回执](evidence/t06-r1-f1-targeted.txt)，属于dirty预检；测试不可变断言初写触发strict mypy只读属性报错，调整为显式调用对象的`__setattr__`检验运行时拒绝，未增加ignore或放松配置。本次主线修复没有改S01白名单文件。
+
+当前质量：F1代码修复后待固定SHA检查和新的R02独立复核；尚不声明T06完整验收通过。最终仅文档封存仍须核对与受审src/tests/migrations相等，用户保留Merge决定。

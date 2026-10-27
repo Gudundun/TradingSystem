@@ -19,7 +19,12 @@ from sqlalchemy.exc import DBAPIError
 
 from tests.test_market_integration import migrate, private, provision, stop
 from tests.test_model_contract import command
-from trading_system.model.application import Command
+from trading_system.model.application import (
+    CapabilityRoute,
+    Command,
+    ConfiguredModel,
+    RoutingConfig,
+)
 from trading_system.model.contracts import DEFINITION, OPERATION, ProviderReply, ProviderRequest
 from trading_system.model.fake import FakeProvider
 from trading_system.model.infrastructure import GatewayCapability, stage
@@ -448,3 +453,66 @@ def test_snapshot_corruption_and_missing_prompt_block_before_call(setup: Any) ->
     missing = store.admit_operation(str(uuid4()), DEFINITION, OPERATION, unstaged, POLICY, NOW)
     assert missing in store.recover(NOW)
     assert store.claim(missing, NOW) is None
+
+
+def test_routing_admission_and_frozen_config_recovery(setup: Any) -> None:
+    engine, cap, store, _ = setup
+    routing = RoutingConfig(
+        version="t06-test-routing@2",
+        capabilities=(CapabilityRoute(capability="summarize", alias="alternate"),),
+        models=(ConfiguredModel(alias="alternate"), ConfiguredModel(alias="local-ci")),
+    )
+    # Invalid labels and existing-but-wrong pair never reach CAS/Prompt/Workflow/call.
+    with engine.connect() as c:
+        before = c.scalar(text("SELECT count(*) FROM model.calls"))
+    for cmd, config in (
+        (command(capability="unconfigured-capability"), routing),
+        (command(alias="missing-alias"), routing),
+        (command(), routing),
+        (command().model_copy(update={"provider": "conflicting-target"}), routing),
+    ):
+        with pytest.raises(ValueError):
+            stage(engine, cap.cas, cmd, "TEST", cap.redactor, routing=config)
+    assert not cap.cas.root.exists()
+    with engine.connect() as c:
+        assert c.scalar(text("SELECT count(*) FROM model.calls")) == before
+    cmd = command(prompt_name=str(uuid4()), alias="alternate")
+    inputs = stage(engine, cap.cas, cmd, "TEST", cap.redactor, routing=routing)
+    run = store.admit_operation(str(uuid4()), DEFINITION, OPERATION, inputs, POLICY, NOW)
+    claim = store.claim(run, NOW)
+    assert claim is not None
+    # New capability instance uses today's default config for new admission, but
+    # recovery must continue the alternate alias frozen in this old request.
+    recovered = GatewayCapability(engine, cap.cas, "TEST", cap.clock, cap.logger, cap.redactor)
+    resumed = PostgresRuntime(
+        engine,
+        "TEST",
+        definitions=frozenset({DEFINITION}),
+        fixed_test_time=True,
+        capabilities={OPERATION: recovered},
+    )
+    resumed.recover(NOW + timedelta(seconds=31))
+    resumed.recover(NOW + timedelta(seconds=31))
+    new_claim = resumed.claim(run, NOW + timedelta(seconds=31))
+    assert new_claim is not None
+    resumed.publish(new_claim, NOW + timedelta(seconds=31))
+    resumed.complete(new_claim, NOW + timedelta(seconds=31))
+    row = recovered.inspect(run)["model_calls"][0]
+    assert row["context"]["alias"] == "alternate"
+    assert row["context"]["routing_version"] == "t06-test-routing@2"
+    assert row["telemetry"]["actual_provider"] == "deterministic-local-fake"
+    assert resumed.status(run)["state"] == "SUCCEEDED"
+    # Repointing snapshot members cannot silently change the admitted resolution.
+    from trading_system.model.application import canonical, digest
+
+    frozen = json.loads(cap.cas.read(inputs["snapshot_ref"]))
+    frozen["resolved_route"]["alias"] = "local-ci"
+    encoded = canonical(frozen)
+    tampered = {
+        "environment": "TEST",
+        "snapshot_ref": cap.cas.put_bytes(encoded),
+        "snapshot_hash": digest(encoded),
+    }
+    blocked = resumed.admit_operation(str(uuid4()), DEFINITION, OPERATION, tampered, POLICY, NOW)
+    assert blocked in resumed.recover(NOW)
+    assert resumed.claim(blocked, NOW) is None

@@ -5,7 +5,16 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from trading_system.model.application import Command, canonical, digest, snapshot
+from trading_system.model.application import (
+    FAKE_ROUTING,
+    CapabilityRoute,
+    Command,
+    ConfiguredModel,
+    RoutingConfig,
+    canonical,
+    digest,
+    snapshot,
+)
 
 
 def command(**changes: Any) -> Command:
@@ -58,3 +67,49 @@ def test_missing_version_external_provider_and_unbounded_retry_refused(
 ) -> None:
     with pytest.raises(ValidationError):
         command(**change)
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"capability": "unconfigured-capability"},
+        {"alias": "missing-alias"},
+        {"capability": "unconfigured-capability", "alias": "missing-alias"},
+    ],
+)
+def test_routing_rejects_unconfigured_labels_before_snapshot(changes: dict[str, Any]) -> None:
+    with pytest.raises(ValueError, match="Unconfigured"):
+        snapshot(command(**changes))
+
+
+def test_configured_pairing_is_resolved_and_frozen() -> None:
+    routing = RoutingConfig(
+        version="test-routing@2",
+        capabilities=(CapabilityRoute(capability="summarize", alias="alternate"),),
+        models=(ConfiguredModel(alias="local-ci"), ConfiguredModel(alias="alternate")),
+    )
+    with pytest.raises(ValueError):
+        snapshot(command(), routing)  # Both labels exist, but the pairing conflicts.
+    frozen = snapshot(command(alias="alternate"), routing)
+    assert frozen["resolved_route"]["alias"] == "alternate"
+    assert frozen["resolved_route"]["provider"] == "deterministic-local-fake"
+    assert frozen["routing"]["version"] == "test-routing@2"
+    assert frozen["routing_hash"] == digest(canonical(frozen["routing"]))
+    assert frozen["routing_hash"] != snapshot(command())["routing_hash"]
+    with pytest.raises(ValidationError):
+        routing.__setattr__("version", "overwrite")
+    with pytest.raises(ValidationError):
+        routing.capabilities[0].__setattr__("alias", "overwrite")
+    # A constructed conflicting caller is rejected independently of its type layer.
+    with pytest.raises(ValueError, match="conflicts"):
+        snapshot(command().model_copy(update={"model": "conflicting-target"}), FAKE_ROUTING)
+
+
+def test_ambiguous_or_dangling_configuration_is_refused() -> None:
+    for routes, models in (
+        ((CapabilityRoute(capability="summarize", alias="missing"),), FAKE_ROUTING.models),
+        (FAKE_ROUTING.capabilities * 2, FAKE_ROUTING.models),
+        (FAKE_ROUTING.capabilities, FAKE_ROUTING.models * 2),
+    ):
+        with pytest.raises(ValidationError):
+            RoutingConfig(version="invalid", capabilities=routes, models=models)
