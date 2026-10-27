@@ -1,0 +1,3 @@
+............................................                             [100%]
+44 passed in 68.34s (0:01:08)
+tested_sha=22dde5d7061ff62ed04564e83ab23931d861f9a6 command=uv run --locked pytest tests/test_model_gateway.py tests/test_market_integration.py -q --tb=short exit=0
