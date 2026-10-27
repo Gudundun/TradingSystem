@@ -1,0 +1,51 @@
+{
+  "synthetic_fixture": {
+    "marker": "SYNTHETIC_TEST",
+    "origin": "Authored for T05-S01 boundary fixtures. The identifier below is a pending-test label only.",
+    "rights": "No real market-data licence or instrument-master rights are claimed; no real-world metadata is asserted.",
+    "asserts_real_world_rules": false,
+    "author": "TEST:t05-s01-fixture-author",
+    "schema_status": "CANDIDATE_TEST_SHAPE_NOT_APPROVED_CONTRACT"
+  },
+  "instrument": {
+    "instrument_id": "002594.SZ",
+    "identity_status": "PENDING_TEST_IDENTIFIER_ONLY",
+    "display_name": "SYNTHETIC TEST ISSUER / NOT A REAL SECURITY DESCRIPTION",
+    "market_label": "SYNTHETIC_EXCHANGE",
+    "currency": "CNY",
+    "identifier_note": "002594.SZ is used solely as the identifier under test; nothing here asserts real listing, issuer or venue facts."
+  },
+  "declared_units": {
+    "price": {
+      "unit": "CNY",
+      "scale": "PER_SHARE",
+      "representation": "DECIMAL_STRING",
+      "decimal_places": 2
+    },
+    "volume": {
+      "unit": "SHARES",
+      "representation": "INTEGER_STRING",
+      "decimal_places": 0
+    },
+    "turnover": {
+      "unit": "CNY",
+      "representation": "DECIMAL_STRING",
+      "decimal_places": 2
+    }
+  },
+  "trading_rule_profile": {
+    "profile_id": "SYNTHETIC-T05-RULES@0",
+    "status": "SYNTHETIC_PLACEHOLDER_RULES_UNKNOWN",
+    "not_asserted": [
+      "price limits",
+      "board lot",
+      "tick size",
+      "settlement cycle",
+      "fees and taxes"
+    ],
+    "price_limit_ratio": null,
+    "board_lot_size": null,
+    "tick_size": null,
+    "note": "T05-S01 supplies no real trading-rule values. Null means unknown here, not zero."
+  }
+}
