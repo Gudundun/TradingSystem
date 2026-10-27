@@ -71,3 +71,23 @@ Sol 最小修复仍在原包：F1 对整链已知可得时间取下界、禁止�
 最后自检将兼容原 payload 的 CAS 读取明确放到 system_available_at 取时之前，避免新兼容读取晚于记录时间；仅这一步顺序调整，再复验锁等待/旧形状兼容四项，见 [t05-r2-final-time-checks.txt](evidence/t05-r2-final-time-checks.txt)。其余有效 80 项证据复用，无关全量未重复。
 
 修复 Commit `4616d28ada9dc0bcf23fa2d636e5c471e2ed4966` 已 push/重新 link PR23。暂存新增原始回执后，`git diff --cached --check` 实际报告 red 回执两行 pytest 原始尾空格、R01原报告末尾空行；此前未跟踪文件没有进入普通 `git diff --check` 的检查范围。这里更正“整体 diff --check 无例外通过”的含义：代码/测试/说明通过；两份原始证据保留原样，存在这三处纯空白例外，不静默修剪或改写历史。Ruff/mypy/实际测试结论不受影响。独审应核对原始证据并保留此限制。
+
+## 最终独立工程结论与停止点
+
+[R02可见窗口](t3-thread://v1/mcp:93ae1f14-c143-4f45-99e5-c6c61058b29c)针对完整 `bc4457c76ac0d71997464eef1651db7ba2d15c7b → 2e968692173cd8853b897b61a4a0de464217800a` 28文件差异独立只读复核；[完整原报告](evidence/t05-r2-report.md)、[R02原简报](evidence/t05-r2-review-brief.md)保存。平台返回 codex/gpt-6.1-sol、reasoningEffort=medium、serviceTier=default；runId `run:thread:mcp%3A93ae1f14-c143-4f45-99e5-c6c61058b29c:ordinal:1`，实际 worktree `C:/Users/tanghulu/.t3/worktrees/TradingSystem/codex-t05-r02-independent-review`、branch `codex/t05-r02-independent-review`。主执行已回读完整报告，并独立核验其结束 HEAD=2e96869、clean；普通顶层关联，不是原生父子，Codex桌面侧栏同步仍UNKNOWN。审核没有安装/重跑/写入/再委派。
+
+**Standards=PASS_WITH_LIMITS、Spec=PASS_WITH_LIMITS；F1/P2、F2/P2、F3/P3全部CLOSED，无新增P0/P1/P2/P3。** 主执行对照实际整链下界、DATE显式证据与日期范围比较、F3唯一目标成员正反对照及原始红/绿回执后接收。R01 FAIL与旧74项证据保留，不能改写成一次通过。R02结论仅为已批准TEST/SYNTHETIC工程范围，不是原IP-6E整体T05业务完成。
+
+受审2e96869上两项quality CI SUCCESS（runs `40440899085`、`40440894954`）；PR23 OPEN，GitHub reviews为空。本聊天独审未写GitHub Review。最终收尾只保存R02报告/brief、更新本交付/PR说明，不改src/tests/migrations/依赖，不重跑有效测试或新开文案审核。最终Commit后核对 `2e96869..HEAD` 仅文档，并主动报告总调度；新文档push的首次CI状态另按实际交接，不主动轮询。
+
+最终开发包：Sol 1/2=50%，DeepSeek 1/2=50%，S01六文件精确整合无重写；修复/生产映射均在原Sol包内。R01/R02独立审核另列不入分母，Commit/合并/微操作不刷数量。实际配置与真实后端、Token、费用、可靠总耗时及贡献率是不同证据，后者全部UNKNOWN。
+
+新增工程能力和入口见开发说明与 `system market-submit / market-status / market-resume`。最多三项主要限制：①实际供应方/逐用途许可/真实Instrument、规则、日历、行情和Strict PIT/价值未证明，整体T05未完整完成；②仅单标的TEST/SYNTHETIC，availability-only/provenance-only资格晋升明确不支持；③Outbox只有持久发布，无consumer、交易/账务或生产运行能力。T04真实PDF/真人Verification/GateA等UNKNOWN不变。
+
+建议：可以仅作为合成市场参考链工程候选提交用户决定Merge。无Merge授权，不执行merge；不清理/归档/删除窗口、branch、worktree或旧证据，不启动T06/其他票。当前任务达到“通过独立审核的PR等待Merge决定”的授权终点，文档收尾完成后停止。
+
+## R02之后的直接供应方决定（当前状态）
+
+用户随后明确“有条件选择 Tushare；仅现有免费权限并先核实许可”，并要求继续。此后当前状态为 **Tushare daily已条件选择；实际账号免费权限与逐用途准入未满足**，上文“供应方未定”是此前历史状态，不再作为当前结论。[逐用途官方只读核对](evidence/t05-tushare-usage-check.md)已完成：公开免费权限表和本地入库教程提供部分依据，但服务协议的个人非商业查看/账号限制与本项目版本保留、确定性规范化、代理执行的完整用途之间尚有未证项目，账号当前免费资格也UNKNOWN。
+
+没有把缺口推定为禁止全部个人研究，也没有当成许可通过；未请求token、注册/付费、安装SDK或调用真实行情。只暂停实际供应方绑定/接入；本次仍以受审合成工程的文档收尾和PR等待Merge决定为终点，不扩展R02审核结论。最终限制第①项相应更新为“供应方已条件选择但许可/权限/真实输入仍未证明”；availability-only不支持、Outbox无consumer、整体T05未完整完成及所有真实业务UNKNOWN继续保留。
