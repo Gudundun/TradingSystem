@@ -69,3 +69,5 @@ Sol 最小修复仍在原包：F1 对整链已知可得时间取下界、禁止�
 完整受影响复验：[t05-r2-checks.txt](evidence/t05-r2-checks.txt)，同一正式命令 **80 passed / 51.36s、exit0**（新增6项真实PG边界，其他成员与S01路径仍覆盖）；[t05-r2-static.txt](evidence/t05-r2-static.txt)的Ruff check/format、mypy均exit0，diff --check通过。没有因文档收尾重复全量测试。F2两项修复后测试增加显式SYNTHETIC日期时区依据，红灯原代码尚无该字段；原始红灯与修复后证据分别保留，不伪称原代码已经支持此新证据字段。F1/F3相同触发/正反对照在新代码上复验。
 
 最后自检将兼容原 payload 的 CAS 读取明确放到 system_available_at 取时之前，避免新兼容读取晚于记录时间；仅这一步顺序调整，再复验锁等待/旧形状兼容四项，见 [t05-r2-final-time-checks.txt](evidence/t05-r2-final-time-checks.txt)。其余有效 80 项证据复用，无关全量未重复。
+
+修复 Commit `4616d28ada9dc0bcf23fa2d636e5c471e2ed4966` 已 push/重新 link PR23。暂存新增原始回执后，`git diff --cached --check` 实际报告 red 回执两行 pytest 原始尾空格、R01原报告末尾空行；此前未跟踪文件没有进入普通 `git diff --check` 的检查范围。这里更正“整体 diff --check 无例外通过”的含义：代码/测试/说明通过；两份原始证据保留原样，存在这三处纯空白例外，不静默修剪或改写历史。Ruff/mypy/实际测试结论不受影响。独审应核对原始证据并保留此限制。
