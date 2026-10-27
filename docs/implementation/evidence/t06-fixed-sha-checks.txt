@@ -1,0 +1,27 @@
+tested_sha=c12ac09dc927fcf92aca8306a11a6a8099fa0e35
+COMMAND uv run --locked ruff check src tests migrations scripts
+All checks passed!
+EXIT 0
+COMMAND uv run --locked ruff format --check src tests migrations scripts
+87 files already formatted
+EXIT 0
+COMMAND uv run --locked mypy
+Success: no issues found in 86 source files
+EXIT 0
+COMMAND uv run --locked pytest -m not integration -q
+........................................................................ [ 31%]
+........................................................................ [ 62%]
+........................................................................ [ 93%]
+...............                                                          [100%]
+231 passed, 99 deselected in 3.74s
+EXIT 0
+COMMAND uv run --locked pytest tests/test_model_gateway.py -q --tb=short
+...............                                                          [100%]
+15 passed in 15.52s
+EXIT 0
+COMMAND uv run --locked pre-commit run --all-files
+Ruff lint (locked).......................................................Passed
+Ruff format (locked).....................................................Passed
+mypy (locked)............................................................Passed
+architecture boundaries (locked).........................................Passed
+EXIT 0

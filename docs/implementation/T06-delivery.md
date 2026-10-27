@@ -42,3 +42,13 @@
 - 精确输入/Prompt 以 CAS 字节保存；先拒绝已知秘密与秘密字段，再冻结，绝不把 redaction 后文本当作原输入。日志只存白名单 call/trace/Workflow 身份、阶段、失败类别和延迟，不输出输入/响应/异常正文。不是任意个人数据的自动发现器；仅 synthetic 输入准入，无真实材料外送授权。
 - S01 本地完成回执：49 Fake tests，连架构68 pass，全量 strict mypy；主线独立复跑75 pass。S01自修3轮（PEP695枚举获取/截断前缀断言/Literal测试参数类型），未接管，未改公共契约；配置不证明下游推理参数/真实用量。
 - 主线初轮红灯：诊断 SELECT 错把 Result.id 写成 result_id；随后测试对 T02 retry promotion 需下一轮 recover 及 CLI 入口假设不符；增补双输入测试后日志断言索引错误。原始回执 `evidence/t06-r0-*` 保留，均为候选提交前 dirty 执行，不冒称固定 SHA 验收。
+
+## 固定版本工程检查（独审前）
+
+代码 HEAD `c12ac09dc927fcf92aca8306a11a6a8099fa0e35`。在该 SHA 上，[原始检查回执](evidence/t06-fixed-sha-checks.txt)记录 ruff check/format、strict mypy（86 files）、231 non-integration tests、15 Gateway 真 PG integration tests、pre-commit 全部 exit 0。15项覆盖 0005 上真实 T02/T05 历史行逐表 SHA 摘要与结构身份相等、重复迁移、正常响应/精确快照、冲突、全部Fake反例、两种retry、发布回滚、丢响应恢复、中断调用UNKNOWN/新身份、未知adapter阻断、异常正文保密、实际执行超过租约后的fence、损坏快照/缺Prompt版本阻断与CLI。
+
+`22dde5d7061ff62ed04564e83ab23931d861f9a6` 的[组合回执](evidence/t06-candidate-integration.txt)：T06+既有T05 integration 共44 pass；T05夹具包含实际 T02/T03/T04 结果跨升级保留和空库/重复迁移。其原测试打印“0004→0005”的历史标签未改，实际命令 upgrade head 指向0006。后续 c12ac09 只加强T06测试的迁移前真实行保留，src/migrations 不变。未把旧票重验成真实来源/PIT/研究价值。
+
+所有代码检查通过；base→HEAD 的 diff whitespace 检查仅原始红灯回执一行 pytest 输出尾随空白，保留原始文本；src/tests/migrations 无尾随空白。固定版本测试没有修改代码或安装任何新依赖；复用锁文件。原始证据不含秘密、真实研究数据或异常输入正文。
+
+工程实现与限定工程检查完成；独审、PR、CI 状态待后文更新，未宣称已验收或合并。
