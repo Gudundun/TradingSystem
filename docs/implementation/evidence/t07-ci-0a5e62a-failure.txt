@@ -1,0 +1,81 @@
+quality	Full tests including real PostgreSQL migration	﻿2026-10-27T12:20:11.2019869Z ##[group]Run uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment TEST -- uv run --locked pytest
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:11.2020441Z ^[[36;1muv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment TEST -- uv run --locked pytest^[[0m
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:11.2074521Z shell: /usr/bin/bash -e {0}
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:11.2074688Z env:
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:11.2074840Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:11.2075026Z   TS_EXPECT_EMPTY_DB: 1
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:11.2075164Z ##[endgroup]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:12.6044354Z ============================= test session starts ==============================
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:12.6044743Z platform linux -- Python 3.14.7, pytest-9.1.1, pluggy-1.7.0
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:12.6045183Z rootdir: /home/runner/work/TradingSystem/TradingSystem
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:12.6045528Z configfile: pyproject.toml
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:12.6049316Z testpaths: tests
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:12.6049698Z plugins: platformdirs-4.13.5
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:12.6050191Z collected 380 items
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:12.6050506Z 
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:13.7404909Z tests/test_postgres.py .                                                 [  0%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:13.7951044Z tests/test_architecture.py ...................                           [  5%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:15.6912517Z tests/test_evidence.py ........................                          [ 11%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:38.3029759Z tests/test_extraction_integration.py ....................                [ 16%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:38.5104869Z tests/test_extraction_pdf.py ........................................... [ 28%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:38.5780773Z ......................................                                   [ 38%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:38.6109540Z tests/test_foundation.py ...................                             [ 43%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:20:49.8390371Z tests/test_governance.py ..................                              [ 47%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:08.5184357Z tests/test_market_integration.py F............................           [ 55%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:08.5232002Z tests/test_market_reference.py ..............                            [ 59%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:08.5281578Z tests/test_market_reference_fixtures.py ..................               [ 63%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:08.5325859Z tests/test_model_contract.py ............                                [ 67%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:08.5457613Z tests/test_model_fake.py ............................................... [ 79%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:08.5465457Z ..                                                                       [ 80%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:15.2024402Z tests/test_model_gateway.py ................                             [ 84%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:15.2093756Z tests/test_policy_evaluator.py ..........................                [ 91%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:15.9515187Z tests/test_postgres.py ...                                               [ 91%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:15.9524704Z tests/test_postgres_diagnostics.py .                                     [ 92%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:16.1242768Z tests/test_private_failure_output.py .                                   [ 92%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.6404938Z tests/test_workflow.py .....................                             [ 97%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7873403Z tests/test_workflow_policy.py ........                                   [100%]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7874213Z 
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7874612Z =================================== FAILURES ===================================
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7875144Z ______________________ test_empty_migration_and_reentrant ______________________
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7875536Z 
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7875832Z     def test_empty_migration_and_reentrant() -> None:
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7876260Z         root, bin_dir, env = provision()
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7876627Z         try:
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7876934Z             migrate(env)
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7877270Z             migrate(env)
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7877649Z             with pytest.MonkeyPatch.context() as patch:
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7878076Z                 for key, value in env.items():
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7879103Z                     if key.startswith("TS_"):
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7879509Z                         patch.setenv(key, value)
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7879898Z                 settings = load_settings()
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7880345Z                 assert check_health(settings, EnvironmentSecrets())["ok"]
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7880848Z                 engine = open_engine(settings, EnvironmentSecrets())
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7881288Z                 with engine.connect() as c:
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7881796Z                     assert c.scalar(text("SELECT count(*) FROM de.market_versions")) == 0
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7882290Z >                   assert (
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7882627Z                         c.scalar(
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7882969Z                             text(
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7883516Z                                 "SELECT count(*) FROM information_schema.tables WHERE "
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7884066Z                                 "table_schema NOT IN ('public','pg_catalog','information_schema')"
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7884544Z                             )
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7884883Z                         )
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7885283Z                         == 35  # Includes T06's seven Model Services history tables.
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7885718Z                     )
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7886039Z E                   assert 44 == 35
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7886564Z E                    +  where 44 = scalar(<sqlalchemy.sql.elements.TextClause object at 0x7fc05e567230>)
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7887246Z E                    +    where scalar = <sqlalchemy.engine.base.Connection object at 0x7fc05d9ccd70>.scalar
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7888289Z E                    +    and   <sqlalchemy.sql.elements.TextClause object at 0x7fc05e567230> = text("SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('public','pg_catalog','information_schema')")
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7889075Z 
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7889332Z tests/test_market_integration.py:308: AssertionError
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7889851Z ----------------------------- Captured stdout call -----------------------------
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7891085Z {"command": ["/home/runner/work/TradingSystem/TradingSystem/.venv/bin/python", "scripts/provision_postgres.py", "--bin-dir", "/usr/lib/postgresql/18/bin", "--root", "/home/runner/work/_temp/integration-9810d16d-943c-4c44-803a-bb2123639e02/runtime", "--port", "50569"], "exit": 0}
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7892611Z {"command": ["/home/runner/work/TradingSystem/TradingSystem/.venv/bin/python", "-m", "alembic", "upgrade", "head"], "exit": 0}
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7893678Z {"command": ["/home/runner/work/TradingSystem/TradingSystem/.venv/bin/python", "-m", "alembic", "upgrade", "head"], "exit": 0}
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7894719Z {"command": ["/usr/lib/postgresql/18/bin/pg_ctl", "-D", "/home/runner/work/_temp/integration-9810d16d-943c-4c44-803a-bb2123639e02/runtime/cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7895562Z =========================== short test summary info ============================
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7896182Z FAILED tests/test_market_integration.py::test_empty_migration_and_reentrant - assert 44 == 35
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7897062Z  +  where 44 = scalar(<sqlalchemy.sql.elements.TextClause object at 0x7fc05e567230>)
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7897692Z  +    where scalar = <sqlalchemy.engine.base.Connection object at 0x7fc05d9ccd70>.scalar
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7898677Z  +    and   <sqlalchemy.sql.elements.TextClause object at 0x7fc05e567230> = text("SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('public','pg_catalog','information_schema')")
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:18.7899577Z =================== 1 failed, 379 passed in 67.02s (0:01:07) ===================
+quality	Full tests including real PostgreSQL migration	2026-10-27T12:21:19.0391534Z ##[error]Process completed with exit code 1.

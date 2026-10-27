@@ -99,3 +99,27 @@ PG测试含0006→0007已有T02实际历史行与旧表/列身份hash不变、�
 
 质量状态：工程实现与固定版本检查完成，独审和PR/最终SHA CI待完成。人工反馈/实际使用价值UNKNOWN。
 封存文档提交须核对src/tests/migrations树与上述受测版本相同；不为纯文档追加重复跑同套测试。
+
+## R01与远端CI表数修正
+
+PR [#25](https://github.com/Gudundun/TradingSystem/pull/25) 已创建并关联主窗口，首次候选
+`0a5e62a7d761a5cca7fe30604040769b34e4e90d`；未Merge。
+[T07-R01](t3-thread://v1/mcp:8953c000-31d4-44ea-a69b-4a789ad5f73a)
+实际codex/gpt-6.1-sol Medium/default、独立worktree/分支codex-t07-r01-independent-review，
+普通顶层，起止clean与固定SHA一致；只读未安装/重跑/写入/再委派。
+[原始最终报告](evidence/t07-r1-report.md)：Standards PASS、Spec PASS_WITH_LIMITS，范围内P0–P3均0。
+该审核明确未核验实时CI，不把审核PASS转成远端测试通过。
+
+首次[PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/40502858530)真实FAIL：
+379 pass/1 fail，旧`test_market_integration::test_empty_migration_and_reentrant`断言总表数35，
+0007后实际44。主线漏了第二处表数同步，是集成覆盖遗漏，不是外部环境故障或S01能力问题。
+[原CI失败日志](evidence/t07-ci-0a5e62a-failure.txt)与[本地同测试红灯](evidence/t07-ci-count-local-red.txt)保留。
+仅将该旧测试预期改为44（35+9），未改业务实现、迁移或放松Owner/规范；
+[本地绿灯](evidence/t07-ci-count-local-green.txt)证明同场景通过。
+
+修正固定SHA=`874fee29e29c8b4819c10423f4e840c4ba6c0a4c`，
+[固定SHA复验](evidence/t07-r2-fixed-checks.txt)记录完整唯一代码/测试diff、该真PG空库重复迁移测试、
+ruff/format/strict mypy全部exit0。src/migrations与R01完全相同；tests仅上述一行预期/注释变化。
+复用仍有效的262 pure/18 T07 PG/T02回归证据，不因这一行预期重复全部旧票本地验收。
+新R02独审会以新的固定候选核对完整范围并复用R01未变实现审查，确认表数最小适配与测试树。
+当前最终验收/最终SHA CI仍待完成，不能建议直接Merge。
