@@ -20,17 +20,18 @@
 
 ## 当前状态与 UNKNOWN
 
-本地实现完成，准备固定 SHA 工程验收；独审/PR 尚未完成。真实 Provider、业务调用、底层型号、账单/额度、Token、成本、总耗时、实际业务使用价值均 UNKNOWN 或未授权。Fake 字符计数只标 DETERMINISTIC_FAKE，不冒充真实 tokenizer/账单；未知不填零。
+本票 Fake 工程闭环已完成限定工程验收与独立复核：**Standards=PASS；Spec=PASS_WITH_LIMITS；原P2 F1关闭，无新P1/P2/P3**。PR #24 OPEN，等待用户Merge决定；没有合并。最新复核与CI见文末。真实 Provider、业务调用、底层型号、账单/额度、Token、成本、总耗时、实际业务使用价值均 UNKNOWN 或未授权。Fake 字符计数只标 DETERMINISTIC_FAKE，不冒充真实 tokenizer/账单；未知不填零。
 
 ## 窗口与开发包索引
 
 | 包 | 写入者/窗口 | 输入与输出 | 验收 |
 |---|---|---|---|
-| 主线接口与持久化/Workflow/CLI | 上述 Sol 主窗口 | base → 待提交 | 待验证 |
+| 主线接口与持久化/Workflow/CLI（含F1修复） | 上述 Sol 主窗口，gpt-6.1-sol Medium/default | base → 接口309d147/核心22dde5d/迁移测试c12ac09/F1修复0849459 | 固定0849459的236 pure+16 PG/静态/precommit通过；R02通过限定范围 |
 | S01 Fake Provider与局部测试 | [可见窗口](t3-thread://v1/mcp:4a7e4d5a-e638-42af-be41-703db04940b4)，magpie/auto/deepseek-v4.1-flash[1m] effort=high/thinking=true（平台配置） | base `309d147` → `0b274ab`，主线原样 cherry-pick `8c019c8`；仅 fake.py/test_model_fake.py | 主线读完整 diff 后复跑与契约/架构合计75 pass；未接管重写 |
-| R01 独审（不计开发包比例） | 候选 HEAD 后创建 | base→固定 HEAD 只读 | 待创建 |
+| R01 独审（不计开发包比例） | [可见窗口](t3-thread://v1/mcp:db0f4e45-ea9d-4f64-af4e-3cdb01ab336a)，codex/gpt-6.1-sol Medium/default | base→0251d4c，worktree/branch codex-t06-r01-independent-review / codex/t06-r01-independent-review | Standards PASS/Spec FAIL；1项P2 F1，主线接回修复；停止保留 |
+| R02 独立复核（不计开发包比例） | [可见窗口](t3-thread://v1/mcp:4657736b-5384-49cc-9a30-b2b9b2e28039)，codex/gpt-6.1-sol Medium/default | base→12dc8e4，worktree/branch codex-t06-r02-routing-review / codex/t06-r02-routing-review | Standards PASS/Spec PASS_WITH_LIMITS；F1 CLOSED；无新发现；停止保留 |
 
-自然开发包占比未完成，UNKNOWN；实际 token/费用/总耗时 UNKNOWN。模型表现与下一任务分配建议待实际验收后填写，不以包占比评价质量。
+已完成且主线验收的自然开发包共2个：Sol主线1/2（50%）、DeepSeek S01 1/2（50%）；F1修复计原Sol包，不拆微包。R01/R02为审核，单列不入分母。比例为事后包数量，不是配额或token/时间/贡献/质量占比；实际token/费用/总耗时UNKNOWN。所有窗口为普通顶层关联，不虚称原生父子；原生Codex侧栏同步无UI证据，UNKNOWN。S01实际独立worktree为`C:\Users\tanghulu\.t3\worktrees\TradingSystem\codex-t06-s01-fake-provider`，branch `codex/t06-s01-fake-provider`；平台configure核实effort=high/thinking=true，底层参数仍UNKNOWN。
 
 ## 实现入口与限制
 
@@ -66,3 +67,23 @@ F1是主线规格遗漏：capability/alias原来只记录标签，未查配置�
 当前质量：F1代码修复后待固定SHA检查和新的R02独立复核；尚不声明T06完整验收通过。最终仅文档封存仍须核对与受审src/tests/migrations相等，用户保留Merge决定。
 
 F1修复代码固定SHA=`0849459352aa400c79ab90ee9dcc406e72a7293a`；[原始复验回执](evidence/t06-r2-fixed-checks.txt)记录ruff/format/strict mypy、236 non-integration、16 Gateway真PG、pre-commit全部exit0。相对R01，0006迁移/T02实现/S01 fake.py及test_model_fake.py完全未变。后续封存候选只新增本文、回执和R02简报；R02待完成。
+
+## R02最终限定验收与PR收尾
+
+R02已完成，主线读取完整平台协调回执、复核实际绑定/配置与固定树后接收：[完整原始回执](evidence/t06-r2-report.md)。**Standards=PASS；Spec=PASS_WITH_LIMITS（已授权Fake工程范围）；F1=CLOSED；新增P1/P2/P3均0。** 受审HEAD=`12dc8e47aca2b1c7b9a2f42592445116004b807c`，base=`c40bb01af5567b72b52bf8c2d63fbe6528dcf7e5`；实际Sol6.1 Medium/default，普通顶层独立worktree，起止clean，无安装/重跑/写入/再委派。不是以CI或模型自评替代独审。
+
+主线随后核实12dc8e4的 [PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/40479500867) 与 [push CI](https://github.com/Gudundun/TradingSystem/actions/runs/40479495100) 均SUCCESS；[原始API回执](evidence/t06-ci-12dc8e4.json)保存步骤与SHA。该PR CI日志实际记录**336 passed**，含真实PG迁移、完整测试、DEV health、静态与precommit。最终仅文档封存提交触发的CI需按其自身SHA另核，不把这次绿灯转移过去。
+
+三棵受测/受审树：src=`6231029b5464880df137eaa791a410a9865101ff`、tests=`e2ae846bf9f8dc67c46398968f53861d9d714d25`、migrations=`6e8474179bf63c7e66dae44d84d839db401d09f8`；0849459与12dc8e4完全相同。最终封存只改本交付与T06回执；提交后继续核对这三棵树不变，不另开无代码变化的审核或重跑同一套测试。
+
+相比原先预留model目录，本票新增可实际运行的Fake-only统一入口、配置路由、精确版本/输入追溯、调用journal/遥测/失败、只读ModelResponse及T02发布恢复闭环。入口与约束见上文；工程实现/测试/独审已完成，不等于真实Provider部署、真实研究链或业务价值完成。当前没有需修复的范围内工程问题；三项主要限制：真实Provider/实际Token账单未准入，外部效果恢复未实施，Outbox无consumer且用户研究价值未验证。
+
+远端PR #24保持OPEN；实时main仍为原base，未Merge、未启其他票、未清理/归档任何窗口/分支/worktree/证据。总调度在启动、接口/S01、候选/PR、R01返工、R02启动及最终交付节点收到主动消息。下一可见成果是用户对PR的Merge决定；本票完成后停止，不自动开始其他工作。
+
+## 模型表现与下一任务分配建议（5行）
+
+1. T04/T05的局部fixture包通过后，T06将DeepSeek扩到冻结接口后的Fake实现+局部测试；主线原样验收，无接管重写，支持继续分配同类自然包。
+2. S01自修3轮均属枚举/断言/类型测试问题，不等于复杂恢复、秘密或计费能力已证明；下游实际参数、token/费用继续UNKNOWN。
+3. Sol主线T06漏了配置映射，由独审P2揭示后修复；这是规格覆盖遗漏，不是真实Provider授权或外部依赖问题。
+4. 结合T04/T05时间边界返工与本票F1，关键时间/归因/恢复/配置契约仍由Sol主导且独审重点查反例，不能因模型名或旧绿灯放松。
+5. 后续建议保持Sol关键主线+DeepSeek清晰实现/测试包，按实际质量逐步扩大；不按包比例评价质量，不自动启动下一票。
