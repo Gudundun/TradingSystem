@@ -119,3 +119,17 @@ T10合并后main CI [40686273544](https://github.com/Gudundun/TradingSystem/acti
 新增三种无数据库失败负例（受理失败、已受理但未Claim、发布阶段已Claim），每种重复两次检查trace唯一、stdout/stderr关联、已知/未知身份、实际耗时、安全类型、秘密及异常正文不外泄、连接释放。先对原实现运行[red回执](evidence/t11-s01-red.txt)：3 failed；修正后[green回执](evidence/t11-s01-green.txt)：58 passed（3诊断+25契约/reducer+30架构），exit0；[pre-commit](evidence/t11-s01-precommit.txt)四项通过。red日志包含明确标记的synthetic canary字面值，不是真实凭据；未输出或提交实际运行密码。此验证为CLI控制流/诊断测试，不声称新PG故障复演；未重跑不受影响的101项PG/DEV验收，原有效证据继续复用。
 
 S-01当前仅主线修正并复验，须新独立Sol在新固定SHA复核后决定关闭。开发模型仍全Sol，无DeepSeek调用或其他模型接管；此次是原主链包的审核返工，不新增自然开发包。R01一轮另列，R02及最终CI/Pre-merge待完成。无T11 Merge/T12授权，保持停止边界。
+
+## R02完成与最终文档封存
+
+新独立Sol R02 <t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3A1e9f8ea3-c11f-4d68-ab76-1ef3ee7f0afb%3Adelegate-task%3At11-r02-s01-recheck-20261028-01> 实际 `codex/gpt-6.1-sol/medium`，隔离 `C:\Users\tanghulu\.t3\worktrees\T10-20261028-163908\t3-ff791c1a`，开始/结束clean，固定完整base→`9a277235665e947f9f3c4b207032aa4dff13f0ac`。读取R01完整简报/报告，复用未变Owner/账本/PG/DEV全文结论，逐一全文核对其后11个变化文件及必要相邻Runtime/日志器；没有其他未审实质变化。原[简报](evidence/t11-r02-brief.md)、[完整报告](evidence/t11-r02-report.md)封存。
+
+R02结论：Standards **PASS**、Spec **PASS_WITH_LIMITS**；**S-01/P2在9a27723关闭，0项未关闭/新发现**。R01对4dfb361的FAIL保留，不回改历史。独立重跑58项测试及Ruff/format/strict mypy成功；另以实际Runtime+替身存储验证发布失败、完成失败、第二tick恢复失败、两tick正常完成4种控制流，确认active_claim不串到后次失败、成功输出结构保持；没有连接PG，不说成PG故障复演。空离线cache缺mypy wheel的失败及同HEAD环境副本恢复路径保留原报告，未循环重试或改路由。模型Token/总耗时/费用仍UNKNOWN。
+
+受审9a27723自身 [PR CI40689923550](https://github.com/Gudundun/TradingSystem/actions/runs/40689923550) 与 [push CI40689914442](https://github.com/Gudundun/TradingSystem/actions/runs/40689914442) 均SUCCESS；全套结果见[PR日志](evidence/t11-ci-9a27723-log.txt)，[PR回执](evidence/t11-ci-9a27723-pr.json)与[push回执](evidence/t11-ci-9a27723-push.json)保留。主线查询时PR OPEN、MERGEABLE/CLEAN，live main仍 `59414b045a5fdfe2d50caa4b7ca95748f974fccc`，与审核base相同；GitHub reviews=[]，平台独审与GitHub正式approval分开记录。
+
+此次仅封存R02原报告/简报、受审版本CI及本段交付记录，不改代码、测试、迁移、依赖、规格或授权。按Git Workflow §6.1核对文档保留原限制，无扩大完成/权限声明；审核适用于封存后相同实现范围，不说成SHA相同。9a27723的src树 `8165bf39cc78a9a5edf9b6c71cba43c7c0b4f038`、tests树 `a48bac5f2b5e1eb2376c74c173453a2bb9fa596a`、migrations树 `eefa753f7788a3685c27b2ec8d3d59b102846eaa`，封存后再次核对。
+
+本段将形成新HEAD，须核对其自身CI，不能借用9a27723绿灯。最终完整HEAD、main、CI和Pre-merge结果写PR说明及主线回复，避免递归生成封存提交。当前质量为修正实现已独审通过且受审版本CI成功；最终新HEAD Pre-merge待核。通过后止于可申请合并，等待用户Merge T11；不启动T12、不清理/归档。开发3个自然逻辑包均Sol（3/3，100%），DeepSeek未调用（0/3）；父Sol S-01返工属原包，审核R01/R02两轮另列，不代表Token/成本/贡献比例。
+
+完成能力仍限定Genesis、DEV/TEST：正式Owner链可用、StateV0可重建，不代表PROD、生产恢复验收、Fill/费用/T+1/CurrentState、Plan/审批/交易、真实资金账户、Outbox外部投递或投资价值成立；不因工程质量通过消除UNKNOWN。
