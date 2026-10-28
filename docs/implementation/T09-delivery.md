@@ -1,0 +1,41 @@
+# T09｜Thesis / Valuation — PARTIAL
+
+## 授权与隔离身份
+
+2026-10-28 直接用户任务授权本票基线核对、规格澄清、不受阻工程，以及范围内 Commit/Push/PR/独审/Pre-merge Check。无关联 Issue，不自建 Issue。禁止自动 Merge、清理、启动 T10、真实模型/行情/收费服务。总调度后续明确允许本文只读切片，不批准 VAL 方案。
+
+主执行 [T09｜Thesis与估值 主执行｜Sol](t3-thread://v1/mcp:60659259-ba03-4102-96f2-09644d093d51)；总调度 [TradingSystem总调度窗口](t3-thread://v1/000ff54b-eb7b-483d-82ec-22d819dcd53a)。平台 project `mcp:e6754aac-1a28-4051-838d-34b81975d10a` 的实际 workspaceRoot 为 `D:\TradingSystem_Development\T09-20261028-102616`，repositoryIdentity=`github.com/gudundun/tradingsystem`，autoPull=false，scripts=[]；thread 实际 branch/worktreePath 均 null，按显式 root 入口启动。实际 cwd/Git root 与 project root 一致，实际分支 `codex/t09-thesis-valuation`，初始 HEAD/base/live main 均 `edc101f171eb66063ca9b2564146c9f85b7826fd`，初始 clean。独立 `.git` 目录、git-common-dir=`.git`、无 alternates，worktree list 只有新 clone。origin=`https://github.com/Gudundun/TradingSystem.git`。
+
+三个保护对象：`E:\ChatGPT\_Projects\TradingSystem`、`E:\ChatGPT_Projects\TradingSystem`、`D:\TradingSystem_Backups\TradingSystem-safety-20261028-101021`。本任务未在其中写入、运行测试或执行 Git 变更，也不复制旧配置、材料、环境，不重做备份。依赖由新 clone 的锁文件安装到新 `.venv`；测试新建独立外部 runtime，使用已安装 PostgreSQL 二进制，不复用旧数据库或配置。旧目录 dirty 数量/备份核验为用户提供的保护背景，本窗口不重新审计。
+
+实际模型配置：provider=codex，model=gpt-6.1-sol，reasoningEffort=medium，serviceTier=default。平台 capabilities 已读取；DeepSeek 当前可用目录含 magpie/workbuddy/deepseek-v4.1-flash[1m]，不证明实际下游用量或免费资格。本切片涉及跨 Owner、精确证据和 PIT，由 Sol 实施，无可独立的 Fake 开发包，不为比例委派。独审单列。Token、费用和可靠总耗时 UNKNOWN。
+
+## 读取基线与最小差异
+
+所有原始资料从上述 base 新 clone 读取：AGENTS、README、invariants、ADR-005/006/007、project-coordination-v1、git-issue-development-v1、issue-autonomous-execution-v1、implementation README/final-implementation-spec-v1、code-start-gate、依赖图 T09、IP-6D §4.11、prebuild 02 §3.3/3.4 及所引会话规范摘录、T08 原交付/R01/R02、有效模型能力策略。T09 正式直接依赖仅 T08；T08 merge 是本票 base。实时 main 已以 ls-remote 核实；T08 合并后 CI40613305847 success 是总调度提供的已核实证据，本窗口未重跑该历史 CI。Original M0 OPEN / Formal M0 PASS NOT CLAIMED 保留。
+
+| 原文 | 差异/边界 |
+|---|---|
+| [IP-6D §4.11](sources/ip-6d-final-spec-user-20261021.md#411-thesis-and-valuation) | Requirement 三项列 REQUIRED / NOT_REQUIRED / BUSINESS_NOT_ESTIMABLE，同时称 BNE 为非数值完成结果 |
+| [冻结 prebuild 02 §3.3/3.4](../prebuild/02_契约与物理架构.md#34-估值六分支与无环提交) | 必要性、业务完成、技术状态分轴，UNKNOWN 不等于不需要；FAILED/NOT_RUN 不算业务完成 |
+| [原来源](../prebuild/sources/会话规范摘录.md)约14827行 §4.2 Variant A | actual Snapshot/Method/Parameter/Scenario → actual run；FORMED Result 先 COMMIT 后 Branch；BNE 仅非数值 Branch；禁止 fake Result、UNKNOWN降格、技术失败充业务结果 |
+
+**VAL-ALIGN-01 OPEN，估值相依部分 BLOCKED。** 推荐保持冻结分轴与 UNKNOWN_REQUIREMENT，把 IP-6D 三项解释为摘要；BNE 必须实际有据完成、不造数值 Result；FORMED 必须实际数值 Result 先提交再引用 Branch。此为建议，用户尚未采用，没有编码候选估值枚举、公式、模型或分支。正式数值 Method/Parameter/Scenario/假设也未取得采用依据；建议只在另行确认后使用显式合成 TEST 方法和参数，不自行选择增长率、折现率、倍数或真实投资政策。历史 source 不改。
+
+## 独立切片与实际新增能力
+
+原来源约3517–3555行明确 `Assessment → Input Qualification`，逐项检查 Scope、Validity、Applicability、Subject Mapping、Instrument Mapping、PIT、Missing、Stale、Conflict。该切片不依赖估值三项如何建模，已由总调度转达用户原授权范围内可实施。
+
+新增 Research Owner 的同事务 `thesis_assessment(transaction, exact_ref)` 只读端口：只读已发布确切版本，沿现有路径重放 Snapshot/CAS/模型/Policy 历史完整性，并核对发布身份、时间与原始来源关系。Thesis Application `inspect_assessment` 通过注入端口消费，不直接读 Research 表或其他内部模块。
+
+输出是本次实际消费内容的独立拷贝及九维诊断，`authority=false`。只检查原冻结合成 scope/time 是否精确匹配；保留缺口、冲突、exact EvidenceRefs/version、Policy、Gateway、Context/PIT 关系，零/false 不变 UNKNOWN。Subject/Instrument 映射、过期阈值、真实适用资格和下游接受均无证据时 UNKNOWN 并附原因。这里不是新的权威 InputSnapshot、ThesisVersion 或 ConsumerAcceptance，也不绕过 Workflow 发布路径。
+
+没有新数据库表、迁移、Workflow、模型调用、业务假设、Thesis 发布或估值算法。整体 T09 尚未形成 Research→正式Thesis→Valuation 的闭环，不能报告完整 T09 或业务验收。
+
+## 当前验证与接续
+
+新环境 uv sync --locked 成功；跨盘 hardlink 不可用时 uv 自动复制依赖，未复制旧项目环境。初轮纯诊断+架构 38 passed，strict mypy 首次通过。新增集成测试首轮使用不存在的 GovernanceStore.revoke API，mypy 报错；这是测试适配错误，原始失败见本线程 activity，修正后证据后续追加。不把初轮失败写成一次通过。
+
+下一项：完成真 PostgreSQL TEST 与 T08 发布/丢completion/撤销组合回归、静态检查、固定候选、独立只读审核和 PARTIAL PR。无 Merge/清理/归档/T10 授权。
+
+最多三项限制：①VAL 语义与数值方法/参数待用户采用；②只读输入诊断，正式 Thesis/Valuation 未实现；③真实 BYD/Provider/Policy签认/Strict PIT/投资价值及用户省时均 UNKNOWN。

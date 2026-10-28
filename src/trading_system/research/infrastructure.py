@@ -280,36 +280,68 @@ class ResearchStore:
 
     def result(self, assessment_id: str) -> dict[str, Any]:
         with self.engine.begin() as c:
-            row = (
-                c.execute(
-                    text("""SELECT a.* FROM research.assessments a JOIN research.publications p
-                ON p.assessment_id=a.id WHERE a.id=:id"""),
-                    {"id": assessment_id},
-                )
-                .mappings()
-                .one()
+            return self.thesis_assessment(c, {"object_id": assessment_id, "version": "1"})
+
+    def thesis_assessment(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        """Read an exact published assessment, replaying its historical evidence.
+
+        Historical integrity is not permission for a new downstream publication.
+        The consumer supplies its transaction; Research retains all storage ownership.
+        """
+        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
+            raise ValueError("Exact Research AssessmentRef required")
+        c = cast(Connection, transaction)
+        assessment_id = ref["object_id"]
+        if not isinstance(assessment_id, str) or not assessment_id:
+            raise ValueError("Assessment identity required")
+        return self._assessment(c, assessment_id)
+
+    def _assessment(self, c: Connection, assessment_id: str) -> dict[str, Any]:
+        row = (
+            c.execute(
+                text("""SELECT a.* FROM research.assessments a JOIN research.publications p
+            ON p.assessment_id=a.id AND p.completion_id=a.completion_id WHERE a.id=:id"""),
+                {"id": assessment_id},
             )
-            _, frozen = self._load(
-                c,
-                {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
-                historical=True,
-            )
-            replay = assess(frozen["model"]["input"]["context"], frozen["model"]["response"])
-            stored = cast(dict[str, Any], row["content"])
-            for key, value in replay.items():
-                # Publication adds identity/route fields, not business meaning.
-                actual = stored[key]
-                if key == "claims":
-                    actual = [
-                        {k: v for k, v in item.items() if k != "claim_ref"} for item in actual
-                    ]
-                if key == "requests":
-                    actual = [
-                        {k: item[k] for k in ("kind", "reason", "question")} for item in actual
-                    ]
-                if actual != value:
-                    raise IntegrityError("Research replay mismatch")
-            return stored
+            .mappings()
+            .one()
+        )
+        _, frozen = self._load(
+            c,
+            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
+            historical=True,
+        )
+        replay = assess(frozen["model"]["input"]["context"], frozen["model"]["response"])
+        stored = cast(dict[str, Any], row["content"])
+        model = frozen["model"]
+        expected = {
+            "assessment_ref": {"object_id": assessment_id, "version": "1"},
+            "input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"},
+            "context_ref": model["input"]["context_ref"],
+            "policy": model["input"]["policy"],
+            "model_request_id": model["model_request_id"],
+            "model_call_id": model["call_id"],
+            "prompt_version": model["prompt_version"],
+            "as_of": model["input"]["context"]["requested_as_of"],
+            "cutoff_at": model["input"]["context"]["cutoff_at"],
+            "generated_at": row["generated_at"].isoformat(),
+            "trace_id": model["trace_id"],
+            "workflow_run_id": row["run_id"],
+            "request_id": row["request_id"],
+            "attempt_id": row["attempt_id"],
+        }
+        if any(stored.get(key) != value for key, value in expected.items()):
+            raise IntegrityError("Research Assessment provenance mismatch")
+        for key, value in replay.items():
+            # Publication adds identity/route fields, not business meaning.
+            actual = stored[key]
+            if key == "claims":
+                actual = [{k: v for k, v in item.items() if k != "claim_ref"} for item in actual]
+            if key == "requests":
+                actual = [{k: item[k] for k in ("kind", "reason", "question")} for item in actual]
+            if actual != value:
+                raise IntegrityError("Research replay mismatch")
+        return stored
 
     def inspect(self, run_id: str) -> list[dict[str, Any]]:
         with self.engine.connect() as c:
