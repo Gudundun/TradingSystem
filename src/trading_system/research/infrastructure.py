@@ -180,7 +180,19 @@ class ResearchStore:
         return str(row["id"]), frozen
 
     def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
-        self._load(cast(Connection, transaction), inputs)
+        c = cast(Connection, transaction)
+        ref = inputs.get("input_snapshot_ref")
+        snapshot_id = ref.get("object_id") if isinstance(ref, dict) else None
+        # T02 holds the Run fence in this same transaction. A committed, exact
+        # publication is reconciled as history; revocation cannot undo its effect.
+        # Without that proof, _load still requires current execution eligibility.
+        published = c.scalar(
+            text("""SELECT a.id FROM research.assessments a
+            JOIN research.publications p ON p.assessment_id=a.id
+            WHERE a.snapshot_id=:snapshot AND p.completion_id=a.completion_id"""),
+            {"snapshot": snapshot_id},
+        )
+        self._load(c, inputs, historical=published is not None)
 
     def publication(self, transaction: object, completion_id: str) -> str | None:
         result = cast(Connection, transaction).scalar(

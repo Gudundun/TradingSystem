@@ -328,6 +328,58 @@ def test_transaction_rollback_recovery_and_lost_completion(research: ResearchHar
     assert len(h.research.inspect(run)) == 1
 
 
+def test_committed_publication_reconciles_after_policy_revocation(
+    research: ResearchHarness,
+) -> None:
+    h = research
+    frozen = h.context()
+    version, policy = h.policy(frozen)
+    model = h.model(frozen, policy)
+    run = h.admit(model)
+    unpublished = h.admit(h.model(frozen, policy))
+    claim = h.store.claim(run, h.clock.now())
+    assert claim is not None
+    assessment_id = h.store.publish(claim, h.clock.now())
+    original = h.research.result(assessment_id)
+
+    def counts() -> tuple[int, ...]:
+        with h.engine.connect() as c:
+            return tuple(
+                int(c.scalar(text(f"SELECT count(*) FROM {table}")) or 0)
+                for table in (
+                    "research.assessments",
+                    "research.publications",
+                    "research.outbox",
+                    "model.calls",
+                )
+            )
+
+    before = counts()
+    head = h.gov.head()
+    assert head is not None
+    h.gov.revoke_test(version, expected_generation=head.generation, **ACTOR)
+    restored = ResearchHarness(h.engine, h.cas)
+    restored.store.recover(h.clock.now())
+    status = restored.store.status(run)
+    assert status["state"] == "SUCCEEDED", status
+    assert status["blocked_reason"] is None
+    assert status["requests"][0]["result_ref"] == assessment_id
+    assert restored.finish(run) == original
+    assert restored.store.status(unpublished)["blocked_reason"] == "INPUT_INTEGRITY"
+    assert restored.research.inspect(unpublished) == []
+    assert counts() == before
+    print(
+        json.dumps(
+            {
+                "run": run,
+                "assessment": assessment_id,
+                "recovered": status["state"],
+                "counts": before,
+            }
+        )
+    )
+
+
 def test_expired_attempt_and_corrupt_snapshot_fail_closed(research: ResearchHarness) -> None:
     h = research
     frozen = h.context()

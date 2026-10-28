@@ -47,3 +47,13 @@
 固定 `68a914031ab67e3655c1659c5f4a15ec7272ad91` 的 [完整原始回执](evidence/t08-fixed-checks.txt)：Ruff/format/mypy exit0；真实独立 TEST 空库全套 **465 passed / 1 failed / 191.53s，exit1**。旧票及两个48表断言通过，唯一失败为新增重启恢复测试提前断言 SUCCEEDED。T02 recovery 第一次把过期且确认无发布的 Attempt 记 RETRYABLE_FAILURE，下一 tick 才进入 READY；测试原来省略首轮对账。主线只补显式 recover 并断言中间 RETRYABLE_FAILURE，不改 T02/Research 实现、预算或降低最终结果断言。失败证据和保留的 TEST runtime 不清理。后续固定新 SHA 做受影响 Research 集成与静态/precommit，未变的其余465项按68a9140证据复用；PR CI 另绑定自己的完整 SHA。
 
 修正固定 `2cd0b99455c4faa6046acef4cb5bef9f8bbc138d` 的 [复验回执](evidence/t08-recovery-fixed-checks.txt)：**166 passed / 49.93s，exit0**，包含 Research 全部17项真 PG、30项纯核验、Fake新旧模式及Architecture。Ruff/format/strict mypy 和全部 precommit 均 exit0。该修正与68a9140的 src/migrations 树完全相同；tests仅上述三行恢复测试适配。后续封存只增加文档/原始回执，不冒称受测 SHA 等于封存 SHA。远端 PR 与独审状态后续单列。
+
+## PR 与 R01 原始发现
+
+已按授权 Push 并创建、立即关联 [PR #27](https://github.com/Gudundun/TradingSystem/pull/27)。R01候选 `80e329bf7da1da296986ab34012dbfc146937824` 的 PR CI `40607726266` 和 push CI `40607717913` 均实时核实 SUCCESS；独审仍发现组合恢复缺口，CI 不替代独审。
+
+[T08-R01｜固定SHA独立审核｜Sol](t3-thread://v1/thread:delegated-task:command%3Amcp%3A054a273a-321c-487e-bc8a-9183b66ea69a%3Adelegate-task%3Ae291dbc2-a003-4572-a396-58375d0cd73b) 原生subagent，实际 codex/gpt-6.1-sol、medium/default，worktree `t3-6d370910` / branch `t3/t08-readonly-review`，起止clean、固定80e329b，完整base差异5提交/24文件；未重跑、未写入、未再委派。[完整原报告](evidence/t08-r1-report.md)已由主线全文读取和核对，Standards PASS / Spec FAIL，仅F1/P2 OPEN。
+
+F1：发布已提交、completion丢失后Policy撤销，Research.validate先按当前撤销资格拒绝，T02到不了已提交Publication对账分支。主线认可并在80e329b生产代码加组合测试，真实PG红灯 **1 failed / 12.72s / exit1**；[原始红灯](evidence/t08-r1-red-revoked-recovery.txt)保留，新增测试不冒称旧HEAD本来含测试。
+
+最小修复仅Research.validate：同事务查到该精确输入snapshot已有匹配Assessment/Publication（含相同completion）后，才用historical模式完整核验Context/模型/Policy/CAS，供T02恢复原发布；无既有发布仍当前资格，新publish路径仍默认当前资格。不改T02、Governance撤销规则、迁移或历史。组合测试同时断言原结果身份、Workflow成功、未发布任务仍阻断、Assessment/Publication/Outbox/模型调用数不增加。下一步固定SHA验证及新R02审核；本段不预先宣布F1关闭。

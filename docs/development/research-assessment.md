@@ -47,6 +47,6 @@ Unknown 与零/false 不混同。Context 中同指标/期间的值或单位不�
 
 缺额外事实形成 `ContextExpansionRequest`，缺解释形成 `FollowUpResearchRequest`；请求有精确身份、原 Assessment/Context 引用和 `route=MAIN,state=PENDING`，随 Assessment 原子保存并进入 Research Outbox。**T08 不实现请求 consumer，不自动抓取、扩 Context 或调用下一任务。** 请求里的模型问题标为 `MODEL_QUESTION_UNVERIFIED`，不是事实。
 
-迁移 `0008_research` 只新增四张 Research 表及历史保护触发器，空库与 0007 增量均支持重复升级。Result/Publication/Outbox 同事务；T02 继续负责租约与提交围栏。维护表锁在读取输入和生成时间前取得，时间用数据库工作时钟；中断后只对账本地确定性结果，没有真实外部效果重试权限。
+迁移 `0008_research` 只新增四张 Research 表及历史保护触发器，空库与 0007 增量均支持重复升级。Result/Publication/Outbox 同事务；T02 继续负责租约与提交围栏。维护表锁在读取输入和生成时间前取得，时间用数据库工作时钟；中断后只对账本地确定性结果，没有真实外部效果重试权限。若发布已提交但完成回执丢失，恢复校验先在同一事务确认精确输入快照已有匹配的 Assessment/Publication，再按历史模式核验完整输入供 T02 对账；之后的 Policy 撤销不改写既有发布。没有既有发布或尝试新发布时，仍按当前资格拒绝已撤销 Policy。
 
 仍有三项限制：只证明 SYNTHETIC/Fake 工程链，真实 BYD/Provider/政策签认/Gate A/Strict PIT/投资价值 UNKNOWN；只覆盖 T04 窄财务结构的逐字段投影，未实现通用语义蕴含、产业研究或 T09；Outbox 和补充请求持久发布，尚无下游交付证明。
