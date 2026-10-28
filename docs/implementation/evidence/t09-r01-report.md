@@ -66,25 +66,25 @@ git log edc101f171eb66063ca9b2564146c9f85b7826fd..feef4abed5f931442f216610a05313
 
 已确认的 PARTIAL 切片满足本轮范围。阻塞发现 0，非阻塞 finding 0；以下是关键核验依据。
 
-1. **精确读取确实经过 Research Owner，并沿用调用方事务。**  
+1. **精确读取确实经过 Research Owner，并沿用调用方事务。**
    [ResearchStore 的读取入口](/C:/Users/tanghulu/.t3/worktrees/T09-20261028-102616/t3-c7307f42/src/trading_system/research/infrastructure.py:281)要求 Ref 字段精确为 `object_id/version`，只支持版本 `"1"`。查询要求 Assessment 与 Publication 的对象和 completion 匹配；不存在或未发布对象不能作为结果返回，没有 `latest` 查询或当前最新版本替换。
 
-2. **完整性核验保留，并新增顶层来源身份核对。**  
+2. **完整性核验保留，并新增顶层来源身份核对。**
    `_assessment()` 经 `_load()` 重放原 Snapshot/CAS，再经原 Owner 端口核对 Context、Policy 与 Gateway 实际输入。新增比较覆盖 AssessmentRef、SnapshotRef、ContextRef、Policy、模型请求与调用、Prompt、as-of、cutoff、生成时间、trace、run/request/attempt。原业务结果重算比较继续保留，没有把“查到发布记录”当作完整性通过。
 
-3. **Research `result()` 重构没有改变恢复或新发布资格。**  
+3. **Research `result()` 重构没有改变恢复或新发布资格。**
    T09 没有修改 Research `validate()`／`publish()`、T02 或 Governance 撤销规则。既有精确发布可以按历史完整性对账；未发布任务和实际新发布仍走当前资格检查。新增端口本身没有发布路径。
 
-4. **“发布已提交＋completion 丢失＋Policy 撤销”组合仍受覆盖。**  
+4. **“发布已提交＋completion 丢失＋Policy 撤销”组合仍受覆盖。**
    [现有组合测试](/C:/Users/tanghulu/.t3/worktrees/T09-20261028-102616/t3-c7307f42/tests/test_research_integration.py:331)保留原 Assessment 身份、恢复成功、未发布任务继续阻断及发布／Outbox／模型调用数量不增加的断言。T09 的固定测试命令包含整个 Research 集成文件，因此该组合包含在所核对的 88 项回执中。本轮没有重跑。
 
-5. **实际消费内容与九维诊断成立。**  
+5. **实际消费内容与九维诊断成立。**
    [inspect_assessment()](/C:/Users/tanghulu/.t3/worktrees/T09-20261028-102616/t3-c7307f42/src/trading_system/thesis/application.py:17)对本次端口返回做 `deepcopy`，先检查精确身份、Owner、契约、合成适用范围、scope 和原冻结时间，再返回实际消费拷贝及九维诊断。它保留上游 validity、unknowns、contradictions；零和 false 没有被替换为 UNKNOWN。Subject／Instrument 映射、新鲜度、真实适用性和下游接受资格均没有被无据推导。
 
-6. **PIT 与权威边界没有被扩大。**  
+6. **PIT 与权威边界没有被扩大。**
    本接口只接受原冻结 as-of/cutoff；上游继续核验 Context 成员的精确内容与可得时间。输出明确 `authority=false`、`consumer_acceptance=UNKNOWN`，没有声称真实 Strict PIT，也没有形成持久化 ThesisInputSnapshot 或正式 ThesisVersion。
 
-7. **估值阻塞仍被保留。**  
+7. **估值阻塞仍被保留。**
    差异没有新增 ValuationRequirement 枚举、公式、数值 Method／Parameter／Scenario、Result 或 Branch。IP-6D 与冻结分轴之间的建议仍只是建议，没有冒充用户采用决定。该切片不依赖对估值争议作出裁决，能够独立审核。
 
 **原始证据与失败保留**

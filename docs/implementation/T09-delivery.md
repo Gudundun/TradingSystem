@@ -67,3 +67,5 @@ feef4ab的Pre-merge只读核对通过：PR OPEN，HEAD与受审SHA一致；live 
 模型表现与下次分配建议：Sol完成跨Owner/证据/PIT只读接线，首轮测试API适配错误已自修；R01未发现需修复项。没有自然独立Fake包，未为比例派DeepSeek。若本票后续语义获用户采用，仍由Sol主导契约/证据/恢复，只有冻结后可独立核验的局部包才考虑DeepSeek；此建议不启动新范围。
 
 授权范围内无争议工程已完成，最终等待当前封存CI/Pre-merge收尾及用户估值决定。VAL-ALIGN-01和数值Method/Parameter/Scenario尚未获用户采用，正式Thesis/Valuation仍未实施；不自动Merge、不清理/归档、不启动T10，保留全部环境和失败证据。
+
+封存格式修正：5b63172保存的原报告Markdown换行与CI日志含来源行尾空格，diff --check失败后命令仍继续提交。后续仅去除副本行尾空格、统一UTF-8/LF，没有更改报告文字、CI数据、规格或结论；平台原报告/GitHub原日志保留原格式。主线纠正命令门控，检查失败不再继续提交。

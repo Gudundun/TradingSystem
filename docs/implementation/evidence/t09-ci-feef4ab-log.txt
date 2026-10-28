@@ -100,22 +100,22 @@ quality	Run actions/checkout@v4	2026-10-28T02:35:23.9055046Z [command]/usr/bin/g
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9058184Z ##[group]Checking out the ref
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9059537Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/28/merge
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9066661Z Note: switching to 'refs/remotes/pull/28/merge'.
-quality	Run actions/checkout@v4	2026-10-28T02:35:23.9067827Z 
+quality	Run actions/checkout@v4	2026-10-28T02:35:23.9067827Z
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9069079Z You are in 'detached HEAD' state. You can look around, make experimental
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9071204Z changes and commit them, and you can discard any commits you make in this
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9073201Z state without impacting any branches by switching back to a branch.
-quality	Run actions/checkout@v4	2026-10-28T02:35:23.9074788Z 
+quality	Run actions/checkout@v4	2026-10-28T02:35:23.9074788Z
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9076414Z If you want to create a new branch to retain commits you create, you may
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9087014Z do so (now or later) by using -c with the switch command. Example:
-quality	Run actions/checkout@v4	2026-10-28T02:35:23.9089224Z 
+quality	Run actions/checkout@v4	2026-10-28T02:35:23.9089224Z
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9090765Z   git switch -c <new-branch-name>
-quality	Run actions/checkout@v4	2026-10-28T02:35:23.9092098Z 
+quality	Run actions/checkout@v4	2026-10-28T02:35:23.9092098Z
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9092545Z Or undo this operation with:
-quality	Run actions/checkout@v4	2026-10-28T02:35:23.9093231Z 
+quality	Run actions/checkout@v4	2026-10-28T02:35:23.9093231Z
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9093728Z   git switch -
-quality	Run actions/checkout@v4	2026-10-28T02:35:23.9094310Z 
+quality	Run actions/checkout@v4	2026-10-28T02:35:23.9094310Z
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9095192Z Turn off this advice by setting config variable advice.detachedHead to false
-quality	Run actions/checkout@v4	2026-10-28T02:35:23.9096578Z 
+quality	Run actions/checkout@v4	2026-10-28T02:35:23.9096578Z
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9098123Z HEAD is now at beaab2e Merge feef4abed5f931442f216610a0531312adaf6830 into edc101f171eb66063ca9b2564146c9f85b7826fd
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9102440Z ##[endgroup]
 quality	Run actions/checkout@v4	2026-10-28T02:35:23.9140325Z [command]/usr/bin/git log -1 --format=%H
@@ -135,7 +135,7 @@ quality	Run astral-sh/setup-uv@v6	**/*constraints*.in
 quality	Run astral-sh/setup-uv@v6	**/pyproject.toml
 quality	Run astral-sh/setup-uv@v6	**/uv.lock
 quality	Run astral-sh/setup-uv@v6	**/*.py.lock
-quality	Run astral-sh/setup-uv@v6	
+quality	Run astral-sh/setup-uv@v6
 quality	Run astral-sh/setup-uv@v6	2026-10-28T02:35:23.9633333Z   restore-cache: true
 quality	Run astral-sh/setup-uv@v6	2026-10-28T02:35:23.9633999Z   save-cache: true
 quality	Run astral-sh/setup-uv@v6	2026-10-28T02:35:23.9634647Z   prune-cache: true
@@ -249,10 +249,10 @@ quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4387413Z   U
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4387678Z ##[endgroup]
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4583606Z This script will enable the PostgreSQL APT repository on apt.postgresql.org on
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4584396Z your system. The distribution codename used will be noble-pgdg.
-quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4586505Z 
+quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4586505Z
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4587134Z Using keyring /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4587991Z Writing /etc/apt/sources.list.d/pgdg.sources ...
-quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4605123Z 
+quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4605123Z
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.4605906Z Running apt-get update ...
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.5962248Z Get:1 https://packages.microsoft.com/ubuntu/24.04/prod noble InRelease [3600 B]
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:29.6885211Z Get:2 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
@@ -275,9 +275,9 @@ quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:30.0981910Z Get
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:30.1040066Z Get:19 http://azure.archive.ubuntu.com/ubuntu noble-security/universe Translation-en [246 kB]
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:34.2779566Z Fetched 9369 kB in 1s (8248 kB/s)
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:35.1365118Z Reading package lists...
-quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:35.1531921Z 
+quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:35.1531921Z
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:35.1534637Z You can now start installing packages from apt.postgresql.org.
-quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:35.1543942Z 
+quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:35.1543942Z
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:35.1548799Z Have a look at https://wiki.postgresql.org/wiki/Apt for more information;
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:35.1549606Z most notably the FAQ at https://wiki.postgresql.org/wiki/Apt/FAQ
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:35.1724610Z Reading package lists...
@@ -300,7 +300,7 @@ quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:35.9443189Z Get
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:36.2144501Z Preconfiguring packages ...
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:36.3009947Z Fetched 19.6 MB in 0s (53.9 MB/s)
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:36.6004608Z Selecting previously unselected package liburing2:amd64.
-quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:36.6266899Z (Reading database ... 
+quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:36.6266899Z (Reading database ...
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:36.6267497Z (Reading database ... 5%
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:36.6268034Z (Reading database ... 10%
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:36.6268798Z (Reading database ... 15%
@@ -343,15 +343,15 @@ quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.0111211Z Pro
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.0954283Z Building PostgreSQL dictionaries from installed myspell/hunspell packages...
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.1023175Z   en_us
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.1095841Z Removing obsolete dictionary files:
-quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8470622Z 
+quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8470622Z
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8471106Z Running kernel seems to be up-to-date.
-quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8479463Z 
+quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8479463Z
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8479691Z No services need to be restarted.
-quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8479937Z 
+quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8479937Z
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8480067Z No containers need to be restarted.
-quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8480302Z 
+quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8480302Z
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8480454Z No user sessions are running outdated binaries.
-quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8480705Z 
+quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8480705Z
 quality	Install PostgreSQL 18 client and server	2026-10-28T02:35:42.8480940Z No VM guests are running outdated hypervisor (qemu) binaries on this host.
 quality	Provision dedicated DEV and TEST	﻿2026-10-28T02:35:44.0809273Z ##[group]Run uv run --locked python scripts/provision_postgres.py --bin-dir /usr/lib/postgresql/18/bin --root "$RUNNER_TEMP/t01-runtime"
 quality	Provision dedicated DEV and TEST	2026-10-28T02:35:44.0810419Z ^[[36;1muv run --locked python scripts/provision_postgres.py --bin-dir /usr/lib/postgresql/18/bin --root "$RUNNER_TEMP/t01-runtime"^[[0m
@@ -401,7 +401,7 @@ quality	Full tests including real PostgreSQL migration	2026-10-28T02:35:55.29931
 quality	Full tests including real PostgreSQL migration	2026-10-28T02:35:55.2993721Z testpaths: tests
 quality	Full tests including real PostgreSQL migration	2026-10-28T02:35:55.2994155Z plugins: platformdirs-4.13.5
 quality	Full tests including real PostgreSQL migration	2026-10-28T02:35:55.2994657Z collected 488 items
-quality	Full tests including real PostgreSQL migration	2026-10-28T02:35:55.2994924Z 
+quality	Full tests including real PostgreSQL migration	2026-10-28T02:35:55.2994924Z
 quality	Full tests including real PostgreSQL migration	2026-10-28T02:35:56.4694444Z tests/test_postgres.py .                                                 [  0%]
 quality	Full tests including real PostgreSQL migration	2026-10-28T02:35:56.5464845Z tests/test_architecture.py ...................                           [  4%]
 quality	Full tests including real PostgreSQL migration	2026-10-28T02:35:58.9654969Z tests/test_evidence.py ........................                          [  9%]
@@ -428,7 +428,7 @@ quality	Full tests including real PostgreSQL migration	2026-10-28T02:37:30.43125
 quality	Full tests including real PostgreSQL migration	2026-10-28T02:37:36.7947084Z tests/test_thesis_input_integration.py ..                                [ 94%]
 quality	Full tests including real PostgreSQL migration	2026-10-28T02:37:39.7084909Z tests/test_workflow.py .....................                             [ 98%]
 quality	Full tests including real PostgreSQL migration	2026-10-28T02:37:39.8344813Z tests/test_workflow_policy.py ........                                   [100%]
-quality	Full tests including real PostgreSQL migration	2026-10-28T02:37:39.8345627Z 
+quality	Full tests including real PostgreSQL migration	2026-10-28T02:37:39.8345627Z
 quality	Full tests including real PostgreSQL migration	2026-10-28T02:37:39.8346199Z ======================= 488 passed in 105.56s (0:01:45) ========================
 quality	DEV health	﻿2026-10-28T02:37:40.0337916Z ##[group]Run uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment DEV -- uv run --locked system health
 quality	DEV health	2026-10-28T02:37:40.0339199Z ^[[36;1muv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment DEV -- uv run --locked system health^[[0m
