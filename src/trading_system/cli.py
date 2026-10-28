@@ -16,6 +16,9 @@ def main() -> int:
         "command",
         choices=[
             "health",
+            "decision-submit",
+            "decision-status",
+            "decision-resume",
             "research-prepare",
             "thesis-submit",
             "thesis-status",
@@ -62,7 +65,7 @@ def main() -> int:
     parser.add_argument("--command-file")
     parser.add_argument("--availability-basis")
     args = parser.parse_args()
-    if args.command.startswith(("thesis-", "valuation-")):
+    if args.command.startswith(("thesis-", "valuation-", "decision-")):
         from trading_system.thesis_cli import thesis_command
 
         return thesis_command(args, parser)

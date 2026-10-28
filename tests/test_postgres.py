@@ -68,7 +68,7 @@ def test_migration_from_empty_and_reentrant(settings: Settings) -> None:
                 ),
                 {"schemas": list(SCHEMAS)},
             )
-            assert business_tables == 60  # T08 (48) + T09 Thesis/Valuation (12)
+            assert business_tables == 65  # T09 (60) + T10 Decision (5)
     finally:
         engine.dispose()
 

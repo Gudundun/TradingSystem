@@ -1,0 +1,545 @@
+{"command": ["D:\\TradingSystem_Development\\T10-20261028-163908\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T10-runtime\\integration-c811c1d4-ab95-4117-90e6-b918462c72f2\\runtime", "--port", "49458"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T10-20261028-163908\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+F{"run": "723a1bf0-2074-45a1-b3c9-2c1c23aae518", "decision": {"object_id": "feebb567-6275-412c-afc1-4df6d6e6b437", "version": "1"}, "valuation_refs": [{"object_id": "47ad8395-c097-4a50-818a-b04e378e5638", "version": "1"}], "outcome": "NO_ACTION"}
+.F{"run": "edf0ca8e-3ad4-4042-8460-9cb12eaeff27", "decision": {"object_id": "1df4b8a7-72e5-453d-b14d-0a42675b840f", "version": "1"}, "valuation_refs": [], "outcome": "NO_ACTION"}
+..FFFF{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T10-runtime\\integration-c811c1d4-ab95-4117-90e6-b918462c72f2\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+================================== FAILURES ===================================
+_ test_actual_outcomes_exact_semantics_and_no_new_model_call[REQUIRED-False-True] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002CC58174830>
+necessity = 'REQUIRED', bne = False, proposal = True
+
+    @pytest.mark.parametrize(
+        ("necessity", "bne", "proposal"),
+        [
+            ("REQUIRED", False, True),
+            ("REQUIRED", True, False),
+            ("NOT_REQUIRED", False, True),
+            ("NOT_REQUIRED", False, False),
+        ],
+    )
+    def test_actual_outcomes_exact_semantics_and_no_new_model_call(
+        research: ResearchHarness, necessity: str, bne: bool, proposal: bool
+    ) -> None:
+        d = DecisionHarness(research)
+        command, _ = d.command(necessity=necessity, bne=bne, proposal=proposal)
+        before = d.counts()
+>       run = d.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_decision_integration.py:154:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_decision_integration.py:121: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:86: in freeze
+    frozen = self._resolve(c, command)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:70: in _resolve
+    evaluate(command, thesis, valuation, policy)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = DecisionCommand(provenance='SYNTHETIC_TEST', decision_id='fe9a7beb-c32e-4a49-baae-ac8fc4fb783c', thesis_ref=Assessment...dc112fde', version='1'), policy_context_ref=VersionRef(object_id='b427673c-6b39-4416-850c-64d89cf809d1', version='1')))
+thesis = {'owner': 'thesis', 'contract_version': 'thesis.version@1', 'thesis_ref': {'object_id': 'a9d5f6af-f76d-4470-a1ec-734b065a5ebc', 'version': '1'}, 'applicability': 'SYNTHETIC_TEST_ONLY', ...}
+valuation = {'branch_ref': {'object_id': '2fd16e83-a298-4774-b439-aeff93bf1389', 'version': '1'}, 'outcome': 'FORMED', 'execution_...419', 'version': '1'}, 'result_ref': {'object_id': 'fe152efb-aa0f-440e-9d27-d2c2708d1419:result', 'version': '1'}, ...}
+policy = {'evaluation_ref': {'object_id': '180c6b71-4cdb-494e-87c0-9d1e993b55d1', 'version': '1'}, 'policy_snapshot_ref': {'obj...809d1', 'version': '1'}, 'policy_version': 'e8ff6bf5-d774-4e47-95bf-72525af6392c', 'method': 'investment-scope@1', ...}
+
+    def evaluate(
+        command: DecisionCommand,
+        thesis: dict[str, Any],
+        valuation: dict[str, Any] | None,
+        policy: dict[str, Any],
+    ) -> dict[str, Any]:
+        declaration = command.declaration
+        if (
+            thesis["owner"] != "thesis"
+            or thesis["contract_version"] != "thesis.version@1"
+            or thesis["applicability"] != "SYNTHETIC_TEST_ONLY"
+            or thesis["thesis_ref"] != command.thesis_ref.model_dump()
+            or policy != thesis["policy"]
+            or policy["policy_snapshot_ref"] != command.policy_context_ref.model_dump()
+            or policy["decision"]["outcome"] != "PASS"
+        ):
+            raise ValueError("Exact synthetic Thesis and allowed frozen Policy required")
+        refs = [r.model_dump() for r in declaration.basis_refs]
+        if (
+            len({(r["object_id"], r["version"]) for r in refs}) != len(refs)
+            or any(r not in thesis["evidence_refs"] for r in refs)
+            or declaration.readiness != "READY"
+            or not declaration.challenge_checked
+        ):
+            raise ValueError("Unknown/blocked/unchecked declarations cannot complete Decision")
+        necessity = thesis["valuation_requirement"]["necessity"]
+        valuation_refs: list[dict[str, str]] = []
+        if necessity == "REQUIRED":
+            if (
+                valuation is None
+                or command.valuation_branch_ref is None
+                or valuation["branch_ref"] != command.valuation_branch_ref.model_dump()
+                or valuation["requirement_ref"] != thesis["valuation_requirement"]["requirement_ref"]
+                or not valuation["business_completed"]
+                or valuation["outcome"] not in {"FORMED", "BUSINESS_NOT_ESTIMABLE"}
+                or (valuation["outcome"] == "FORMED") != (valuation["result_ref"] is not None)
+            ):
+                raise ValueError("Exact completed Valuation Branch required")
+            valuation_refs = [valuation["branch_ref"]]
+            if valuation["result_ref"] is not None:
+                valuation_refs.append(valuation["result_ref"])
+        elif necessity != "NOT_REQUIRED" or valuation is not None or command.valuation_branch_ref:
+            raise ValueError("Unknown necessity or unrelated valuation refused")
+        candidate = command.candidate
+        if candidate is not None and (
+            candidate.thesis_ref.model_dump() != thesis["thesis_ref"]
+            or [r.model_dump() for r in candidate.valuation_refs] != valuation_refs
+            or candidate.instrument != thesis["input_dimensions"]["scope"]["instrument"]
+            or candidate.policy_context_ref != command.policy_context_ref
+            or candidate.portfolio_context_ref != command.portfolio_context.context_ref
+            or candidate.expires_at != command.expires_at
+        ):
+>           raise ValueError("Candidate must preserve exact consumed scope/refs/expiry")
+E           ValueError: Candidate must preserve exact consumed scope/refs/expiry
+
+src\trading_system\decision\application.py:61: ValueError
+_ test_actual_outcomes_exact_semantics_and_no_new_model_call[NOT_REQUIRED-False-True] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002CC588A5E50>
+necessity = 'NOT_REQUIRED', bne = False, proposal = True
+
+    @pytest.mark.parametrize(
+        ("necessity", "bne", "proposal"),
+        [
+            ("REQUIRED", False, True),
+            ("REQUIRED", True, False),
+            ("NOT_REQUIRED", False, True),
+            ("NOT_REQUIRED", False, False),
+        ],
+    )
+    def test_actual_outcomes_exact_semantics_and_no_new_model_call(
+        research: ResearchHarness, necessity: str, bne: bool, proposal: bool
+    ) -> None:
+        d = DecisionHarness(research)
+        command, _ = d.command(necessity=necessity, bne=bne, proposal=proposal)
+        before = d.counts()
+>       run = d.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_decision_integration.py:154:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_decision_integration.py:121: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:86: in freeze
+    frozen = self._resolve(c, command)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:70: in _resolve
+    evaluate(command, thesis, valuation, policy)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = DecisionCommand(provenance='SYNTHETIC_TEST', decision_id='210824e7-1bdf-403e-8363-88b5392b5ad6', thesis_ref=Assessment...357db0f4', version='1'), policy_context_ref=VersionRef(object_id='2700e795-3eac-4725-9506-ee40d8528a85', version='1')))
+thesis = {'owner': 'thesis', 'contract_version': 'thesis.version@1', 'thesis_ref': {'object_id': '601e734c-5483-422e-9363-4bb9960d82f8', 'version': '1'}, 'applicability': 'SYNTHETIC_TEST_ONLY', ...}
+valuation = None
+policy = {'evaluation_ref': {'object_id': '341eff5a-1a18-45d5-9834-c5cac06a7953', 'version': '1'}, 'policy_snapshot_ref': {'obj...28a85', 'version': '1'}, 'policy_version': '642aee9d-cacf-43f4-ad73-a3ee4770f503', 'method': 'investment-scope@1', ...}
+
+    def evaluate(
+        command: DecisionCommand,
+        thesis: dict[str, Any],
+        valuation: dict[str, Any] | None,
+        policy: dict[str, Any],
+    ) -> dict[str, Any]:
+        declaration = command.declaration
+        if (
+            thesis["owner"] != "thesis"
+            or thesis["contract_version"] != "thesis.version@1"
+            or thesis["applicability"] != "SYNTHETIC_TEST_ONLY"
+            or thesis["thesis_ref"] != command.thesis_ref.model_dump()
+            or policy != thesis["policy"]
+            or policy["policy_snapshot_ref"] != command.policy_context_ref.model_dump()
+            or policy["decision"]["outcome"] != "PASS"
+        ):
+            raise ValueError("Exact synthetic Thesis and allowed frozen Policy required")
+        refs = [r.model_dump() for r in declaration.basis_refs]
+        if (
+            len({(r["object_id"], r["version"]) for r in refs}) != len(refs)
+            or any(r not in thesis["evidence_refs"] for r in refs)
+            or declaration.readiness != "READY"
+            or not declaration.challenge_checked
+        ):
+            raise ValueError("Unknown/blocked/unchecked declarations cannot complete Decision")
+        necessity = thesis["valuation_requirement"]["necessity"]
+        valuation_refs: list[dict[str, str]] = []
+        if necessity == "REQUIRED":
+            if (
+                valuation is None
+                or command.valuation_branch_ref is None
+                or valuation["branch_ref"] != command.valuation_branch_ref.model_dump()
+                or valuation["requirement_ref"] != thesis["valuation_requirement"]["requirement_ref"]
+                or not valuation["business_completed"]
+                or valuation["outcome"] not in {"FORMED", "BUSINESS_NOT_ESTIMABLE"}
+                or (valuation["outcome"] == "FORMED") != (valuation["result_ref"] is not None)
+            ):
+                raise ValueError("Exact completed Valuation Branch required")
+            valuation_refs = [valuation["branch_ref"]]
+            if valuation["result_ref"] is not None:
+                valuation_refs.append(valuation["result_ref"])
+        elif necessity != "NOT_REQUIRED" or valuation is not None or command.valuation_branch_ref:
+            raise ValueError("Unknown necessity or unrelated valuation refused")
+        candidate = command.candidate
+        if candidate is not None and (
+            candidate.thesis_ref.model_dump() != thesis["thesis_ref"]
+            or [r.model_dump() for r in candidate.valuation_refs] != valuation_refs
+            or candidate.instrument != thesis["input_dimensions"]["scope"]["instrument"]
+            or candidate.policy_context_ref != command.policy_context_ref
+            or candidate.portfolio_context_ref != command.portfolio_context.context_ref
+            or candidate.expires_at != command.expires_at
+        ):
+>           raise ValueError("Candidate must preserve exact consumed scope/refs/expiry")
+E           ValueError: Candidate must preserve exact consumed scope/refs/expiry
+
+src\trading_system\decision\application.py:61: ValueError
+______ test_committed_recovery_after_revocation_and_unpublished_blocked _______
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002CC58BBA7B0>
+
+    def test_committed_recovery_after_revocation_and_unpublished_blocked(
+        research: ResearchHarness,
+    ) -> None:
+        d = DecisionHarness(research)
+        command, version = d.command(necessity="NOT_REQUIRED")
+        key = str(uuid4())
+>       run = d.admit(command, key)
+              ^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_decision_integration.py:216:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_decision_integration.py:121: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:86: in freeze
+    frozen = self._resolve(c, command)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:70: in _resolve
+    evaluate(command, thesis, valuation, policy)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = DecisionCommand(provenance='SYNTHETIC_TEST', decision_id='dad1beea-51e1-47e6-b922-135237a6b866', thesis_ref=Assessment...476e9272', version='1'), policy_context_ref=VersionRef(object_id='36ea39cf-06fc-4114-a608-c3d079f33557', version='1')))
+thesis = {'owner': 'thesis', 'contract_version': 'thesis.version@1', 'thesis_ref': {'object_id': '0b8c2b0a-e7e0-4b3c-9a94-c642085a7bb8', 'version': '1'}, 'applicability': 'SYNTHETIC_TEST_ONLY', ...}
+valuation = None
+policy = {'evaluation_ref': {'object_id': '9aae1d84-5f74-48a5-aabd-c70f9e62817a', 'version': '1'}, 'policy_snapshot_ref': {'obj...33557', 'version': '1'}, 'policy_version': 'c5765ef9-a752-4b91-b868-236780720618', 'method': 'investment-scope@1', ...}
+
+    def evaluate(
+        command: DecisionCommand,
+        thesis: dict[str, Any],
+        valuation: dict[str, Any] | None,
+        policy: dict[str, Any],
+    ) -> dict[str, Any]:
+        declaration = command.declaration
+        if (
+            thesis["owner"] != "thesis"
+            or thesis["contract_version"] != "thesis.version@1"
+            or thesis["applicability"] != "SYNTHETIC_TEST_ONLY"
+            or thesis["thesis_ref"] != command.thesis_ref.model_dump()
+            or policy != thesis["policy"]
+            or policy["policy_snapshot_ref"] != command.policy_context_ref.model_dump()
+            or policy["decision"]["outcome"] != "PASS"
+        ):
+            raise ValueError("Exact synthetic Thesis and allowed frozen Policy required")
+        refs = [r.model_dump() for r in declaration.basis_refs]
+        if (
+            len({(r["object_id"], r["version"]) for r in refs}) != len(refs)
+            or any(r not in thesis["evidence_refs"] for r in refs)
+            or declaration.readiness != "READY"
+            or not declaration.challenge_checked
+        ):
+            raise ValueError("Unknown/blocked/unchecked declarations cannot complete Decision")
+        necessity = thesis["valuation_requirement"]["necessity"]
+        valuation_refs: list[dict[str, str]] = []
+        if necessity == "REQUIRED":
+            if (
+                valuation is None
+                or command.valuation_branch_ref is None
+                or valuation["branch_ref"] != command.valuation_branch_ref.model_dump()
+                or valuation["requirement_ref"] != thesis["valuation_requirement"]["requirement_ref"]
+                or not valuation["business_completed"]
+                or valuation["outcome"] not in {"FORMED", "BUSINESS_NOT_ESTIMABLE"}
+                or (valuation["outcome"] == "FORMED") != (valuation["result_ref"] is not None)
+            ):
+                raise ValueError("Exact completed Valuation Branch required")
+            valuation_refs = [valuation["branch_ref"]]
+            if valuation["result_ref"] is not None:
+                valuation_refs.append(valuation["result_ref"])
+        elif necessity != "NOT_REQUIRED" or valuation is not None or command.valuation_branch_ref:
+            raise ValueError("Unknown necessity or unrelated valuation refused")
+        candidate = command.candidate
+        if candidate is not None and (
+            candidate.thesis_ref.model_dump() != thesis["thesis_ref"]
+            or [r.model_dump() for r in candidate.valuation_refs] != valuation_refs
+            or candidate.instrument != thesis["input_dimensions"]["scope"]["instrument"]
+            or candidate.policy_context_ref != command.policy_context_ref
+            or candidate.portfolio_context_ref != command.portfolio_context.context_ref
+            or candidate.expires_at != command.expires_at
+        ):
+>           raise ValueError("Candidate must preserve exact consumed scope/refs/expiry")
+E           ValueError: Candidate must preserve exact consumed scope/refs/expiry
+
+src\trading_system\decision\application.py:61: ValueError
+_______________________ test_atomic_rollback_then_retry _______________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002CC58C0D260>
+
+    def test_atomic_rollback_then_retry(research: ResearchHarness) -> None:
+        d = DecisionHarness(research)
+        command, _ = d.command(necessity="NOT_REQUIRED")
+>       run = d.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_decision_integration.py:238:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_decision_integration.py:121: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:86: in freeze
+    frozen = self._resolve(c, command)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:70: in _resolve
+    evaluate(command, thesis, valuation, policy)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = DecisionCommand(provenance='SYNTHETIC_TEST', decision_id='0e6a4ad6-ed41-4978-9c8f-359591079e9b', thesis_ref=Assessment...ffed1345', version='1'), policy_context_ref=VersionRef(object_id='b6843fc9-d75a-435d-8fc7-375cc26267e2', version='1')))
+thesis = {'owner': 'thesis', 'contract_version': 'thesis.version@1', 'thesis_ref': {'object_id': '3d456f6c-8ccb-45ee-9181-5d7f9a0a902d', 'version': '1'}, 'applicability': 'SYNTHETIC_TEST_ONLY', ...}
+valuation = None
+policy = {'evaluation_ref': {'object_id': 'd2f30eb8-6a1e-4dd9-b66b-907a44914903', 'version': '1'}, 'policy_snapshot_ref': {'obj...267e2', 'version': '1'}, 'policy_version': '386cf186-393a-4b39-8378-20e348bdf345', 'method': 'investment-scope@1', ...}
+
+    def evaluate(
+        command: DecisionCommand,
+        thesis: dict[str, Any],
+        valuation: dict[str, Any] | None,
+        policy: dict[str, Any],
+    ) -> dict[str, Any]:
+        declaration = command.declaration
+        if (
+            thesis["owner"] != "thesis"
+            or thesis["contract_version"] != "thesis.version@1"
+            or thesis["applicability"] != "SYNTHETIC_TEST_ONLY"
+            or thesis["thesis_ref"] != command.thesis_ref.model_dump()
+            or policy != thesis["policy"]
+            or policy["policy_snapshot_ref"] != command.policy_context_ref.model_dump()
+            or policy["decision"]["outcome"] != "PASS"
+        ):
+            raise ValueError("Exact synthetic Thesis and allowed frozen Policy required")
+        refs = [r.model_dump() for r in declaration.basis_refs]
+        if (
+            len({(r["object_id"], r["version"]) for r in refs}) != len(refs)
+            or any(r not in thesis["evidence_refs"] for r in refs)
+            or declaration.readiness != "READY"
+            or not declaration.challenge_checked
+        ):
+            raise ValueError("Unknown/blocked/unchecked declarations cannot complete Decision")
+        necessity = thesis["valuation_requirement"]["necessity"]
+        valuation_refs: list[dict[str, str]] = []
+        if necessity == "REQUIRED":
+            if (
+                valuation is None
+                or command.valuation_branch_ref is None
+                or valuation["branch_ref"] != command.valuation_branch_ref.model_dump()
+                or valuation["requirement_ref"] != thesis["valuation_requirement"]["requirement_ref"]
+                or not valuation["business_completed"]
+                or valuation["outcome"] not in {"FORMED", "BUSINESS_NOT_ESTIMABLE"}
+                or (valuation["outcome"] == "FORMED") != (valuation["result_ref"] is not None)
+            ):
+                raise ValueError("Exact completed Valuation Branch required")
+            valuation_refs = [valuation["branch_ref"]]
+            if valuation["result_ref"] is not None:
+                valuation_refs.append(valuation["result_ref"])
+        elif necessity != "NOT_REQUIRED" or valuation is not None or command.valuation_branch_ref:
+            raise ValueError("Unknown necessity or unrelated valuation refused")
+        candidate = command.candidate
+        if candidate is not None and (
+            candidate.thesis_ref.model_dump() != thesis["thesis_ref"]
+            or [r.model_dump() for r in candidate.valuation_refs] != valuation_refs
+            or candidate.instrument != thesis["input_dimensions"]["scope"]["instrument"]
+            or candidate.policy_context_ref != command.policy_context_ref
+            or candidate.portfolio_context_ref != command.portfolio_context.context_ref
+            or candidate.expires_at != command.expires_at
+        ):
+>           raise ValueError("Candidate must preserve exact consumed scope/refs/expiry")
+E           ValueError: Candidate must preserve exact consumed scope/refs/expiry
+
+src\trading_system\decision\application.py:61: ValueError
+__________________ test_snapshot_corruption_blocks_recovery ___________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002CC58C0EBE0>
+
+    def test_snapshot_corruption_blocks_recovery(research: ResearchHarness) -> None:
+        d = DecisionHarness(research)
+        command, _ = d.command(necessity="NOT_REQUIRED")
+>       run = d.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_decision_integration.py:270:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_decision_integration.py:121: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:86: in freeze
+    frozen = self._resolve(c, command)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:70: in _resolve
+    evaluate(command, thesis, valuation, policy)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = DecisionCommand(provenance='SYNTHETIC_TEST', decision_id='80f7985f-356d-40f1-9716-78d3d89edb13', thesis_ref=Assessment...9e060115', version='1'), policy_context_ref=VersionRef(object_id='cf24d8d0-8f45-4132-b6a9-b6b4a3f0eb2a', version='1')))
+thesis = {'owner': 'thesis', 'contract_version': 'thesis.version@1', 'thesis_ref': {'object_id': '00a0442e-15a8-4fc6-8f84-e1cff9d7bcb0', 'version': '1'}, 'applicability': 'SYNTHETIC_TEST_ONLY', ...}
+valuation = None
+policy = {'evaluation_ref': {'object_id': 'a3e31766-0044-43aa-848d-c0cc1149bca4', 'version': '1'}, 'policy_snapshot_ref': {'obj...0eb2a', 'version': '1'}, 'policy_version': 'cd780435-060b-4d30-92e6-457a98f41a0c', 'method': 'investment-scope@1', ...}
+
+    def evaluate(
+        command: DecisionCommand,
+        thesis: dict[str, Any],
+        valuation: dict[str, Any] | None,
+        policy: dict[str, Any],
+    ) -> dict[str, Any]:
+        declaration = command.declaration
+        if (
+            thesis["owner"] != "thesis"
+            or thesis["contract_version"] != "thesis.version@1"
+            or thesis["applicability"] != "SYNTHETIC_TEST_ONLY"
+            or thesis["thesis_ref"] != command.thesis_ref.model_dump()
+            or policy != thesis["policy"]
+            or policy["policy_snapshot_ref"] != command.policy_context_ref.model_dump()
+            or policy["decision"]["outcome"] != "PASS"
+        ):
+            raise ValueError("Exact synthetic Thesis and allowed frozen Policy required")
+        refs = [r.model_dump() for r in declaration.basis_refs]
+        if (
+            len({(r["object_id"], r["version"]) for r in refs}) != len(refs)
+            or any(r not in thesis["evidence_refs"] for r in refs)
+            or declaration.readiness != "READY"
+            or not declaration.challenge_checked
+        ):
+            raise ValueError("Unknown/blocked/unchecked declarations cannot complete Decision")
+        necessity = thesis["valuation_requirement"]["necessity"]
+        valuation_refs: list[dict[str, str]] = []
+        if necessity == "REQUIRED":
+            if (
+                valuation is None
+                or command.valuation_branch_ref is None
+                or valuation["branch_ref"] != command.valuation_branch_ref.model_dump()
+                or valuation["requirement_ref"] != thesis["valuation_requirement"]["requirement_ref"]
+                or not valuation["business_completed"]
+                or valuation["outcome"] not in {"FORMED", "BUSINESS_NOT_ESTIMABLE"}
+                or (valuation["outcome"] == "FORMED") != (valuation["result_ref"] is not None)
+            ):
+                raise ValueError("Exact completed Valuation Branch required")
+            valuation_refs = [valuation["branch_ref"]]
+            if valuation["result_ref"] is not None:
+                valuation_refs.append(valuation["result_ref"])
+        elif necessity != "NOT_REQUIRED" or valuation is not None or command.valuation_branch_ref:
+            raise ValueError("Unknown necessity or unrelated valuation refused")
+        candidate = command.candidate
+        if candidate is not None and (
+            candidate.thesis_ref.model_dump() != thesis["thesis_ref"]
+            or [r.model_dump() for r in candidate.valuation_refs] != valuation_refs
+            or candidate.instrument != thesis["input_dimensions"]["scope"]["instrument"]
+            or candidate.policy_context_ref != command.policy_context_ref
+            or candidate.portfolio_context_ref != command.portfolio_context.context_ref
+            or candidate.expires_at != command.expires_at
+        ):
+>           raise ValueError("Candidate must preserve exact consumed scope/refs/expiry")
+E           ValueError: Candidate must preserve exact consumed scope/refs/expiry
+
+src\trading_system\decision\application.py:61: ValueError
+______________________ test_cli_restart_and_append_only _______________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002CC5842E050>
+
+    def test_cli_restart_and_append_only(research: ResearchHarness) -> None:
+        d = DecisionHarness(research)
+        command, _ = d.command(necessity="NOT_REQUIRED", proposal=False)
+        path = research.cas.root.parent / ("decision-" + str(uuid4()) + ".json")
+        path.write_text(json.dumps(command), encoding="utf-8")
+        args = [
+            sys.executable,
+            "-m",
+            "trading_system.cli",
+            "decision-submit",
+            "--command-file",
+            str(path),
+            "--key",
+            str(uuid4()),
+            "--max-attempts",
+            "3",
+            "--elapsed-seconds",
+            "600",
+            "--lease-seconds",
+            "30",
+            "--backoff-seconds",
+            "0",
+            "--limit",
+            "1",
+        ]
+        result = subprocess.run(args, env=dict(os.environ), capture_output=True, text=True, check=False)
+>       output = json.loads(require_private_result(result))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_decision_integration.py:312:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\__init__.py:352: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:345: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <json.decoder.JSONDecoder object at 0x000002CC50DA6270>, s = '', idx = 0
+
+    def raw_decode(self, s, idx=0):
+        """Decode a JSON document from ``s`` (a ``str`` beginning with
+        a JSON document) and return a 2-tuple of the Python
+        representation and the index in ``s`` where the document ended.
+
+        This can be used to decode a JSON document from a string that may
+        have extraneous data at the end.
+
+        """
+        try:
+            obj, end = self.scan_once(s, idx)
+        except StopIteration as err:
+>           raise JSONDecodeError("Expecting value", s, err.value) from None
+E           json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:363: JSONDecodeError
+=========================== short test summary info ===========================
+FAILED tests/test_decision_integration.py::test_actual_outcomes_exact_semantics_and_no_new_model_call[REQUIRED-False-True]
+FAILED tests/test_decision_integration.py::test_actual_outcomes_exact_semantics_and_no_new_model_call[NOT_REQUIRED-False-True]
+FAILED tests/test_decision_integration.py::test_committed_recovery_after_revocation_and_unpublished_blocked
+FAILED tests/test_decision_integration.py::test_atomic_rollback_then_retry - ...
+FAILED tests/test_decision_integration.py::test_snapshot_corruption_blocks_recovery
+FAILED tests/test_decision_integration.py::test_cli_restart_and_append_only
+6 failed, 3 passed in 38.51s

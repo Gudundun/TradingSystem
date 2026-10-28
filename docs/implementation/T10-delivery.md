@@ -10,7 +10,7 @@
 
 基线内 AGENTS、README、invariants、implementation README、IP-6D §4.12–4.13、T10 DAG（T09/T06/T07）、开工门、冻结 prebuild 01 §5.5 / 02 Owner 表、Git Workflow、ADR-005/006、模型能力策略已读取。PR29 `30ac17e:docs/workflows/project-coordination-v1.md` 只读采用用户确认的新调度原则；不合并该分支。T09 仍保留真实适用性、Strict PIT、投资价值及消费者准入 UNKNOWN；不因上游发布而消除。复用 T02 Runtime、T07 Policy 与 T09 Owner，T06 Fake 记录经上游原样保留，不再调用外部模型。
 
-当前业务决定待用户回答：建议用显式 SYNTHETIC 操作者声明 readiness / 支持反证检查 / outcome 依据；不自行决定真实阈值。不依赖该回答的候选契约可先实施。
+2026-10-28 用户明确采用：显式 SYNTHETIC 操作者声明 readiness / 支持反证检查 / outcome 依据；不自行决定真实阈值。Portfolio context 明确为非 PortfolioState 的测试引用。声明与上游 UNKNOWN 分开保存。该采用解锁本票 TEST 主链，不授权真实投资规则或下游 Authority。
 
 ## 自然开发包与冻结候选接口
 
@@ -20,4 +20,29 @@ B 白名单 `src/trading_system/decision/candidate.py` 与 `tests/test_decision_
 
 ## 当前证据与未完成
 
-尚未实现主链，尚未测试/独审/PR/Pre-merge。工程完成、真实业务完成和实际价值分别判断。模型目录/选项不是实际后端或费用证据；Token、耗时、费用无关联遥测时 UNKNOWN。
+以下逐阶段追加，保留早期未实现状态作为历史，不从工程证据推断真实投资或用户价值。
+
+## 实现与实际新增能力
+
+新增 Decision Owner 的 TEST 输入快照、Result、不可执行 Proposal/Candidate、Publication/Outbox 五表，迁移 `0011_decision`。复用 T02 原子提交/幂等/恢复；T09 提供公开精确 Branch 读取端口，原 Owner 重放实际 Result 与上游链；T07 读取精确冻结 Policy，新发布受撤销限制。CLI 复用现有 composition root，入口和限制见 [Decision 使用说明](../development/decision.md)。不创建 PortfolioPlan、最终仓位、权限、执行或真实 PortfolioState，不新增外部模型调用。
+
+NO_ACTION 与 Proposal 均要求明确 TEST 操作者、READY、支持/反证检查、精确 Evidence basis 和业务理由。上游 validity/readiness/consumer_acceptance/Strict PIT/投资价值保持 UNKNOWN；声明另存，不倒推真实 Thesis 准入。REQUIRED 消费实际完成 Branch（FORMED 同时包含实际 ResultRef；BNE 不造数值 Result），NOT_REQUIRED 允许无估值，失败/NOT_RUN/未知必要性拒绝完成。候选完整保留语义与上下文 refs；不把结构完整说成组合适配性已证明。
+
+## B 包接收与模型反馈
+
+[T10-B｜候选结构与负例｜DeepSeek High](t3-thread://v1/thread:delegated-task:command%3Amcp%3A1159d2db-204b-425b-bb5b-8a27b166cca3%3Adelegate-task%3At10-candidate-b-20261028-01) 已 completed。实际隔离 `C:\Users\tanghulu\.t3\worktrees\T10-20261028-163908\t3-77e3ed31`、branch `t3/portfolio-candidate-handoff`、base `6f334d938294aa7c4d3d08f308dbf8bb327c7f6a`；平台 project root 是本 clone，非历史保护位置。实际 Provider `acpRegistry_deepseek_harness` / model `["deepseek-official","deepseek-v4-flash"]` / `reasoning_effort=high`，原报告见 [B 完整回执](evidence/t10-b-report.md)。配置不是后端/计费证明，Token/费用 UNKNOWN，没有购买额度或启用真实业务服务。
+
+主线独立检查两文件范围、内容及原哈希：candidate `722caab02d9b12d317cac110f2cbcf5eda0637295d232d9e373cde8da7d3d2ab`；tests `675c36fc2323e0b0bcb0cea28c46f6eb849c8bbd8ae87010a0e853c27e5f67ea`。仅取回这两文件，未改写 B 实现；主线复跑目标测试/架构通过。B 自测43项通过，沙箱 tmp_path 权限导致其 pytest 架构测试失败，直接守卫检查通过；不能把直接守卫等价为原 pytest 成功。主 clone 实际架构测试已补验通过。B 环境缓存/7个ACL拒绝临时目录保留，不清理。
+
+开发自然包实际 A=Sol 主链1包、B=DeepSeek 候选结构1包；目前两包均已实现并有主线运行验证，按包计 Sol 1/2（50%）、DeepSeek 1/2（50%）。这不是 Token/成本/贡献占比。B 返工0、Sol重写/接管0；Sol 主链首轮引用比较与 CLI 测试入口错误由 Sol 在原包修正，不算接管 B。后续建议仅支持扩大相近局部结构任务样本，不据一次成功推断复杂恢复能力。正式独审另列，不计开发分母。耗时只保留实际回执的局部测试时长；总开发耗时/费用 UNKNOWN。
+
+## 实际验证与原始失败
+
+- [首轮 PostgreSQL](evidence/t10-r0-pg.txt)：3 passed / 6 failed / 38.51s / exit1。主链把 VersionRef 与 AssessmentRef 的类差异误判为引用不相等，修正为精确字段比较；CLI 测试误用不调用 main 的 python -m 路径，改用已安装 system 入口。候选时间按规范化 JSON 比较，不放宽语义。
+- [修正 PostgreSQL](evidence/t10-r0-corrected-pg.txt)：9 passed / 38.82s / exit0。实际 PDF→T04→T07→Fake T06→T08→T09→T10；数值/BNE/NOT_REQUIRED、完整候选、NO_ACTION、错引用/UNKNOWN/过期拒绝、无新增模型调用、同键复用、原子回滚重试、已发布+丢完成+撤销恢复、未发布撤销阻断、CAS损坏、CLI重启、append-only。
+- [准入后过期](evidence/t10-expiry-pg.txt)：1 passed / 8.59s / exit0。显式注入过期观察时间；不睡眠、不修改冻结输入，已发布补完成，未发布阻断。不是实际等待到未来日期。
+- [纯逻辑及架构](evidence/t10-unit-architecture.txt)：82 passed / 0.69s / exit0。包括 B 43项、Decision业务负例、仓库架构与故意非法夹具。Decision 禁止定义 Plan/Action/Authorization 或依赖下游 Authority 模块。
+- [迁移初轮](evidence/t10-migration-checks.txt)：测试节点名写错，0项执行 / exit4；[正确节点复验](evidence/t10-migration-corrected.txt)：5 passed / 18.12s / exit0，空库两次upgrade、65表、精确0011版本、健康检查/隔离/事务。只停止本票自有 PostgreSQL 服务，runtime/凭据/原始材料保留仓库外。
+- [pre-commit](evidence/t10-precommit.txt)：Ruff lint/format、strict mypy、architecture四项通过。日志副本统一UTF-8/LF并去行尾空白，已核查不含本票TEST密码值；原始失败和限制保留。
+
+上述是提交前相同代码树运行；最终固定 SHA 的检查/独审/CI 另列，不写成尚未发生的验收。当前尚未 Push/PR/独审/Pre-merge；真实投资规则、PortfolioState、真实Strict PIT、业务准入与实际价值仍未验证。
