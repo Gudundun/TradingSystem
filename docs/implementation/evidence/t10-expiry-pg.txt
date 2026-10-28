@@ -1,0 +1,5 @@
+{"command": ["D:\\TradingSystem_Development\\T10-20261028-163908\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T10-runtime\\integration-bae4d0e4-a8c9-4d42-83bc-69cadb67b73b\\runtime", "--port", "63653"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T10-20261028-163908\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T10-runtime\\integration-bae4d0e4-a8c9-4d42-83bc-69cadb67b73b\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+1 passed in 8.59s

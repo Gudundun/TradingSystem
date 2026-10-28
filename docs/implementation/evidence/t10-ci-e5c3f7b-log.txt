@@ -1,0 +1,483 @@
+quality	Set up job	﻿2026-10-28T11:50:58.7012853Z Current runner version: '2.338.0'
+quality	Set up job	2026-10-28T11:50:58.7047787Z ##[group]Runner Image Provisioner
+quality	Set up job	2026-10-28T11:50:58.7048969Z Hosted Compute Agent
+quality	Set up job	2026-10-28T11:50:58.7049895Z Version: 20261021.618
+quality	Set up job	2026-10-28T11:50:58.7050782Z Commit: 21505ad2541d5be6135ed84fc33697146cf75b8e
+quality	Set up job	2026-10-28T11:50:58.7052104Z Build Date: 2026-10-21T00:45:21Z
+quality	Set up job	2026-10-28T11:50:58.7053038Z Worker ID: {c8eec88c-e542-4ecb-83de-930c2e3a6ca4}
+quality	Set up job	2026-10-28T11:50:58.7054007Z Region: westcentralus
+quality	Set up job	2026-10-28T11:50:58.7054783Z Cloud: Azure
+quality	Set up job	2026-10-28T11:50:58.7055498Z ##[endgroup]
+quality	Set up job	2026-10-28T11:50:58.7057880Z ##[group]Operating System
+quality	Set up job	2026-10-28T11:50:58.7058817Z Ubuntu
+quality	Set up job	2026-10-28T11:50:58.7059555Z 24.04.5
+quality	Set up job	2026-10-28T11:50:58.7060303Z LTS
+quality	Set up job	2026-10-28T11:50:58.7061145Z ##[endgroup]
+quality	Set up job	2026-10-28T11:50:58.7061900Z ##[group]Runner Image
+quality	Set up job	2026-10-28T11:50:58.7062795Z Image: ubuntu-24.04
+quality	Set up job	2026-10-28T11:50:58.7063530Z Version: 20261012.334.1
+quality	Set up job	2026-10-28T11:50:58.7064986Z Included Software: https://github.com/actions/runner-images/blob/ubuntu24/20261012.334/images/ubuntu/Ubuntu2404-Readme.md
+quality	Set up job	2026-10-28T11:50:58.7067345Z Image Release: https://github.com/actions/runner-images/releases/tag/ubuntu24%2F20261012.334
+quality	Set up job	2026-10-28T11:50:58.7068665Z ##[endgroup]
+quality	Set up job	2026-10-28T11:50:58.7070104Z ##[group]GITHUB_TOKEN Permissions
+quality	Set up job	2026-10-28T11:50:58.7073118Z Contents: read
+quality	Set up job	2026-10-28T11:50:58.7073907Z Metadata: read
+quality	Set up job	2026-10-28T11:50:58.7074718Z ##[endgroup]
+quality	Set up job	2026-10-28T11:50:58.7077498Z Secret source: Actions
+quality	Set up job	2026-10-28T11:50:58.7078881Z Cache mode: write
+quality	Set up job	2026-10-28T11:50:58.7079822Z Prepare workflow directory
+quality	Set up job	2026-10-28T11:50:58.7536080Z Prepare all required actions
+quality	Set up job	2026-10-28T11:50:58.7605114Z Getting action download info
+quality	Set up job	2026-10-28T11:50:59.1501515Z Download action repository 'actions/checkout@v4' (SHA:11d5960a326750d5838078e36cf38b85af677262)
+quality	Set up job	2026-10-28T11:50:59.3963142Z Download action repository 'astral-sh/setup-uv@v6' (SHA:d0cc045d04ccac9d8b7881df0226f9e82c39688e)
+quality	Set up job	2026-10-28T11:51:00.5589326Z Complete job name: quality
+quality	Run actions/checkout@v4	﻿2026-10-28T11:51:00.6599303Z ##[group]Run actions/checkout@v4
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6601514Z with:
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6602955Z   repository: Gudundun/TradingSystem
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6615845Z   token: ***
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6617245Z   ssh-strict: true
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6618487Z   ssh-user: git
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6619873Z   persist-credentials: true
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6621428Z   clean: true
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6622950Z   sparse-checkout-cone-mode: true
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6624592Z   fetch-depth: 1
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6625876Z   fetch-tags: false
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6627237Z   show-progress: true
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6628649Z   lfs: false
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6630040Z   submodules: false
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6631841Z   set-safe-directory: true
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6633547Z   allow-unsafe-pr-checkout: false
+quality	Run actions/checkout@v4	2026-10-28T11:51:00.6635786Z ##[endgroup]
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1160555Z Syncing repository: Gudundun/TradingSystem
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1165093Z ##[group]Getting Git version info
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1167121Z Working directory is '/home/runner/work/TradingSystem/TradingSystem'
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1170245Z [command]/usr/bin/git version
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1171718Z git version 2.55.0
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1176060Z ##[endgroup]
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1184681Z Temporarily overriding HOME='/home/runner/work/_temp/0e913721-d98c-4d52-88ad-b6d6f55059f1' before making global git config changes
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1187910Z Adding repository directory to the temporary git global config as a safe directory
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1189955Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/TradingSystem/TradingSystem
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1193362Z Deleting the contents of '/home/runner/work/TradingSystem/TradingSystem'
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1195272Z ##[group]Initializing the repository
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1196593Z [command]/usr/bin/git init /home/runner/work/TradingSystem/TradingSystem
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1198212Z hint: Using 'master' as the name for the initial branch. This default branch name
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1199851Z hint: will change to "main" in Git 3.0. To configure the initial branch name
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1213679Z hint: to use in all of your new repositories, which will suppress this warning,
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1216403Z hint: call:
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1218468Z hint:
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1220119Z hint: 	git config --global init.defaultBranch <name>
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1222998Z hint:
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1224806Z hint: Names commonly chosen instead of 'master' are 'main', 'trunk' and
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1227952Z hint: 'development'. The just-created branch can be renamed via this command:
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1230019Z hint:
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1231941Z hint: 	git branch -m <name>
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1233445Z hint:
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1235410Z hint: Disable this message with "git config set advice.defaultBranchName false"
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1238309Z Initialized empty Git repository in /home/runner/work/TradingSystem/TradingSystem/.git/
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1244350Z [command]/usr/bin/git remote add origin https://github.com/Gudundun/TradingSystem
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1249695Z ##[endgroup]
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1252544Z ##[group]Disabling automatic garbage collection
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1262630Z [command]/usr/bin/git config --local gc.auto 0
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1275987Z ##[endgroup]
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1278051Z ##[group]Setting up auth
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1279869Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1285420Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1289932Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1295956Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1311456Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1317759Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1495969Z [command]/usr/bin/git config --local http.https://github.com/.extraheader AUTHORIZATION: basic ***
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1542223Z ##[endgroup]
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1544955Z ##[group]Fetching the repository
+quality	Run actions/checkout@v4	2026-10-28T11:51:01.1548607Z [command]/usr/bin/git -c protocol.version=2 fetch --no-tags --prune --no-recurse-submodules --depth=1 origin +959e4d645e9b9c5fbf02cd2e44504679292c8d2d:refs/remotes/pull/30/merge
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2050540Z From https://github.com/Gudundun/TradingSystem
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2052225Z  * [new ref]         959e4d645e9b9c5fbf02cd2e44504679292c8d2d -> pull/30/merge
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2055159Z ##[endgroup]
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2055994Z ##[group]Determining the checkout info
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2057494Z ##[endgroup]
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2065533Z [command]/usr/bin/git sparse-checkout disable
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2121824Z [command]/usr/bin/git config --local --unset-all extensions.worktreeConfig
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2326278Z ##[group]Checking out the ref
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2327065Z [command]/usr/bin/git checkout --progress --force refs/remotes/pull/30/merge
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2797707Z Note: switching to 'refs/remotes/pull/30/merge'.
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2798811Z
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2799388Z You are in 'detached HEAD' state. You can look around, make experimental
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2800306Z changes and commit them, and you can discard any commits you make in this
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2801399Z state without impacting any branches by switching back to a branch.
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2802034Z
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2802565Z If you want to create a new branch to retain commits you create, you may
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2812798Z do so (now or later) by using -c with the switch command. Example:
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2813616Z
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2813992Z   git switch -c <new-branch-name>
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2831558Z
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2839942Z Or undo this operation with:
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2840596Z
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2841257Z   git switch -
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2841567Z
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2842122Z Turn off this advice by setting config variable advice.detachedHead to false
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2842615Z
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2843192Z HEAD is now at 959e4d6 Merge e5c3f7b6c22812d15441fb2e161cfceecb53472b into 0e4d9929e62406be731ff614ff6dbf8973ddca10
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2849671Z ##[endgroup]
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2855652Z [command]/usr/bin/git log -1 --format=%H
+quality	Run actions/checkout@v4	2026-10-28T11:51:02.2881292Z 959e4d645e9b9c5fbf02cd2e44504679292c8d2d
+quality	Run astral-sh/setup-uv@v6	﻿2026-10-28T11:51:02.3174938Z ##[group]Run astral-sh/setup-uv@v6
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3175298Z with:
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3175570Z   version: 0.12.3
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3175866Z   activate-environment: false
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3176265Z   working-directory: /home/runner/work/TradingSystem/TradingSystem
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3176697Z   server-url: https://github.com
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3179424Z   github-token: ***
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3179725Z   enable-cache: auto
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3180297Z   cache-dependency-glob: **/*requirements*.txt
+quality	Run astral-sh/setup-uv@v6	**/*requirements*.in
+quality	Run astral-sh/setup-uv@v6	**/*constraints*.txt
+quality	Run astral-sh/setup-uv@v6	**/*constraints*.in
+quality	Run astral-sh/setup-uv@v6	**/pyproject.toml
+quality	Run astral-sh/setup-uv@v6	**/uv.lock
+quality	Run astral-sh/setup-uv@v6	**/*.py.lock
+quality	Run astral-sh/setup-uv@v6
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3181049Z   restore-cache: true
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3181340Z   save-cache: true
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3181602Z   prune-cache: true
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3181884Z   ignore-nothing-to-cache: false
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3182198Z   ignore-empty-workdir: false
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3182514Z   add-problem-matchers: true
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.3182806Z ##[endgroup]
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.5874513Z (node:2130) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.5877870Z (Use `node --trace-deprecation ...` to show where the warning was created)
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.6226941Z manifest-file not provided, reading from local file.
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.6229216Z manifest-file does not contain version 0.12.3, arch x86_64, platform unknown-linux-gnu. Falling back to GitHub releases.
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:02.6235965Z Downloading uv from "https://github.com/astral-sh/uv/releases/download/0.12.3/uv-x86_64-unknown-linux-gnu.tar.gz" ...
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:03.2175597Z [command]/usr/bin/tar xz --warning=no-unknown-keyword --overwrite -C /home/runner/work/_temp/d632cb2c-5c28-417d-a233-409c4506dc68 -f /home/runner/work/_temp/87ebf966-eb08-415e-8fec-8be1aeba35f8
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.0682017Z Added /home/runner/.local/bin to the path
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.0682996Z Added /opt/hostedtoolcache/uv/0.12.3/x86_64 to the path
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.0712519Z Set UV_CACHE_DIR to /home/runner/work/_temp/setup-uv-cache
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.0713129Z Successfully installed uv version 0.12.3
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.0715311Z Searching files using cache dependency glob: /home/runner/work/TradingSystem/TradingSystem/**/*requirements*.txt,/home/runner/work/TradingSystem/TradingSystem/**/*requirements*.in,/home/runner/work/TradingSystem/TradingSystem/**/*constraints*.txt,/home/runner/work/TradingSystem/TradingSystem/**/*constraints*.in,/home/runner/work/TradingSystem/TradingSystem/**/pyproject.toml,/home/runner/work/TradingSystem/TradingSystem/**/uv.lock,/home/runner/work/TradingSystem/TradingSystem/**/*.py.lock
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.3572578Z /home/runner/work/TradingSystem/TradingSystem/pyproject.toml
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.3787384Z /home/runner/work/TradingSystem/TradingSystem/uv.lock
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.4100828Z Found 2 files to hash.
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.5153773Z Trying to restore uv cache from GitHub Actions cache with key: setup-uv-1-x86_64-unknown-linux-gnu-unknown-pruned-9ea862e8c33f8d3293c3cb64fab1ff29e98af2af0ade2a5abf0fe9d0869af392
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.7078633Z Cache hit for: setup-uv-1-x86_64-unknown-linux-gnu-unknown-pruned-9ea862e8c33f8d3293c3cb64fab1ff29e98af2af0ade2a5abf0fe9d0869af392
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:04.7262326Z (node:2130) [DEP0169] DeprecationWarning: `url.parse()` behavior is not standardized and prone to errors that have security implications. Use the WHATWG URL API instead. CVEs are not issued for `url.parse()` vulnerabilities.
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:05.1137492Z Received 83733 of 83733 (100.0%), 0.5 MBs/sec
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:05.1138121Z Cache Size: ~0 MB (83733 B)
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:05.1161587Z [command]/usr/bin/tar -xf /home/runner/work/_temp/bef8725e-8e15-4eea-97f6-b2e816a4dc20/cache.tzst -P -C /home/runner/work/TradingSystem/TradingSystem --use-compress-program unzstd
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:05.1251451Z Cache restored successfully
+quality	Run astral-sh/setup-uv@v6	2026-10-28T11:51:05.1256867Z uv cache restored from GitHub Actions cache with key: setup-uv-1-x86_64-unknown-linux-gnu-unknown-pruned-9ea862e8c33f8d3293c3cb64fab1ff29e98af2af0ade2a5abf0fe9d0869af392
+quality	Run uv sync --locked	﻿2026-10-28T11:51:05.1374410Z ##[group]Run uv sync --locked
+quality	Run uv sync --locked	2026-10-28T11:51:05.1374798Z ^[[36;1muv sync --locked^[[0m
+quality	Run uv sync --locked	2026-10-28T11:51:05.1552614Z shell: /usr/bin/bash -e {0}
+quality	Run uv sync --locked	2026-10-28T11:51:05.1552913Z env:
+quality	Run uv sync --locked	2026-10-28T11:51:05.1553185Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Run uv sync --locked	2026-10-28T11:51:05.1553505Z ##[endgroup]
+quality	Run uv sync --locked	2026-10-28T11:51:05.3395237Z Downloading cpython-3.14.7-linux-x86_64-gnu (download) (34.3MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.2923097Z  Downloaded cpython-3.14.7-linux-x86_64-gnu (download)
+quality	Run uv sync --locked	2026-10-28T11:51:06.5055030Z Using CPython 3.14.7
+quality	Run uv sync --locked	2026-10-28T11:51:06.5055896Z Creating virtual environment at: .venv
+quality	Run uv sync --locked	2026-10-28T11:51:06.5088734Z Resolved 41 packages in 0.73ms
+quality	Run uv sync --locked	2026-10-28T11:51:06.5178328Z    Building trading-system @ file:///home/runner/work/TradingSystem/TradingSystem
+quality	Run uv sync --locked	2026-10-28T11:51:06.6173920Z Downloading psycopg-binary (5.0MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.6174820Z Downloading pygments (1.2MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.6176273Z Downloading mypy (14.7MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.6187885Z Downloading ruff (9.9MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.6188609Z Downloading ast-serialize (1.3MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.6189067Z Downloading pillow (6.8MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.6206127Z Downloading reportlab (1.9MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.6206927Z Downloading pydantic-core (2.1MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.6207743Z Downloading sqlalchemy (4.4MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.6208380Z Downloading virtualenv (5.3MiB)
+quality	Run uv sync --locked	2026-10-28T11:51:06.9077693Z  Downloaded ast-serialize
+quality	Run uv sync --locked	2026-10-28T11:51:06.9877792Z  Downloaded pydantic-core
+quality	Run uv sync --locked	2026-10-28T11:51:07.3657985Z  Downloaded virtualenv
+quality	Run uv sync --locked	2026-10-28T11:51:07.4025375Z  Downloaded psycopg-binary
+quality	Run uv sync --locked	2026-10-28T11:51:07.4048811Z  Downloaded ruff
+quality	Run uv sync --locked	2026-10-28T11:51:07.4151859Z  Downloaded reportlab
+quality	Run uv sync --locked	2026-10-28T11:51:07.4271614Z  Downloaded pillow
+quality	Run uv sync --locked	2026-10-28T11:51:07.4549854Z  Downloaded sqlalchemy
+quality	Run uv sync --locked	2026-10-28T11:51:07.4606861Z  Downloaded pygments
+quality	Run uv sync --locked	2026-10-28T11:51:07.6169195Z  Downloaded mypy
+quality	Run uv sync --locked	2026-10-28T11:51:07.8505449Z       Built trading-system @ file:///home/runner/work/TradingSystem/TradingSystem
+quality	Run uv sync --locked	2026-10-28T11:51:07.8515542Z Prepared 39 packages in 1.34s
+quality	Run uv sync --locked	2026-10-28T11:51:07.8868116Z Installed 39 packages in 35ms
+quality	Run uv sync --locked	2026-10-28T11:51:07.8868994Z  + alembic==1.20.1
+quality	Run uv sync --locked	2026-10-28T11:51:07.8869465Z  + annotated-types==0.8.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8869978Z  + ast-serialize==0.13.1
+quality	Run uv sync --locked	2026-10-28T11:51:07.8870430Z  + cfgv==3.5.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8871087Z  + charset-normalizer==3.5.2
+quality	Run uv sync --locked	2026-10-28T11:51:07.8871585Z  + distlib==0.4.4
+quality	Run uv sync --locked	2026-10-28T11:51:07.8872007Z  + filelock==4.2.4
+quality	Run uv sync --locked	2026-10-28T11:51:07.8872414Z  + identify==2.6.20
+quality	Run uv sync --locked	2026-10-28T11:51:07.8872821Z  + iniconfig==2.3.1
+quality	Run uv sync --locked	2026-10-28T11:51:07.8873226Z  + librt==0.16.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8873632Z  + mako==1.4.3
+quality	Run uv sync --locked	2026-10-28T11:51:07.8874039Z  + markupsafe==3.0.4
+quality	Run uv sync --locked	2026-10-28T11:51:07.8874449Z  + mypy==2.4.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8874851Z  + mypy-extensions==1.1.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8875301Z  + nodeenv==1.11.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8875658Z  + packaging==26.3
+quality	Run uv sync --locked	2026-10-28T11:51:07.8876010Z  + pathspec==1.1.1
+quality	Run uv sync --locked	2026-10-28T11:51:07.8876905Z  + pillow==13.0.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8877422Z  + platformdirs==4.13.5
+quality	Run uv sync --locked	2026-10-28T11:51:07.8877861Z  + pluggy==1.7.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8878238Z  + pre-commit==4.7.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8878612Z  + psycopg==3.3.6
+quality	Run uv sync --locked	2026-10-28T11:51:07.8878994Z  + psycopg-binary==3.3.6
+quality	Run uv sync --locked	2026-10-28T11:51:07.8879409Z  + pydantic==2.14.1
+quality	Run uv sync --locked	2026-10-28T11:51:07.8879806Z  + pydantic-core==2.50.1
+quality	Run uv sync --locked	2026-10-28T11:51:07.8880498Z  + pydantic-settings==2.16.1
+quality	Run uv sync --locked	2026-10-28T11:51:07.8881075Z  + pygments==2.21.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8881491Z  + pypdf==6.21.2
+quality	Run uv sync --locked	2026-10-28T11:51:07.8881881Z  + pytest==9.1.1
+quality	Run uv sync --locked	2026-10-28T11:51:07.8882287Z  + python-discovery==1.6.4
+quality	Run uv sync --locked	2026-10-28T11:51:07.8882734Z  + python-dotenv==1.2.4
+quality	Run uv sync --locked	2026-10-28T11:51:07.8883150Z  + pyyaml==6.0.3
+quality	Run uv sync --locked	2026-10-28T11:51:07.8883531Z  + reportlab==4.5.1
+quality	Run uv sync --locked	2026-10-28T11:51:07.8883919Z  + ruff==0.17.1
+quality	Run uv sync --locked	2026-10-28T11:51:07.8884299Z  + sqlalchemy==2.1.6
+quality	Run uv sync --locked	2026-10-28T11:51:07.8884923Z  + trading-system==0.1.0 (from file:///home/runner/work/TradingSystem/TradingSystem)
+quality	Run uv sync --locked	2026-10-28T11:51:07.8885603Z  + typing-extensions==4.16.0
+quality	Run uv sync --locked	2026-10-28T11:51:07.8886067Z  + typing-inspection==0.4.4
+quality	Run uv sync --locked	2026-10-28T11:51:07.8886697Z  + virtualenv==21.14.12
+quality	Install PostgreSQL 18 client and server	﻿2026-10-28T11:51:07.9024428Z ##[group]Run printf 'Acquire::http::Timeout "20";\nAcquire::https::Timeout "20";\nAcquire::Retries "2";\n' | sudo tee /etc/apt/apt.conf.d/99-t01-network-bounds >/dev/null
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9025377Z ^[[36;1mprintf 'Acquire::http::Timeout "20";\nAcquire::https::Timeout "20";\nAcquire::Retries "2";\n' | sudo tee /etc/apt/apt.conf.d/99-t01-network-bounds >/dev/null^[[0m
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9026029Z ^[[36;1msudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y^[[0m
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9026413Z ^[[36;1msudo apt-get install -y postgresql-18^[[0m
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9067043Z shell: /usr/bin/bash -e {0}
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9067343Z env:
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9067617Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9067933Z ##[endgroup]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9344501Z This script will enable the PostgreSQL APT repository on apt.postgresql.org on
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9345447Z your system. The distribution codename used will be noble-pgdg.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9347708Z
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9348384Z Using keyring /usr/share/postgresql-common/pgdg/apt.postgresql.org.gpg
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9349253Z Writing /etc/apt/sources.list.d/pgdg.sources ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9364894Z
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:07.9365420Z Running apt-get update ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.0293719Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.0752727Z Hit:2 http://azure.archive.ubuntu.com/ubuntu noble InRelease
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.0852618Z Get:3 http://azure.archive.ubuntu.com/ubuntu noble-updates InRelease [126 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.0972745Z Get:4 http://azure.archive.ubuntu.com/ubuntu noble-backports InRelease [126 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.1050066Z Get:6 https://packages.microsoft.com/ubuntu/24.04/prod noble InRelease [3600 B]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.1152760Z Get:5 http://azure.archive.ubuntu.com/ubuntu noble-security InRelease [126 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.2094383Z Get:7 https://apt.postgresql.org/pub/repos/apt noble-pgdg InRelease [189 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.3183047Z Get:8 http://azure.archive.ubuntu.com/ubuntu noble-updates/main amd64 Packages [1406 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.3464594Z Get:9 http://azure.archive.ubuntu.com/ubuntu noble-updates/main Translation-en [310 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.3501546Z Get:10 http://azure.archive.ubuntu.com/ubuntu noble-updates/universe amd64 Packages [1707 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.3712125Z Get:11 http://azure.archive.ubuntu.com/ubuntu noble-updates/universe Translation-en [343 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.3751917Z Get:12 http://azure.archive.ubuntu.com/ubuntu noble-updates/restricted amd64 Packages [1809 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.3992120Z Get:13 http://azure.archive.ubuntu.com/ubuntu noble-updates/restricted Translation-en [411 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.4052093Z Get:14 http://azure.archive.ubuntu.com/ubuntu noble-updates/multiverse Translation-en [14.3 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.4551626Z Get:15 https://packages.microsoft.com/ubuntu/24.04/prod noble/main amd64 Packages [666 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.4739318Z Get:16 https://packages.microsoft.com/ubuntu/24.04/prod noble/main armhf Packages [12.4 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.4821927Z Get:17 https://packages.microsoft.com/ubuntu/24.04/prod noble/main arm64 Packages [602 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.5041968Z Get:18 http://azure.archive.ubuntu.com/ubuntu noble-security/main amd64 Packages [1146 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.5202062Z Get:19 http://azure.archive.ubuntu.com/ubuntu noble-security/main Translation-en [231 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.5251834Z Get:20 http://azure.archive.ubuntu.com/ubuntu noble-security/universe amd64 Packages [1223 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.5852493Z Get:21 http://azure.archive.ubuntu.com/ubuntu noble-security/universe Translation-en [246 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.5872889Z Get:22 http://azure.archive.ubuntu.com/ubuntu noble-security/restricted amd64 Packages [1713 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.6006526Z Get:23 http://azure.archive.ubuntu.com/ubuntu noble-security/restricted Translation-en [392 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:08.6041120Z Get:24 https://apt.postgresql.org/pub/repos/apt noble-pgdg/main amd64 Packages [909 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:13.7069883Z Fetched 13.7 MB in 2s (7593 kB/s)
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:14.6999154Z Reading package lists...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:14.7141146Z
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:14.7154184Z You can now start installing packages from apt.postgresql.org.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:14.7155510Z
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:14.7156149Z Have a look at https://wiki.postgresql.org/wiki/Apt for more information;
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:14.7157263Z most notably the FAQ at https://wiki.postgresql.org/wiki/Apt/FAQ
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:14.7385926Z Reading package lists...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:14.9647575Z Building dependency tree...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:14.9738241Z Reading state information...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.1436368Z The following additional packages will be installed:
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.1437210Z   liburing2 postgresql-18-jit postgresql-client-18
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.1438795Z Suggested packages:
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.1439497Z   postgresql-doc-18
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.1641465Z The following NEW packages will be installed:
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.1652706Z   liburing2 postgresql-18 postgresql-18-jit postgresql-client-18
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.1858420Z 0 upgraded, 4 newly installed, 0 to remove and 104 not upgraded.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.1865389Z Need to get 19.6 MB of archives.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.1872068Z After this operation, 71.9 MB of additional disk space will be used.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.1897878Z Get:1 file:/etc/apt/apt-mirrors.txt Mirrorlist [144 B]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.2637229Z Get:2 http://azure.archive.ubuntu.com/ubuntu noble/main amd64 liburing2 amd64 2.5-1build1 [21.1 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.4097149Z Get:3 https://apt.postgresql.org/pub/repos/apt noble-pgdg/main amd64 postgresql-client-18 amd64 18.6-1.pgdg24.04+2 [2114 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.5664855Z Get:4 https://apt.postgresql.org/pub/repos/apt noble-pgdg/main amd64 postgresql-18 amd64 18.6-1.pgdg24.04+2 [7577 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.6706383Z Get:5 https://apt.postgresql.org/pub/repos/apt noble-pgdg/main amd64 postgresql-18-jit amd64 18.6-1.pgdg24.04+2 [9924 kB]
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:15.9683289Z Preconfiguring packages ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0366956Z Fetched 19.6 MB in 1s (34.9 MB/s)
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0610872Z Selecting previously unselected package liburing2:amd64.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0849465Z (Reading database ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0851314Z (Reading database ... 5%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0851828Z (Reading database ... 10%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0852267Z (Reading database ... 15%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0852758Z (Reading database ... 20%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0853182Z (Reading database ... 25%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0854017Z (Reading database ... 30%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0854515Z (Reading database ... 35%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0854994Z (Reading database ... 40%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0855417Z (Reading database ... 45%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0856067Z (Reading database ... 50%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.0910013Z (Reading database ... 55%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.1941464Z (Reading database ... 60%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.4024031Z (Reading database ... 65%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.6037365Z (Reading database ... 70%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.8078633Z (Reading database ... 75%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:16.9915151Z (Reading database ... 80%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.1926781Z (Reading database ... 85%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.3790913Z (Reading database ... 90%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.5522808Z (Reading database ... 95%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.5523627Z (Reading database ... 100%
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.5524804Z (Reading database ... 203540 files and directories currently installed.)
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.5566029Z Preparing to unpack .../liburing2_2.5-1build1_amd64.deb ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.5822280Z Unpacking liburing2:amd64 (2.5-1build1) ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.6063020Z Selecting previously unselected package postgresql-client-18.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.6187302Z Preparing to unpack .../postgresql-client-18_18.6-1.pgdg24.04+2_amd64.deb ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.6202875Z Unpacking postgresql-client-18 (18.6-1.pgdg24.04+2) ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.8906289Z Selecting previously unselected package postgresql-18.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.9034446Z Preparing to unpack .../postgresql-18_18.6-1.pgdg24.04+2_amd64.deb ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:17.9068682Z Unpacking postgresql-18 (18.6-1.pgdg24.04+2) ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:18.7582318Z Selecting previously unselected package postgresql-18-jit.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:18.7710397Z Preparing to unpack .../postgresql-18-jit_18.6-1.pgdg24.04+2_amd64.deb ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:18.7728838Z Unpacking postgresql-18-jit (18.6-1.pgdg24.04+2) ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:19.5390059Z Setting up postgresql-client-18 (18.6-1.pgdg24.04+2) ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:19.8512020Z update-alternatives: using /usr/share/postgresql/18/man/man1/psql.1.gz to provide /usr/share/man/man1/psql.1.gz (psql.1.gz) in auto mode
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:19.8982164Z Setting up liburing2:amd64 (2.5-1build1) ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:19.9009111Z Setting up postgresql-18 (18.6-1.pgdg24.04+2) ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:20.7554184Z Setting up postgresql-18-jit (18.6-1.pgdg24.04+2) ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:20.7604626Z Processing triggers for libc-bin (2.39-0ubuntu8.9) ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:20.7958342Z Processing triggers for postgresql-common (293.pgdg24.04+1) ...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:20.8864137Z Building PostgreSQL dictionaries from installed myspell/hunspell packages...
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:20.8921460Z   en_us
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:21.1981746Z Removing obsolete dictionary files:
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:22.4783902Z
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:22.4784886Z Running kernel seems to be up-to-date.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:22.4785724Z
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:22.4786072Z No services need to be restarted.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:22.4786485Z
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:22.4786815Z No containers need to be restarted.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:22.4787238Z
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:22.4787554Z No user sessions are running outdated binaries.
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:22.4788023Z
+quality	Install PostgreSQL 18 client and server	2026-10-28T11:51:22.4788469Z No VM guests are running outdated hypervisor (qemu) binaries on this host.
+quality	Provision dedicated DEV and TEST	﻿2026-10-28T11:51:23.6008732Z ##[group]Run uv run --locked python scripts/provision_postgres.py --bin-dir /usr/lib/postgresql/18/bin --root "$RUNNER_TEMP/t01-runtime"
+quality	Provision dedicated DEV and TEST	2026-10-28T11:51:23.6009955Z ^[[36;1muv run --locked python scripts/provision_postgres.py --bin-dir /usr/lib/postgresql/18/bin --root "$RUNNER_TEMP/t01-runtime"^[[0m
+quality	Provision dedicated DEV and TEST	2026-10-28T11:51:23.6052045Z shell: /usr/bin/bash -e {0}
+quality	Provision dedicated DEV and TEST	2026-10-28T11:51:23.6052341Z env:
+quality	Provision dedicated DEV and TEST	2026-10-28T11:51:23.6052593Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Provision dedicated DEV and TEST	2026-10-28T11:51:23.6052889Z ##[endgroup]
+quality	Provision dedicated DEV and TEST	2026-10-28T11:51:25.8643166Z PostgreSQL DEV/TEST provisioned; DEV->TEST and TEST->DEV denied by PostgreSQL
+quality	Run uv run --locked ruff check src tests migrations scripts	﻿2026-10-28T11:51:25.9156801Z ##[group]Run uv run --locked ruff check src tests migrations scripts
+quality	Run uv run --locked ruff check src tests migrations scripts	2026-10-28T11:51:25.9157470Z ^[[36;1muv run --locked ruff check src tests migrations scripts^[[0m
+quality	Run uv run --locked ruff check src tests migrations scripts	2026-10-28T11:51:25.9215763Z shell: /usr/bin/bash -e {0}
+quality	Run uv run --locked ruff check src tests migrations scripts	2026-10-28T11:51:25.9216190Z env:
+quality	Run uv run --locked ruff check src tests migrations scripts	2026-10-28T11:51:25.9216594Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Run uv run --locked ruff check src tests migrations scripts	2026-10-28T11:51:25.9217054Z ##[endgroup]
+quality	Run uv run --locked ruff check src tests migrations scripts	2026-10-28T11:51:25.9742654Z All checks passed!
+quality	Run uv run --locked ruff format --check src tests migrations scripts	﻿2026-10-28T11:51:25.9806390Z ##[group]Run uv run --locked ruff format --check src tests migrations scripts
+quality	Run uv run --locked ruff format --check src tests migrations scripts	2026-10-28T11:51:25.9807200Z ^[[36;1muv run --locked ruff format --check src tests migrations scripts^[[0m
+quality	Run uv run --locked ruff format --check src tests migrations scripts	2026-10-28T11:51:25.9864595Z shell: /usr/bin/bash -e {0}
+quality	Run uv run --locked ruff format --check src tests migrations scripts	2026-10-28T11:51:25.9865016Z env:
+quality	Run uv run --locked ruff format --check src tests migrations scripts	2026-10-28T11:51:25.9865386Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Run uv run --locked ruff format --check src tests migrations scripts	2026-10-28T11:51:25.9865854Z ##[endgroup]
+quality	Run uv run --locked ruff format --check src tests migrations scripts	2026-10-28T11:51:26.0392875Z 126 files already formatted
+quality	Run uv run --locked mypy	﻿2026-10-28T11:51:26.0439451Z ##[group]Run uv run --locked mypy
+quality	Run uv run --locked mypy	2026-10-28T11:51:26.0439788Z ^[[36;1muv run --locked mypy^[[0m
+quality	Run uv run --locked mypy	2026-10-28T11:51:26.0480616Z shell: /usr/bin/bash -e {0}
+quality	Run uv run --locked mypy	2026-10-28T11:51:26.0480906Z env:
+quality	Run uv run --locked mypy	2026-10-28T11:51:26.0481404Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Run uv run --locked mypy	2026-10-28T11:51:26.0481719Z ##[endgroup]
+quality	Run uv run --locked mypy	2026-10-28T11:51:33.2472274Z Success: no issues found in 125 source files
+quality	Migrate DEV	﻿2026-10-28T11:51:33.2660009Z ##[group]Run uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment DEV -- uv run --locked alembic upgrade head
+quality	Migrate DEV	2026-10-28T11:51:33.2661992Z ^[[36;1muv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment DEV -- uv run --locked alembic upgrade head^[[0m
+quality	Migrate DEV	2026-10-28T11:51:33.2720022Z shell: /usr/bin/bash -e {0}
+quality	Migrate DEV	2026-10-28T11:51:33.2720539Z env:
+quality	Migrate DEV	2026-10-28T11:51:33.2721238Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Migrate DEV	2026-10-28T11:51:33.2721827Z ##[endgroup]
+quality	Full tests including real PostgreSQL migration	﻿2026-10-28T11:51:35.0496867Z ##[group]Run uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment TEST -- uv run --locked pytest
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:35.0497771Z ^[[36;1muv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment TEST -- uv run --locked pytest^[[0m
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:35.0537536Z shell: /usr/bin/bash -e {0}
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:35.0537960Z env:
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:35.0538303Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:35.0538684Z   TS_EXPECT_EMPTY_DB: 1
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:35.0539087Z ##[endgroup]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:37.0272108Z ============================= test session starts ==============================
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:37.0273491Z platform linux -- Python 3.14.7, pytest-9.1.1, pluggy-1.7.0
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:37.0274513Z rootdir: /home/runner/work/TradingSystem/TradingSystem
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:37.0275610Z configfile: pyproject.toml
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:37.0276295Z testpaths: tests
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:37.0276991Z plugins: platformdirs-4.13.5
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:37.0277897Z collected 630 items
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:37.0278364Z
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:38.2552489Z tests/test_postgres.py .                                                 [  0%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:38.3678819Z tests/test_architecture.py .........................                     [  4%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:38.3767067Z tests/test_decision.py ..............                                    [  6%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:38.3964521Z tests/test_decision_candidate.py ....................................... [ 12%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:51:38.3988535Z ....                                                                     [ 13%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:52:01.9819422Z tests/test_decision_integration.py ..........                            [ 14%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:52:05.1453641Z tests/test_evidence.py ........................                          [ 18%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:52:29.5292855Z tests/test_extraction_integration.py ....................                [ 21%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:52:29.7991884Z tests/test_extraction_pdf.py ........................................... [ 28%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:52:29.8989751Z ......................................                                   [ 34%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:52:29.9464978Z tests/test_foundation.py ...................                             [ 37%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:52:44.6131729Z tests/test_governance.py ..................                              [ 40%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:10.0673274Z tests/test_market_integration.py .............................           [ 45%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:10.0756345Z tests/test_market_reference.py ..............                            [ 47%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:10.0834605Z tests/test_market_reference_fixtures.py ..................               [ 50%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:10.0905283Z tests/test_model_contract.py ............                                [ 52%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:10.1121766Z tests/test_model_fake.py ............................................... [ 59%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:10.1144447Z ....                                                                     [ 60%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:18.3714391Z tests/test_model_gateway.py ................                             [ 62%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:18.3841950Z tests/test_policy_evaluator.py ..........................                [ 66%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:19.3452828Z tests/test_postgres.py ...                                               [ 67%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:19.3470726Z tests/test_postgres_diagnostics.py .                                     [ 67%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:19.5742501Z tests/test_private_failure_output.py .                                   [ 67%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:19.7115554Z tests/test_research.py ..............................                    [ 72%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:19.7299283Z tests/test_research_fake.py .....................................        [ 78%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:43.4046289Z tests/test_research_integration.py ..................                    [ 81%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:43.4150438Z tests/test_thesis_input.py ...................                           [ 84%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:50.4052714Z tests/test_thesis_input_integration.py ..                                [ 84%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:53:50.4144591Z tests/test_thesis_record.py .................                            [ 87%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:54:04.5560415Z tests/test_thesis_record_integration.py ............                     [ 89%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:54:04.6926418Z tests/test_valuation.py ...................                              [ 92%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:55:01.3944016Z tests/test_valuation_integration.py .....................                [ 95%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:55:04.8402508Z tests/test_workflow.py .....................                             [ 98%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:55:04.9812321Z tests/test_workflow_policy.py ........                                   [100%]
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:55:04.9813222Z
+quality	Full tests including real PostgreSQL migration	2026-10-28T11:55:04.9813607Z ======================= 630 passed in 209.24s (0:03:29) ========================
+quality	DEV health	﻿2026-10-28T11:55:05.1655350Z ##[group]Run uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment DEV -- uv run --locked system health
+quality	DEV health	2026-10-28T11:55:05.1656350Z ^[[36;1muv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment DEV -- uv run --locked system health^[[0m
+quality	DEV health	2026-10-28T11:55:05.1696986Z shell: /usr/bin/bash -e {0}
+quality	DEV health	2026-10-28T11:55:05.1697367Z env:
+quality	DEV health	2026-10-28T11:55:05.1697763Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	DEV health	2026-10-28T11:55:05.1698195Z ##[endgroup]
+quality	DEV health	2026-10-28T11:55:05.5889651Z {"timestamp": "2026-10-28T11:55:05.588182+00:00", "module": "platform", "operation": "system.health", "trace_id": "3c80ceab-90ed-4b5d-af43-6eb38790d457", "workflow_run_id": null, "request_id": null, "attempt_id": null, "failure_category": null, "duration": 0.09655219500001522, "details": {"ok": true, "environment": "DEV", "identity": {"database": "ai_investment_dev", "db_user": "ts_dev", "storage_namespace": "dev", "python": "3.14.7"}, "checks": {"configuration": {"ok": true}, "database": {"ok": true}, "identity": {"ok": true}, "revision": {"ok": true, "revision": "0011_decision"}, "storage": {"ok": true}}}}
+quality	Run uv run --locked pre-commit run --all-files	﻿2026-10-28T11:55:05.6905591Z ##[group]Run uv run --locked pre-commit run --all-files
+quality	Run uv run --locked pre-commit run --all-files	2026-10-28T11:55:05.6906091Z ^[[36;1muv run --locked pre-commit run --all-files^[[0m
+quality	Run uv run --locked pre-commit run --all-files	2026-10-28T11:55:05.6948304Z shell: /usr/bin/bash -e {0}
+quality	Run uv run --locked pre-commit run --all-files	2026-10-28T11:55:05.6948797Z env:
+quality	Run uv run --locked pre-commit run --all-files	2026-10-28T11:55:05.6949141Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Run uv run --locked pre-commit run --all-files	2026-10-28T11:55:05.6949558Z ##[endgroup]
+quality	Run uv run --locked pre-commit run --all-files	2026-10-28T11:55:06.0649037Z Ruff lint (locked).......................................................Passed
+quality	Run uv run --locked pre-commit run --all-files	2026-10-28T11:55:06.1335992Z Ruff format (locked).....................................................Passed
+quality	Run uv run --locked pre-commit run --all-files	2026-10-28T11:55:06.4022544Z mypy (locked)............................................................Passed
+quality	Run uv run --locked pre-commit run --all-files	2026-10-28T11:55:06.7802531Z architecture boundaries (locked).........................................Passed
+quality	Post Run astral-sh/setup-uv@v6	﻿2026-10-28T11:55:06.8183351Z Post job cleanup.
+quality	Post Run astral-sh/setup-uv@v6	2026-10-28T11:55:06.9451927Z (node:5608) [DEP0040] DeprecationWarning: The `punycode` module is deprecated. Please use a userland alternative instead.
+quality	Post Run astral-sh/setup-uv@v6	2026-10-28T11:55:06.9466624Z (Use `node --trace-deprecation ...` to show where the warning was created)
+quality	Post Run astral-sh/setup-uv@v6	2026-10-28T11:55:06.9469425Z Cache hit occurred on key setup-uv-1-x86_64-unknown-linux-gnu-unknown-pruned-9ea862e8c33f8d3293c3cb64fab1ff29e98af2af0ade2a5abf0fe9d0869af392, not saving cache.
+quality	Post Run actions/checkout@v4	﻿2026-10-28T11:55:06.9599532Z Post job cleanup.
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.0512008Z [command]/usr/bin/git version
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.0561631Z git version 2.55.0
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.0644369Z Temporarily overriding HOME='/home/runner/work/_temp/adf4e324-8dd8-4cb9-8df9-b53eaf85e861' before making global git config changes
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.0645503Z Adding repository directory to the temporary git global config as a safe directory
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.0646573Z [command]/usr/bin/git config --global --add safe.directory /home/runner/work/TradingSystem/TradingSystem
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.0703055Z [command]/usr/bin/git config --local --name-only --get-regexp core\.sshCommand
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.0749795Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'core\.sshCommand' && git config --local --unset-all 'core.sshCommand' || :"
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.1076821Z [command]/usr/bin/git config --local --name-only --get-regexp http\.https\:\/\/github\.com\/\.extraheader
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.1166373Z http.https://github.com/.extraheader
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.1226706Z [command]/usr/bin/git config --local --unset-all http.https://github.com/.extraheader
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.1273497Z [command]/usr/bin/git submodule foreach --recursive sh -c "git config --local --name-only --get-regexp 'http\.https\:\/\/github\.com\/\.extraheader' && git config --local --unset-all 'http.https://github.com/.extraheader' || :"
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.1802223Z [command]/usr/bin/git config --local --name-only --get-regexp ^includeIf\.gitdir:
+quality	Post Run actions/checkout@v4	2026-10-28T11:55:07.1887229Z [command]/usr/bin/git submodule foreach --recursive git config --local --show-origin --name-only --get-regexp remote.origin.url
+quality	Complete job	﻿2026-10-28T11:55:07.2540066Z Cleaning up orphan processes
+quality	Complete job	2026-10-28T11:55:07.2782617Z Terminate orphan process: pid (4171) (postgres)
+quality	Complete job	2026-10-28T11:55:07.2965894Z ##[warning]Node.js 20 is deprecated. The following actions target Node.js 20 but are being forced to run on Node.js 24: actions/checkout@v4, astral-sh/setup-uv@v6. For more information see: https://github.blog/changelog/2025-09-19-deprecation-of-node-20-on-github-actions-runners/

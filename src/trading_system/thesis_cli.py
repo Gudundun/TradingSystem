@@ -7,6 +7,9 @@ from pathlib import Path
 from threading import Event
 
 from trading_system.de.verified.infrastructure import VerifiedCapability
+from trading_system.decision.contracts import DEFINITION as DECISION_DEFINITION
+from trading_system.decision.contracts import OPERATION as DECISION_OPERATION
+from trading_system.decision.infrastructure import DecisionStore
 from trading_system.governance.contracts import METHOD as POLICY_METHOD
 from trading_system.governance.evaluator import evaluate_scope
 from trading_system.governance.infrastructure import GovernanceStore
@@ -28,7 +31,12 @@ from trading_system.workflow.infrastructure import PostgresRuntime
 
 
 def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    submission = args.command in {"thesis-submit", "valuation-submit", "valuation-finalize"}
+    submission = args.command in {
+        "thesis-submit",
+        "valuation-submit",
+        "valuation-finalize",
+        "decision-submit",
+    }
     status_only = args.command.endswith("status")
     if submission and any(
         value is None
@@ -70,7 +78,7 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             redactor,
         )
         thesis = ThesisStore(engine, cas, "TEST", research, governance, redactor)
-        capability: ThesisStore | ValuationStore = thesis
+        capability: ThesisStore | ValuationStore | DecisionStore = thesis
         definition, operation = DEFINITION, OPERATION
         if args.command.startswith("valuation-"):
             capability = ValuationStore(
@@ -78,6 +86,17 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             )
             definition = capability.definition
             operation = BRANCH_OPERATION if "finalize" in args.command else EXEC_OPERATION
+        elif args.command.startswith("decision-"):
+            capability = DecisionStore(
+                engine,
+                cas,
+                "TEST",
+                thesis,
+                ValuationStore(thesis, "FINALIZE"),
+                governance,
+                redactor,
+            )
+            definition, operation = DECISION_DEFINITION, DECISION_OPERATION
         store = PostgresRuntime(
             engine,
             "TEST",

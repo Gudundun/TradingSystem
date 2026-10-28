@@ -31,6 +31,12 @@ def test_repository_boundaries() -> None:
         ("kernel/bad.py", "type PortfolioPlan = dict[str, str]"),
         ("research/application/bad.py", "import importlib; importlib.import_module('openai')"),
         ("kernel/bad.py", "from trading_system.research import contracts"),
+        ("decision/bad.py", "from trading_system.pcr.contracts import PortfolioPlan"),
+        ("decision/bad.py", "from trading_system.execution.application import execute"),
+        ("decision/bad.py", "from trading_system.portfolio.contracts import State"),
+        ("decision/bad.py", "from trading_system.approval.application import approve"),
+        ("decision/bad.py", "class PortfolioPlan: pass"),
+        ("decision/bad.py", "PlanAction = dict"),
     ],
 )
 def test_guard_rejects_illegal_fixtures(tmp_path: Path, path: str, source: str) -> None:

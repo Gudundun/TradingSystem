@@ -1,0 +1,4 @@
+
+no tests ran in 0.59s
+ERROR: not found: D:\TradingSystem_Development\T10-20261028-163908\tests\test_market_integration.py::test_empty_database_migrations_are_reentrant
+(no match in any of [<Module test_market_integration.py>])

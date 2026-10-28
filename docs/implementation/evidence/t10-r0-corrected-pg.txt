@@ -1,0 +1,9 @@
+{"command": ["D:\\TradingSystem_Development\\T10-20261028-163908\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T10-runtime\\integration-bd93c05e-0336-4f70-90a9-7de15d27fa0c\\runtime", "--port", "64258"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T10-20261028-163908\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"run": "50de318f-88da-4dd4-b9bd-6538327b2fcd", "decision": {"object_id": "7db736bc-16a6-44fa-b90d-db9d5edb0b88", "version": "1"}, "valuation_refs": [{"object_id": "b2df2ef3-d65a-48ba-9945-fe68c7e67bb4", "version": "1"}, {"object_id": "c489ecaa-cc19-4143-8b2f-65f01a3d8136:result", "version": "1"}], "outcome": "PROPOSAL"}
+.{"run": "8d3bb0db-aea4-410c-b8c1-21cfa7ed1875", "decision": {"object_id": "e0d1be10-9d5f-48f2-af67-4af5439f66b1", "version": "1"}, "valuation_refs": [{"object_id": "ab78d500-fed6-47dc-a537-5772e881de93", "version": "1"}], "outcome": "NO_ACTION"}
+.{"run": "b8851121-260c-40ad-8735-1f063d3a8445", "decision": {"object_id": "53b74d67-fad7-4b84-b39b-65055b5c6011", "version": "1"}, "valuation_refs": [], "outcome": "PROPOSAL"}
+.{"run": "600ea5ed-3744-4b31-8aa0-ad9e5706b02f", "decision": {"object_id": "d9ff40d0-178c-4a24-a374-b935a31744d7", "version": "1"}, "valuation_refs": [], "outcome": "NO_ACTION"}
+......{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T10-runtime\\integration-bd93c05e-0336-4f70-90a9-7de15d27fa0c\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+9 passed in 38.82s

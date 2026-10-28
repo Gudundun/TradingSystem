@@ -451,6 +451,24 @@ class ValuationStore:
                 return self._execution(c, identity, historical=True)
             return self._branch(c, identity)
 
+    def read(
+        self, transaction: object, ref: dict[str, Any], *, historical: bool = False
+    ) -> dict[str, Any]:
+        """Public exact Branch read for Decision; replay preserves Owner authority.
+
+        New consumers must also validate their own current Policy eligibility.
+        This read does not grant downstream publication or execution permission.
+        """
+        if self.phase != "FINALIZE":
+            raise ValueError("Decision consumes completed Branches only")
+        identity = AssessmentRef.model_validate(ref).object_id
+        c = cast(Connection, transaction)
+        branch = self._branch(c, identity)
+        # _branch verifies historical lineage; this also enforces current eligibility
+        # when a new downstream publication resolves its inputs.
+        self._execution(c, branch["execution_ref"]["object_id"], historical=historical)
+        return branch
+
     def _branch(self, c: Connection, identity: str) -> dict[str, Any]:
         row = (
             c.execute(
