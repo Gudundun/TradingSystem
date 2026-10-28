@@ -63,6 +63,14 @@
 - 影响：暂停相关估值契约的定型与实施（任务目录中 T09 涉及 Thesis / Valuation），不据此推断 T09 的完整依赖或新增全局依赖。本轮原文保存与文档入口可继续；T01 不实现估值业务，不受该局部差异直接影响。
 - 此登记不追溯改写 IP-7/IP-8 的批准结论及其当时“已知 Code-Start blocker = 0”，也不宣称已重新执行规划门评审。Original M0 继续 OPEN / Formal PASS NOT CLAIMED。
 
+### 2026-10-28 用户明确采用｜语义已澄清
+
+上述 OPEN 及暂停说明是当时原记录，保留不改。用户本轮明确答复：“确认推荐澄清，授权 T09 按此实施并记录决定”。**当前 VAL-ALIGN-01 = CLARIFIED / ADOPTED**，准确采用：保留冻结的估值必要性、业务结果、技术执行状态分轴及 UNKNOWN_REQUIREMENT；BUSINESS_NOT_ESTIMABLE 是有依据非数值业务完成，仅非数值 Branch，不造数值 Result；FORMED 仅在实际执行形成数值 Result 并先提交 Result 后成立，Branch 引用已提交 Result；FAILED/NOT_RUN 不算业务完成；IP-6D §4.11 三项列表是摘要，不替代冻结契约。
+
+最短决定及实施边界见 [T09估值语义采用记录](../decisions/T09_估值语义澄清_20261028.md)。本决定不启用真实估值假设/外部服务，不采用数值 Method/Parameter/Scenario/具体公式。相关数值部分因方法尚未采用而暂停，与已澄清的 VAL 语义冲突分别记录。历史 source 原始字节不改，不追溯宣称此前已采用。
+
+同日后续用户又明确采用最小SYNTHETIC数值演示 `net_profit/current VALUE × 无量纲10`、TEST_BASE及严格正数/已知币种金额单位边界，并采用指定Method/Scenario的版本化SYNTHETIC_OPERATOR_ASSERTION BNE工程依据。准确内容及历史待决轨迹见同一决定记录后段；两项方法/依据形式已解锁，不代表真实估值认可。币种沿T04→T08→T09的输入契约缺口另行等待范围授权，不与VAL语义冲突混写。
+
 ## 冻结约束与读取入口
 
 - [长期架构](../prebuild/01_项目定位与总架构.md)：Evidence、Research、Thesis/Valuation、Decision、PC&R、Approval、Execution、Portfolio、Monitoring、Main、Governance、Learning 分工。
