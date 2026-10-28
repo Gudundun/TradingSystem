@@ -20,4 +20,24 @@
 
 ## 当前接续
 
-已完成开工核对；主线负责契约、Owner 适配、证据核验与恢复。接口冻结后委派一个独立 Fake 候选输出包，实际平台回执及测试后续追加。尚未宣称工程验收或业务完成。模型实际下游路由/Token/费用/可靠总耗时 UNKNOWN。
+已完成开工核对、实现与初轮验证；主线负责契约、Owner 适配、证据核验与恢复。实际入口和边界见 [操作说明](../development/research-assessment.md)。尚未宣称独立工程验收或业务完成。模型实际下游路由/Token/费用/可靠总耗时 UNKNOWN。
+
+## S01 委派、接收与集成
+
+[T08-S01｜Fake 候选响应｜DeepSeek](t3-thread://v1/thread:delegated-task:command%3Amcp%3A054a273a-321c-487e-bc8a-9183b66ea69a%3Adelegate-task%3Abb271e82-4337-4f45-bc35-7eb7de412497) 是平台实际原生 subagent；与主窗口和总调度之间的普通顶层关联分别记录。`delegate_task` 输入 `179db363f53b51a5964f6c30410604ccac7d1bb8`，isolation=worktree。工具实际回执 provider=`magpie`、model=`workbuddy/deepseek-v4.1-flash[1m]`、effort=low、thinking=true；下游实际路由/参数/费用仍 UNKNOWN。
+
+实际 worktree `C:/Users/tanghulu/.t3/worktrees/TradingSystem/t3-af525669`，branch 初始 `t3/af525669` 后平台显示 `t3/t08-research-fake-adapter`，HEAD 输入一致，起止 clean。委派限定 `model/fake.py` 和 `tests/test_research_fake.py`。产物 `b56e49421557e15c300d7c34ba7b7ce450acb00b`，主线逐项核对后 cherry-pick 为 `3738120`；Fake 实现原样接收，无接管重写。[原始完整报告](evidence/t08-s01-report.md)保留 37 新测试通过、组合 96 pass/4 fail、两处测试自身断言修正及白名单边界。
+
+四个旧测试失败由主线新增 FakeMode 后旧 helper 默认输入/集合未适配引起；Sol 最小修正 helper 为该模式提供合法研究 envelope，并补精确模式集合，继续遍历所有模式，没有删/跳过断言。主线复跑三文件 100 passed / 0.63s。S01 源实现无纠正，集成适配计主线原开发包。
+
+## 实现及阶段验证
+
+新增 Research Application 的确定性字段/值核验、精确事实模板、Unknown/矛盾与正式补充请求；Owner 端口位于 D&E/Model/Governance 各自 infrastructure，由 composition root 注入，业务模块不读取其他模块内部实现。实际模型输入和结果都与原 Context/Policy 对账，拒绝只在模型输入里伪造的合法外观；ResearchInputSnapshot 独立不可变。正式 Claim 保存 EvidenceRef、期间、单位、精确值及源页/文本片段。
+
+迁移 `0008_research` 只新增 snapshots/assessments/publications/outbox 四表与 append-only 触发器；旧两个总表数断言均由44更新48。没有改旧 migration、T02 Workflow 或冻结 Owner。补充请求内嵌于 Assessment、绑定精确 refs，Outbox 原子发布但未实现 consumer。
+
+初轮实际结果：16 真 PG 集成通过（33.48s）、331 非集成通过（4.96s），Ruff/format/strict mypy 通过。后续补齐 CLI submit/resume 与真实租约过期前无发布的重启恢复，最终固定版本证据另附，初轮结果不冒充最终 SHA。
+
+开发期失败保留在本主窗口 T3 activity：首轮架构守卫拒绝 Research 引用 D&E 私有 verified_contracts，已改为 Research 公共 EvidenceRef DTO；初轮静态行宽/导入与测试 logger/revoke API 适配已修；真 PG 第一轮 `_safe(model)` 因合法 usage 的 input_tokens 字段名被通用脱敏器误判，改检查序列化回执中的秘密值，模型原输入仍作完整检查。不是放宽秘密/证据边界或真实服务故障。
+
+下一步完成最终固定版本的集成/静态回执、Push/PR、独立 Sol 完整 base→HEAD 审核及必要修复复审，最终等待用户 Merge。未触碰旧主目录、未真实业务调用、未清理/归档、未启动 T09。

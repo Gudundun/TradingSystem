@@ -393,6 +393,58 @@ class GatewayCapability:
             ).mappings()
             return {"model_calls": [dict(row) for row in rows], "consumer": "NOT_IMPLEMENTED"}
 
+    def research_output(self, transaction: object, request_id: str) -> dict[str, Any]:
+        """Published Fake result plus exact input/route/Prompt for Research's snapshot."""
+        c = cast(Connection, transaction)
+        row = (
+            c.execute(
+                text("""SELECT r.*,o.content,p.call_id,p.created_at AS result_at
+            FROM model.results p JOIN model.runs r ON r.id=p.model_run_id
+            JOIN model.outcomes o ON o.call_id=p.call_id
+            JOIN model.publications b ON b.result_id=p.id WHERE r.id=:id"""),
+                {"id": request_id},
+            )
+            .mappings()
+            .one()
+        )
+        command, frozen = self._load(
+            {
+                "snapshot_ref": row["snapshot_ref"],
+                "snapshot_hash": row["snapshot_hash"],
+                "environment": self.environment,
+            }
+        )
+        if (command.module, command.operation, command.prompt_version, command.mode) != (
+            "research",
+            "research.assess@1",
+            "research-candidates@1",
+            "research_proposal",
+        ):
+            raise ValueError("Exact T08 Fake ModelRun required")
+        content = row["content"]
+        if (content["actual_provider"], content["actual_model"]) != (
+            command.provider,
+            command.model,
+        ) or content["failure"] is not None:
+            raise ValueError("Successful actual Fake identity required")
+        return {
+            "model_request_id": request_id,
+            "call_id": row["call_id"],
+            "snapshot_ref": row["snapshot_ref"],
+            "snapshot_hash": row["snapshot_hash"],
+            "prompt_version": command.prompt_version,
+            "routing": frozen["routing"],
+            "resolved_route": frozen["resolved_route"],
+            "actual_provider": content["actual_provider"],
+            "actual_model": content["actual_model"],
+            "usage": content["usage"],
+            "trace_id": command.trace_id,
+            "input": command.input,
+            "response": content["response"],
+            "created_at": row["created_at"].isoformat(),
+            "result_at": row["result_at"].isoformat(),
+        }
+
     def response(self, request_id: str) -> ModelResponse | None:
         with self.engine.connect() as c:
             row = (

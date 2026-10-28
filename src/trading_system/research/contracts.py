@@ -4,8 +4,6 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from trading_system.de.verified_contracts import ExactRef
-
 DEFINITION = "t08.research-assessment@1"
 OPERATION = "research.assess@1"
 METHOD = "exact-financial-projection@1"
@@ -16,8 +14,13 @@ class FrozenModel(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
 
 
+class EvidenceRef(FrozenModel):
+    object_id: str = Field(min_length=1, max_length=200)
+    version: str = Field(pattern=r"^[1-9][0-9]*$")
+
+
 class Candidate(FrozenModel):
-    evidence_ref: ExactRef
+    evidence_ref: EvidenceRef
     field: str
     # current / prior / yoy for amounts, value for scalar source statements.
     slot: Literal["current", "prior", "yoy", "value"]

@@ -312,7 +312,7 @@ def test_empty_migration_and_reentrant() -> None:
                             "table_schema NOT IN ('public','pg_catalog','information_schema')"
                         )
                     )
-                    == 44  # T02–T06 (35) plus T07's nine Governance tables.
+                    == 48  # T02–T07 (44) plus T08's four Research tables.
                 )
             engine.dispose()
     finally:

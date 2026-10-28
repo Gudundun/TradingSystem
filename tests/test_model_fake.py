@@ -70,6 +70,10 @@ def reply_for(
     requested_provider: str = "requested-provider@1",
     requested_model: str = "requested-model@1",
 ) -> ProviderReply:
+    if mode == "research_proposal" and input_json == DEFAULT_INPUT:
+        input_json = json.dumps(
+            {"schema_version": "research.model-input@1", "synthetic_proposal": {}}
+        )
     return FakeProvider().generate(
         make_request(
             mode,
@@ -92,6 +96,7 @@ def test_every_frozen_mode_is_covered_here() -> None:
         "identity_mismatch",
         "missing_identity",
         "truncated",
+        "research_proposal",
     }
 
 
