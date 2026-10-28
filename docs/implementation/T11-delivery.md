@@ -101,3 +101,21 @@ uv run --locked system portfolio-resume --run-id <workflow-run-id> --limit 2
 2. 1 项测试假设修正与 3 项静态问题保留原失败，未发生模型升级或接管。
 3. DeepSeek 未调用；本次不提供新的 DeepSeek 能力证据。
 4. 后续若有冻结接口后的独立结构/确定性逻辑包，可再评估 DeepSeek High；不降低 Sol 对金融关键边界的责任。
+
+## 父主线接收、T10收口与R01
+
+主实现提交 `4dfb361e0726eae9900498cbc1d9e536b13bcfba` 已Push并创建 [PR31](https://github.com/Gudundun/TradingSystem/pull/31)，父主线立即link并读取完整子会话结果、实际代码、DEV Owner事实链及验收原回执，再将协调分支仅fast-forward到该提交。实现者会话已completed，无并发写入；实现worktree及全部runtime保留。完整审核base仍 `59414b045a5fdfe2d50caa4b7ca95748f974fccc`。
+
+T10合并后main CI [40686273544](https://github.com/Gudundun/TradingSystem/actions/runs/40686273544) 已SUCCESS；PR30的[Post-merge回执](https://github.com/Gudundun/TradingSystem/pull/30#issuecomment-6469029503)记录精确HEAD、Merge SHA、main整树一致及自身CI。T10收口为 **SYNTHETIC/TEST 限定工程验收通过**，不清理/归档，不从T10结论推断T11通过。
+
+新独立Sol R01 <t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3A1e9f8ea3-c11f-4d68-ab76-1ef3ee7f0afb%3Adelegate-task%3At11-r01-sol-full-20261028-01> 实际 `codex/gpt-6.1-sol/medium`，固定base→4dfb361完整2提交34文件，Standards **FAIL（S-01/P2）**、Spec **PASS_WITH_LIMITS（0 finding）**。独立55项纯/架构和静态通过，PG/DEV复用原证据；在无数据库复现中确认新CLI受理后tick失败丢已知Run/Request/Attempt、trace固定及duration为0。原[简报](evidence/t11-r01-brief.md)与[完整报告](evidence/t11-r01-report.md)保留，不把该轮报为通过。审核中的离线空cache失败及首次工具检查范围误入历史目录分别保留报告，不归因本实现。
+
+4dfb361的 [PR CI40688150565](https://github.com/Gudundun/TradingSystem/actions/runs/40688150565) 与 [push CI40688138876](https://github.com/Gudundun/TradingSystem/actions/runs/40688138876) 已SUCCESS；[PR回执](evidence/t11-ci-4dfb361-pr.json)、[push回执](evidence/t11-ci-4dfb361-push.json)、[原日志](evidence/t11-ci-4dfb361-log.txt)封存。CI不抵消S-01，当前不申请合并。
+
+## S-01 最小修正与待复核
+
+父Sol在原T11授权范围直接修复小发现，未新派开发包：复用现有日志器，入口记录唯一trace、实际起始时间和run；保留一个Runtime实例，在异常分支取可得active_claim，日志记录实际run/request/attempt、耗时及安全异常类型，stdout返回同一trace/可得身份。未打印异常正文或驱动payload；尚未受理/领取的身份保持null，不伪造。Owner、账本、reducer、数据库迁移及成功响应结构均未改变。
+
+新增三种无数据库失败负例（受理失败、已受理但未Claim、发布阶段已Claim），每种重复两次检查trace唯一、stdout/stderr关联、已知/未知身份、实际耗时、安全类型、秘密及异常正文不外泄、连接释放。先对原实现运行[red回执](evidence/t11-s01-red.txt)：3 failed；修正后[green回执](evidence/t11-s01-green.txt)：58 passed（3诊断+25契约/reducer+30架构），exit0；[pre-commit](evidence/t11-s01-precommit.txt)四项通过。red日志包含明确标记的synthetic canary字面值，不是真实凭据；未输出或提交实际运行密码。此验证为CLI控制流/诊断测试，不声称新PG故障复演；未重跑不受影响的101项PG/DEV验收，原有效证据继续复用。
+
+S-01当前仅主线修正并复验，须新独立Sol在新固定SHA复核后决定关闭。开发模型仍全Sol，无DeepSeek调用或其他模型接管；此次是原主链包的审核返工，不新增自然开发包。R01一轮另列，R02及最终CI/Pre-merge待完成。无T11 Merge/T12授权，保持停止边界。

@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 from threading import Event
+from time import perf_counter
+from uuid import uuid4
 
 from trading_system.platform.clock import SystemClock
 from trading_system.platform.config import load_settings
@@ -38,6 +40,9 @@ def portfolio_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
     if not readonly and (args.limit is None or args.limit < 1):
         parser.error("Explicit positive --limit required")
     engine = None
+    started, trace_id = perf_counter(), str(uuid4())
+    run = args.run_id
+    runtime: Runtime | None = None
     clock, secrets = SystemClock(), EnvironmentSecrets()
     logger = StructuredLogger(sys.stderr, clock, SecretRedactor())
     try:
@@ -54,7 +59,6 @@ def portfolio_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
             definitions=frozenset({DEFINITION}),
             capabilities={OPERATION: capability},
         )
-        run = args.run_id
         if submission:
             run = store.admit_operation(
                 args.key,
@@ -72,8 +76,9 @@ def portfolio_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
         if store.status(run)["definition"] != DEFINITION:
             raise ValueError("Exact Portfolio Genesis workflow required")
         if not readonly:
+            runtime = Runtime(store)
             for _ in range(args.limit):
-                if Runtime(store).tick(run, clock.now(), Event()) is None:
+                if runtime.tick(run, clock.now(), Event()) is None:
                     break
         status = store.status(run)
         print(
@@ -87,14 +92,31 @@ def portfolio_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
             )
         )
         return 0 if status["state"] == "SUCCEEDED" else 2
-    except Exception:
+    except Exception as exc:
+        claim = runtime.active_claim if runtime is not None else None
+        context = TraceContext(
+            trace_id, run, claim.request_id if claim else None, claim.attempt_id if claim else None
+        )
         logger.emit(
             "portfolio",
             args.command,
-            TraceContext("portfolio-cli", args.run_id),
+            context,
             failure_category="PORTFOLIO_COMMAND_FAILED",
+            duration=perf_counter() - started,
+            details={"error_type": type(exc).__name__},
         )
-        print(json.dumps({"ok": False, "failure_category": "PORTFOLIO_COMMAND_FAILED"}))
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "failure_category": "PORTFOLIO_COMMAND_FAILED",
+                    "trace_id": trace_id,
+                    "workflow_run_id": run,
+                    "request_id": context.request_id,
+                    "attempt_id": context.attempt_id,
+                }
+            )
+        )
         return 1
     finally:
         if engine is not None:
