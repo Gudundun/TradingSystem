@@ -69,3 +69,23 @@ feef4ab的Pre-merge只读核对通过：PR OPEN，HEAD与受审SHA一致；live 
 授权范围内无争议工程已完成，最终等待当前封存CI/Pre-merge收尾及用户估值决定。VAL-ALIGN-01和数值Method/Parameter/Scenario尚未获用户采用，正式Thesis/Valuation仍未实施；不自动Merge、不清理/归档、不启动T10，保留全部环境和失败证据。
 
 封存格式修正：5b63172保存的原报告Markdown换行与CI日志含来源行尾空格，diff --check失败后命令仍继续提交。后续仅去除副本行尾空格、统一UTF-8/LF，没有更改报告文字、CI数据、规格或结论；平台原报告/GitHub原日志保留原格式。主线纠正命令门控，检查失败不再继续提交。
+
+## 同日继续｜三次明确采用后的扩展范围
+
+先前PARTIAL/OPEN/待方法及币种授权是当时历史事实，保留。本主会话随后收到用户依次明确采用：①VAL五项分轴澄清；②指定净利润×10、TEST_BASE的最小SYNTHETIC数值演示，以及指定Method/Scenario的版本化合成操作人BNE声明；③显式CNY币种证据沿T04→T08→T09的最小上游契约增量。[准确决定与边界](../decisions/T09_估值语义澄清_20261028.md)已追加，[原VAL登记](final-implementation-spec-v1.md#val-align-01估值必要性与非数值结果语义待澄清)标为CLARIFIED/ADOPTED。历史source原字节不变，没有追溯宣称此前采用。真实假设/模型/行情/收费服务、Merge/清理/T10仍未授权。
+
+接续实际cwd/root/branch仍为本新clone和codex/t09-thesis-valuation，起点clean dcb915f，live main仍edc101f。复用已读取且未变的项目规则/T08回执/模型策略；实际Sol配置仍codex/gpt-6.1-sol、medium/default。先完成无争议Thesis/Requirement路径，固定418418a中保存采用决定、T02实际输入/记录/发布/Outbox和测试；首轮真PG11passed/51.45s，纯诊断/记录/架构55passed。其后再扩展数值/币种/BNE，前轮R01及Pre-merge不覆盖新代码。
+
+必要性：旧切片仅内存诊断，不能证明输入落库、正式Owner记录或跨提交恢复。新增Thesis实际InputSnapshot/版本及ValuationRequirement，均经T02发布；假设与必要性为带actor/理由/exact依据的显式TEST声明，truth=UNVERIFIED，Thesis Validity/Readiness/Conclusion/ConsumerAcceptance分别UNKNOWN，不把缺Result或未运行推成NOT_REQUIRED。
+
+新extractor_version显式opt-in `byd-text-pdf@2`解析文档级金额币种及page/start/end/quote，默认@1保持原输出；新币种来源每次读取在D&E Owner按原CAS字节/解析版本重放，与获批准Candidate及StructuredEvidence相等核验。FrozenContext沿原容器保存实际版本化成员，无新默认元数据。Research新增model-input@2 / Method `exact-financial-currency-projection@2` / Assessment@2，经本地Fake候选到精确currency/value Claim；旧@1算法、Envelope和历史Snapshot按旧Method重放不补currency。币种属于同一exact StructuredEvidence文档的金额单位元数据，仅该文档金额适用；不从unit推币种、不换算。
+
+Valuation固定本次采用Method/ParameterVersion/Scenario，不建方法注册器。T02执行操作保存实际输入与执行记录，正数net_profit/current VALUE及同exact EvidenceRef的显式CNY Claim、已知金额单位才保存数值Result；独立finalize操作另存实际输入，读取已提交Result后才保存FORMED Branch。BNE只接受固定声明文字/kind/版本化Ref/actor/理由/指定Method/Scenario/actual Assessment与EvidenceRefs，保存绑定实际输入的声明，经应用核验再非数值Branch，不造Result。失败只留下T02真实Attempt/诊断；未运行/UNKNOWN必要性记录不造业务完成或模型运行。
+
+新迁移0009_thesis（5表）、0010_valuation（7表）只写Thesis/Valuation Owner schema，append-only；旧迁移不修改。两个旧总表数断言按实际48→60适配，保留精确断言。新增入口thesis-submit/status/resume、valuation-submit/status/resume、valuation-finalize/status/resume复用原CLI与T02，不发起模型或来源请求；Research所用Gateway仅已有本地Fake。
+
+开发中失败保留于主窗口activity：新增valuation_infrastructure.py文件名不符合既有architecture guard的infrastructure路径规则，已移到thesis/valuation_store/infrastructure.py而未放宽守卫；Fake旧测试原将@2当非法，新增合法@2后该反例改为@999，不删断言；旧模式纯测试复验367passed/149deselected。首轮类型/行宽及Windows脚本读取默认GBK错误均由主线最小修正。真实投资价值/StrictPIT/Policy人类签认仍UNKNOWN，新闭环尚待以下固定验证与独审，不以代码/状态对象宣称完成。
+
+新币种链首轮[完整失败回执](evidence/t09-phase3-initial-pg.txt)15failed/29passed/1error/227.83s：14项新估值测试误用已存RAW文档身份，T03正确拒绝不同PDF覆盖；另有旧T08短租约到期/一次连接错误，未放宽T02或删除旧测试。新的合成PDF改在独立TEST库走正式T03 intake，同一PDF可在同库按真实RAW去重及StructuredEvidence新版本继续，内容变化的反例使用不同TEST库。一次外部目录父路径未创建导致测试FileNotFoundError，[回执](evidence/t09-source-isolation-recheck.txt)保留；补parents后[首次FORMED真链](evidence/t09-formed-first-recheck.txt)1passed/22.14s，实际result=100.00 CNY/元，另连接先读到Result再独立finalize，精确对象/Workflow IDs在回执。测试数据安排错误不是放宽来源边界的理由。
+
+初轮私有子进程[调试回执](evidence/t09-phase3-debug-pg.txt)1error/32.26s；原始日志外存于本票独立runtime/raw-receipts，提交副本统一UTF-8/LF并去行尾空格，私有测试凭据值已脱敏（初轮完整失败副本4处），保留异常类型、语义和失败数。没有提交数据库凭据或改原source。新增纯测试后383passed/170deselected/13.66s、静态通过；最终固定SHA证据随后单列。操作入口见[Thesis与Valuation](../development/thesis-valuation.md)。

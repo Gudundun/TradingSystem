@@ -297,6 +297,8 @@
 
 T09 原文继续使用 `REQUIRED / NOT_REQUIRED / BUSINESS_NOT_ESTIMABLE`，与 IP-6D §4.11 一致；该补充没有明确替代冻结材料的必要性/业务 Outcome/技术状态分轴，亦没有处理 UNKNOWN_REQUIREMENT。原文均保留，继续按[规格入口登记](final-implementation-spec-v1.md#val-align-01估值必要性与非数值结果语义待澄清)只暂停相关估值契约定型与实施。不增删依赖边，不扩大为 T01 阻断。
 
+2026-10-28 后续：用户已明确采用冻结分轴与UNKNOWN、BNE/FORMED提交规则及IP-6D摘要解释，原VAL语义冲突已澄清；又明确采用最小SYNTHETIC数值演示、BNE依据形式和币种证据上游最小增量。前段为历史登记，实际采用范围见[决定记录](../decisions/T09_估值语义澄清_20261028.md)，实施/验收见[T09](T09-delivery.md)，不据此宣称实现完成或增删依赖。
+
 ### GATE-NAME-01｜T24 原稿与规划门的名称重叠
 
 T24 原文结尾称“通过后才进入 IP-7/IP-8 的最终 Code/Release Readiness 判定”；而已保存的后续批准和本轮直接任务明确 IP-7 是 Implementation Readiness Review、IP-8 是 Implementation Code-Start Gate，均已在 T01 前 PASS。

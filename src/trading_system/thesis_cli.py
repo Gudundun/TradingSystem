@@ -20,13 +20,17 @@ from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
 from trading_system.research.infrastructure import ResearchStore
 from trading_system.thesis.contracts import DEFINITION, OPERATION
 from trading_system.thesis.infrastructure import ThesisStore
+from trading_system.thesis.valuation_contracts import BRANCH_OPERATION, EXEC_OPERATION
+from trading_system.thesis.valuation_store.infrastructure import ValuationStore
 from trading_system.workflow.application import Runtime
 from trading_system.workflow.contracts import ExecutionPolicy
 from trading_system.workflow.infrastructure import PostgresRuntime
 
 
 def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
-    if args.command == "thesis-submit" and any(
+    submission = args.command in {"thesis-submit", "valuation-submit", "valuation-finalize"}
+    status_only = args.command.endswith("status")
+    if submission and any(
         value is None
         for value in (
             args.command_file,
@@ -38,9 +42,9 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         )
     ):
         parser.error("thesis-submit requires command-file, key and all execution budgets")
-    if args.command != "thesis-submit" and args.run_id is None:
+    if not submission and args.run_id is None:
         parser.error("Explicit --run-id required")
-    if args.command != "thesis-status" and (args.limit is None or args.limit < 1):
+    if not status_only and (args.limit is None or args.limit < 1):
         parser.error("Explicit positive --limit required")
     engine = None
     clock, secrets, redactor = SystemClock(), EnvironmentSecrets(), SecretRedactor()
@@ -66,15 +70,26 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             redactor,
         )
         thesis = ThesisStore(engine, cas, "TEST", research, governance, redactor)
+        capability: ThesisStore | ValuationStore = thesis
+        definition, operation = DEFINITION, OPERATION
+        if args.command.startswith("valuation-"):
+            capability = ValuationStore(
+                thesis, "FINALIZE" if "finalize" in args.command else "EXECUTE"
+            )
+            definition = capability.definition
+            operation = BRANCH_OPERATION if "finalize" in args.command else EXEC_OPERATION
         store = PostgresRuntime(
-            engine, "TEST", definitions=frozenset({DEFINITION}), capabilities={OPERATION: thesis}
+            engine,
+            "TEST",
+            definitions=frozenset({definition}),
+            capabilities={operation: capability},
         )
         run = args.run_id
-        if args.command == "thesis-submit":
+        if submission:
             run = store.admit_operation(
                 args.key,
-                DEFINITION,
-                OPERATION,
+                definition,
+                operation,
                 json.loads(Path(args.command_file).read_bytes()),
                 ExecutionPolicy(
                     args.max_attempts,
@@ -84,14 +99,14 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
                 ),
                 clock.now(),
             )
-        if store.status(run)["definition"] != DEFINITION:
+        if store.status(run)["definition"] != definition:
             raise ValueError("Exact T09 definition required")
-        if args.command != "thesis-status":
+        if not status_only:
             for _ in range(args.limit):
                 if Runtime(store).tick(run, clock.now(), Event()) is None:
                     break
         status = store.status(run)
-        print(json.dumps({**status, "theses": thesis.inspect(run)}, default=str))
+        print(json.dumps({**status, "artifacts": capability.inspect(run)}, default=str))
         return 0 if status["state"] == "SUCCEEDED" else 2
     except Exception:
         logger.emit(

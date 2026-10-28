@@ -31,6 +31,7 @@ def assessment() -> dict[str, Any]:
         "claims": [{"value": "0"}, {"value": False}],
         "policy": {"evaluation_ref": {"object_id": "policy", "version": "1"}},
         "model_request_id": "gateway-request",
+        "trace_id": "test-trace",
     }
 
 

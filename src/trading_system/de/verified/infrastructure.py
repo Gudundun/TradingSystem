@@ -96,7 +96,14 @@ class VerifiedCapability:
         payload = row["content"]
         if content_hash(payload) != row["content_hash"]:
             raise IntegrityError("Candidate hash mismatch")
-        self._raw(c, ExactRef.model_validate(payload["raw_ref"]))
+        raw = self._raw(c, ExactRef.model_validate(payload["raw_ref"]))
+        extraction = payload["extraction"]
+        if extraction["extractor"] == "byd-text-pdf@2":
+            if (
+                extract_pdf(self.cas.read(raw["storage_key"]), version="byd-text-pdf@2")
+                != extraction
+            ):
+                raise IntegrityError("Currency extraction does not match exact source bytes/spans")
         self._basis(payload["usage"]["basis_key"])
         return row
 
@@ -119,6 +126,9 @@ class VerifiedCapability:
         ):
             raise IntegrityError("Structured verification binding invalid")
         key = decision["action"]["availability_basis_key"]
+        if candidate["content"]["extraction"]["extractor"] == "byd-text-pdf@2":
+            if row["content"]["facts"] != candidate["content"]:
+                raise IntegrityError("Verified currency facts differ from approved candidate")
         if key is not None:
             self._basis(key)
         return row
@@ -239,7 +249,7 @@ class VerifiedCapability:
             raise ValueError("Parse usage/fixture mismatch")
         if cmd.usage.reviewed_at > now:
             raise ValueError("Future parse usage review")
-        extraction = extract_pdf(self.cas.read(raw["storage_key"]))
+        extraction = extract_pdf(self.cas.read(raw["storage_key"]), version=cmd.extractor_version)
         now = self._server_time(c)
         payload = {
             "raw_ref": cmd.raw_ref.model_dump(),

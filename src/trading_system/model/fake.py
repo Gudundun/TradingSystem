@@ -124,7 +124,7 @@ def _synthetic_proposal(request: ProviderRequest) -> str:
         raise ValueError(RESEARCH_INPUT_ERROR) from None
     if not isinstance(payload, dict):
         raise ValueError(RESEARCH_INPUT_ERROR)
-    if payload.get("schema_version") != RESEARCH_INPUT_SCHEMA:
+    if payload.get("schema_version") not in {RESEARCH_INPUT_SCHEMA, "research.model-input@2"}:
         raise ValueError(RESEARCH_INPUT_ERROR)
     proposal = payload.get("synthetic_proposal")
     if not isinstance(proposal, dict):

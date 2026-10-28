@@ -4,7 +4,7 @@ import json
 from datetime import datetime
 from typing import Any
 
-from trading_system.research.contracts import METHOD, Proposal
+from trading_system.research.contracts import CURRENCY_METHOD, METHOD, Proposal
 
 AMOUNTS = frozenset({"revenue", "net_profit", "adjusted_profit", "operating_cashflow"})
 SCALARS = frozenset({"unaudited", "report_explanation"})
@@ -39,13 +39,16 @@ def check_context(context: dict[str, Any]) -> None:
             raise ValueError("Future Context member")
 
 
-def facts(context: dict[str, Any]) -> list[dict[str, Any]]:
+def facts(context: dict[str, Any], *, method: str = METHOD) -> list[dict[str, Any]]:
     """Expose only the T04 financial schema, including source text attribution."""
     check_context(context)
+    if method not in {METHOD, CURRENCY_METHOD}:
+        raise ValueError("Unsupported exact Research method")
     records = []
     for member in context["members"]:
         for field, row in member["content"]["facts"]["extraction"]["fields"].items():
-            if field not in AMOUNTS | SCALARS:
+            scalars = SCALARS | ({"currency"} if method == CURRENCY_METHOD else set())
+            if field not in AMOUNTS | scalars:
                 continue
             for index, slot in enumerate(SLOTS if field in AMOUNTS else ("value",)):
                 cell = row.get("cells", [])[index] if "cells" in row else row
@@ -71,8 +74,8 @@ def facts(context: dict[str, Any]) -> list[dict[str, Any]]:
     return records
 
 
-def assess(context: dict[str, Any], response: str) -> dict[str, Any]:
-    records = facts(context)
+def assess(context: dict[str, Any], response: str, *, method: str = METHOD) -> dict[str, Any]:
+    records = facts(context, method=method)
     unknowns: list[dict[str, Any]] = [
         {"reason": "EVIDENCE_GAP", "evidence": r}
         for r in records
@@ -156,8 +159,10 @@ def assess(context: dict[str, Any], response: str) -> dict[str, Any]:
             evidence_refs.append(claim["evidence"]["evidence_ref"])
     return {
         "owner": "research",
-        "contract_version": "research.assessment@1",
-        "method": METHOD,
+        "contract_version": "research.assessment@2"
+        if method == CURRENCY_METHOD
+        else "research.assessment@1",
+        "method": method,
         "scope": {"instrument": "002594.SZ", "period": "2026Q1"},
         "applicability": "SYNTHETIC_TEST_ONLY",
         "outcome": "INCONCLUSIVE" if not claims or contradictions else "EVIDENCE_RECORDED",

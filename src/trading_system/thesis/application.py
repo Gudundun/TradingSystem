@@ -39,7 +39,7 @@ def inspect_assessment(
     if (
         actual["assessment_ref"] != ref.model_dump()
         or actual["owner"] != "research"
-        or actual["contract_version"] != "research.assessment@1"
+        or actual["contract_version"] not in {"research.assessment@1", "research.assessment@2"}
         or actual["applicability"] != "SYNTHETIC_TEST_ONLY"
         or actual["scope"] != {"instrument": instrument, "period": period}
         or aware(actual["as_of"]) != aware(as_of)
@@ -132,6 +132,7 @@ def record_declarations(command: ThesisCommand, inspection: dict[str, Any]) -> d
         },
         "as_of": assessment["as_of"],
         "cutoff_at": assessment["cutoff_at"],
+        "trace_id": assessment["trace_id"],
         "hypothesis": {
             "text": command.hypothesis,
             "actor": command.actor,

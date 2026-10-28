@@ -32,6 +32,7 @@ DEFAULT_METRICS = {
     "operating_cashflow": ("20.00", "15.00", "33.33%"),
 }
 SECTIONS = (
+    "currency",
     "identity",
     "header",
     "revenue",
@@ -69,6 +70,7 @@ def make_pdf(
     page_breaks: Iterable[str] = (),
     split_rows: str | Iterable[str] = (),
     leading_blank_page: bool = False,
+    currency: str | None = None,
 ) -> bytes:
     """Build one synthetic report PDF as bytes.
 
@@ -89,6 +91,8 @@ def make_pdf(
     rows.update(metrics or {})
 
     lines: list[tuple[str, str]] = []
+    if currency is not None:
+        lines.append(("currency", "金额币种：" + currency))
     if identity is not False:
         lines.append(("identity", DEFAULT_IDENTITY if identity is True else identity))
     if header is not None:

@@ -200,40 +200,49 @@ class ThesisStore:
 
     def result(self, thesis_id: str) -> dict[str, Any]:
         with self.engine.begin() as c:
-            row = (
-                c.execute(
-                    text("""SELECT v.* FROM thesis.versions v
-                JOIN thesis.publications p ON p.thesis_id=v.id AND p.completion_id=v.completion_id
-                WHERE v.id=:id"""),
-                    {"id": thesis_id},
-                )
-                .mappings()
-                .one()
-            )
-            _, frozen = self._load(
-                c,
-                {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
-                historical=True,
-            )
-            replay = record_declarations(
-                ThesisCommand.model_validate(frozen["command"]), frozen["inspection"]
-            )
-            replay.update(
-                {
-                    "input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"},
-                    "generated_at": row["generated_at"].isoformat(),
-                    "workflow_run_id": row["run_id"],
-                    "request_id": row["request_id"],
-                    "attempt_id": row["attempt_id"],
-                }
-            )
-            requirement = c.scalar(
-                text("SELECT content FROM thesis.requirements WHERE thesis_id=:id"),
+            return self.read(c, {"object_id": thesis_id, "version": "1"}, historical=True)
+
+    def read(
+        self, transaction: object, ref: dict[str, Any], *, historical: bool = False
+    ) -> dict[str, Any]:
+        from trading_system.thesis.contracts import AssessmentRef
+
+        thesis_id = AssessmentRef.model_validate(ref).object_id
+        c = cast(Connection, transaction)
+        row = (
+            c.execute(
+                text("""SELECT v.* FROM thesis.versions v
+            JOIN thesis.publications p ON p.thesis_id=v.id AND p.completion_id=v.completion_id
+            WHERE v.id=:id"""),
                 {"id": thesis_id},
             )
-            if row["content"] != replay or requirement != replay["valuation_requirement"]:
-                raise IntegrityError("Thesis/Requirement replay mismatch")
-            return replay
+            .mappings()
+            .one()
+        )
+        _, frozen = self._load(
+            c,
+            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
+            historical=historical,
+        )
+        replay = record_declarations(
+            ThesisCommand.model_validate(frozen["command"]), frozen["inspection"]
+        )
+        replay.update(
+            {
+                "input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"},
+                "generated_at": row["generated_at"].isoformat(),
+                "workflow_run_id": row["run_id"],
+                "request_id": row["request_id"],
+                "attempt_id": row["attempt_id"],
+            }
+        )
+        requirement = c.scalar(
+            text("SELECT content FROM thesis.requirements WHERE thesis_id=:id"),
+            {"id": thesis_id},
+        )
+        if row["content"] != replay or requirement != replay["valuation_requirement"]:
+            raise IntegrityError("Thesis/Requirement replay mismatch")
+        return replay
 
     def inspect(self, run_id: str) -> list[dict[str, Any]]:
         with self.engine.connect() as c:

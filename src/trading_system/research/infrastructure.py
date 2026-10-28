@@ -13,6 +13,7 @@ from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.secrets import SecretRedactor
 from trading_system.research.application import assess, aware, check_context
 from trading_system.research.contracts import (
+    CURRENCY_METHOD,
     DEFINITION,
     METHOD,
     OPERATION,
@@ -78,7 +79,12 @@ class ResearchStore:
             policy = self.policies.research_policy(c, policy_evaluation_id)
             self._boundary(context, policy)
         model_input = {
-            "schema_version": "research.model-input@1",
+            "schema_version": "research.model-input@2"
+            if any(
+                m["content"]["facts"]["extraction"]["extractor"] == "byd-text-pdf@2"
+                for m in context["members"]
+            )
+            else "research.model-input@1",
             "context_ref": context_ref,
             "context": context,
             "policy": policy,
@@ -115,11 +121,13 @@ class ResearchStore:
     ) -> dict[str, Any]:
         model = self.models.research_output(c, request_id)
         frozen = model["input"]
-        if (
-            set(frozen)
-            != {"schema_version", "context_ref", "context", "policy", "synthetic_proposal"}
-            or frozen["schema_version"] != "research.model-input@1"
-        ):
+        if set(frozen) != {
+            "schema_version",
+            "context_ref",
+            "context",
+            "policy",
+            "synthetic_proposal",
+        } or frozen["schema_version"] not in {"research.model-input@1", "research.model-input@2"}:
             raise ValueError("Exact Research Model input required")
         context = self.contexts.research_context(c, frozen["context_ref"])
         policy = self.policies.research_policy(
@@ -135,7 +143,12 @@ class ResearchStore:
         # T06 usage contains legitimate input_tokens/output_tokens keys. Inspect
         # serialized receipt values without treating those telemetry keys as secrets.
         self._safe(encoded(model).decode())
-        return {"method": METHOD, "model": model}
+        return {
+            "method": CURRENCY_METHOD
+            if frozen["schema_version"] == "research.model-input@2"
+            else METHOD,
+            "model": model,
+        }
 
     def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
         c = cast(Connection, transaction)
@@ -208,7 +221,11 @@ class ResearchStore:
         for table in ("assessments", "publications", "outbox"):
             c.execute(text(f"LOCK TABLE research.{table} IN ROW EXCLUSIVE MODE"))
         snapshot_id, frozen = self._load(c, inputs)
-        result = assess(frozen["model"]["input"]["context"], frozen["model"]["response"])
+        result = assess(
+            frozen["model"]["input"]["context"],
+            frozen["model"]["response"],
+            method=frozen["method"],
+        )
         result_id, publication_id = str(uuid4()), str(uuid4())
         # Server time only after locks, reconciliation and calculation.
         generated_at = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
@@ -311,7 +328,11 @@ class ResearchStore:
             {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
             historical=True,
         )
-        replay = assess(frozen["model"]["input"]["context"], frozen["model"]["response"])
+        replay = assess(
+            frozen["model"]["input"]["context"],
+            frozen["model"]["response"],
+            method=frozen["method"],
+        )
         stored = cast(dict[str, Any], row["content"])
         model = frozen["model"]
         expected = {

@@ -1,5 +1,7 @@
 # T09 PARTIAL｜精确 Research 输入诊断
 
+2026-10-28 后续在用户明确采用后增加的正式TEST记录及Valuation工程入口见[Thesis/Valuation操作说明](thesis-valuation.md)。下述原PARTIAL只读API继续保留，本页原范围不替代新实现的独立验收。
+
 这是可调用的只读 Python Application，未新增 CLI 或正式 Thesis 发布。使用入口为 `trading_system.thesis.application.inspect_assessment`；Research Owner 适配器为 `ResearchStore.thesis_assessment`。整体交付和未决事项见 [T09](../implementation/T09-delivery.md)。
 
 调用方在本新 clone 的独立 TEST 环境组装既有 `ResearchStore`（参照 [Research composition root](../../src/trading_system/research_cli.py)），提供自己已开启的数据库事务，以及实际已发布 Assessment 的精确 Ref、instrument、period、as_of、cutoff_at：
