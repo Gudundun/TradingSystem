@@ -58,4 +58,28 @@ F1：发布已提交、completion丢失后Policy撤销，Research.validate先按
 
 最小修复仅Research.validate：同事务查到该精确输入snapshot已有匹配Assessment/Publication（含相同completion）后，才用historical模式完整核验Context/模型/Policy/CAS，供T02恢复原发布；无既有发布仍当前资格，新publish路径仍默认当前资格。不改T02、Governance撤销规则、迁移或历史。组合测试同时断言原结果身份、Workflow成功、未发布任务仍阻断、Assessment/Publication/Outbox/模型调用数不增加。下一步固定SHA验证及新R02审核；本段不预先宣布F1关闭。
 
-固定修正 `4351b71a842c7bed79664aff28b8eae6e6807076` 的 [完整复验](evidence/t08-r2-fixed-checks.txt)：**67 passed / 39.34s / exit0**（18 Research 真PG、30纯核验、19 Architecture），Ruff/format/strict mypy/precommit全部exit0。组合恢复实际 run=`5c39790e-2ec1-4e09-a9e4-febe6e523a83`，原Assessment=`69e6d9cf-473c-4699-ba6f-e99d00956e3b`，恢复SUCCEEDED；四项数量 `[9,9,9,12]` 前后相同。原Fixture/模型相关167项不被宣称本轮重跑；未变Fake及旧票复用原证据，最终全套CI按新SHA核实。
+固定修正 `4351b71a842c7bed79664aff28b8eae6e6807076` 的 [完整复验](evidence/t08-r2-fixed-checks.txt)：**67 passed / 39.34s / exit0**（18 Research 真PG、30纯核验、19 Architecture），Ruff/format/strict mypy/precommit全部exit0。组合恢复实际 run=`5c39790e-2ec1-4e09-a9e4-febe6e523a83`，原Assessment=`69e6d9cf-473c-4699-ba6f-e99d00956e3b`，恢复SUCCEEDED；四项数量 `[9,9,9,12]` 前后相同。未变Fake及旧票复用原证据，不宣称本轮重跑，最终全套CI按新SHA核实。
+
+## R02 独立验收与封存
+
+[T08-R02｜恢复修正独立复审｜Sol](t3-thread://v1/thread:delegated-task:command%3Amcp%3A054a273a-321c-487e-bc8a-9183b66ea69a%3Adelegate-task%3Aaba0b074-4357-46b7-850b-c26a6a64251a) 的 [完整原报告](evidence/t08-r2-report.md) 已由主线读取平台完整返回并核对。实际 codex/gpt-6.1-sol、medium/default，原生subagent，隔离worktree `t3-42626faa`、branch `t3/t08-independent-review`，起止clean，固定受审 `0019658bfb5ef745dbd88aa82733631bdfbd005e`，完整base差异7提交/28文件。审核仅只读，没有重跑/写入/再委派。
+
+**Standards PASS；Spec PASS_WITH_LIMITS；F1/P2 CLOSED；新增P0/P1/P2/P3均0。** R02确认精确snapshot和匹配completion的已发布证明仅用于历史完整性对账，T02仍按本Request completion完成原结果；新发布与未发布任务不借用历史资格。主线对照实际diff/原始红绿回执、身份/数量断言及完整源代码后接收。批准的真实业务UNKNOWN没有被抹去，R01 FAIL和开发期失败不改写为一次通过。
+
+主线实时API核实受审0019658的 [PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/40608555582) 和 [push CI](https://github.com/Gudundun/TradingSystem/actions/runs/40608549164) 均SUCCESS；[PR原始API](evidence/t08-ci-0019658-pr.json)、[push原始API](evidence/t08-ci-0019658-push.json)绑定精确head_sha、event和conclusion，完整 [CI日志](evidence/t08-ci-0019658-log.txt) 记录 **467 passed / 86.76s**，同时DEV迁移/health、静态和precommit通过。这是新SHA远端全套运行，和本地67项、独审只读证据分别记录。
+
+受审/受测树相等：src=`e753367ea3cc6a38e63338b6770387221383d6bb`、tests=`cefe6ea197e41cacbf2f804dd5a9f88346359c2e`、migrations=`e1b17cd3ad771095c0cffb73ffd556482e069e45`。本轮封存仅本交付、R02原报告和CI原回执；另删除上段一个无依据的未重跑测试数量写法，改为按未变范围复用，没有改变规格、授权、事实或验收边界。封存后将核对上述树及pyproject/uv.lock和受审版本相等，记录当前PR/main/最终HEAD及其自身CI，不把0019658的SUCCESS移作新SHA绿灯。未变实现不再新开审核或重跑本地全套；若最终CI失败，继续范围内修复。
+
+相比原Research预留目录，本票新增能实际运行的精确合成Evidence→Research Application→Assessment正式发布能力，含事实证据拒绝路径和可核查失败恢复。入口为research-prepare、既有model-submit、research-submit/status/resume；所有运行模型仅本地Fake。业务研究理解、下游消费、真实BYD和投资价值仍未完成。质量验收通过、人工使用反馈UNKNOWN、Merge授权缺失分别记录；当前应等待用户Merge决定，不Merge、不清理/归档、不启动T09。
+
+最多三项限制：①真实BYD/Provider/Policy签认/GateA/StrictPIT/投资价值UNKNOWN；②仅T04窄财务字段投影，不是通用语义蕴含或完整研究能力；③Outbox/补充请求无consumer，无下游送达证明。
+
+自然开发包共2个：Sol主链1/2（50%）、DeepSeek Fake包1/2（50%）；恢复测试与F1修正计原Sol包，R01/R02审核单列不入开发分母。比例不是贡献/Token/费用/质量。主线在开工、S01、候选/PR、R01发现、修正/新候选及R02封存节点主动回报总调度。实际下游路由/Token/费用/可靠总耗时UNKNOWN。
+
+## 模型表现与下一任务分配建议（5行）
+
+1. DeepSeek S01只负责冻结接口后的本地Fake候选回声，37新增测试及旧模式组合经主线验收；实现原样接收，无接管重写。
+2. S01两处测试自身断言自修；四项旧模式集成适配由Sol处理，属于主线新增模式后的覆盖责任，不证明复杂恢复能力。
+3. Sol主线修复私有契约导入、合法token遥测字段误判、恢复测试阶段遗漏；R01另发现发布/撤销组合恢复F1，由Sol最小修复并有红绿实证，R02关闭。
+4. 后续如另获授权，继续Sol主导证据/PIT/跨模块/恢复及独审，DeepSeek承担冻结接口后可独立核验的局部包；不按比例派单，不启动T09。
+5. 工程/CI/审核通过不证明真实研究、投资价值或用户省时；实际用量、费用、总耗时UNKNOWN，最终Merge决定属于用户。
