@@ -477,6 +477,42 @@ class GovernanceStore:
                 evaluated_at=row["evaluated_at"],
             )
 
+    def research_policy(
+        self, transaction: object, evaluation_id: str, *, historical: bool = False
+    ) -> dict[str, Any]:
+        """Exact frozen policy read; revocation still fences new Research publication."""
+        c = connection(transaction)
+        result = (
+            c.execute(
+                text("""SELECT e.* FROM governance.evaluations e
+            JOIN governance.publications p ON p.evaluation_id=e.id WHERE e.id=:id"""),
+                {"id": exact(evaluation_id)},
+            )
+            .mappings()
+            .one()
+        )
+        row, parameters, context = self._load(
+            c,
+            {
+                "policy_snapshot_ref": {"object_id": result["snapshot_id"], "version": "1"},
+                "evaluation_context_ref": {"object_id": result["context_id"], "version": "1"},
+                "head_generation": 0,
+            },
+            historical=historical,
+        )
+        decision = self.evaluators[str(row["method"])](parameters, context)
+        if decision.model_dump(mode="json") != result["decision"]:
+            raise IntegrityError("Policy evaluation mismatch")
+        return {
+            "evaluation_ref": {"object_id": evaluation_id, "version": "1"},
+            "policy_snapshot_ref": {"object_id": result["snapshot_id"], "version": "1"},
+            "policy_version": row["version"],
+            "method": row["method"],
+            "input": context.model_dump(mode="json"),
+            "decision": decision.model_dump(mode="json"),
+            "evaluated_at": result["evaluated_at"].isoformat(),
+        }
+
     def reevaluate(self, evaluation_id: str) -> ScopeDecision:
         """Read-only historical calculation; grants no current execution eligibility."""
         with self.engine.begin() as c:

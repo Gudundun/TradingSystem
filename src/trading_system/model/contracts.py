@@ -16,6 +16,7 @@ type FakeMode = Literal[
     "identity_mismatch",
     "missing_identity",
     "truncated",
+    "research_proposal",
 ]
 
 

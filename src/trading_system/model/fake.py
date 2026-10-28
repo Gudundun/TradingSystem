@@ -7,6 +7,11 @@ content. Usage counts are Unicode character counts (``len`` of ``str``) labelled
 ``DETERMINISTIC_FAKE``; they are not tokenizer results and not billing, and cost
 stays UNKNOWN. Failure modes keep whatever actual identity and fake counts are
 available instead of fabricating a successful reply.
+
+``research_proposal`` is a controlled synthetic-candidate echo, not validation
+or reasoning: it returns ``synthetic_proposal`` verbatim as canonical JSON and
+never judges a Research Proposal's business correctness. A business-invalid
+candidate therefore reaches the Research owner unchanged for rejection there.
 """
 
 import hashlib
@@ -27,6 +32,13 @@ from trading_system.model.contracts import (
 MISMATCH_MODEL = "unexpected-fake-text@0"
 # Modes that return no content and a failure code instead of a reply.
 FAILURE_BY_MODE = {"error": "PROVIDER_ERROR", "timeout": "PROVIDER_TIMEOUT"}
+RESEARCH_INPUT_SCHEMA = "research.model-input@1"
+# One fixed message for every malformed research input; it never carries the
+# input bytes, so a rejected request cannot leak through the exception text.
+RESEARCH_INPUT_ERROR = (
+    "research_proposal input must be a JSON object with schema_version "
+    f"{RESEARCH_INPUT_SCHEMA!r} and an object synthetic_proposal"
+)
 # The frozen contract stays the single source of truth for accepted modes;
 # ``FakeMode`` is a PEP 695 alias, so its members live on ``__value__``.
 SUPPORTED_MODES = frozenset(get_args(FakeMode.__value__))
@@ -56,6 +68,14 @@ class FakeProvider:
                 actual_model=actual_model,
                 content=None,
                 usage=_counted_usage(request, content=None),
+            )
+        if request.mode == "research_proposal":
+            content = _synthetic_proposal(request)
+            return ProviderReply(
+                actual_provider=actual_provider,
+                actual_model=actual_model,
+                content=content,
+                usage=_counted_usage(request, content=content),
             )
         attempt = _attempt(request)
         if request.mode == "missing_usage":
@@ -94,6 +114,32 @@ def _identity(mode: FakeMode) -> tuple[str | None, str | None]:
     if mode == "identity_mismatch":
         return FAKE_PROVIDER, MISMATCH_MODEL
     return FAKE_PROVIDER, FAKE_MODEL
+
+
+def _synthetic_proposal(request: ProviderRequest) -> str:
+    """Echo the frozen synthetic candidate as canonical JSON, no business checks."""
+    try:
+        payload = json.loads(request.input_json)
+    except ValueError:
+        raise ValueError(RESEARCH_INPUT_ERROR) from None
+    if not isinstance(payload, dict):
+        raise ValueError(RESEARCH_INPUT_ERROR)
+    if payload.get("schema_version") != RESEARCH_INPUT_SCHEMA:
+        raise ValueError(RESEARCH_INPUT_ERROR)
+    proposal = payload.get("synthetic_proposal")
+    if not isinstance(proposal, dict):
+        raise ValueError(RESEARCH_INPUT_ERROR)
+    try:
+        return json.dumps(
+            proposal,
+            sort_keys=True,
+            separators=(",", ":"),
+            ensure_ascii=False,
+            allow_nan=False,
+        )
+    except TypeError, ValueError:
+        # Non-finite numbers parse as floats but are not canonical JSON.
+        raise ValueError(RESEARCH_INPUT_ERROR) from None
 
 
 def _attempt(request: ProviderRequest) -> str:

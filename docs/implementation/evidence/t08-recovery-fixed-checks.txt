@@ -1,0 +1,27 @@
+HEAD=2cd0b99455c4faa6046acef4cb5bef9f8bbc138d
+
+COMMAND=['uv', 'run', '--locked', 'ruff', 'check', 'src', 'tests', 'migrations', 'scripts']
+All checks passed!
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'ruff', 'format', '--check', 'src', 'tests', 'migrations', 'scripts']
+102 files already formatted
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'mypy']
+Success: no issues found in 101 source files
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'pytest', 'tests/test_research.py', 'tests/test_research_integration.py', 'tests/test_research_fake.py', 'tests/test_model_fake.py', 'tests/test_model_contract.py', 'tests/test_architecture.py', '-q']
+........................................................................ [ 43%]
+........................................................................ [ 86%]
+......................                                                   [100%]
+166 passed in 49.93s
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'pre-commit', 'run', '--all-files']
+Ruff lint (locked).......................................................Passed
+Ruff format (locked).....................................................Passed
+mypy (locked)............................................................Passed
+architecture boundaries (locked).........................................Passed
+EXIT=0

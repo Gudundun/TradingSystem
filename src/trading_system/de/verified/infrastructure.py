@@ -478,6 +478,27 @@ class VerifiedCapability:
             self._structured(c, ExactRef.model_validate(member["ref"]))
         return cast(dict[str, Any], row["content"])
 
+    def research_context(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        """Read-only public owner port; reconcile exact member content and time."""
+        c = cast(Connection, transaction)
+        exact_ref = ExactRef.model_validate(ref)
+        context = self._context(c, exact_ref)
+        for member in context["members"]:
+            row = self._structured(c, ExactRef.model_validate(member["ref"]))
+            available = row[
+                "system_available_at"
+                if context["pit_mode"] == "SYSTEM_AVAILABLE"
+                else "market_available_at"
+            ]
+            if (
+                member["content"] != row["content"]
+                or available is None
+                or datetime.fromisoformat(member["available_at"]) != available
+                or available > datetime.fromisoformat(context["cutoff_at"])
+            ):
+                raise IntegrityError("Context member binding mismatch")
+        return context
+
     def inspect(self, engine: Engine, run_id: str) -> dict[str, Any]:
         with engine.connect() as c:
             rows = (

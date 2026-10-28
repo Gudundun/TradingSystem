@@ -16,6 +16,10 @@ def main() -> int:
         "command",
         choices=[
             "health",
+            "research-prepare",
+            "research-submit",
+            "research-status",
+            "research-resume",
             "model-submit",
             "model-status",
             "model-resume",
@@ -49,6 +53,10 @@ def main() -> int:
     parser.add_argument("--command-file")
     parser.add_argument("--availability-basis")
     args = parser.parse_args()
+    if args.command.startswith("research-"):
+        from trading_system.research_cli import research_command
+
+        return research_command(args, parser)
     if args.command.startswith("model-"):
         from trading_system.model_cli import model_command
 

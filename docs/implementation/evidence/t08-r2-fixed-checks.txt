@@ -1,0 +1,48 @@
+HEAD=4351b71a842c7bed79664aff28b8eae6e6807076
+BASE=7a40b964c71214d5e6683abec3295189f6ca76d1
+
+COMMAND=['uv', 'run', '--locked', 'ruff', 'check', 'src', 'tests', 'migrations', 'scripts']
+All checks passed!
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'ruff', 'format', '--check', 'src', 'tests', 'migrations', 'scripts']
+102 files already formatted
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'mypy']
+Success: no issues found in 101 source files
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'pytest', 'tests/test_research_integration.py', 'tests/test_research.py', 'tests/test_architecture.py', '-q', '-s']
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-a4075623-96e2-42c3-a503-598c56fde3f4\\runtime", "--port", "60722"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "3d74c66f-a3c4-48f6-b8ca-6c314f679ba5", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-a4075623-96e2-42c3-a503-598c56fde3f4\\synthetic.pdf", "--manifest", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-a4075623-96e2-42c3-a503-598c56fde3f4\\raw.json", "--usage-basis", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-a4075623-96e2-42c3-a503-598c56fde3f4\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "156ffef9-521e-45c2-8f89-47abf13d0b5b", "state": "SUCCEEDED", "results": []}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "156ffef9-521e-45c2-8f89-47abf13d0b5b"], "exit": 0, "run_id": "156ffef9-521e-45c2-8f89-47abf13d0b5b", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "3d74c66f-a3c4-48f6-b8ca-6c314f679ba5"], "exit": 0, "run_id": "3d74c66f-a3c4-48f6-b8ca-6c314f679ba5", "state": "SUCCEEDED", "results": []}
+{"run": "7d015e63-9644-4014-a1a5-53b1e748861a", "assessment": {"version": "1", "object_id": "af2b4205-0cf1-4bc3-a743-8b2fa5633634"}, "context": {"version": "1", "object_id": "42b5fe20-b72b-44dd-af79-e66857e39886"}, "model": "ef35bc3e-5228-49fe-8809-1ca71636a0eb"}
+............{"run": "5c39790e-2ec1-4e09-a9e4-febe6e523a83", "assessment": "69e6d9cf-473c-4699-ba6f-e99d00956e3b", "recovered": "SUCCEEDED", "counts": [9, 9, 9, 12]}
+...{"command": ["uv", "run", "--locked", "system", "research-prepare", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-122\\test_research_cli_status_and_p0\\prepare.json"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "research-submit", "--key", "46affb8f-296e-435e-8582-6ab005c3a7c2", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-122\\test_research_cli_status_and_p0\\assessment.json", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "1"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "research-status", "--run-id", "8f591b42-1bf9-41e2-a163-7b226fabeba6"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "research-resume", "--run-id", "8f591b42-1bf9-41e2-a163-7b226fabeba6", "--limit", "1"], "exit": 0}
+..{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-3af6afb0-ae03-4b71-832e-ea2bb334f3f9\\runtime", "--port", "60770"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0007_governance"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-c", "from datetime import UTC,datetime\nfrom threading import Event\nfrom trading_system.platform.config import load_settings\nfrom trading_system.platform.database import open_engine\nfrom trading_system.platform.secrets import EnvironmentSecrets\nfrom trading_system.workflow.infrastructure import PostgresRuntime\nfrom trading_system.workflow.contracts import ExecutionPolicy\nfrom trading_system.workflow.application import Runtime\ne=open_engine(load_settings(),EnvironmentSecrets());s=PostgresRuntime(e,'TEST');n=datetime.now(UTC)\nr=s.admit('t08-preserve-t02',7,ExecutionPolicy(3,600,30,0),n)\nfor _ in range(2): Runtime(s).tick(r,n,Event())\nassert s.status(r)['state']=='SUCCEEDED'\nprint(s.status(r));e.dispose()\n"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-c", "from datetime import UTC,datetime\nfrom threading import Event\nfrom trading_system.platform.config import load_settings\nfrom trading_system.platform.database import open_engine\nfrom trading_system.platform.secrets import EnvironmentSecrets\nfrom trading_system.workflow.infrastructure import PostgresRuntime\nfrom trading_system.workflow.contracts import ExecutionPolicy\nfrom trading_system.workflow.application import Runtime\ne=open_engine(load_settings(),EnvironmentSecrets());s=PostgresRuntime(e,'TEST');n=datetime.now(UTC)\nr=s.admit('t08-preserve-t02',7,ExecutionPolicy(3,600,30,0),n)\nfor _ in range(2): Runtime(s).tick(r,n,Event())\nassert s.status(r)['state']=='SUCCEEDED'\nprint(s.status(r));e.dispose()\n"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-3af6afb0-ae03-4b71-832e-ea2bb334f3f9\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-a4075623-96e2-42c3-a503-598c56fde3f4\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+.................................................
+67 passed in 39.34s
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'pre-commit', 'run', '--all-files']
+Ruff lint (locked).......................................................Passed
+Ruff format (locked).....................................................Passed
+mypy (locked)............................................................Passed
+architecture boundaries (locked).........................................Passed
+EXIT=0

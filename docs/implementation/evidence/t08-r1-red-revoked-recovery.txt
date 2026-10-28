@@ -1,0 +1,55 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+________ test_committed_publication_reconciles_after_policy_revocation ________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001F19F53EBA0>
+
+    def test_committed_publication_reconciles_after_policy_revocation(research: ResearchHarness) -> None:
+        h = research
+        frozen = h.context()
+        version, policy = h.policy(frozen)
+        model = h.model(frozen, policy)
+        run = h.admit(model)
+        unpublished = h.admit(h.model(frozen, policy))
+        claim = h.store.claim(run, h.clock.now())
+        assert claim is not None
+        assessment_id = h.store.publish(claim, h.clock.now())
+        original = h.research.result(assessment_id)
+    
+        def counts() -> tuple[int, ...]:
+            with h.engine.connect() as c:
+                return tuple(int(c.scalar(text(f"SELECT count(*) FROM {table}")) or 0)
+                             for table in ("research.assessments", "research.publications",
+                                           "research.outbox", "model.calls"))
+    
+        before = counts()
+        head = h.gov.head()
+        assert head is not None
+        h.gov.revoke_test(version, expected_generation=head.generation, **ACTOR)
+        restored = ResearchHarness(h.engine, h.cas)
+        restored.store.recover(h.clock.now())
+        status = restored.store.status(run)
+>       assert status["state"] == "SUCCEEDED", status
+E       AssertionError: {'run_id': '833847e1-45ae-404f-8959-01a8aff0e6f4', 'state': 'RUNNING', 'definition': 't08.research-assessment@1', 'blocked_reason': 'INPUT_INTEGRITY', ...}
+E       assert 'RUNNING' == 'SUCCEEDED'
+E         
+E         - SUCCEEDED
+E         + RUNNING
+
+tests\test_research_integration.py:356: AssertionError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-2e6d2fce-4938-49c1-8868-3aea869bc1b0\\runtime", "--port", "63686"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "0418c578-bd67-4e65-9e39-0f072cd3d719", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-2e6d2fce-4938-49c1-8868-3aea869bc1b0\\synthetic.pdf", "--manifest", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-2e6d2fce-4938-49c1-8868-3aea869bc1b0\\raw.json", "--usage-basis", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-2e6d2fce-4938-49c1-8868-3aea869bc1b0\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "7e108b4e-fd58-4bc2-ba0e-ff91fb1fdbf9", "state": "SUCCEEDED", "results": []}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.t3\\worktrees\\TradingSystem\\codex-t08-research-assessment\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "7e108b4e-fd58-4bc2-ba0e-ff91fb1fdbf9"], "exit": 0, "run_id": "7e108b4e-fd58-4bc2-ba0e-ff91fb1fdbf9", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "0418c578-bd67-4e65-9e39-0f072cd3d719"], "exit": 0, "run_id": "0418c578-bd67-4e65-9e39-0f072cd3d719", "state": "SUCCEEDED", "results": []}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t04\\integration-2e6d2fce-4938-49c1-8868-3aea869bc1b0\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_research_integration.py::test_committed_publication_reconciles_after_policy_revocation
+1 failed in 12.72s
+EXIT=1
+Production HEAD=80e329bf7da1da296986ab34012dbfc146937824 plus new combination test; source unchanged for this red run.
