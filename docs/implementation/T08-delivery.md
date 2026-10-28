@@ -41,3 +41,7 @@
 开发期失败保留在本主窗口 T3 activity：首轮架构守卫拒绝 Research 引用 D&E 私有 verified_contracts，已改为 Research 公共 EvidenceRef DTO；初轮静态行宽/导入与测试 logger/revoke API 适配已修；真 PG 第一轮 `_safe(model)` 因合法 usage 的 input_tokens 字段名被通用脱敏器误判，改检查序列化回执中的秘密值，模型原输入仍作完整检查。不是放宽秘密/证据边界或真实服务故障。
 
 下一步完成最终固定版本的集成/静态回执、Push/PR、独立 Sol 完整 base→HEAD 审核及必要修复复审，最终等待用户 Merge。未触碰旧主目录、未真实业务调用、未清理/归档、未启动 T09。
+
+## 固定候选全套检查与测试修正
+
+固定 `68a914031ab67e3655c1659c5f4a15ec7272ad91` 的 [完整原始回执](evidence/t08-fixed-checks.txt)：Ruff/format/mypy exit0；真实独立 TEST 空库全套 **465 passed / 1 failed / 191.53s，exit1**。旧票及两个48表断言通过，唯一失败为新增重启恢复测试提前断言 SUCCEEDED。T02 recovery 第一次把过期且确认无发布的 Attempt 记 RETRYABLE_FAILURE，下一 tick 才进入 READY；测试原来省略首轮对账。主线只补显式 recover 并断言中间 RETRYABLE_FAILURE，不改 T02/Research 实现、预算或降低最终结果断言。失败证据和保留的 TEST runtime 不清理。后续固定新 SHA 做受影响 Research 集成与静态/precommit，未变的其余465项按68a9140证据复用；PR CI 另绑定自己的完整 SHA。

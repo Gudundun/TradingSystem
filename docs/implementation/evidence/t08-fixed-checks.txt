@@ -1,0 +1,78 @@
+HEAD=68a914031ab67e3655c1659c5f4a15ec7272ad91
+BASE=7a40b964c71214d5e6683abec3295189f6ca76d1
+TEST_RUNTIME=C:\Users\tanghulu\.local\share\tradingsystem-t05\integration-d1233959-1714-405f-8827-dbaaaab19caf
+
+COMMAND=['uv', 'run', '--locked', 'ruff', 'check', 'src', 'tests', 'migrations', 'scripts']
+All checks passed!
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'ruff', 'format', '--check', 'src', 'tests', 'migrations', 'scripts']
+102 files already formatted
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'mypy']
+Success: no issues found in 101 source files
+EXIT=0
+
+COMMAND=['uv', 'run', '--locked', 'pytest', '-q']
+........................................................................ [ 15%]
+........................................................................ [ 30%]
+........................................................................ [ 46%]
+........................................................................ [ 61%]
+........................................................................ [ 77%]
+........................................................................ [ 92%]
+...F..............................                                       [100%]
+================================== FAILURES ===================================
+_________ test_restart_after_unpublished_attempt_and_formal_requests __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001B9A0396C50>
+
+    def test_restart_after_unpublished_attempt_and_formal_requests(research: ResearchHarness) -> None:
+        h = research
+        frozen = h.context()
+        _, policy = h.policy(frozen)
+        proposal = h.proposal(frozen)
+        proposal.update(
+            {
+                "missing_facts": ["Additional verified period required"],
+                "missing_explanations": ["Explain current vs prior conversion"],
+            }
+        )
+        model = h.model(frozen, policy, proposal)
+        run = h.store.admit_operation(
+            str(uuid4()),
+            DEFINITION,
+            OPERATION,
+            {"model_request_id": model},
+            ExecutionPolicy(3, 600, 0.2, 0),
+            h.clock.now(),
+        )
+        claim = h.store.claim(run, h.clock.now())
+        assert claim is not None
+        # Simulate process loss before any owner publication, allow the real lease to expire.
+        Event().wait(0.25)
+        restored = ResearchHarness(h.engine, h.cas)
+>       result = restored.finish(run)
+                 ^^^^^^^^^^^^^^^^^^^^
+
+tests\test_research_integration.py:476: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_research_integration.ResearchHarness object at 0x000001B9A0394890>
+run = '0da9fde2-feac-4e47-a54a-95ec5d2e5a29'
+
+    def finish(self, run: str) -> dict[str, Any]:
+        Runtime(self.store).tick(run, self.clock.now(), Event())
+        status = self.store.status(run)
+>       assert status["state"] == "SUCCEEDED", status
+E       AssertionError: {'run_id': '0da9fde2-feac-4e47-a54a-95ec5d2e5a29', 'state': 'RUNNING', 'definition': 't08.research-assessment@1', 'blocked_reason': None, ...}
+E       assert 'RUNNING' == 'SUCCEEDED'
+E         
+E         - SUCCEEDED
+E         + RUNNING
+
+tests\test_research_integration.py:176: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_research_integration.py::test_restart_after_unpublished_attempt_and_formal_requests
+1 failed, 465 passed in 191.53s (0:03:11)
+EXIT=1

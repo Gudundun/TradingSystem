@@ -473,6 +473,9 @@ def test_restart_after_unpublished_attempt_and_formal_requests(research: Researc
     # Simulate process loss before any owner publication, allow the real lease to expire.
     Event().wait(0.25)
     restored = ResearchHarness(h.engine, h.cas)
+    # T02 first records confirmed absence, then a subsequent tick admits retry.
+    restored.store.recover(h.clock.now())
+    assert restored.store.status(run)["requests"][0]["state"] == "RETRYABLE_FAILURE"
     result = restored.finish(run)
     assert {r["kind"] for r in result["requests"]} == {
         "ContextExpansionRequest",
