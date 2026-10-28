@@ -1,0 +1,7 @@
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-a6c45375-35cb-4ada-8e4a-98f053f65491\\runtime", "--port", "64559"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"thesis": {"object_id": "235f3c94-0ac6-4a13-86d7-a406bfeac4d9", "version": "1"}, "assessment": {"version": "1", "object_id": "1f1e8b1b-3fba-4dcf-9970-e25fb71a9d93"}, "execution": {"object_id": "7287f29b-5324-4188-95d1-8fc7ac1ccf7e", "version": "1"}, "result": {"object_id": "7287f29b-5324-4188-95d1-8fc7ac1ccf7e:result", "version": "1"}, "branch": {"version": "1", "object_id": "9fb402cf-5d02-4d06-9c2f-9d253a8a705c"}, "execute_run": "cc3a576a-e7d3-4891-86a2-60e0f4c4fe5f", "finalize_run": "daf785d4-6328-4969-8277-284a321cc261", "amount": "100.00"}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-a6c45375-35cb-4ada-8e4a-98f053f65491\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+1 passed in 22.14s
+pytest_exit=0

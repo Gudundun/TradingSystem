@@ -1,0 +1,17 @@
+E
+=================================== ERRORS ====================================
+_ ERROR at setup of test_actual_result_commits_before_independent_formed_branch _
+Private subprocess returned an unexpected exit code
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-9d864674-a970-4d8b-8fdb-ed627df0abf4\\runtime", "--port", "52660"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "8aa9e7ad-dc31-4331-b0b9-e17bb92d4af8", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "D:\\TradingSystem_Development\\T09-runtime\\integration-9d864674-a970-4d8b-8fdb-ed627df0abf4\\synthetic.pdf", "--manifest", "D:\\TradingSystem_Development\\T09-runtime\\integration-9d864674-a970-4d8b-8fdb-ed627df0abf4\\raw.json", "--usage-basis", "D:\\TradingSystem_Development\\T09-runtime\\integration-9d864674-a970-4d8b-8fdb-ed627df0abf4\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "20f27cc8-b678-447b-903c-b883465e0963", "state": "SUCCEEDED", "results": []}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "20f27cc8-b678-447b-903c-b883465e0963"], "exit": 0, "run_id": "20f27cc8-b678-447b-903c-b883465e0963", "state": "SUCCEEDED", "results": []}
+=========================== short test summary info ===========================
+ERROR tests/test_valuation_integration.py::test_actual_result_commits_before_independent_formed_branch
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 error in 32.26s
+pytest_exit=1

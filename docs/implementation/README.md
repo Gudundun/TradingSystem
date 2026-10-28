@@ -1,5 +1,7 @@
 # 当前 V1 Implementation Baseline（实施基线）
 
+2026-10-28 T09 接续：VAL-ALIGN-01原语义差异已获用户明确澄清采用；本页下方旧OPEN为历史规划快照。最小SYNTHETIC数值演示、受控BNE依据及上游币种证据增量也分别获采用，准确范围见[T09决定记录](../decisions/T09_估值语义澄清_20261028.md)，实际实现/验收另见[T09交付](T09-delivery.md)。不启用真实估值或外部服务，不从采用决定倒推工程完成。
+
 历史基线同步日期：2026-10-21（Australia/Perth）。采用来源：当轮直接用户任务《TradingSystem 实施基线同步》给出的批准结果。当前批准路线为完整 V1；Initial Ready Frontier（初始依赖上可启动的任务集合）= T01 only。该次同步仅涉及文档，未执行 T01；这不是当前执行状态。
 
 **当前执行状态（2026-10-23）：T01 已完成限定工程验收，20/20 PASS；[PR #14](https://github.com/Gudundun/TradingSystem/pull/14) 已合并至 main，提交 `5a28044408ad16f0ba30b28961accb1897d11d2d`。** [最终 PR CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878199097) 与 [push CI](https://github.com/Gudundun/TradingSystem/actions/runs/39878193113) 均为 SUCCESS；[T01 交付记录](T01-delivery.md)保留早期交付和失败现场，最终结果以 PR #14 为接续证据。T01 已满足 T02 的工程前置依赖，T02 已获 2026-10-23 用户直接实施授权；本地进度与实际验收见 [T02 交付记录](T02-delivery.md)，远端发布另核授权。

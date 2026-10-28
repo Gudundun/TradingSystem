@@ -1,0 +1,44 @@
+....F............................                                        [100%]
+================================== FAILURES ===================================
+_____________________ test_empty_migration_and_reentrant ______________________
+
+    def test_empty_migration_and_reentrant() -> None:
+        root, bin_dir, env = provision()
+        try:
+            migrate(env)
+            migrate(env)
+            with pytest.MonkeyPatch.context() as patch:
+                for key, value in env.items():
+                    if key.startswith("TS_"):
+                        patch.setenv(key, value)
+                settings = load_settings()
+                assert check_health(settings, EnvironmentSecrets())["ok"]
+                engine = open_engine(settings, EnvironmentSecrets())
+                with engine.connect() as c:
+                    assert c.scalar(text("SELECT count(*) FROM de.market_versions")) == 0
+>                   assert (
+                        c.scalar(
+                            text(
+                                "SELECT count(*) FROM information_schema.tables WHERE "
+                                "table_schema NOT IN ('public','pg_catalog','information_schema')"
+                            )
+                        )
+                        == 48  # T02鈥揟07 (44) plus T08's four Research tables.
+                    )
+E                   assert 60 == 48
+E                    +  where 60 = scalar(<sqlalchemy.sql.elements.TextClause object at 0x00000281796ADCC0>)
+E                    +    where scalar = <sqlalchemy.engine.base.Connection object at 0x0000028179A3C9B0>.scalar
+E                    +    and   <sqlalchemy.sql.elements.TextClause object at 0x00000281796ADCC0> = text("SELECT count(*) FROM information_schema.tables WHERE table_schema NOT IN ('public','pg_catalog','information_schema')")
+
+tests\test_market_integration.py:308: AssertionError
+---------------------------- Captured stdout call -----------------------------
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-dc1fac09-6979-45f8-aae8-2d9036355cf2\\runtime", "--port", "62255"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-dc1fac09-6979-45f8-aae8-2d9036355cf2\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_market_integration.py::test_empty_migration_and_reentrant
+1 failed, 32 passed in 64.12s (0:01:04)
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-7ddacfb3-1b68-4cfe-a0c8-4ccafda072f3\\runtime", "--port", "62187"], "exit": 0}
+pytest_exit=1
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-7ddacfb3-1b68-4cfe-a0c8-4ccafda072f3\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}

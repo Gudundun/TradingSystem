@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field
 DEFINITION = "t08.research-assessment@1"
 OPERATION = "research.assess@1"
 METHOD = "exact-financial-projection@1"
+CURRENCY_METHOD = "exact-financial-currency-projection@2"
 PROMPT = "research-candidates@1"
 
 

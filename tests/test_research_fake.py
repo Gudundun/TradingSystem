@@ -208,7 +208,7 @@ INVALID_INPUTS: tuple[tuple[str, str], ...] = (
     ("missing-schema", json.dumps({"synthetic_proposal": {}, "note": SENTINEL})),
     (
         "wrong-schema",
-        json.dumps({"schema_version": "research.model-input@2", "synthetic_proposal": {}}),
+        json.dumps({"schema_version": "research.model-input@999", "synthetic_proposal": {}}),
     ),
     (
         "non-text-schema",

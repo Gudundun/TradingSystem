@@ -1,0 +1,1386 @@
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-6aa68942-f64d-4c36-b971-cd80463475c2\\runtime", "--port", "63974"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "0b69c837-dbdf-4c3d-9eac-5cd036ca6441", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "D:\\TradingSystem_Development\\T09-runtime\\integration-6aa68942-f64d-4c36-b971-cd80463475c2\\synthetic.pdf", "--manifest", "D:\\TradingSystem_Development\\T09-runtime\\integration-6aa68942-f64d-4c36-b971-cd80463475c2\\raw.json", "--usage-basis", "D:\\TradingSystem_Development\\T09-runtime\\integration-6aa68942-f64d-4c36-b971-cd80463475c2\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "22c8fd0b-43dd-4df6-84b8-c65a571e5900", "state": "SUCCEEDED", "results": []}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "22c8fd0b-43dd-4df6-84b8-c65a571e5900"], "exit": 0, "run_id": "22c8fd0b-43dd-4df6-84b8-c65a571e5900", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "0b69c837-dbdf-4c3d-9eac-5cd036ca6441"], "exit": 0, "run_id": "0b69c837-dbdf-4c3d-9eac-5cd036ca6441", "state": "SUCCEEDED", "results": []}
+FFFFFFFFFFFFFF{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-6aa68942-f64d-4c36-b971-cd80463475c2\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-e2c7b717-8dca-40f3-9eaa-06696b8e9ff7\\runtime", "--port", "64002"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "fd38dcdf-7985-49ab-829b-9fc3392428ef", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "D:\\TradingSystem_Development\\T09-runtime\\integration-e2c7b717-8dca-40f3-9eaa-06696b8e9ff7\\synthetic.pdf", "--manifest", "D:\\TradingSystem_Development\\T09-runtime\\integration-e2c7b717-8dca-40f3-9eaa-06696b8e9ff7\\raw.json", "--usage-basis", "D:\\TradingSystem_Development\\T09-runtime\\integration-e2c7b717-8dca-40f3-9eaa-06696b8e9ff7\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "f4ed85bd-f819-40f7-8b69-7e6035bc5367", "state": "SUCCEEDED", "results": []}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "f4ed85bd-f819-40f7-8b69-7e6035bc5367"], "exit": 0, "run_id": "f4ed85bd-f819-40f7-8b69-7e6035bc5367", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "fd38dcdf-7985-49ab-829b-9fc3392428ef"], "exit": 0, "run_id": "fd38dcdf-7985-49ab-829b-9fc3392428ef", "state": "SUCCEEDED", "results": []}
+...........{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-e2c7b717-8dca-40f3-9eaa-06696b8e9ff7\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-a294207b-96a1-4c63-b9cb-7252d23938f9\\runtime", "--port", "56915"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "21240259-1e6d-4a0e-bc6a-bb01b476b56d", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "D:\\TradingSystem_Development\\T09-runtime\\integration-a294207b-96a1-4c63-b9cb-7252d23938f9\\synthetic.pdf", "--manifest", "D:\\TradingSystem_Development\\T09-runtime\\integration-a294207b-96a1-4c63-b9cb-7252d23938f9\\raw.json", "--usage-basis", "D:\\TradingSystem_Development\\T09-runtime\\integration-a294207b-96a1-4c63-b9cb-7252d23938f9\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "956a0d8c-fe02-467d-8b0d-333a66ee2708", "state": "SUCCEEDED", "results": []}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "956a0d8c-fe02-467d-8b0d-333a66ee2708"], "exit": 0, "run_id": "956a0d8c-fe02-467d-8b0d-333a66ee2708", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "21240259-1e6d-4a0e-bc6a-bb01b476b56d"], "exit": 0, "run_id": "21240259-1e6d-4a0e-bc6a-bb01b476b56d", "state": "SUCCEEDED", "results": []}
+..{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-a294207b-96a1-4c63-b9cb-7252d23938f9\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-32a320d4-c3a1-4301-ac9e-9e9807ce47ac\\runtime", "--port", "52659"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "7656deb8-a7f0-4646-a73f-fb85163e6cad", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "D:\\TradingSystem_Development\\T09-runtime\\integration-32a320d4-c3a1-4301-ac9e-9e9807ce47ac\\synthetic.pdf", "--manifest", "D:\\TradingSystem_Development\\T09-runtime\\integration-32a320d4-c3a1-4301-ac9e-9e9807ce47ac\\raw.json", "--usage-basis", "D:\\TradingSystem_Development\\T09-runtime\\integration-32a320d4-c3a1-4301-ac9e-9e9807ce47ac\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "adace376-10ac-4e96-9891-7b33dc84068a", "state": "SUCCEEDED", "results": []}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "adace376-10ac-4e96-9891-7b33dc84068a"], "exit": 0, "run_id": "adace376-10ac-4e96-9891-7b33dc84068a", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "7656deb8-a7f0-4646-a73f-fb85163e6cad"], "exit": 0, "run_id": "7656deb8-a7f0-4646-a73f-fb85163e6cad", "state": "SUCCEEDED", "results": []}
+{"run": "e1711f29-bf8e-46ba-a44d-5eae9d9839d6", "assessment": {"version": "1", "object_id": "b8875428-091b-4385-86bb-094ea06b20ef"}, "context": {"version": "1", "object_id": "e81e005c-40f5-4509-bd3e-09290cd2e168"}, "model": "88b16629-f7ae-46b3-9bd8-ff669d7f087b"}
+.E..........{"run": "e4d27c03-c987-4ad6-bc37-e20d7e86b541", "assessment": "91e95bfe-86e7-4f1e-8a9d-9b5a23506563", "recovered": "SUCCEEDED", "counts": [8, 8, 8, 11]}
+...{"command": ["uv", "run", "--locked", "system", "research-prepare", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-131\\test_research_cli_status_and_p0\\prepare.json"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "research-submit", "--key", "1cff030b-1942-4730-9fe9-99ed83760873", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-131\\test_research_cli_status_and_p0\\assessment.json", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "1"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "research-status", "--run-id", "167fbb29-ec80-4e96-9745-0a3a6a83458b"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "research-resume", "--run-id", "167fbb29-ec80-4e96-9745-0a3a6a83458b", "--limit", "1"], "exit": 0}
+.F{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-6cd4a923-35a2-48d0-af5e-2fb21f3e805b\\runtime", "--port", "52770"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0007_governance"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-c", "from datetime import UTC,datetime\nfrom threading import Event\nfrom trading_system.platform.config import load_settings\nfrom trading_system.platform.database import open_engine\nfrom trading_system.platform.secrets import EnvironmentSecrets\nfrom trading_system.workflow.infrastructure import PostgresRuntime\nfrom trading_system.workflow.contracts import ExecutionPolicy\nfrom trading_system.workflow.application import Runtime\ne=open_engine(load_settings(),EnvironmentSecrets());s=PostgresRuntime(e,'TEST');n=datetime.now(UTC)\nr=s.admit('t08-preserve-t02',7,ExecutionPolicy(3,600,30,0),n)\nfor _ in range(2): Runtime(s).tick(r,n,Event())\nassert s.status(r)['state']=='SUCCEEDED'\nprint(s.status(r));e.dispose()\n"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-c", "from datetime import UTC,datetime\nfrom threading import Event\nfrom trading_system.platform.config import load_settings\nfrom trading_system.platform.database import open_engine\nfrom trading_system.platform.secrets import EnvironmentSecrets\nfrom trading_system.workflow.infrastructure import PostgresRuntime\nfrom trading_system.workflow.contracts import ExecutionPolicy\nfrom trading_system.workflow.application import Runtime\ne=open_engine(load_settings(),EnvironmentSecrets());s=PostgresRuntime(e,'TEST');n=datetime.now(UTC)\nr=s.admit('t08-preserve-t02',7,ExecutionPolicy(3,600,30,0),n)\nfor _ in range(2): Runtime(s).tick(r,n,Event())\nassert s.status(r)['state']=='SUCCEEDED'\nprint(s.status(r));e.dispose()\n"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-6cd4a923-35a2-48d0-af5e-2fb21f3e805b\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-32a320d4-c3a1-4301-ac9e-9e9807ce47ac\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+=================================== ERRORS ====================================
+_ ERROR at setup of test_fake_candidates_cannot_become_unsupported_facts[outside] _
+
+self = <sqlalchemy.engine.base.Connection object at 0x000001C81FF05130>
+engine = Engine(postgresql+psycopg://ts_test:***@127.0.0.1:52659/ai_investment_test)
+connection = None, _has_events = None, _allow_revalidate = True
+_allow_autobegin = True
+
+    def __init__(
+        self,
+        engine: Engine,
+        connection: Optional[PoolProxiedConnection] = None,
+        _has_events: Optional[bool] = None,
+        _allow_revalidate: bool = True,
+        _allow_autobegin: bool = True,
+    ):
+        """Construct a new Connection."""
+        self.engine = engine
+        self.dialect = dialect = engine.dialect
+
+        if connection is None:
+            try:
+>               self._dbapi_connection = engine.raw_connection()
+                                         ^^^^^^^^^^^^^^^^^^^^^^^
+
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:149:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:3299: in raw_connection
+    return self.pool.connect()
+           ^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:445: in connect
+    return _ConnectionFairy._checkout(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:1324: in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:709: in checkout
+    rec = pool._do_get()
+          ^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\impl.py:176: in _do_get
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\util\langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv\Lib\site-packages\sqlalchemy\pool\impl.py:174: in _do_get
+    return self._create_connection()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:386: in _create_connection
+    return _ConnectionRecord(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:671: in __init__
+    self.__connect()
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:916: in __connect
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\util\langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:912: in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\engine\create.py:645: in connect
+    return dialect.connect(*cargs_tup, **cparams)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:869: in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+cls = <class 'psycopg.Connection'>
+conninfo = 'host=127.0.0.1 dbname=ai_investment_test user=ts_test password=[REDACTED_TEST_SECRET] port=52659 connect_timeout=3 hostaddr=127.0.0.1'
+autocommit = False, prepare_threshold = 5
+context = <psycopg.adapt.AdaptersMap object at 0x000001C82000D640>
+row_factory = None, cursor_factory = None
+kwargs = {'host': '127.0.0.1', 'dbname': 'ai_investment_test', 'user': 'ts_test', 'password': '[REDACTED_TEST_SECRET]', ...}
+
+    @classmethod
+    def connect(
+        cls,
+        conninfo: str = "",
+        *,
+        autocommit: bool = False,
+        prepare_threshold: int | None = 5,
+        context: AdaptContext | None = None,
+        row_factory: RowFactory[Row] | None = None,
+        cursor_factory: type[Cursor[Row]] | None = None,
+        **kwargs: ConnParam,
+    ) -> Self:
+        """
+        Connect to a database server and return a new `Connection` instance.
+        """
+
+        params = cls._get_connection_params(conninfo, **kwargs)
+        timeout = timeout_from_conninfo(params)
+        rv = None
+        attempts = conninfo_attempts(params)
+        conn_errors: list[tuple[e.Error, str]] = []
+        for attempt in attempts:
+            tdescr = (attempt.get("host"), attempt.get("port"), attempt.get("hostaddr"))
+            descr = "host: %r, port: %r, hostaddr: %r" % tdescr
+            logger.debug("connection attempt: %s", descr)
+            try:
+                conninfo = make_conninfo("", **attempt)
+                gen = cls._connect_gen(conninfo)
+                rv = waiting.wait_conn(gen, interval=_WAIT_INTERVAL, timeout=timeout)
+            except e._WaitTimeout:
+                tex = e.ConnectionTimeout("connection timeout expired")
+                logger.debug("connection failed: %s: %s", descr, str(tex))
+                conn_errors.append((tex, descr))
+            except e.Error as ex:
+                logger.debug("connection failed: %s: %s", descr, str(ex))
+                conn_errors.append((ex, descr))
+            except e._NO_TRACEBACK as ex:
+                raise ex.with_traceback(None)
+            else:
+                logger.debug("connection succeeded: %s", descr)
+                break
+
+        if not rv:
+            last_ex = conn_errors[-1][0]
+            if len(conn_errors) == 1:
+>               raise last_ex.with_traceback(None)
+E               psycopg.errors.ConnectionTimeout: connection timeout expired
+
+.venv\Lib\site-packages\psycopg\connection.py:126: ConnectionTimeout
+
+The above exception was the direct cause of the following exception:
+
+t04_env = {'ACSETUPSVCPORT': '23210', 'ACSVCPORT': '17532', 'ALLUSERSPROFILE': 'C:\\ProgramData', 'APPDATA': 'C:\\Users\\tanghulu\\AppData\\Roaming', ...}
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001C8202AFCB0>
+
+    @pytest.fixture
+    def research(t04_env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> Iterator[ResearchHarness]:
+        for key, value in t04_env.items():
+            if key.startswith("TS_"):
+                monkeypatch.setenv(key, value)
+        settings = load_settings()
+        engine = open_engine(settings, EnvironmentSecrets())
+        try:
+>           yield ResearchHarness(engine, LocalCAS(settings.storage_path / "objects"))
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_research_integration.py:188:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_research_integration.py:56: in __init__
+    self.gov = GovernanceStore(engine, cas, "TEST", {GOV_METHOD: evaluate_scope}, self.redactor)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\governance\infrastructure.py:63: in __init__
+    with engine.connect() as c:
+         ^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:3275: in connect
+    return self._connection_cls(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:151: in __init__
+    Connection._handle_dbapi_exception_noconnection(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:2432: in _handle_dbapi_exception_noconnection
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:149: in __init__
+    self._dbapi_connection = engine.raw_connection()
+                             ^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:3299: in raw_connection
+    return self.pool.connect()
+           ^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:445: in connect
+    return _ConnectionFairy._checkout(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:1324: in _checkout
+    fairy = _ConnectionRecord.checkout(pool)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:709: in checkout
+    rec = pool._do_get()
+          ^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\impl.py:176: in _do_get
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\util\langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv\Lib\site-packages\sqlalchemy\pool\impl.py:174: in _do_get
+    return self._create_connection()
+           ^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:386: in _create_connection
+    return _ConnectionRecord(self)
+           ^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:671: in __init__
+    self.__connect()
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:916: in __connect
+    with util.safe_reraise():
+         ^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\util\langhelpers.py:166: in __exit__
+    raise exc_value.with_traceback(exc_tb)
+.venv\Lib\site-packages\sqlalchemy\pool\base.py:912: in __connect
+    self.dbapi_connection = connection = pool._invoke_creator(self)
+                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\engine\create.py:645: in connect
+    return dialect.connect(*cargs_tup, **cparams)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:869: in connect
+    return self.loaded_dbapi.connect(*cargs, **cparams)  # type: ignore[no-any-return]  # NOQA: E501
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+cls = <class 'psycopg.Connection'>
+conninfo = 'host=127.0.0.1 dbname=ai_investment_test user=ts_test password=[REDACTED_TEST_SECRET] port=52659 connect_timeout=3 hostaddr=127.0.0.1'
+autocommit = False, prepare_threshold = 5
+context = <psycopg.adapt.AdaptersMap object at 0x000001C82000D640>
+row_factory = None, cursor_factory = None
+kwargs = {'host': '127.0.0.1', 'dbname': 'ai_investment_test', 'user': 'ts_test', 'password': '[REDACTED_TEST_SECRET]', ...}
+
+    @classmethod
+    def connect(
+        cls,
+        conninfo: str = "",
+        *,
+        autocommit: bool = False,
+        prepare_threshold: int | None = 5,
+        context: AdaptContext | None = None,
+        row_factory: RowFactory[Row] | None = None,
+        cursor_factory: type[Cursor[Row]] | None = None,
+        **kwargs: ConnParam,
+    ) -> Self:
+        """
+        Connect to a database server and return a new `Connection` instance.
+        """
+
+        params = cls._get_connection_params(conninfo, **kwargs)
+        timeout = timeout_from_conninfo(params)
+        rv = None
+        attempts = conninfo_attempts(params)
+        conn_errors: list[tuple[e.Error, str]] = []
+        for attempt in attempts:
+            tdescr = (attempt.get("host"), attempt.get("port"), attempt.get("hostaddr"))
+            descr = "host: %r, port: %r, hostaddr: %r" % tdescr
+            logger.debug("connection attempt: %s", descr)
+            try:
+                conninfo = make_conninfo("", **attempt)
+                gen = cls._connect_gen(conninfo)
+                rv = waiting.wait_conn(gen, interval=_WAIT_INTERVAL, timeout=timeout)
+            except e._WaitTimeout:
+                tex = e.ConnectionTimeout("connection timeout expired")
+                logger.debug("connection failed: %s: %s", descr, str(tex))
+                conn_errors.append((tex, descr))
+            except e.Error as ex:
+                logger.debug("connection failed: %s: %s", descr, str(ex))
+                conn_errors.append((ex, descr))
+            except e._NO_TRACEBACK as ex:
+                raise ex.with_traceback(None)
+            else:
+                logger.debug("connection succeeded: %s", descr)
+                break
+
+        if not rv:
+            last_ex = conn_errors[-1][0]
+            if len(conn_errors) == 1:
+>               raise last_ex.with_traceback(None)
+E               sqlalchemy.exc.OperationalError: (psycopg.errors.ConnectionTimeout) connection timeout expired
+E               (Background on this error at: https://sqlalche.me/e/21/e3q8)
+
+.venv\Lib\site-packages\psycopg\connection.py:126: OperationalError
+================================== FAILURES ===================================
+_________ test_actual_result_commits_before_independent_formed_branch _________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81F90F380>
+
+    def test_actual_result_commits_before_independent_formed_branch(research: ResearchHarness) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment()
+                        ^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:188:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FA10D70>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FA20E60>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...45f0afda274170dc5794', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='2054015e-6129-4d02-b4ff-c93c72c6c265', request_id='3cb9e5ea-04ba-4474-a15c-283af0cf3612', attempt_id='ec...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 18, 152446, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 48, 160942, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_______ test_bne_actual_scoped_declaration_never_creates_numeric_result _______
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81FDA20D0>
+
+    def test_bne_actual_scoped_declaration_never_creates_numeric_result(
+        research: ResearchHarness,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment(currency=None)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:249:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FDA3750>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FA22120>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...c0742aae5008693d2623', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='783aa3ba-98f8-46ec-b6c8-8818ff989518', request_id='12e39334-a581-41c1-8648-7bb9ed6be868', attempt_id='48...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 19, 132026, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 49, 139360, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_ test_actual_invalid_inputs_no_result_no_automatic_bne[None-10.00-byd-text-pdf@2] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81FE2EAD0>
+currency = None, profit = '10.00', extractor = 'byd-text-pdf@2'
+
+    @pytest.mark.parametrize(
+        "currency,profit,extractor",
+        [
+            (None, "10.00", "byd-text-pdf@2"),
+            ("USD", "10.00", "byd-text-pdf@2"),
+            ("CNY", "0", "byd-text-pdf@2"),
+            ("CNY", "-1", "byd-text-pdf@2"),
+            ("CNY", "10.00", "byd-text-pdf@1"),
+        ],
+    )
+    def test_actual_invalid_inputs_no_result_no_automatic_bne(
+        research: ResearchHarness,
+        currency: str | None,
+        profit: str,
+        extractor: str,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment(currency=currency, net_profit=profit, extractor=extractor)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:290:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FE2FED0>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FA235C0>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...cfa05aa2a9fd1f2243fa', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='4dcaba43-dea6-4c76-b738-b71278e284d4', request_id='11270c4a-3d4f-4cff-adb0-2ba5be7a723c', attempt_id='99...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 19, 432155, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 49, 447071, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_ test_actual_invalid_inputs_no_result_no_automatic_bne[USD-10.00-byd-text-pdf@2] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81F975BA0>
+currency = 'USD', profit = '10.00', extractor = 'byd-text-pdf@2'
+
+    @pytest.mark.parametrize(
+        "currency,profit,extractor",
+        [
+            (None, "10.00", "byd-text-pdf@2"),
+            ("USD", "10.00", "byd-text-pdf@2"),
+            ("CNY", "0", "byd-text-pdf@2"),
+            ("CNY", "-1", "byd-text-pdf@2"),
+            ("CNY", "10.00", "byd-text-pdf@1"),
+        ],
+    )
+    def test_actual_invalid_inputs_no_result_no_automatic_bne(
+        research: ResearchHarness,
+        currency: str | None,
+        profit: str,
+        extractor: str,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment(currency=currency, net_profit=profit, extractor=extractor)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:290:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81F977360>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FA22300>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...0d2e6a01740680161c2c', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='0819022b-e8fd-43ed-b281-40fb88f51147', request_id='5d581ce3-b72a-4b2a-a36b-e71312c0d327', attempt_id='6e...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 19, 758100, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 49, 768535, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_ test_actual_invalid_inputs_no_result_no_automatic_bne[CNY-0-byd-text-pdf@2] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81FE74050>
+currency = 'CNY', profit = '0', extractor = 'byd-text-pdf@2'
+
+    @pytest.mark.parametrize(
+        "currency,profit,extractor",
+        [
+            (None, "10.00", "byd-text-pdf@2"),
+            ("USD", "10.00", "byd-text-pdf@2"),
+            ("CNY", "0", "byd-text-pdf@2"),
+            ("CNY", "-1", "byd-text-pdf@2"),
+            ("CNY", "10.00", "byd-text-pdf@1"),
+        ],
+    )
+    def test_actual_invalid_inputs_no_result_no_automatic_bne(
+        research: ResearchHarness,
+        currency: str | None,
+        profit: str,
+        extractor: str,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment(currency=currency, net_profit=profit, extractor=extractor)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:290:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FE750F0>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FE4C5F0>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...ae29e87a50ffe9423f63', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='4f7ed034-a2ea-4b4f-a35e-289cdb58b504', request_id='0da1f90c-cbc4-40d2-aa2c-0a2928cf9219', attempt_id='a2...lue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 20, 60635, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 50, 70187, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_ test_actual_invalid_inputs_no_result_no_automatic_bne[CNY--1-byd-text-pdf@2] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81FEEF890>
+currency = 'CNY', profit = '-1', extractor = 'byd-text-pdf@2'
+
+    @pytest.mark.parametrize(
+        "currency,profit,extractor",
+        [
+            (None, "10.00", "byd-text-pdf@2"),
+            ("USD", "10.00", "byd-text-pdf@2"),
+            ("CNY", "0", "byd-text-pdf@2"),
+            ("CNY", "-1", "byd-text-pdf@2"),
+            ("CNY", "10.00", "byd-text-pdf@1"),
+        ],
+    )
+    def test_actual_invalid_inputs_no_result_no_automatic_bne(
+        research: ResearchHarness,
+        currency: str | None,
+        profit: str,
+        extractor: str,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment(currency=currency, net_profit=profit, extractor=extractor)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:290:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FF8C950>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FE4DC70>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...6d90572a0507ba85a4f1', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='1d16b209-2a83-4f22-888f-7d4e6df68e79', request_id='10416dea-ef1e-4248-b9fc-f0d7602ba3ca', attempt_id='94...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 20, 387207, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 50, 398025, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_ test_actual_invalid_inputs_no_result_no_automatic_bne[CNY-10.00-byd-text-pdf@1] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81FEDC6B0>
+currency = 'CNY', profit = '10.00', extractor = 'byd-text-pdf@1'
+
+    @pytest.mark.parametrize(
+        "currency,profit,extractor",
+        [
+            (None, "10.00", "byd-text-pdf@2"),
+            ("USD", "10.00", "byd-text-pdf@2"),
+            ("CNY", "0", "byd-text-pdf@2"),
+            ("CNY", "-1", "byd-text-pdf@2"),
+            ("CNY", "10.00", "byd-text-pdf@1"),
+        ],
+    )
+    def test_actual_invalid_inputs_no_result_no_automatic_bne(
+        research: ResearchHarness,
+        currency: str | None,
+        profit: str,
+        extractor: str,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment(currency=currency, net_profit=profit, extractor=extractor)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:290:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FEDD9D0>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FE4F2F0>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...43d241e21947b6bed333', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='771d780e-2f8b-4b17-8050-aaad468096e3', request_id='41ab71a4-7926-4eb9-b898-14cb6d6fdef2', attempt_id='b9...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 20, 696154, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 50, 701116, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+___ test_explicit_requirement_records_not_run_without_branch[NOT_REQUIRED] ____
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81FEDCF30>
+necessity = 'NOT_REQUIRED'
+
+    @pytest.mark.parametrize("necessity", ["NOT_REQUIRED", "UNKNOWN_REQUIREMENT"])
+    def test_explicit_requirement_records_not_run_without_branch(
+        research: ResearchHarness,
+        necessity: str,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment()
+                        ^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:315:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FEDEBE0>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FA22F30>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...68e71c90aab3478dda56', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='b9e1731e-a7e6-47ae-8fa7-05994b32db34', request_id='e6e151ac-0e27-4854-9784-b667c558b123', attempt_id='46...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 20, 962015, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 50, 967382, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_ test_explicit_requirement_records_not_run_without_branch[UNKNOWN_REQUIREMENT] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81FDC4350>
+necessity = 'UNKNOWN_REQUIREMENT'
+
+    @pytest.mark.parametrize("necessity", ["NOT_REQUIRED", "UNKNOWN_REQUIREMENT"])
+    def test_explicit_requirement_records_not_run_without_branch(
+        research: ResearchHarness,
+        necessity: str,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment()
+                        ^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:315:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FDC7650>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FE4D4F0>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...81f142d40dc3a85d1eaf', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='72daef58-404a-4cce-9697-8d2ac7abd2b3', request_id='6fc6e1d5-d675-45be-b428-38ace781b4aa', attempt_id='c8...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 21, 297112, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 51, 301144, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_ test_lost_completion_and_revoked_policy_recover_only_committed_exact_effect[EXECUTE] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C82022C650>
+phase = 'EXECUTE'
+
+    @pytest.mark.parametrize("phase", ["EXECUTE", "FINALIZE"])
+    def test_lost_completion_and_revoked_policy_recover_only_committed_exact_effect(
+        research: ResearchHarness,
+        phase: str,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, version = v.assessment()
+                              ^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:331:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C82022D250>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FF046E0>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...34fda99ebf62e88634bf', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='01c1c4ea-bdd3-485e-ab11-a23f5694669f', request_id='1d45bb27-09a0-43c7-884f-1003f4871ae0', attempt_id='a0...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 21, 626055, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 51, 633336, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_ test_lost_completion_and_revoked_policy_recover_only_committed_exact_effect[FINALIZE] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81FF054F0>
+phase = 'FINALIZE'
+
+    @pytest.mark.parametrize("phase", ["EXECUTE", "FINALIZE"])
+    def test_lost_completion_and_revoked_policy_recover_only_committed_exact_effect(
+        research: ResearchHarness,
+        phase: str,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, version = v.assessment()
+                              ^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:331:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FF06A80>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FF06E40>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...a408797ab13f6d3d9af5', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='8b5c9d95-fa0d-430e-9664-1181dd9993f7', request_id='5d26186d-bb97-4a0f-9b35-0672630a90db', attempt_id='f2...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 22, 133534, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 52, 147571, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_____ test_publication_interruption_rolls_back_actual_result_and_recovers _____
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81FE4CD70>
+
+    def test_publication_interruption_rolls_back_actual_result_and_recovers(
+        research: ResearchHarness,
+    ) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment()
+                        ^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:370:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FE4D8B0>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FE4E990>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...16d49d6c361affc6d555', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='e8a19087-d658-4cd6-9e9d-fe9a0ed5d522', request_id='f4a95ff3-a673-44f2-9905-39b73095d662', attempt_id='34...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 22, 581235, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 52, 590761, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+__________ test_source_corruption_blocks_replay_and_new_publication ___________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C81FEAF070>
+
+    def test_source_corruption_blocks_replay_and_new_publication(research: ResearchHarness) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment()
+                        ^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:412:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C81FEAE430>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FE4E120>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...eb4ce81f0203700a66fc', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='44a1b98f-0b2e-427f-b31c-835253a3a2ee', request_id='7183b154-bb7f-408a-9f34-91f666fb1c04', attempt_id='70...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 22, 928744, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 52, 934580, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_____________ test_cli_restarts_and_append_only_valuation_history _____________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C820041470>
+
+    def test_cli_restarts_and_append_only_valuation_history(research: ResearchHarness) -> None:
+        v = ValuationHarness(research)
+>       assessment, _ = v.assessment()
+                        ^^^^^^^^^^^^^^
+
+tests\test_valuation_integration.py:444:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_valuation_integration.py:102: in assessment
+    Runtime(store).tick(run, h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.infrastructure.EvidenceCapability object at 0x000001C820043070>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001C81FA22E40>
+inputs = {'submission': {'usage': {'actor': 'test', 'purpose': 'synthetic engineering verification', 'deletion': 'separate auth...c238d492ae5565f08c53', 'usage_basis_key': 'sha256/95/95e97841283499dff94e1c270c16020857c9484489e860c23b95b5b2198c7e7c'}
+claim = Claim(run_id='4b725937-231b-4a34-8807-9ee7afef1807', request_id='17337e39-9ae5-4419-9351-0b826cae43d2', attempt_id='c7...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 15, 23, 327018, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 14, 53, 337331, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        existing = self.publication(c, claim.completion_id)
+        if existing is not None:
+            return existing
+        submission = Submission.model_validate(inputs["submission"])
+        digest = inputs["storage_key"].rsplit("/", 1)[-1]
+        doc = ("FIXTURE:" if submission.fixture else "REAL:") + "002594.SZ:2026Q1:2026-019"
+        # One document writer at a time, across distinct intake keys/runs.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:doc,0))"), {"doc": doc})
+        old = (
+            c.execute(
+                text("SELECT * FROM de.evidence WHERE document_identity=:doc OR sha256=:sha"),
+                {"doc": doc, "sha": digest},
+            )
+            .mappings()
+            .all()
+        )
+        identity_metadata = submission.model_dump(
+            mode="json",
+            exclude={"sources", "usage", "identity_attested_by", "first_observed_at", "cutoff"},
+        )
+        if old:
+            if (
+                len(old) != 1
+                or old[0]["sha256"] != digest
+                or old[0]["document_identity"] != doc
+                or old[0]["metadata"] != identity_metadata
+            ):
+>               raise WorkflowConflict(
+                    "Document/source content conflict; correction requires a new authorized version"
+                )
+E               trading_system.workflow.contracts.WorkflowConflict: Document/source content conflict; correction requires a new authorized version
+
+src\trading_system\de\infrastructure.py:124: WorkflowConflict
+_________ test_restart_after_unpublished_attempt_and_formal_requests __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C820C060D0>
+
+    def test_restart_after_unpublished_attempt_and_formal_requests(research: ResearchHarness) -> None:
+        h = research
+        frozen = h.context()
+        _, policy = h.policy(frozen)
+        proposal = h.proposal(frozen)
+        proposal.update(
+            {
+                "missing_facts": ["Additional verified period required"],
+                "missing_explanations": ["Explain current vs prior conversion"],
+            }
+        )
+        model = h.model(frozen, policy, proposal)
+        run = h.store.admit_operation(
+            str(uuid4()),
+            DEFINITION,
+            OPERATION,
+            {"model_request_id": model},
+            ExecutionPolicy(3, 600, 0.2, 0),
+            h.clock.now(),
+        )
+        claim = h.store.claim(run, h.clock.now())
+        assert claim is not None
+        # Simulate process loss before any owner publication, allow the real lease to expire.
+        Event().wait(0.25)
+        restored = ResearchHarness(h.engine, h.cas)
+        # T02 first records confirmed absence, then a subsequent tick admits retry.
+        restored.store.recover(h.clock.now())
+        assert restored.store.status(run)["requests"][0]["state"] == "RETRYABLE_FAILURE"
+>       result = restored.finish(run)
+                 ^^^^^^^^^^^^^^^^^^^^
+
+tests\test_research_integration.py:531:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_research_integration.py:174: in finish
+    Runtime(self.store).tick(run, self.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:578: in publish
+    self._fence(c, claim, now)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.workflow.infrastructure.PostgresRuntime object at 0x000001C820BC42F0>
+c = <sqlalchemy.engine.base.Connection object at 0x000001C81FE4EC60>
+claim = Claim(run_id='11c8367f-ea6c-4eb0-aabe-1f01b6314b34', request_id='5c3bc954-edf2-4921-a29f-7e8159541884', attempt_id='60...ue=0, lease_until=datetime.datetime(2026, 10, 28, 12, 17, 39, 256501, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 28, 12, 17, 39, 274443, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def _fence(self, c: Connection, claim: Claim, now: datetime) -> RowMapping:
+        run = self._run(c, claim.run_id)
+        now = self._time(c, now)
+        attempt = _one(c, "SELECT * FROM workflow.attempts WHERE id=:id", id=claim.attempt_id)
+        request = _one(c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id)
+        context = attempt["context"]
+        if (
+            run["state"] in TERMINAL
+            or request["state"] != "RUNNING"
+            or request["run_id"] != claim.run_id
+            or attempt["request_id"] != claim.request_id
+            or request["completion_id"] != claim.completion_id
+            or context["operation"] != claim.operation
+            or context["value"] != claim.value
+            or attempt["state"] != "RUNNING"
+            or attempt["lease_until"] <= now
+            or run["deadline"] <= now
+            or not self._available(c, run)
+        ):
+>           raise LeaseLost("Attempt is no longer eligible")
+E           trading_system.workflow.contracts.LeaseLost: Attempt is no longer eligible
+
+src\trading_system\workflow\infrastructure.py:545: LeaseLost
+=========================== short test summary info ===========================
+ERROR tests/test_research_integration.py::test_fake_candidates_cannot_become_unsupported_facts[outside]
+FAILED tests/test_valuation_integration.py::test_actual_result_commits_before_independent_formed_branch
+FAILED tests/test_valuation_integration.py::test_bne_actual_scoped_declaration_never_creates_numeric_result
+FAILED tests/test_valuation_integration.py::test_actual_invalid_inputs_no_result_no_automatic_bne[None-10.00-byd-text-pdf@2]
+FAILED tests/test_valuation_integration.py::test_actual_invalid_inputs_no_result_no_automatic_bne[USD-10.00-byd-text-pdf@2]
+FAILED tests/test_valuation_integration.py::test_actual_invalid_inputs_no_result_no_automatic_bne[CNY-0-byd-text-pdf@2]
+FAILED tests/test_valuation_integration.py::test_actual_invalid_inputs_no_result_no_automatic_bne[CNY--1-byd-text-pdf@2]
+FAILED tests/test_valuation_integration.py::test_actual_invalid_inputs_no_result_no_automatic_bne[CNY-10.00-byd-text-pdf@1]
+FAILED tests/test_valuation_integration.py::test_explicit_requirement_records_not_run_without_branch[NOT_REQUIRED]
+FAILED tests/test_valuation_integration.py::test_explicit_requirement_records_not_run_without_branch[UNKNOWN_REQUIREMENT]
+FAILED tests/test_valuation_integration.py::test_lost_completion_and_revoked_policy_recover_only_committed_exact_effect[EXECUTE]
+FAILED tests/test_valuation_integration.py::test_lost_completion_and_revoked_policy_recover_only_committed_exact_effect[FINALIZE]
+FAILED tests/test_valuation_integration.py::test_publication_interruption_rolls_back_actual_result_and_recovers
+FAILED tests/test_valuation_integration.py::test_source_corruption_blocks_replay_and_new_publication
+FAILED tests/test_valuation_integration.py::test_cli_restarts_and_append_only_valuation_history
+FAILED tests/test_research_integration.py::test_restart_after_unpublished_attempt_and_formal_requests
+15 failed, 29 passed, 1 error in 227.83s (0:03:47)
+pytest_exit=1

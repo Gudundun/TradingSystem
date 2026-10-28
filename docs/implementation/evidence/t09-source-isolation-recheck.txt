@@ -1,0 +1,18 @@
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-4182b3c1-91e8-4bcc-b68b-8ddaa571cfd8\\runtime", "--port", "52848"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+F{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-4182b3c1-91e8-4bcc-b68b-8ddaa571cfd8\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+================================== FAILURES ===================================
+_________ test_actual_result_commits_before_independent_formed_branch _________
+tests\test_valuation_integration.py:212: in test_actual_result_commits_before_independent_formed_branch
+    assessment, _ = v.assessment()
+                    ^^^^^^^^^^^^^^
+tests\test_valuation_integration.py:103: in assessment
+    root.mkdir()
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\pathlib\__init__.py:1011: in mkdir
+    os.mkdir(self, mode)
+E   FileNotFoundError: [WinError 3] ϵͳ�Ҳ���ָ����·����: 'D:\\TradingSystem_Development\\T09-runtime\\integration-4182b3c1-91e8-4bcc-b68b-8ddaa571cfd8\\runtime\\storage\\test\\t09-source-dcb70bed-788d-4077-804a-ac524bb653b9'
+=========================== short test summary info ===========================
+FAILED tests/test_valuation_integration.py::test_actual_result_commits_before_independent_formed_branch
+1 failed in 45.94s
+pytest_exit=1

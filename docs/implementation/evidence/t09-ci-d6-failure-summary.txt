@@ -1,0 +1,39 @@
+quality	UNKNOWN STEP	2026-10-28T04:41:33.5410058Z _ ERROR at setup of test_workflow_snapshot_exact_versions_and_append_revision __
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6075241Z _ ERROR at setup of test_revision_unknown_cannot_reset_known_availability_floor _
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6131478Z _ ERROR at setup of test_unknown_revision_cannot_be_promoted_by_provenance_only _
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6178740Z                 assert report["checks"]["revision"]["reason"] == "REVISION_NOT_INITIALIZED"
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6181249Z                     BOOTSTRAP_REVISION
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6181625Z E               AssertionError: assert '0010_valuation' == '0008_research'
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6191566Z =========================== short test summary info ============================
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6192123Z ERROR tests/test_market_integration.py::test_workflow_snapshot_exact_versions_and_append_revision - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6192564Z ERROR tests/test_market_integration.py::test_pit_and_reference_rejection[unknown] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6192961Z ERROR tests/test_market_integration.py::test_pit_and_reference_rejection[future] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6193839Z ERROR tests/test_market_integration.py::test_pit_and_reference_rejection[cutoff] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6194280Z ERROR tests/test_market_integration.py::test_pit_and_reference_rejection[rule] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6194693Z ERROR tests/test_market_integration.py::test_pit_and_reference_rejection[kind] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6195125Z ERROR tests/test_market_integration.py::test_pit_and_reference_rejection[validity] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6195614Z ERROR tests/test_market_integration.py::test_session_and_quote_states_are_not_zero[SUSPENDED] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6196079Z ERROR tests/test_market_integration.py::test_session_and_quote_states_are_not_zero[NO_DATA] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6196536Z ERROR tests/test_market_integration.py::test_session_and_quote_states_are_not_zero[CLOSED] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6197064Z ERROR tests/test_market_integration.py::test_adjusted_analysis_has_exact_origin_and_never_trading - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6197580Z ERROR tests/test_market_integration.py::test_source_use_or_bytes_disappearing_blocks_recovery[raw_key] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6198689Z ERROR tests/test_market_integration.py::test_source_use_or_bytes_disappearing_blocks_recovery[usage_basis_key] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6199342Z ERROR tests/test_market_integration.py::test_source_use_or_bytes_disappearing_blocks_recovery[availability_basis_key] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6199835Z ERROR tests/test_market_integration.py::test_atomic_failure_and_response_loss_recovery[ingest] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6200322Z ERROR tests/test_market_integration.py::test_atomic_failure_and_response_loss_recovery[freeze] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6200801Z ERROR tests/test_market_integration.py::test_real_lock_wait_system_time_and_lease[outbox-False] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6201288Z ERROR tests/test_market_integration.py::test_real_lock_wait_system_time_and_lease[identity-False] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6201768Z ERROR tests/test_market_integration.py::test_real_lock_wait_system_time_and_lease[outbox-True] - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6202207Z ERROR tests/test_market_integration.py::test_history_cannot_be_updated_or_deleted - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6202761Z ERROR tests/test_market_integration.py::test_s01_rows_map_to_formal_workflow_without_promoting_fixture_contract - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6203215Z ERROR tests/test_market_integration.py::test_market_cli_round_trip_and_private_bad_input - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6203738Z ERROR tests/test_market_integration.py::test_revision_unknown_cannot_reset_known_availability_floor - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6204205Z ERROR tests/test_market_integration.py::test_date_future_with_unknown_availability_rejected - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6204714Z ERROR tests/test_market_integration.py::test_date_timezone_equivalent_availability_has_same_result - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6205222Z ERROR tests/test_market_integration.py::test_unknown_revision_cannot_be_promoted_by_provenance_only - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6205676Z ERROR tests/test_market_integration.py::test_date_unknown_timezone_blocks_qualification - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6206164Z ERROR tests/test_market_integration.py::test_additive_date_fields_preserve_original_cas_payload - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6206758Z FAILED tests/test_postgres.py::test_migration_from_empty_and_reentrant - AssertionError: assert '0010_valuation' == '0008_research'
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6207588Z FAILED tests/test_market_integration.py::test_empty_migration_and_reentrant - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6207894Z FAILED tests/test_postgres.py::test_real_health_and_faults - assert False
+quality	UNKNOWN STEP	2026-10-28T04:41:33.6208164Z ============= 3 failed, 526 passed, 28 errors in 151.51s (0:02:31) =============

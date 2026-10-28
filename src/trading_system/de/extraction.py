@@ -43,14 +43,16 @@ def cell(token: str) -> dict[str, Any]:
         return {"state": "FAILED", "value": None, "raw": token}
 
 
-def extract_pdf(content: bytes) -> dict[str, Any]:
+def extract_pdf(content: bytes, *, version: str = EXTRACTOR) -> dict[str, Any]:
     """Fail closed on unsupported/missing/ambiguous rows; retain exact page text spans.
 
     Supported table: explicit current/prior-period/YoY header and one complete
     whitespace-separated metric row. Multi-line/wrapped tables need a future
     extractor version; they are never guessed or filled by operator JSON.
     """
-    result: dict[str, Any] = {"extractor": EXTRACTOR, "pages": [], "fields": {}, "errors": []}
+    if version not in {EXTRACTOR, "byd-text-pdf@2"}:
+        raise ValueError("Unsupported extractor version")
+    result: dict[str, Any] = {"extractor": version, "pages": [], "fields": {}, "errors": []}
     try:
         pages = read_pdf_pages(content)
     except Exception:
@@ -125,10 +127,14 @@ def extract_pdf(content: bytes) -> dict[str, Any]:
                 "matches": matches,
             }
             result["errors"].append(key + ":MISSING_OR_AMBIGUOUS")
-    for key, pattern in {
+    patterns = {
         "report_explanation": r"报告说明[：:]([^\n]+)",
         "unaudited": r"(本报告未经审计|本报告已经审计)",
-    }.items():
+    }
+    if version == "byd-text-pdf@2":
+        # Explicit document-wide monetary currency only; unit never implies currency.
+        patterns["currency"] = r"(?m)^金额币种[：:]([^\n]*)$"
+    for key, pattern in patterns.items():
         found = []
         for number, page in enumerate(pages, 1):
             for match in re.finditer(pattern, page):
@@ -139,13 +145,20 @@ def extract_pdf(content: bytes) -> dict[str, Any]:
                         "end": match.end(),
                         "quote": match[0],
                         "value": match[1]
-                        if key == "report_explanation"
+                        if key in {"report_explanation", "currency"}
                         else match[0] == "本报告未经审计",
                         "state": "VALUE",
                     }
                 )
         result["fields"][key] = found[0] if len(found) == 1 else {"state": "MISSING_OR_AMBIGUOUS"}
-        if len(found) != 1:
+        if key == "currency":
+            # Optional metadata never manufactures a code or invalidates other
+            # verified financial facts. Its own gap blocks numerical valuation.
+            if len(found) != 1:
+                result["fields"][key]["matches"] = found
+            elif not re.fullmatch(r"[A-Z]{3}", str(found[0]["value"])):
+                result["fields"][key].update(state="UNKNOWN", value=None)
+        elif len(found) != 1:
             result["errors"].append(key + ":MISSING_OR_AMBIGUOUS")
     result["validation"] = "FAIL" if result["errors"] else "PASS"
     return result
