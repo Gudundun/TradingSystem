@@ -47,3 +47,23 @@
 [pre-commit原始回执](evidence/t09-precommit.txt)四项通过/exit0。入口与可运行调用示例见 [操作说明](../development/thesis-input-inspection.md)。本轮未运行本地全仓库回归；受改动范围相关测试已通过，远端全套 CI 另绑定实际 SHA，不沿用旧 SHA 绿灯。初轮新增测试错误已修，首轮1失败/19通过/54.79s与修正后结果分别保留。
 
 封存候选仅增加操作说明、验证回执和本段，不改变受测代码/测试；独审将固定完整 base→封存 HEAD。Git author 配置缺失，已核对本仓库历史 Hou nanpeng/Gudundun noreply 身份，仅设置新 clone local user.name/user.email，没有改全局或旧 clone。
+
+## R01 接收与 PR
+
+已按授权 Push、创建并立即关联 [PR #28](https://github.com/Gudundun/TradingSystem/pull/28)。[T09-R01｜PARTIAL固定范围独审｜Sol](t3-thread://v1/thread:delegated-task:command%3Amcp%3A2a0cc11b-9ac1-4717-9f5f-32b629f4516c%3Adelegate-task%3At09-r01-feef4ab-20261028) 的 [完整原报告](evidence/t09-r01-report.md)已由主线通过平台全文读取，没有截断。实际原生 subagent，codex/gpt-6.1-sol、medium/default，平台隔离 worktree `C:\Users\tanghulu\.t3\worktrees\T09-20261028-102616\t3-c7307f42`、branch `t3/t09-partial-slice-review`，起止 clean，固定 HEAD `feef4abed5f931442f216610a0531312adaf6830`，base `edc101f171eb66063ca9b2564146c9f85b7826fd`。独审完整范围2提交/9文件；只读、未重跑测试、未再委派，按用户单Sol要求分别审核两轴。
+
+**Standards PASS；Spec PASS_WITH_LIMITS；新增P0/P1/P2/P3均0。** 仅限PARTIAL只读切片，完整T09/正式Thesis/Valuation不通过本报告被宣称完成。主线已核对完整实际差异、端口/原重放路径、九维诊断与UNKNOWN、原88项命令和回执，以及未变T08组合测试，接收R01，无返工或待修复发现。
+
+主线实时API核实feef4ab的 [PR CI40621813060](https://github.com/Gudundun/TradingSystem/actions/runs/40621813060) 与 [push CI40621780856](https://github.com/Gudundun/TradingSystem/actions/runs/40621780856) 均SUCCESS，精确head_sha/event见 [PR回执](evidence/t09-ci-feef4ab-pr.json)、[push回执](evidence/t09-ci-feef4ab-push.json)。[完整CI原日志](evidence/t09-ci-feef4ab-log.txt)证明 **488 passed / 105.56s**，同时DEV迁移/health、静态及precommit成功；这是远端全套证据，独审自身没有重跑。
+
+主线独立比较受测dc75e44与受审feef4ab：src均`69bfec5a6518ced3a4472d9248c9c01b3890b39c`，tests均`613f582ce7b063b2558e2913788335f36fc8d784`。本次封存仅本段、原审核报告和CI原回执，不改变代码/测试/规格/授权/UNKNOWN。按Git Workflow§6.1对新增文档核对后，R01结论适用于封存的相同实现范围，不把树相等写成SHA相等，不为未变实现重开审核或本地全量回归。
+
+## Pre-merge 核对与停止点
+
+feef4ab的Pre-merge只读核对通过：PR OPEN，HEAD与受审SHA一致；live main仍edc101f、与审核基线相同；PR/push CI均SUCCESS；MERGEABLE/CLEAN；GitHub正式reviews=[]，独立审核为上述平台R01，二者分别记录。该版本PARTIAL切片可申请合并，未获Merge授权。封存后仍须核对其新完整HEAD及自身CI，不借用feef4ab绿灯；最终结果记录在PR和主线/总调度回复。
+
+开发自然包实际1个：Sol只读输入切片1/1（100%），DeepSeek0/1（0%）；R01审核1轮单列，不计开发分母。测试API适配修正属原Sol包，无实现接管或独审返工。数量比例不代表Token/费用/贡献，实际Token/费用/可靠总耗时UNKNOWN。
+
+模型表现与下次分配建议：Sol完成跨Owner/证据/PIT只读接线，首轮测试API适配错误已自修；R01未发现需修复项。没有自然独立Fake包，未为比例派DeepSeek。若本票后续语义获用户采用，仍由Sol主导契约/证据/恢复，只有冻结后可独立核验的局部包才考虑DeepSeek；此建议不启动新范围。
+
+授权范围内无争议工程已完成，最终等待当前封存CI/Pre-merge收尾及用户估值决定。VAL-ALIGN-01和数值Method/Parameter/Scenario尚未获用户采用，正式Thesis/Valuation仍未实施；不自动Merge、不清理/归档、不启动T10，保留全部环境和失败证据。
