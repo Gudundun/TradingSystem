@@ -37,6 +37,11 @@ def test_repository_boundaries() -> None:
         ("decision/bad.py", "from trading_system.approval.application import approve"),
         ("decision/bad.py", "class PortfolioPlan: pass"),
         ("decision/bad.py", "PlanAction = dict"),
+        ("portfolio/bad.py", "class PortfolioPlan: pass"),
+        ("portfolio/bad.py", "Order = dict"),
+        ("portfolio/bad.py", "from trading_system.pcr.application import plan"),
+        ("portfolio/bad.py", "from trading_system.approval.contracts import Envelope"),
+        ("portfolio/bad.py", "from trading_system.execution.application import execute"),
     ],
 )
 def test_guard_rejects_illegal_fixtures(tmp_path: Path, path: str, source: str) -> None:

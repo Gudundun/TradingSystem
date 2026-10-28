@@ -1,0 +1,123 @@
+"""Local DEV/TEST SHADOW Genesis via the formal Portfolio Owner and T02 runtime."""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from threading import Event
+from time import perf_counter
+from uuid import uuid4
+
+from trading_system.platform.clock import SystemClock
+from trading_system.platform.config import load_settings
+from trading_system.platform.database import open_engine, verify_database
+from trading_system.platform.observability import StructuredLogger, TraceContext
+from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
+from trading_system.portfolio.contracts import DEFINITION, OPERATION
+from trading_system.portfolio.infrastructure import PortfolioStore
+from trading_system.workflow.application import Runtime
+from trading_system.workflow.contracts import ExecutionPolicy
+from trading_system.workflow.infrastructure import PostgresRuntime
+
+
+def portfolio_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    submission = args.command == "portfolio-genesis"
+    readonly = args.command in {"portfolio-status", "portfolio-rebuild"}
+    if submission and any(
+        value is None
+        for value in (
+            args.command_file,
+            args.key,
+            args.max_attempts,
+            args.elapsed_seconds,
+            args.lease_seconds,
+            args.backoff_seconds,
+        )
+    ):
+        parser.error("portfolio-genesis requires command-file, key and explicit execution budgets")
+    if not submission and args.run_id is None:
+        parser.error("Explicit workflow --run-id required")
+    if not readonly and (args.limit is None or args.limit < 1):
+        parser.error("Explicit positive --limit required")
+    engine = None
+    started, trace_id = perf_counter(), str(uuid4())
+    run = args.run_id
+    runtime: Runtime | None = None
+    clock, secrets = SystemClock(), EnvironmentSecrets()
+    logger = StructuredLogger(sys.stderr, clock, SecretRedactor())
+    try:
+        settings = load_settings()
+        redactor = SecretRedactor((secrets.get("TS_DB_PASSWORD"),))
+        logger = StructuredLogger(sys.stderr, clock, redactor)
+        engine = open_engine(settings, secrets)
+        with engine.connect() as c:
+            verify_database(c, settings)
+        capability = PortfolioStore(engine, settings.environment.value)
+        store = PostgresRuntime(
+            engine,
+            settings.environment.value,
+            definitions=frozenset({DEFINITION}),
+            capabilities={OPERATION: capability},
+        )
+        if submission:
+            run = store.admit_operation(
+                args.key,
+                DEFINITION,
+                OPERATION,
+                json.loads(Path(args.command_file).read_bytes()),
+                ExecutionPolicy(
+                    args.max_attempts,
+                    args.elapsed_seconds,
+                    args.lease_seconds,
+                    args.backoff_seconds,
+                ),
+                clock.now(),
+            )
+        if store.status(run)["definition"] != DEFINITION:
+            raise ValueError("Exact Portfolio Genesis workflow required")
+        if not readonly:
+            runtime = Runtime(store)
+            for _ in range(args.limit):
+                if runtime.tick(run, clock.now(), Event()) is None:
+                    break
+        status = store.status(run)
+        print(
+            json.dumps(
+                {
+                    **status,
+                    "artifacts": capability.inspect(run),
+                    "ledger_rebuild_verified": status["state"] == "SUCCEEDED",
+                },
+                default=str,
+            )
+        )
+        return 0 if status["state"] == "SUCCEEDED" else 2
+    except Exception as exc:
+        claim = runtime.active_claim if runtime is not None else None
+        context = TraceContext(
+            trace_id, run, claim.request_id if claim else None, claim.attempt_id if claim else None
+        )
+        logger.emit(
+            "portfolio",
+            args.command,
+            context,
+            failure_category="PORTFOLIO_COMMAND_FAILED",
+            duration=perf_counter() - started,
+            details={"error_type": type(exc).__name__},
+        )
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "failure_category": "PORTFOLIO_COMMAND_FAILED",
+                    "trace_id": trace_id,
+                    "workflow_run_id": run,
+                    "request_id": context.request_id,
+                    "attempt_id": context.attempt_id,
+                }
+            )
+        )
+        return 1
+    finally:
+        if engine is not None:
+            engine.dispose()

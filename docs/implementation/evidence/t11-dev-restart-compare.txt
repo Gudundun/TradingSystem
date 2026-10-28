@@ -1,0 +1,1 @@
+DEV CLI before/after restart objects are identical; exit=0

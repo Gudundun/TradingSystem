@@ -1,0 +1,235 @@
+FFF                                                                      [100%]
+================================== FAILURES ===================================
+_ test_failed_genesis_retains_available_identity_and_safe_diagnostics[admission] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000238ACCAE190>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-147/test_failed_genesis_retains_av0')
+capsys = <_pytest.capture.CaptureFixture object at 0x00000238AAA98830>
+phase = 'admission'
+
+    @pytest.mark.parametrize("phase", ["admission", "before_claim", "publication"])
+    def test_failed_genesis_retains_available_identity_and_safe_diagnostics(
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        phase: str,
+    ) -> None:
+        canary = "synthetic-private-driver-payload"
+        command = tmp_path / "command.json"
+        command.write_text("{}", encoding="utf-8")
+        args = argparse.Namespace(
+            command="portfolio-genesis",
+            command_file=str(command),
+            run_id=None,
+            key="test-key",
+            max_attempts=3,
+            elapsed_seconds=600,
+            lease_seconds=30,
+            backoff_seconds=0,
+            limit=1,
+        )
+        monkeypatch.setenv("TS_DB_PASSWORD", "synthetic-test-password")
+        engine, store = MagicMock(), MagicMock()
+        store.admit_operation.return_value = "known-workflow-run"
+        store.status.return_value = {"definition": DEFINITION}
+        if phase == "admission":
+            store.admit_operation.side_effect = RuntimeError(canary)
+        claim = Claim(
+            "known-workflow-run",
+            "known-request",
+            "known-attempt",
+            "known-completion",
+            "portfolio.genesis",
+            0,
+            datetime.now(UTC) + timedelta(seconds=30),
+        )
+
+        class FailedRuntime:
+            def __init__(self, actual_store: object) -> None:
+                assert actual_store is store
+                self.active_claim = claim if phase == "publication" else None
+
+            def tick(self, *args: Any) -> None:
+                raise RuntimeError(canary)
+
+        monkeypatch.setattr(portfolio_cli, "load_settings", lambda: Settings(environment="TEST"))
+        monkeypatch.setattr(portfolio_cli, "open_engine", lambda *_: engine)
+        monkeypatch.setattr(portfolio_cli, "verify_database", lambda *_: None)
+        monkeypatch.setattr(portfolio_cli, "PortfolioStore", lambda *_: object())
+        monkeypatch.setattr(portfolio_cli, "PostgresRuntime", lambda *_, **__: store)
+        monkeypatch.setattr(portfolio_cli, "Runtime", FailedRuntime)
+        ticks = iter((10.0, 10.75, 20.0, 20.75))
+        monkeypatch.setattr(portfolio_cli, "perf_counter", lambda: next(ticks), raising=False)
+        traces = []
+        for _ in range(2):
+            assert portfolio_cli.portfolio_command(args, argparse.ArgumentParser()) == 1
+            captured = capsys.readouterr()
+            assert canary not in captured.out + captured.err
+            assert "synthetic-test-password" not in captured.out + captured.err
+            output, log = json.loads(captured.out), json.loads(captured.err)
+            expected_run = None if phase == "admission" else "known-workflow-run"
+            expected_request = "known-request" if phase == "publication" else None
+            expected_attempt = "known-attempt" if phase == "publication" else None
+            for receipt in (output, log):
+>               assert receipt["workflow_run_id"] == expected_run
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E               KeyError: 'workflow_run_id'
+
+tests\test_portfolio_cli.py:83: KeyError
+_ test_failed_genesis_retains_available_identity_and_safe_diagnostics[before_claim] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000238ACCAEB10>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-147/test_failed_genesis_retains_av1')
+capsys = <_pytest.capture.CaptureFixture object at 0x00000238ACD3CCD0>
+phase = 'before_claim'
+
+    @pytest.mark.parametrize("phase", ["admission", "before_claim", "publication"])
+    def test_failed_genesis_retains_available_identity_and_safe_diagnostics(
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        phase: str,
+    ) -> None:
+        canary = "synthetic-private-driver-payload"
+        command = tmp_path / "command.json"
+        command.write_text("{}", encoding="utf-8")
+        args = argparse.Namespace(
+            command="portfolio-genesis",
+            command_file=str(command),
+            run_id=None,
+            key="test-key",
+            max_attempts=3,
+            elapsed_seconds=600,
+            lease_seconds=30,
+            backoff_seconds=0,
+            limit=1,
+        )
+        monkeypatch.setenv("TS_DB_PASSWORD", "synthetic-test-password")
+        engine, store = MagicMock(), MagicMock()
+        store.admit_operation.return_value = "known-workflow-run"
+        store.status.return_value = {"definition": DEFINITION}
+        if phase == "admission":
+            store.admit_operation.side_effect = RuntimeError(canary)
+        claim = Claim(
+            "known-workflow-run",
+            "known-request",
+            "known-attempt",
+            "known-completion",
+            "portfolio.genesis",
+            0,
+            datetime.now(UTC) + timedelta(seconds=30),
+        )
+
+        class FailedRuntime:
+            def __init__(self, actual_store: object) -> None:
+                assert actual_store is store
+                self.active_claim = claim if phase == "publication" else None
+
+            def tick(self, *args: Any) -> None:
+                raise RuntimeError(canary)
+
+        monkeypatch.setattr(portfolio_cli, "load_settings", lambda: Settings(environment="TEST"))
+        monkeypatch.setattr(portfolio_cli, "open_engine", lambda *_: engine)
+        monkeypatch.setattr(portfolio_cli, "verify_database", lambda *_: None)
+        monkeypatch.setattr(portfolio_cli, "PortfolioStore", lambda *_: object())
+        monkeypatch.setattr(portfolio_cli, "PostgresRuntime", lambda *_, **__: store)
+        monkeypatch.setattr(portfolio_cli, "Runtime", FailedRuntime)
+        ticks = iter((10.0, 10.75, 20.0, 20.75))
+        monkeypatch.setattr(portfolio_cli, "perf_counter", lambda: next(ticks), raising=False)
+        traces = []
+        for _ in range(2):
+            assert portfolio_cli.portfolio_command(args, argparse.ArgumentParser()) == 1
+            captured = capsys.readouterr()
+            assert canary not in captured.out + captured.err
+            assert "synthetic-test-password" not in captured.out + captured.err
+            output, log = json.loads(captured.out), json.loads(captured.err)
+            expected_run = None if phase == "admission" else "known-workflow-run"
+            expected_request = "known-request" if phase == "publication" else None
+            expected_attempt = "known-attempt" if phase == "publication" else None
+            for receipt in (output, log):
+>               assert receipt["workflow_run_id"] == expected_run
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E               KeyError: 'workflow_run_id'
+
+tests\test_portfolio_cli.py:83: KeyError
+_ test_failed_genesis_retains_available_identity_and_safe_diagnostics[publication] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000238ACDBD7F0>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-147/test_failed_genesis_retains_av2')
+capsys = <_pytest.capture.CaptureFixture object at 0x00000238ACD3D590>
+phase = 'publication'
+
+    @pytest.mark.parametrize("phase", ["admission", "before_claim", "publication"])
+    def test_failed_genesis_retains_available_identity_and_safe_diagnostics(
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        capsys: pytest.CaptureFixture[str],
+        phase: str,
+    ) -> None:
+        canary = "synthetic-private-driver-payload"
+        command = tmp_path / "command.json"
+        command.write_text("{}", encoding="utf-8")
+        args = argparse.Namespace(
+            command="portfolio-genesis",
+            command_file=str(command),
+            run_id=None,
+            key="test-key",
+            max_attempts=3,
+            elapsed_seconds=600,
+            lease_seconds=30,
+            backoff_seconds=0,
+            limit=1,
+        )
+        monkeypatch.setenv("TS_DB_PASSWORD", "synthetic-test-password")
+        engine, store = MagicMock(), MagicMock()
+        store.admit_operation.return_value = "known-workflow-run"
+        store.status.return_value = {"definition": DEFINITION}
+        if phase == "admission":
+            store.admit_operation.side_effect = RuntimeError(canary)
+        claim = Claim(
+            "known-workflow-run",
+            "known-request",
+            "known-attempt",
+            "known-completion",
+            "portfolio.genesis",
+            0,
+            datetime.now(UTC) + timedelta(seconds=30),
+        )
+
+        class FailedRuntime:
+            def __init__(self, actual_store: object) -> None:
+                assert actual_store is store
+                self.active_claim = claim if phase == "publication" else None
+
+            def tick(self, *args: Any) -> None:
+                raise RuntimeError(canary)
+
+        monkeypatch.setattr(portfolio_cli, "load_settings", lambda: Settings(environment="TEST"))
+        monkeypatch.setattr(portfolio_cli, "open_engine", lambda *_: engine)
+        monkeypatch.setattr(portfolio_cli, "verify_database", lambda *_: None)
+        monkeypatch.setattr(portfolio_cli, "PortfolioStore", lambda *_: object())
+        monkeypatch.setattr(portfolio_cli, "PostgresRuntime", lambda *_, **__: store)
+        monkeypatch.setattr(portfolio_cli, "Runtime", FailedRuntime)
+        ticks = iter((10.0, 10.75, 20.0, 20.75))
+        monkeypatch.setattr(portfolio_cli, "perf_counter", lambda: next(ticks), raising=False)
+        traces = []
+        for _ in range(2):
+            assert portfolio_cli.portfolio_command(args, argparse.ArgumentParser()) == 1
+            captured = capsys.readouterr()
+            assert canary not in captured.out + captured.err
+            assert "synthetic-test-password" not in captured.out + captured.err
+            output, log = json.loads(captured.out), json.loads(captured.err)
+            expected_run = None if phase == "admission" else "known-workflow-run"
+            expected_request = "known-request" if phase == "publication" else None
+            expected_attempt = "known-attempt" if phase == "publication" else None
+            for receipt in (output, log):
+>               assert receipt["workflow_run_id"] == expected_run
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+E               KeyError: 'workflow_run_id'
+
+tests\test_portfolio_cli.py:83: KeyError
+=========================== short test summary info ===========================
+FAILED tests/test_portfolio_cli.py::test_failed_genesis_retains_available_identity_and_safe_diagnostics[admission]
+FAILED tests/test_portfolio_cli.py::test_failed_genesis_retains_available_identity_and_safe_diagnostics[before_claim]
+FAILED tests/test_portfolio_cli.py::test_failed_genesis_retains_available_identity_and_safe_diagnostics[publication]
+3 failed in 0.69s

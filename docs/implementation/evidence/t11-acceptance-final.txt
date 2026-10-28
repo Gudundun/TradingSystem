@@ -1,0 +1,17 @@
+============================= test session starts =============================
+platform win32 -- Python 3.14.7, pytest-9.1.1, pluggy-1.7.0
+cachedir: C:\Users\tanghulu\.local\share\tradingsystem-t11\pytest-cache
+rootdir: C:\Users\tanghulu\.t3\worktrees\T10-20261028-163908\t3-b1a5e5a3
+configfile: pyproject.toml
+plugins: platformdirs-4.13.5
+collected 101 items
+
+tests\test_postgres.py .                                                 [  0%]
+tests\test_portfolio.py .........................                        [ 25%]
+tests\test_portfolio_integration.py .....................                [ 46%]
+tests\test_architecture.py ..............................                [ 76%]
+tests\test_postgres.py ...                                               [ 79%]
+tests\test_workflow.py .....................                             [100%]
+
+============================ 101 passed in 22.28s =============================
+exit=0

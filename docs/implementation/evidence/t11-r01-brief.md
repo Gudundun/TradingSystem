@@ -1,0 +1,19 @@
+Act as the review sub-agent for this task.
+
+你是T11新的独立Sol只读审核者，未参与实现。自己完成全文Standards/Spec两轴，不再派Agent；用户当前授权独审并沿用新独立Sol固定base→HEAD，使用code-review技能两轴框架但不拆多个审核Agent。不修改仓库/Commit/Push/评论PR/Merge/清理/归档，不watch。可在独立临时环境跑必要检查，源码只读，临时环境保留。真实账户/资金/外部服务、额外费用、模型切换/升级/循环重试禁止，capacity/usage按平台next报告。
+
+实际项目root应D:\TradingSystem_Development\T10-20261028-163908，平台隔离worktree属于该clone。核对实际cwd/branch/HEAD、公共.git、平台project绑定、开始结束dirty。T11完整base必须59414b045a5fdfe2d50caa4b7ca95748f974fccc；HEAD必须4dfb361e0726eae9900498cbc1d9e536b13bcfba；tree8023e20afe370f30b1d4bc85e74037a8dcede8e9。完整diff base...HEAD和log base..HEAD，覆盖88ad0b303354c9e7d3b6d6304cb33469f0787ecd准备文档+4dfb361实现，共34变化文件；不能只看工作区或实现摘要。若绑定/HEAD不符停止。禁止原E:\ChatGPT\_Projects\TradingSystem、旧C:\Users\tanghulu\.t3\worktrees\TradingSystem、T09保护目录写入或运行业务测试。
+
+直接用户规格：T10合并确认后启动T11。Portfolio Owner正式创建SHADOW PortfolioRun，以人民币100万元初始本金形成Genesis Ledger/PortfolioState V0；reducer从正式账本事实重建并验证一致性、幂等、历史追溯和失败恢复；TEST Fixture不能冒充正式State，不接真实资金账户；不提前实现T12 PortfolioPlan、审批、交易。允许T11开发测试Commit/Push/PR/独审/Premerge，不自动MergeT11、不启动T12，不清理历史、不无谓建流程文档，不接真实服务或产生额外费用。无Issue，不建Issue。T10 PR30已按精确HEAD授权合并，main merge59414...内容与T10交付树一致，main CI40686273544现SUCCESS，T10为SYNTHETIC/TEST限定工程验收通过；不从T10推断T11已验收。
+
+必读AGENTS/README/invariants、implementation README/final-spec入口、IP-6E T11及DAG（唯一直接依赖T02）、开工门、IP6D §4.15/4.24/4.25及适用环境/恢复条款；prebuild01 §5.9与02 Portfolio Owner/账本/契约/模式边界；Git Workflow §5/6.1、ADR005/006。用户采用的新模型调度规范可只读git show30ac17e:docs/workflows/project-coordination-v1.md，不合PR29。docs/implementation/T11-delivery.md及全部evidence/t11-*阅读全文；全部Portfolio/contracts/application/infrastructure、CLI、migration0012、架构守卫、25项纯测试和21项集成及改动数据库/市场空库测试阅读全文；必要时读T02运行时_admit/validate/publish/recover/fence等关键实现。当前标准技术Python3.14/Postgres18/SQLAlchemy/Alembic/T02，不因历史说明重建流程。
+
+实现者报告（仅导航，不能作为验收依据）：封闭GenesisCommand仅contract/runUUID/DEV或TEST/SHADOW；Owner固定现金1000000.00 CNY，不允许本金/持仓/State/fixture输入。Owner Admission命令→T02事务生成runs/ledger/states/publications/outbox，6张表含commands不可变，reducer单Genesis事实生成整数0版本StateRef（不改Kernel/Thesis正版本ref）。Store.read沿账本重建并对账命令/Run/Ledger/State/Publication/Outbox与Workflow Request/Attempt/Completion。新CLI portfolio-genesis/status/resume/rebuild。schema0012精确71表/健康更新。开发在DEV+TEST本地，不支持PROD或真实账户，没有Plan/交易/Fill/成本/T+1/CurrentState多事件范围。DEV正式CLI实际创建PortfolioRun5e6cbfc9-09d6-4c7e-a193-b6addfd8f2db，Workflow4caceba9-af1c-4223-8826-c412f152742a，sourceOWNER_GENESIS，数据库stop/start后新CLI重建相同。该Owner链与Fixture纯DTO/reducer测试分开，不把DEV等同PROD。
+
+重点审核：是否真由Owner账本形成状态而非Fixture绕过；金额/模式/环境/版本/实际时间/精确引用；Ledger authority和可重建投影是否一致；所有步骤原子可见/并发幂等/不同key冲突；提交失败无局部事实；进程提交后丢完成能否只对账原请求；损坏链拒绝，历史不改；T02 DB时钟租约fence是否在关键提交边界仍有效；公开读取与下游模块边界；是否超范围或不必要抽象；架构测试是否足以支撑当前实际无Plan/权限声明，不将静态守卫吹成恶意代码沙箱。T11只Genesis单类型，不以将来T16需求强求多事件账本/CurrentState；若必须新范围才算支持需报告，不自行扩建。
+
+测试原回执：最终101pass（25纯契约/reducer+21PG集成+30架构+4PG迁移/健康+21T02），市场空库适配1pass，全库Ruff/format/mypy成功。初轮21pass1fail为错误测试调用者未来时间假设，修为明确TEST固定时钟并加实际pg_sleep耗尽租约负例，生产路径未放宽；原静态2格式+1过宽断言保留。独立进程os._exit(71)提交后恢复1pass，原回执保存。可复用有效PG/DEV证据，不需要无故重跑全部或重启实现者DEV库。你可独立临时环境重跑纯/架构和静态；若PG关键疑点需复现，只用全新TEST自有runtime，保护原材料。准确区分本轮运行/复用/未运行，不把短汇总当完整独立证明。PR https://github.com/Gudundun/TradingSystem/pull/31 可只读核对CI，别等/轮询。
+
+Standards smell baseline（仓库规则优先、工具已查项不重复报、仅有具体收益的判断建议）：Mysterious Name名称模糊→澄清命名；Duplicated Code重复形状→必要时共享；Feature Envy越Owner取数→移回Owner；Data Clumps同行字段→必要时聚合；Primitive Obsession缺领域类型→小类型；Repeated Switches同维度重复分支→合适映射；Shotgun Surgery同一变化散落→集中；Divergent Change无关职责同改→拆；Speculative Generality未来假设抽象→删；Message Chains过长导航→Owner端口；Middle Man纯中转→简化；Refused Bequest不守继承契约→组合。勿为微小重复造框架或阻塞。
+
+输出完整中文可封存报告：真实身份/输入版本/全部读取与缺件、完整commit/path列表、Standards与Spec分别PASS/PASS_WITH_LIMITS/FAIL，各finding严重度/行/触发输入/影响/最小修正（不要并轴掩盖问题），无finding明确0并列限制；实际重跑命令/exit/复用范围、DEV证据与正式/TEST界限、范围必要性及复杂度、模型包决定合理性。模型开发全Sol（同会话3个自然逻辑包），DeepSeek目录确认但未调用，理由关键链紧密且拆分收益不足；这不构成DeepSeek能力新证据，Token/总耗时/费用UNKNOWN。最后一行按平台规则：PR https://github.com/Gudundun/TradingSystem/pull/31, head 4dfb361e0726eae9900498cbc1d9e536b13bcfba, checks and reviews <实际状态>。

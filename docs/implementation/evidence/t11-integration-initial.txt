@@ -1,0 +1,30 @@
+============================= test session starts =============================
+platform win32 -- Python 3.14.7, pytest-9.1.1, pluggy-1.7.0
+cachedir: C:\Users\tanghulu\.local\share\tradingsystem-t11\pytest-cache
+rootdir: C:\Users\tanghulu\.t3\worktrees\T10-20261028-163908\t3-b1a5e5a3
+configfile: pyproject.toml
+plugins: platformdirs-4.13.5
+collected 22 items
+
+tests\test_postgres.py ....                                              [ 18%]
+tests\test_portfolio_integration.py .......F..........                   [100%]
+
+================================== FAILURES ===================================
+__________________ test_expired_lease_cannot_commit_genesis ___________________
+
+engine = Engine(postgresql+psycopg://ts_test:***@127.0.0.1:55511/ai_investment_test)
+
+    def test_expired_lease_cannot_commit_genesis(engine: Engine) -> None:
+        store, _ = runtime(engine)
+        value = command()
+        run = admit(store, value)
+        claim = store.claim(run, datetime.now(UTC))
+        assert claim is not None
+>       with pytest.raises(LeaseLost):
+             ^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE LeaseLost
+
+tests\test_portfolio_integration.py:196: Failed
+=========================== short test summary info ===========================
+FAILED tests/test_portfolio_integration.py::test_expired_lease_cannot_commit_genesis
+======================== 1 failed, 21 passed in 17.62s ========================
