@@ -52,3 +52,17 @@ NO_ACTION 与 Proposal 均要求明确 TEST 操作者、READY、支持/反证检
 实现提交 `cee7eca061c033e429a0e406f492c474e9bd4fb2` 已 Push，已创建并立即通过平台 link 登记 [PR30](https://github.com/Gudundun/TradingSystem/pull/30)。此前“尚未Push/PR”是实现提交前状态。当前 live main 仍 `0e4d9929e62406be731ff614ff6dbf8973ddca10`；实时只读确认 PR28/T09、PR24/T06、PR25/T07 均 MERGED，实际依赖代码及限定验收在该基线中。无关联 Issue，不创建 Issue。
 
 准备新独立 Sol 审核完整 `0e4d9929e62406be731ff614ff6dbf8973ddca10..HEAD`，包括两次提交及本段封存，不复用旧票审核。以实际最终委派 SHA 为准；Standards 与 Spec 分轴报告，核对完整代码、迁移、测试、原失败和授权/UNKNOWN。仅本段文档变化不改变已测试代码；未把相同树说成相同 SHA。PR CI、独审及 Pre-merge 此时待完成，尚不可宣称可申请合并。
+
+## R01 独立审核与受审版本 CI
+
+新的独立 Sol 会话 <t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3A1e9f8ea3-c11f-4d68-ab76-1ef3ee7f0afb%3Adelegate-task%3At10-r01-sol-full-20261028-01> 已完成并由主线读取最终完整报告。实际 Provider `codex` / `gpt-6.1-sol` / `reasoningEffort=medium`，隔离 `C:\Users\tanghulu\.t3\worktrees\T10-20261028-163908\t3-da5d4a35`，属于本 T10 clone，开始/结束clean。无 capacity/usage 失败、未切换模型。审核1轮，Standards **PASS**、Spec **PASS_WITH_LIMITS**，0项范围内 finding，无需实现修正；[原简报](evidence/t10-r01-brief.md)与[完整原报告](evidence/t10-r01-report.md)封存。
+
+审核精确覆盖 base `0e4d9929e62406be731ff614ff6dbf8973ddca10` → HEAD `e5c3f7b6c22812d15441fb2e161cfceecb53472b` 的3提交、26变化文件全文及相关T02/T07/T09实现。审核者独立重跑82项纯逻辑/候选/架构（1.45s）、全库Ruff/format、strict mypy（125 source files）及diff检查，组合exit0；未重跑PostgreSQL，明确复用本票已提交原始集成/迁移回执。该独立报告不充当GitHub正式approval，不替代Pre-merge。
+
+主线实时核对：受审e5c3f7b的 [PR CI40683112910](https://github.com/Gudundun/TradingSystem/actions/runs/40683112910) 与 [push CI40683105018](https://github.com/Gudundun/TradingSystem/actions/runs/40683105018) 均SUCCESS；PR全套 **630 passed / 209.24s**，静态、DEV迁移/健康及pre-commit全部通过。[PR回执](evidence/t10-ci-e5c3f7b-pr.json)、[push回执](evidence/t10-ci-e5c3f7b-push.json)、[PR原日志](evidence/t10-ci-e5c3f7b-log.txt)保留。此处全套是远端e5c3f7b CI，不是审核者本地重跑。PR OPEN、MERGEABLE/CLEAN，live main仍原base，GitHub reviews=[]；无未处理阻塞finding。
+
+## 文档封存与最终 Pre-merge 接续
+
+本次仅新增原独审简报/报告、受审版本CI回执，以及本段交付记录；不改代码、测试、迁移、依赖或业务规格/授权。主线按Git Workflow §6.1检查这些新增文档：保留原限制及真实UNKNOWN，无扩大完成或权限声明，R01结论可适用于封存后的相同实现范围；不是声称新HEAD等于e5c3f7b。受审src树 `9a22e0ee46d385bdb66b6727d0f83b71395cfa12`、tests树 `eae999501a8519e1736d154e46a3c9705901823b`、migrations树 `9898a27ea07d8daaa647835a0126b3ce5a91b69f`，提交后再核对未变。
+
+封存将形成新HEAD，该新SHA自身CI及最终只读Pre-merge仍待完成，不能借用e5c3f7b绿灯。最终完整HEAD、live main、CI与审核适用性写入PR说明/主线回复，避免为同一结果递归新增封存提交。质量通过后止于可申请合并，等待用户Merge，不清理、归档或启动下票。开发包最终仍Sol1/2、DeepSeek1/2；正式审核1轮另列。真实阈值、PortfolioState、真实Strict PIT、投资资格、投资价值及用户省时效果UNKNOWN；Outbox未证明交付PC&R，Token/总耗时/费用UNKNOWN。
