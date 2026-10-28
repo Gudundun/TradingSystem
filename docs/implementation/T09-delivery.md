@@ -39,3 +39,11 @@
 下一项：完成真 PostgreSQL TEST 与 T08 发布/丢completion/撤销组合回归、静态检查、固定候选、独立只读审核和 PARTIAL PR。无 Merge/清理/归档/T10 授权。
 
 最多三项限制：①VAL 语义与数值方法/参数待用户采用；②只读输入诊断，正式 Thesis/Valuation 未实现；③真实 BYD/Provider/Policy签认/Strict PIT/投资价值及用户省时均 UNKNOWN。
+
+## 固定候选验证
+
+候选 `dc75e44bc50cb714d784d0b7e3d20afdc383453b` 的 [原始检查回执](evidence/t09-fixed-checks.txt)：Ruff/format/strict mypy 通过，T09 纯诊断与真 PG、T08 纯核验与全部18项真 PG、架构共 **88 passed / 50.88s / exit0**。其中保留 T08 发布已提交、completion 丢失、Policy 撤销的原组合测试，未修改 T02 恢复或撤销资格。新只读测试实际验证撤销后原 Assessment 完整性及六组表数量不增加、错误版本/不存在 Ref 拒绝、实际 CAS 损坏拒绝；新诊断覆盖九维与缺口/冲突/零/false/独立拷贝。测试仅SYNTHETIC/Fake，没有实际业务模型调用。
+
+[pre-commit原始回执](evidence/t09-precommit.txt)四项通过/exit0。入口与可运行调用示例见 [操作说明](../development/thesis-input-inspection.md)。本轮未运行本地全仓库回归；受改动范围相关测试已通过，远端全套 CI 另绑定实际 SHA，不沿用旧 SHA 绿灯。初轮新增测试错误已修，首轮1失败/19通过/54.79s与修正后结果分别保留。
+
+封存候选仅增加操作说明、验证回执和本段，不改变受测代码/测试；独审将固定完整 base→封存 HEAD。Git author 配置缺失，已核对本仓库历史 Hou nanpeng/Gudundun noreply 身份，仅设置新 clone local user.name/user.email，没有改全局或旧 clone。
