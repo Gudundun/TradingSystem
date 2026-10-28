@@ -46,3 +46,9 @@ NO_ACTION 与 Proposal 均要求明确 TEST 操作者、READY、支持/反证检
 - [pre-commit](evidence/t10-precommit.txt)：Ruff lint/format、strict mypy、architecture四项通过。日志副本统一UTF-8/LF并去行尾空白，已核查不含本票TEST密码值；原始失败和限制保留。
 
 上述是提交前相同代码树运行；最终固定 SHA 的检查/独审/CI 另列，不写成尚未发生的验收。当前尚未 Push/PR/独审/Pre-merge；真实投资规则、PortfolioState、真实Strict PIT、业务准入与实际价值仍未验证。
+
+## 首次远端发布与独审对象
+
+实现提交 `cee7eca061c033e429a0e406f492c474e9bd4fb2` 已 Push，已创建并立即通过平台 link 登记 [PR30](https://github.com/Gudundun/TradingSystem/pull/30)。此前“尚未Push/PR”是实现提交前状态。当前 live main 仍 `0e4d9929e62406be731ff614ff6dbf8973ddca10`；实时只读确认 PR28/T09、PR24/T06、PR25/T07 均 MERGED，实际依赖代码及限定验收在该基线中。无关联 Issue，不创建 Issue。
+
+准备新独立 Sol 审核完整 `0e4d9929e62406be731ff614ff6dbf8973ddca10..HEAD`，包括两次提交及本段封存，不复用旧票审核。以实际最终委派 SHA 为准；Standards 与 Spec 分轴报告，核对完整代码、迁移、测试、原失败和授权/UNKNOWN。仅本段文档变化不改变已测试代码；未把相同树说成相同 SHA。PR CI、独审及 Pre-merge 此时待完成，尚不可宣称可申请合并。
