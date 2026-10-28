@@ -1,4 +1,6 @@
-# T09｜Thesis / Valuation — PARTIAL
+# T09｜Thesis / Valuation 合成工程交付
+
+当前接续（2026-10-28）：用户已分别明确采用VAL分轴、最小数值演示/BNE依据、最小上游币种证据增量，准确内容见[决定记录](../decisions/T09_估值语义澄清_20261028.md)。原PARTIAL输入诊断已扩展为可运行TEST Thesis/Requirement及Valuation Result→独立Branch闭环；本地修正候选通过44项定向复验，当前新范围仍待完整固定SHA独审及最终CI/Pre-merge，不能沿用原R01通过。以下保留原PARTIAL、OPEN、待决、失败及旧审核历史，不追溯改写。真实研究/估值/Strict PIT/投资价值仍UNKNOWN。
 
 ## 授权与隔离身份
 
@@ -93,3 +95,11 @@ Valuation固定本次采用Method/ParameterVersion/Scenario，不建方法注册
 固定d32930c的[范围组合原回执](evidence/t09-full-slice-fixed-checks.txt)为**5failed/205passed/444.03s/exit1**，不报成通过；[同期precommit](evidence/t09-full-slice-precommit.txt)四项通过。205项包含实际FORMED、执行/finalize已发布+completion丢失+Policy撤销、UNKNOWN/NOT_REQUIRED不造Branch、历史@1保持原样、BNE错绑定拒绝、Thesis持久/恢复、旧T04锁时间及T08组合等。五项失败分别为：新currency元数据误沿旧必填字段规则导致缺币种/BNE反例在T04拒绝（两项）；新CLI inspect错误读取Attempt的run_id；新增源损坏测试错误读取Evidence.storage_key；旧T04失败注入stub不接受新增version关键字。
 
 集中修正：currency只在新@2作为可缺元数据，缺失/歧义保留定位matches及UNKNOWN，非法代码UNKNOWN/value=null，不发currency Claim、不影响原金融必填校验；计算仍必须同EvidenceRef显式CNY。CLI改沿Attempt→Request取得run_id；测试沿RAW artifact取得storage_key。旧@1仍调用原extract_pdf(content)形状，新@2才传version；新增默认字段序列化排除@1，保持升级前旧key的输入形状，并补实际旧形状intake复用测试。没有放宽旧T04或T02规则。新增反例/旧模式相关纯测试122passed/3.45s，Ruff/mypy通过；范围内失败将在新固定SHA复验，不重复无变化的205项本地测试，最终CI另核全套。
+
+## 完整范围修正候选与新独审准备
+
+固定 `f445bb271de2ff947806ceb1115cb9b6c6e065af` 的[定向原始复验](evidence/t09-corrected-fixed-checks.txt)：**44passed/85.01s/exit0**，包含全部5处失败修正、三种金额币种纯反例、实际BNE/无币种拒绝、CLI重启读取/append-only、源字节损坏拒绝、T04失败stub兼容、旧intake原key复用及架构检查。此前d32930c的205项未失败且未受修改影响的证据分别复用，不把本次44项说成本地全套重跑。原FORMED与执行/finalize撤销恢复测试在205项范围，代码实现未变；最终远端完整CI另核精确SHA。同期Ruff/strict mypy通过，[修正候选precommit](evidence/t09-corrected-precommit.txt)另保存。
+
+已Push f445bb2并立即关联原[PR28](https://github.com/Gudundun/TradingSystem/pull/28)，标题/说明改为本次合成闭环，明确三次采用范围、旧@1兼容、新@2币种、非数值/失败边界、原始失败和新审核/CI待完成。旧R01/Pre-merge仅原PARTIAL；新审核固定base仍edc101f，覆盖新增全部实现与原始证据。旧main/两个保护路径/备份始终无写入，外部TEST日志/数据库保留。
+
+自然开发包计数仍为连续Sol主包1个（含用户随后解锁的同票实现、测试修正）；无真正可独立验收且收益足够的Fake/currency局部包，不为比例委派DeepSeek。审核每轮单列。代码实现不等于工程独立验收或真实业务完成，当前只等待新审与CI收尾，不启动新票。
