@@ -1,0 +1,5 @@
+.................................                                        [100%]
+33 passed in 62.17s (0:01:02)
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-28b4ed7a-bb4a-41ec-954a-b8ab3fe43fb4\\runtime", "--port", "59806"], "exit": 0}
+pytest_exit=0
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-28b4ed7a-bb4a-41ec-954a-b8ab3fe43fb4\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}

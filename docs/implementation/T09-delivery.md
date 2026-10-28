@@ -103,3 +103,13 @@ Valuation固定本次采用Method/ParameterVersion/Scenario，不建方法注册
 已Push f445bb2并立即关联原[PR28](https://github.com/Gudundun/TradingSystem/pull/28)，标题/说明改为本次合成闭环，明确三次采用范围、旧@1兼容、新@2币种、非数值/失败边界、原始失败和新审核/CI待完成。旧R01/Pre-merge仅原PARTIAL；新审核固定base仍edc101f，覆盖新增全部实现与原始证据。旧main/两个保护路径/备份始终无写入，外部TEST日志/数据库保留。
 
 自然开发包计数仍为连续Sol主包1个（含用户随后解锁的同票实现、测试修正）；无真正可独立验收且收益足够的Fake/currency局部包，不为比例委派DeepSeek。审核每轮单列。代码实现不等于工程独立验收或真实业务完成，当前只等待新审与CI收尾，不启动新票。
+
+## CI d6e00d2失败与最小迁移验收修正
+
+[远端CI40633447555](https://github.com/Gudundun/TradingSystem/actions/runs/40633447555)在固定d6e00d21失败：526passed/3failed/28errors/151.51s，静态检查通过；[失败摘要](evidence/t09-ci-d6-failure-summary.txt)保留。根因是新增0009/0010迁移后，platform健康检查仍要求0008_research；两处空库迁移测试的表数也仍为48。此前文字声称两处已适配与实际文件不符，以本轮实际差异纠正。健康检查现精确要求0010_valuation，两处精确表数为60，未放宽健康检查、市场功能或隔离规则。
+
+初轮本地复验在修正健康基线和postgres表数后为[1failed/32passed/64.12s](evidence/t09-ci-migration-initial-recheck.txt)，余下一项正是市场空库48表断言；随后修正该断言。外部独立TEST runtime，未触及保护目录；停止仅测试自有服务，环境/证据保留。[precommit四项通过](evidence/t09-ci-fix-precommit.txt)。最终复验结果随后追加。
+
+T09-R02全文独审固定d6e00d21，但平台运行因账户usage limit终止，未产生Standards/Spec结论。该失败与代码finding分开记录；旧R01仍只覆盖PARTIAL。原Provider/model/options不变，不购买额度、不切换路由。代码修正后的新固定版本须新delegate独审及Pre-merge；当前不宣称完整工程验收通过。
+
+最终三处修正同树本地复验：[Postgres迁移/健康与整个市场集成文件33passed/62.17s/exit0](evidence/t09-ci-migration-final-recheck.txt)。两次升级head、空库、健康正反例及原先28个夹具错误涉及的市场测试全部通过；Ruff/format/strict mypy与precommit通过。live main仍edc101f。此回执只证明对应范围，新远端全套CI与新固定SHA独审分别待核。
