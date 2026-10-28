@@ -1,0 +1,194 @@
+d32930ccea6c13b2827e7629740254287a44fa5c
+................{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-920067d4-4ae4-401c-8df6-b203671355d6\\runtime", "--port", "53834"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"thesis": {"object_id": "1e93b689-8f0c-4527-97e6-79b692e2de4f", "version": "1"}, "assessment": {"version": "1", "object_id": "996dd53e-e57d-4ac7-8179-b55aa8ed0e57"}, "execution": {"object_id": "9301e600-5436-42b8-88f1-619b2373b5e8", "version": "1"}, "result": {"object_id": "9301e600-5436-42b8-88f1-619b2373b5e8:result", "version": "1"}, "branch": {"object_id": "213be6e0-3c3e-46cb-b692-24dc7dadf031", "version": "1"}, "execute_run": "1ee2ec6d-1e73-4391-ac67-dac2cca47dc4", "finalize_run": "a60fed24-8710-4fc8-8912-1baef27c5014", "amount": "100.00"}
+.{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-20f1ec37-488f-4b63-b3c2-7b0be88176fd\\runtime", "--port", "56085"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+F{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-20f1ec37-488f-4b63-b3c2-7b0be88176fd\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-a4d651e4-dcb2-4cef-8ce2-eb1fecdd8973\\runtime", "--port", "56144"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+F{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-a4d651e4-dcb2-4cef-8ce2-eb1fecdd8973\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-15d95e23-6b8b-4a0a-acde-1e20de2a49be\\runtime", "--port", "56174"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-15d95e23-6b8b-4a0a-acde-1e20de2a49be\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-0958d3de-a978-44ac-87ee-9de0d3419704\\runtime", "--port", "56206"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-0958d3de-a978-44ac-87ee-9de0d3419704\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-dd97bdb0-8782-4d47-a40a-c71b319ae0b0\\runtime", "--port", "56227"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-dd97bdb0-8782-4d47-a40a-c71b319ae0b0\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-6a71610d-a2ed-4075-974b-8c29adb9a472\\runtime", "--port", "56243"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-6a71610d-a2ed-4075-974b-8c29adb9a472\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+.....FF.......{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-920067d4-4ae4-401c-8df6-b203671355d6\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+.................{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-347adc75-2f3f-47cc-a87e-4dc661206eb0\\runtime", "--port", "64473"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "d761bb81-20c6-4e4c-8f2f-9c5f971f86a5", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "D:\\TradingSystem_Development\\T09-runtime\\integration-347adc75-2f3f-47cc-a87e-4dc661206eb0\\synthetic.pdf", "--manifest", "D:\\TradingSystem_Development\\T09-runtime\\integration-347adc75-2f3f-47cc-a87e-4dc661206eb0\\raw.json", "--usage-basis", "D:\\TradingSystem_Development\\T09-runtime\\integration-347adc75-2f3f-47cc-a87e-4dc661206eb0\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "0af5b235-f7b0-4f6f-9dcf-b9d777469ef2", "state": "SUCCEEDED", "results": []}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "0af5b235-f7b0-4f6f-9dcf-b9d777469ef2"], "exit": 0, "run_id": "0af5b235-f7b0-4f6f-9dcf-b9d777469ef2", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "d761bb81-20c6-4e4c-8f2f-9c5f971f86a5"], "exit": 0, "run_id": "d761bb81-20c6-4e4c-8f2f-9c5f971f86a5", "state": "SUCCEEDED", "results": []}
+...........{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-347adc75-2f3f-47cc-a87e-4dc661206eb0\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+...................{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-bee4e508-731d-45a6-a549-ac0945da0b33\\runtime", "--port", "64523"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "2b7f5e87-901d-4cce-9969-823cf2a72366", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "D:\\TradingSystem_Development\\T09-runtime\\integration-bee4e508-731d-45a6-a549-ac0945da0b33\\synthetic.pdf", "--manifest", "D:\\TradingSystem_Development\\T09-runtime\\integration-bee4e508-731d-45a6-a549-ac0945da0b33\\raw.json", "--usage-basis", "D:\\TradingSystem_Development\\T09-runtime\\integration-bee4e508-731d-45a6-a549-ac0945da0b33\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "215909f3-fc74-4514-92d5-b0d881657c0a", "state": "SUCCEEDED", "results": []}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "215909f3-fc74-4514-92d5-b0d881657c0a"], "exit": 0, "run_id": "215909f3-fc74-4514-92d5-b0d881657c0a", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "2b7f5e87-901d-4cce-9969-823cf2a72366"], "exit": 0, "run_id": "2b7f5e87-901d-4cce-9969-823cf2a72366", "state": "SUCCEEDED", "results": []}
+..{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-bee4e508-731d-45a6-a549-ac0945da0b33\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-0b5d487b-d326-4bbe-bb18-4cd1bed46033\\runtime", "--port", "64598"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "cbb69bb6-3618-4c2a-9f90-8aca8018996d", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "D:\\TradingSystem_Development\\T09-runtime\\integration-0b5d487b-d326-4bbe-bb18-4cd1bed46033\\synthetic.pdf", "--manifest", "D:\\TradingSystem_Development\\T09-runtime\\integration-0b5d487b-d326-4bbe-bb18-4cd1bed46033\\raw.json", "--usage-basis", "D:\\TradingSystem_Development\\T09-runtime\\integration-0b5d487b-d326-4bbe-bb18-4cd1bed46033\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "eb4b8c69-53c3-4cdc-815b-ab728bbb7cdd", "state": "SUCCEEDED", "results": []}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "eb4b8c69-53c3-4cdc-815b-ab728bbb7cdd"], "exit": 0, "run_id": "eb4b8c69-53c3-4cdc-815b-ab728bbb7cdd", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "cbb69bb6-3618-4c2a-9f90-8aca8018996d"], "exit": 0, "run_id": "cbb69bb6-3618-4c2a-9f90-8aca8018996d", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "financial-submit", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-134\\test_cli_pdf_to_verified_conte0\\command.json", "--key", "340f29d1-e750-4430-9d4f-a628e9640d9a", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "1", "--usage-basis", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-134\\test_cli_pdf_to_verified_conte0\\parse-permission.txt"], "exit": 0, "run_id": "fe8ff72c-8898-405c-8de7-56da7c4d796d", "state": "SUCCEEDED", "results": [{"result_id": "cb29a9cb-4e29-4013-b7de-ab8ee5818511", "publication_id": "b4fc5d6b-5748-4155-a0b9-51ba2459b1f3", "candidate_id": "5eba82ef-c3bc-4ca8-9019-e550d8f48e4a", "candidate_hash": "82248c8cb42e54488bf108c07037d981035c4ddd19e149d130f440075d67c0bd", "validation": "PASS"}]}
+{"command": ["uv", "run", "--locked", "system", "financial-submit", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-134\\test_cli_pdf_to_verified_conte0\\command.json", "--key", "340f29d1-e750-4430-9d4f-a628e9640d9a", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "1", "--usage-basis", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-134\\test_cli_pdf_to_verified_conte0\\parse-permission.txt"], "exit": 0, "run_id": "fe8ff72c-8898-405c-8de7-56da7c4d796d", "state": "SUCCEEDED", "results": [{"result_id": "cb29a9cb-4e29-4013-b7de-ab8ee5818511", "publication_id": "b4fc5d6b-5748-4155-a0b9-51ba2459b1f3", "candidate_id": "5eba82ef-c3bc-4ca8-9019-e550d8f48e4a", "candidate_hash": "82248c8cb42e54488bf108c07037d981035c4ddd19e149d130f440075d67c0bd", "validation": "PASS"}]}
+{"command": ["uv", "run", "--locked", "system", "financial-submit", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-134\\test_cli_pdf_to_verified_conte0\\command.json", "--key", "129e1cfe-c8e4-43fe-b825-3d225fa4641e", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "1"], "exit": 0, "run_id": "e6c48d03-779c-4fac-971d-99f721eb9412", "state": "SUCCEEDED", "results": [{"result_id": "8eebfad3-ec79-46ff-a2e1-30a5ceb0a917", "publication_id": "a3d3a486-c9fc-498a-8a3a-086a83fa031d", "candidate_id": "5eba82ef-c3bc-4ca8-9019-e550d8f48e4a", "verification_id": "e6e0b985-8cb5-4b20-b87a-bd5bf398e4a2", "decision": "APPROVE", "structured_ref": {"version": "1", "object_id": "structured:raw:f590e23a0cbd89a16310087a2014e7229235b55574b0db049a5069fdfa57a0fc"}}]}
+{"command": ["uv", "run", "--locked", "system", "financial-submit", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-134\\test_cli_pdf_to_verified_conte0\\command.json", "--key", "129e1cfe-c8e4-43fe-b825-3d225fa4641e", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "1"], "exit": 0, "run_id": "e6c48d03-779c-4fac-971d-99f721eb9412", "state": "SUCCEEDED", "results": [{"result_id": "8eebfad3-ec79-46ff-a2e1-30a5ceb0a917", "publication_id": "a3d3a486-c9fc-498a-8a3a-086a83fa031d", "candidate_id": "5eba82ef-c3bc-4ca8-9019-e550d8f48e4a", "verification_id": "e6e0b985-8cb5-4b20-b87a-bd5bf398e4a2", "decision": "APPROVE", "structured_ref": {"version": "1", "object_id": "structured:raw:f590e23a0cbd89a16310087a2014e7229235b55574b0db049a5069fdfa57a0fc"}}]}
+{"command": ["uv", "run", "--locked", "system", "financial-submit", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-134\\test_cli_pdf_to_verified_conte0\\command.json", "--key", "e1bd9da2-6682-4e92-b283-b8a9a089f569", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "1"], "exit": 0, "run_id": "8f6e466e-6bde-48a3-a810-fa4cb06821de", "state": "SUCCEEDED", "results": [{"result_id": "7589ccd6-9db9-455c-b82a-90459cd40800", "publication_id": "275c3b21-06a7-4ec4-ab5b-50c7e3902cae", "context_ref": {"version": "1", "object_id": "b325b7db-b58c-48c0-a8c0-aa6a9ec12477"}}]}
+{"command": ["uv", "run", "--locked", "system", "financial-submit", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-134\\test_cli_pdf_to_verified_conte0\\command.json", "--key", "e1bd9da2-6682-4e92-b283-b8a9a089f569", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "1"], "exit": 0, "run_id": "8f6e466e-6bde-48a3-a810-fa4cb06821de", "state": "SUCCEEDED", "results": [{"result_id": "7589ccd6-9db9-455c-b82a-90459cd40800", "publication_id": "275c3b21-06a7-4ec4-ab5b-50c7e3902cae", "context_ref": {"version": "1", "object_id": "b325b7db-b58c-48c0-a8c0-aa6a9ec12477"}}]}
+......F.........{"case": "raw", "candidate_expires_at": "2026-10-28 12:31:18.035381+08:00", "lock_released_at": "2026-10-28 12:31:18.096882+08:00", "lease_until": "2026-10-28 12:31:43.110502+08:00", "rejected_without_publication": true}
+.{"case": "outbox", "candidate_expires_at": "2026-10-28 12:31:23.644188+08:00", "lock_released_at": "2026-10-28 12:31:23.706321+08:00", "lease_until": "2026-10-28 12:31:48.704048+08:00", "rejected_without_publication": true}
+.{"case": "raw", "waiting_cutoff": "2026-10-28 12:31:24.513840+08:00", "released_at": "2026-10-28 12:31:24.626807+08:00", "saved_system_available_at": "2026-10-28 12:31:24.646810+08:00", "lease_until": "2026-10-28 12:31:54.345708+08:00"}
+.{"case": "outbox", "waiting_cutoff": "2026-10-28 12:31:26.589330+08:00", "released_at": "2026-10-28 12:31:26.703236+08:00", "saved_system_available_at": "2026-10-28 12:31:26.731581+08:00", "lease_until": "2026-10-28 12:31:56.431207+08:00"}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-0b5d487b-d326-4bbe-bb18-4cd1bed46033\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+..............................{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-33861fc6-0696-4512-a505-a5918ee3974d\\runtime", "--port", "64668"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0003_evidence"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "workflow-test", "--key", "t04-migration-t02", "--value", "7", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "c84bb6f5-0700-4601-9042-91f408037e85", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "evidence-submit", "--key", "t04-raw", "--pdf", "D:\\TradingSystem_Development\\T09-runtime\\integration-33861fc6-0696-4512-a505-a5918ee3974d\\synthetic.pdf", "--manifest", "D:\\TradingSystem_Development\\T09-runtime\\integration-33861fc6-0696-4512-a505-a5918ee3974d\\raw.json", "--usage-basis", "D:\\TradingSystem_Development\\T09-runtime\\integration-33861fc6-0696-4512-a505-a5918ee3974d\\usage.txt", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "3"], "exit": 0, "run_id": "ed3b4f50-6a58-4070-bebb-3b9e72a48c4b", "state": "SUCCEEDED", "results": []}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "evidence-status", "--run-id", "ed3b4f50-6a58-4070-bebb-3b9e72a48c4b"], "exit": 0, "run_id": "ed3b4f50-6a58-4070-bebb-3b9e72a48c4b", "state": "SUCCEEDED", "results": []}
+{"command": ["uv", "run", "--locked", "system", "workflow-status", "--run-id", "c84bb6f5-0700-4601-9042-91f408037e85"], "exit": 0, "run_id": "c84bb6f5-0700-4601-9042-91f408037e85", "state": "SUCCEEDED", "results": []}
+{"run": "639e2553-8592-44f2-9016-b7c97844001f", "assessment": {"version": "1", "object_id": "0a712440-5b8b-486b-a2b2-ea504535f4cb"}, "context": {"version": "1", "object_id": "fd002b0f-c1f9-4421-a3d6-ab414416bbea"}, "model": "3183904c-2211-412b-9cf5-87925b855213"}
+............{"run": "a48898e0-d838-465e-a839-d276d837c93c", "assessment": "c0f88cb6-ab0d-448f-9f00-341171750f37", "recovered": "SUCCEEDED", "counts": [9, 9, 9, 12]}
+...{"command": ["uv", "run", "--locked", "system", "research-prepare", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-134\\test_research_cli_status_and_p0\\prepare.json"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "research-submit", "--key", "eb823542-acea-446e-9882-49c40224601d", "--command-file", "C:\\Users\\tanghulu\\AppData\\Local\\Temp\\pytest-of-tanghulu\\pytest-134\\test_research_cli_status_and_p0\\assessment.json", "--max-attempts", "3", "--elapsed-seconds", "600", "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "1"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "research-status", "--run-id", "1d881d68-bfbb-40de-a6c5-d30015f5fa66"], "exit": 0}
+{"command": ["uv", "run", "--locked", "system", "research-resume", "--run-id", "1d881d68-bfbb-40de-a6c5-d30015f5fa66", "--limit", "1"], "exit": 0}
+..{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\T09-runtime\\integration-42bb5a1c-30b9-48db-b241-94050090ceb4\\runtime", "--port", "61027"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0007_governance"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-c", "from datetime import UTC,datetime\nfrom threading import Event\nfrom trading_system.platform.config import load_settings\nfrom trading_system.platform.database import open_engine\nfrom trading_system.platform.secrets import EnvironmentSecrets\nfrom trading_system.workflow.infrastructure import PostgresRuntime\nfrom trading_system.workflow.contracts import ExecutionPolicy\nfrom trading_system.workflow.application import Runtime\ne=open_engine(load_settings(),EnvironmentSecrets());s=PostgresRuntime(e,'TEST');n=datetime.now(UTC)\nr=s.admit('t08-preserve-t02',7,ExecutionPolicy(3,600,30,0),n)\nfor _ in range(2): Runtime(s).tick(r,n,Event())\nassert s.status(r)['state']=='SUCCEEDED'\nprint(s.status(r));e.dispose()\n"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T09-20261028-102616\\.venv\\Scripts\\python.exe", "-c", "from datetime import UTC,datetime\nfrom threading import Event\nfrom trading_system.platform.config import load_settings\nfrom trading_system.platform.database import open_engine\nfrom trading_system.platform.secrets import EnvironmentSecrets\nfrom trading_system.workflow.infrastructure import PostgresRuntime\nfrom trading_system.workflow.contracts import ExecutionPolicy\nfrom trading_system.workflow.application import Runtime\ne=open_engine(load_settings(),EnvironmentSecrets());s=PostgresRuntime(e,'TEST');n=datetime.now(UTC)\nr=s.admit('t08-preserve-t02',7,ExecutionPolicy(3,600,30,0),n)\nfor _ in range(2): Runtime(s).tick(r,n,Event())\nassert s.status(r)['state']=='SUCCEEDED'\nprint(s.status(r));e.dispose()\n"], "exit": 0}
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-42bb5a1c-30b9-48db-b241-94050090ceb4\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\T09-runtime\\integration-33861fc6-0696-4512-a505-a5918ee3974d\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+........................................................
+================================== FAILURES ===================================
+_______ test_bne_actual_scoped_declaration_never_creates_numeric_result _______
+tests\test_valuation_integration.py:317: in test_bne_actual_scoped_declaration_never_creates_numeric_result
+    assessment, _ = v.assessment(currency=None)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_valuation_integration.py:175: in assessment
+    _, verified = h.fin.run(h.fin.verification(candidate, expected_evidence=expected))
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_extraction_integration.py:220: in run
+    Runtime(self.store).tick(run, self.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\de\verified\infrastructure.py:183: in publish
+    result = self._verify(c, command, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\de\verified\infrastructure.py:336: in _verify
+    raise ValueError("Failed validation cannot be promoted")
+E   ValueError: Failed validation cannot be promoted
+_ test_actual_invalid_inputs_no_result_no_automatic_bne[None-10.00-byd-text-pdf@2] _
+tests\test_valuation_integration.py:359: in test_actual_invalid_inputs_no_result_no_automatic_bne
+    assessment, _ = v.assessment(currency=currency, net_profit=profit, extractor=extractor)
+                    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_valuation_integration.py:175: in assessment
+    _, verified = h.fin.run(h.fin.verification(candidate, expected_evidence=expected))
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_extraction_integration.py:220: in run
+    Runtime(self.store).tick(run, self.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\de\verified\infrastructure.py:183: in publish
+    result = self._verify(c, command, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\de\verified\infrastructure.py:336: in _verify
+    raise ValueError("Failed validation cannot be promoted")
+E   ValueError: Failed validation cannot be promoted
+__________ test_source_corruption_blocks_replay_and_new_publication ___________
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1958: in _exec_single_context
+    self.dialect.do_execute(
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv\Lib\site-packages\psycopg\cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   psycopg.errors.UndefinedColumn: column e.storage_key does not exist
+E   LINE 1: SELECT e.storage_key FROM de.evidence e
+E                  ^
+
+The above exception was the direct cause of the following exception:
+tests\test_valuation_integration.py:492: in test_source_corruption_blocks_replay_and_new_publication
+    key = c.scalar(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1352: in scalar
+    return meth(
+.venv\Lib\site-packages\sqlalchemy\sql\elements.py:551: in _execute_on_scalar
+    return self._execute_on_connection(
+.venv\Lib\site-packages\sqlalchemy\sql\elements.py:533: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1683: in _execute_clauseelement
+    ret = self._execute_context(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1837: in _execute_context
+    return self._exec_single_context(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self._handle_dbapi_exception(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:2347: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1958: in _exec_single_context
+    self.dialect.do_execute(
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+.venv\Lib\site-packages\psycopg\cursor.py:117: in execute
+    raise ex.with_traceback(None)
+E   sqlalchemy.exc.ProgrammingError: (psycopg.errors.UndefinedColumn) column e.storage_key does not exist
+E   LINE 1: SELECT e.storage_key FROM de.evidence e
+E                  ^
+E   [SQL: SELECT e.storage_key FROM de.evidence e
+E               JOIN de.extraction_candidates x ON x.raw_id=e.id
+E               JOIN de.structured_evidence s ON s.candidate_id=x.id WHERE s.id=%(id)s]
+E   [SQL parameters hidden due to hide_parameters=True]
+E   (Background on this error at: https://sqlalche.me/e/21/f405)
+_____________ test_cli_restarts_and_append_only_valuation_history _____________
+Private subprocess returned an unexpected exit code
+______________ test_invalid_verification_never_promotes[failed] _______________
+tests\test_extraction_integration.py:383: in test_invalid_verification_never_promotes
+    _, candidate = h.run(h.extraction())
+                   ^^^^^^^^^^^^^^^^^^^^^
+tests\test_extraction_integration.py:220: in run
+    Runtime(self.store).tick(run, self.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\de\verified\infrastructure.py:181: in publish
+    result = self._extract(c, command, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\de\verified\infrastructure.py:252: in _extract
+    extraction = extract_pdf(self.cas.read(raw["storage_key"]), version=cmd.extractor_version)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E   TypeError: test_invalid_verification_never_promotes.<locals>.failure() got an unexpected keyword argument 'version'
+=========================== short test summary info ===========================
+FAILED tests/test_valuation_integration.py::test_bne_actual_scoped_declaration_never_creates_numeric_result
+FAILED tests/test_valuation_integration.py::test_actual_invalid_inputs_no_result_no_automatic_bne[None-10.00-byd-text-pdf@2]
+FAILED tests/test_valuation_integration.py::test_source_corruption_blocks_replay_and_new_publication
+FAILED tests/test_valuation_integration.py::test_cli_restarts_and_append_only_valuation_history
+FAILED tests/test_extraction_integration.py::test_invalid_verification_never_promotes[failed]
+5 failed, 205 passed in 444.03s (0:07:24)
+pytest_exit=1

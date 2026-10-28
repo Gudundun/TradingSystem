@@ -494,8 +494,9 @@ class ValuationStore:
                 c.scalars(
                     text("""SELECT COALESCE(p.branch_id,p.execution_id)
                 FROM thesis.valuation_publications p JOIN workflow.attempts a ON a.id=p.attempt_id
+                JOIN workflow.requests q ON q.id=a.request_id
                 JOIN thesis.valuation_inputs i ON i.id=p.snapshot_id
-                WHERE a.run_id=:run AND i.phase=:phase"""),
+                WHERE q.run_id=:run AND i.phase=:phase"""),
                     {"run": run_id, "phase": self.phase},
                 )
             )

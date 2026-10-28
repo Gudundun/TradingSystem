@@ -31,7 +31,9 @@ class Extract(FrozenModel):
     usage: ParseUsage
     expected_candidate: str | None
     verification_ttl_seconds: int = Field(gt=0)
-    extractor_version: Literal["byd-text-pdf@1", "byd-text-pdf@2"] = "byd-text-pdf@1"
+    extractor_version: Literal["byd-text-pdf@1", "byd-text-pdf@2"] = Field(
+        default="byd-text-pdf@1", exclude_if=lambda value: value == "byd-text-pdf@1"
+    )
 
 
 class Verify(FrozenModel):

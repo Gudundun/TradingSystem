@@ -122,3 +122,14 @@ def test_v1_assessment_never_gets_currency_from_new_default_rules() -> None:
     assert old["contract_version"] == "research.assessment@1"
     assert old["claims"] == []
     assert old["unknowns"][-1]["reason"] == "UNSUPPORTED_CANDIDATE"
+
+
+@pytest.mark.parametrize("currency,duplicate", [(None, ()), ("usd", ()), ("CNY", ("currency",))])
+def test_optional_currency_gaps_do_not_invalidate_other_facts(
+    currency: str | None,
+    duplicate: tuple[str, ...],
+) -> None:
+    result = extract_pdf(make_pdf(currency=currency, duplicate=duplicate), version="byd-text-pdf@2")
+    assert result["validation"] == "PASS"
+    assert result["fields"]["net_profit"]["cells"][0]["value"] == "10.00"
+    assert result["fields"]["currency"]["state"] in {"UNKNOWN", "MISSING_OR_AMBIGUOUS"}

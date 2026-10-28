@@ -249,7 +249,12 @@ class VerifiedCapability:
             raise ValueError("Parse usage/fixture mismatch")
         if cmd.usage.reviewed_at > now:
             raise ValueError("Future parse usage review")
-        extraction = extract_pdf(self.cas.read(raw["storage_key"]), version=cmd.extractor_version)
+        content = self.cas.read(raw["storage_key"])
+        extraction = (
+            extract_pdf(content)
+            if cmd.extractor_version == "byd-text-pdf@1"
+            else extract_pdf(content, version=cmd.extractor_version)
+        )
         now = self._server_time(c)
         payload = {
             "raw_ref": cmd.raw_ref.model_dump(),

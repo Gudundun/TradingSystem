@@ -490,7 +490,8 @@ def test_source_corruption_blocks_replay_and_new_publication(research: ResearchH
     )
     with research.engine.connect() as c:
         key = c.scalar(
-            text("""SELECT e.storage_key FROM de.evidence e
+            text("""SELECT r.storage_key FROM de.evidence e
+            JOIN de.raw_artifacts r ON r.sha256=e.sha256
             JOIN de.extraction_candidates x ON x.raw_id=e.id
             JOIN de.structured_evidence s ON s.candidate_id=x.id WHERE s.id=:id"""),
             {"id": thesis["evidence_refs"][0]["object_id"]},

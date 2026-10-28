@@ -151,7 +151,14 @@ def extract_pdf(content: bytes, *, version: str = EXTRACTOR) -> dict[str, Any]:
                     }
                 )
         result["fields"][key] = found[0] if len(found) == 1 else {"state": "MISSING_OR_AMBIGUOUS"}
-        if len(found) != 1:
+        if key == "currency":
+            # Optional metadata never manufactures a code or invalidates other
+            # verified financial facts. Its own gap blocks numerical valuation.
+            if len(found) != 1:
+                result["fields"][key]["matches"] = found
+            elif not re.fullmatch(r"[A-Z]{3}", str(found[0]["value"])):
+                result["fields"][key].update(state="UNKNOWN", value=None)
+        elif len(found) != 1:
             result["errors"].append(key + ":MISSING_OR_AMBIGUOUS")
     result["validation"] = "FAIL" if result["errors"] else "PASS"
     return result

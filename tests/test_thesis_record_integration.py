@@ -12,6 +12,15 @@ from sqlalchemy.exc import DBAPIError, IntegrityError
 from tests.test_research_integration import ACTOR, BUDGET, ResearchHarness
 from tests.test_research_integration import research as research
 from tests.test_research_integration import t04_env as t04_env
+from trading_system.de.verified_contracts import (
+    DEFINITION as FIN_DEF,
+)
+from trading_system.de.verified_contracts import (
+    OPERATION as FIN_OP,
+)
+from trading_system.de.verified_contracts import (
+    parse_command,
+)
 from trading_system.thesis.contracts import DEFINITION, OPERATION
 from trading_system.thesis.infrastructure import ThesisStore
 from trading_system.workflow.application import Runtime
@@ -173,6 +182,18 @@ def test_append_only_tables(research: ResearchHarness) -> None:
         for sql in (f"DELETE FROM thesis.{table}", f"UPDATE thesis.{table} SET id=id"):
             with pytest.raises(DBAPIError), h.engine.begin() as c:
                 c.execute(text(sql))
+
+
+def test_legacy_extraction_intake_shape_reuses_original_key(research: ResearchHarness) -> None:
+    h = research
+    command = h.fin.extraction()
+    original = parse_command(command).model_dump(mode="json")
+    original.pop("extractor_version", None)  # exact serialized shape before this addition
+    key = str(uuid4())
+    run = h.store.admit_operation(key, FIN_DEF, FIN_OP, original, BUDGET, h.clock.now())
+    restored = parse_command(command).model_dump(mode="json")
+    assert "extractor_version" not in restored
+    assert h.store.admit_operation(key, FIN_DEF, FIN_OP, restored, BUDGET, h.clock.now()) == run
 
 
 @pytest.mark.parametrize(
