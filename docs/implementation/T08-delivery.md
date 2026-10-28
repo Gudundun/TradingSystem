@@ -57,3 +57,5 @@
 F1：发布已提交、completion丢失后Policy撤销，Research.validate先按当前撤销资格拒绝，T02到不了已提交Publication对账分支。主线认可并在80e329b生产代码加组合测试，真实PG红灯 **1 failed / 12.72s / exit1**；[原始红灯](evidence/t08-r1-red-revoked-recovery.txt)保留，新增测试不冒称旧HEAD本来含测试。
 
 最小修复仅Research.validate：同事务查到该精确输入snapshot已有匹配Assessment/Publication（含相同completion）后，才用historical模式完整核验Context/模型/Policy/CAS，供T02恢复原发布；无既有发布仍当前资格，新publish路径仍默认当前资格。不改T02、Governance撤销规则、迁移或历史。组合测试同时断言原结果身份、Workflow成功、未发布任务仍阻断、Assessment/Publication/Outbox/模型调用数不增加。下一步固定SHA验证及新R02审核；本段不预先宣布F1关闭。
+
+固定修正 `4351b71a842c7bed79664aff28b8eae6e6807076` 的 [完整复验](evidence/t08-r2-fixed-checks.txt)：**67 passed / 39.34s / exit0**（18 Research 真PG、30纯核验、19 Architecture），Ruff/format/strict mypy/precommit全部exit0。组合恢复实际 run=`5c39790e-2ec1-4e09-a9e4-febe6e523a83`，原Assessment=`69e6d9cf-473c-4699-ba6f-e99d00956e3b`，恢复SUCCEEDED；四项数量 `[9,9,9,12]` 前后相同。原Fixture/模型相关167项不被宣称本轮重跑；未变Fake及旧票复用原证据，最终全套CI按新SHA核实。
