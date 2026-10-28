@@ -45,3 +45,5 @@
 ## 固定候选全套检查与测试修正
 
 固定 `68a914031ab67e3655c1659c5f4a15ec7272ad91` 的 [完整原始回执](evidence/t08-fixed-checks.txt)：Ruff/format/mypy exit0；真实独立 TEST 空库全套 **465 passed / 1 failed / 191.53s，exit1**。旧票及两个48表断言通过，唯一失败为新增重启恢复测试提前断言 SUCCEEDED。T02 recovery 第一次把过期且确认无发布的 Attempt 记 RETRYABLE_FAILURE，下一 tick 才进入 READY；测试原来省略首轮对账。主线只补显式 recover 并断言中间 RETRYABLE_FAILURE，不改 T02/Research 实现、预算或降低最终结果断言。失败证据和保留的 TEST runtime 不清理。后续固定新 SHA 做受影响 Research 集成与静态/precommit，未变的其余465项按68a9140证据复用；PR CI 另绑定自己的完整 SHA。
+
+修正固定 `2cd0b99455c4faa6046acef4cb5bef9f8bbc138d` 的 [复验回执](evidence/t08-recovery-fixed-checks.txt)：**166 passed / 49.93s，exit0**，包含 Research 全部17项真 PG、30项纯核验、Fake新旧模式及Architecture。Ruff/format/strict mypy 和全部 precommit 均 exit0。该修正与68a9140的 src/migrations 树完全相同；tests仅上述三行恢复测试适配。后续封存只增加文档/原始回执，不冒称受测 SHA 等于封存 SHA。远端 PR 与独审状态后续单列。
