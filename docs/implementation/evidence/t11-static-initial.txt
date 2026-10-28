@@ -1,0 +1,32 @@
+E501 Line too long (103 > 100)
+  --> migrations\versions\0012_portfolio_genesis.py:40:101
+   |
+38 |         ledger_event_id text NOT NULL UNIQUE,
+39 |         content jsonb NOT NULL,
+40 |         FOREIGN KEY (ledger_event_id,portfolio_run_id) REFERENCES portfolio.ledger(id,portfolio_run_id)
+   |                                                                                                     ^^^
+41 |     );
+42 |     CREATE TABLE portfolio.publications (
+   |
+
+E501 Line too long (101 > 100)
+   --> tests\test_portfolio_integration.py:138:101
+    |
+138 | def test_lost_publish_response_reconciles_original_request_without_duplicate(engine: Engine) -> None:
+    |                                                                                                     ^
+139 |     store, cap = runtime(engine)
+140 |     value = command()
+    |
+
+B017 Do not assert blind exception: `Exception`
+   --> tests\test_portfolio_integration.py:213:18
+    |
+211 |                                "'{source}','\"TEST_FIXTURE\"') WHERE portfolio_run_id=:id"),
+212 |                           {"id": value["portfolio_run_id"]})
+213 |             with pytest.raises(Exception):
+    |                  ^^^^^^^^^^^^^^^^^^^^^^^^
+214 |                 cap.read(c, state["state_ref"])
+215 |         finally:
+    |
+
+Found 3 errors.

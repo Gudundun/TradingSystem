@@ -56,6 +56,22 @@ def violations(root: Path) -> list[str]:
         kernel = owner == "kernel"
         package = ".".join(("trading_system", *parts[:-1]))
         tree = ast.parse(path.read_text(encoding="utf-8"))
+        if owner == "portfolio":
+            forbidden = {
+                "PortfolioPlan",
+                "PlanAction",
+                "ActionScope",
+                "AuthorizationEnvelope",
+                "Approval",
+                "ExecutionRequest",
+                "Order",
+                "Fill",
+            }
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Name) and node.id in forbidden:
+                    errors.append(f"{relative}: Portfolio cannot create downstream authority")
+                if isinstance(node, ast.ClassDef) and node.name in forbidden:
+                    errors.append(f"{relative}: Portfolio cannot own downstream authority")
         if owner == "decision":
             forbidden = {"PortfolioPlan", "PlanAction", "ActionScope", "AuthorizationEnvelope"}
             for node in ast.walk(tree):
@@ -118,6 +134,8 @@ def violations(root: Path) -> list[str]:
                     errors.append(f"{relative}: external SDK {imported}")
                 if top == "trading_system" and len(target) > 1:
                     neighbor = target[1]
+                    if owner == "portfolio" and neighbor in {"pcr", "approval", "execution"}:
+                        errors.append(f"{relative}: T11 cannot access plan/approval/execution")
                     if owner == "decision" and neighbor in {
                         "pcr",
                         "approval",

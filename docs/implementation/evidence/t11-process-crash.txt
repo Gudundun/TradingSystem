@@ -1,0 +1,11 @@
+============================= test session starts =============================
+platform win32 -- Python 3.14.7, pytest-9.1.1, pluggy-1.7.0
+cachedir: C:\Users\tanghulu\.local\share\tradingsystem-t11\pytest-cache
+rootdir: C:\Users\tanghulu\.t3\worktrees\T10-20261028-163908\t3-b1a5e5a3
+configfile: pyproject.toml
+plugins: platformdirs-4.13.5
+collected 1 item
+
+tests\test_portfolio_integration.py .                                    [100%]
+
+============================== 1 passed in 1.33s ==============================

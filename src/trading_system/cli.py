@@ -16,6 +16,10 @@ def main() -> int:
         "command",
         choices=[
             "health",
+            "portfolio-genesis",
+            "portfolio-status",
+            "portfolio-resume",
+            "portfolio-rebuild",
             "decision-submit",
             "decision-status",
             "decision-resume",
@@ -65,6 +69,10 @@ def main() -> int:
     parser.add_argument("--command-file")
     parser.add_argument("--availability-basis")
     args = parser.parse_args()
+    if args.command.startswith("portfolio-"):
+        from trading_system.portfolio_cli import portfolio_command
+
+        return portfolio_command(args, parser)
     if args.command.startswith(("thesis-", "valuation-", "decision-")):
         from trading_system.thesis_cli import thesis_command
 

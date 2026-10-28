@@ -1,0 +1,79 @@
+{
+  "environment": "DEV",
+  "database": "ai_investment_dev",
+  "role": "ts_dev",
+  "storage_namespace": "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t11\\runtime-20261028-01\\storage\\dev",
+  "schema_revision": "0012_portfolio_genesis",
+  "command": {
+    "environment": "DEV",
+    "portfolio_mode": "SHADOW",
+    "contract_version": "portfolio.genesis@1",
+    "portfolio_run_id": "5e6cbfc9-09d6-4c7e-a193-b6addfd8f2db"
+  },
+  "portfolio_run": {
+    "id": "5e6cbfc9-09d6-4c7e-a193-b6addfd8f2db",
+    "environment": "DEV",
+    "portfolio_mode": "SHADOW",
+    "completion_id": "6d82e912-d962-448b-840a-c6cceda8f29a",
+    "workflow_run_id": "4caceba9-af1c-4223-8826-c412f152742a",
+    "request_id": "62b22732-6383-4dcb-be7f-606e21170cf8",
+    "attempt_id": "dd34eeb9-0e83-4905-b83a-467921f0c3e9",
+    "created_at": "2026-10-28 20:23:45.048933+08:00"
+  },
+  "ledger": {
+    "id": "ab3ac027-958c-4a09-887f-9472284a3d48",
+    "portfolio_run_id": "5e6cbfc9-09d6-4c7e-a193-b6addfd8f2db",
+    "sequence": 0,
+    "event_type": "OPENING_CASH",
+    "currency": "CNY",
+    "cash_delta": "1000000.00",
+    "content": {
+      "owner": "PORTFOLIO",
+      "source": "OWNER_GENESIS",
+      "currency": "CNY",
+      "sequence": 0,
+      "attempt_id": "dd34eeb9-0e83-4905-b83a-467921f0c3e9",
+      "cash_delta": "1000000.00",
+      "event_type": "OPENING_CASH",
+      "request_id": "62b22732-6383-4dcb-be7f-606e21170cf8",
+      "environment": "DEV",
+      "recorded_at": "2026-10-28T20:23:45.048933+08:00",
+      "portfolio_mode": "SHADOW",
+      "ledger_event_id": "ab3ac027-958c-4a09-887f-9472284a3d48",
+      "workflow_run_id": "4caceba9-af1c-4223-8826-c412f152742a",
+      "contract_version": "portfolio.genesis@1",
+      "portfolio_run_id": "5e6cbfc9-09d6-4c7e-a193-b6addfd8f2db"
+    }
+  },
+  "publication": {
+    "id": "76a4eba0-c274-4ee5-9c3f-8c5c29f5560c",
+    "completion_id": "6d82e912-d962-448b-840a-c6cceda8f29a",
+    "portfolio_run_id": "5e6cbfc9-09d6-4c7e-a193-b6addfd8f2db",
+    "attempt_id": "dd34eeb9-0e83-4905-b83a-467921f0c3e9",
+    "published_at": "2026-10-28 20:23:45.048933+08:00"
+  },
+  "outbox": {
+    "id": "76a4eba0-c274-4ee5-9c3f-8c5c29f5560c",
+    "portfolio_run_id": "5e6cbfc9-09d6-4c7e-a193-b6addfd8f2db"
+  },
+  "rebuilt_state": {
+    "contract_version": "portfolio.state@1",
+    "state_ref": {
+      "object_id": "5e6cbfc9-09d6-4c7e-a193-b6addfd8f2db",
+      "version": 0
+    },
+    "portfolio_run_id": "5e6cbfc9-09d6-4c7e-a193-b6addfd8f2db",
+    "environment": "DEV",
+    "portfolio_mode": "SHADOW",
+    "owner": "PORTFOLIO",
+    "source": "LEDGER_PROJECTION",
+    "reducer_version": "portfolio.genesis.reducer@1",
+    "ledger_event_ids": [
+      "ab3ac027-958c-4a09-887f-9472284a3d48"
+    ],
+    "currency": "CNY",
+    "confirmed_cash": "1000000.00",
+    "positions": [],
+    "as_of": "2026-10-28T20:23:45.048933+08:00"
+  }
+}
