@@ -1,0 +1,55 @@
+"""Only a rejection assessment is authorized in this T14 stage."""
+
+from typing import Any, Literal, Protocol
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from trading_system.portfolio.contracts import StateRef
+from trading_system.thesis.contracts import VersionRef
+
+DEFINITION = "execution.assess-rejection@1"
+OPERATION = "execution.assess-rejection"
+
+
+class ExpectedAuthorization(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    plan_ref: VersionRef
+    action_ref: VersionRef
+    state_ref: StateRef
+    policy_snapshot_ref: VersionRef
+    mode: dict[str, str]
+
+
+class AssessmentCommand(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+    contract_version: Literal["execution.assess-rejection@1"]
+    applicability: Literal["SYNTHETIC_TEST_ONLY"]
+    execution_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
+    decision_ref: VersionRef
+    authorization_ref: VersionRef
+    expected: ExpectedAuthorization
+    execution_policy_ref: VersionRef
+    market_snapshot_ref: VersionRef
+
+
+class AuthorizationReader(Protocol):
+    def read_in(self, c: Any, identity: str) -> dict[str, Any]: ...
+
+    def authorize(
+        self, transaction: object, identity: str, expected: dict[str, Any]
+    ) -> dict[str, Any]: ...
+
+
+class MarketReader(Protocol):
+    def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class ExecutionPolicyReader(Protocol):
+    def read_execution(
+        self,
+        transaction: object,
+        ref: dict[str, Any],
+        *,
+        historical: bool = False,
+        admission: bool = False,
+    ) -> dict[str, Any]: ...
