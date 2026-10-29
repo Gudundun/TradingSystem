@@ -1,0 +1,23 @@
+E501 Line too long (105 > 100)
+  --> src\trading_system\execution\infrastructure.py:76:101
+   |
+74 |             or auth is None
+75 |             or command.authorization_ref.model_dump() != auth["authorization_ref"]
+76 |             or command.expected.model_dump() != {k: auth[k] for k in type(command.expected).model_fields}
+   |                                                                                                     ^^^^^
+77 |             or auth["mode"]["environment"] != "TEST"
+78 |             or auth["mode"]["portfolio_mode"] != "SHADOW"
+   |
+
+E501 Line too long (101 > 100)
+  --> src\trading_system\governance\infrastructure.py:63:101
+   |
+61 |         *,
+62 |         family: Literal[
+63 |             "InvestmentScopePolicy", "PortfolioConstraintPolicy", "ApprovalPolicy", "ExecutionPolicy"
+   |                                                                                                     ^
+64 |         ],
+65 |         parameter_type: type[Parameters],
+   |
+
+Found 2 errors.

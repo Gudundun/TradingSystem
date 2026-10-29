@@ -86,7 +86,9 @@ class PolicyCheckResult(FrozenModel):
 
 
 class ActiveHead(FrozenModel):
-    family: Literal["InvestmentScopePolicy", "PortfolioConstraintPolicy", "ApprovalPolicy"]
+    family: Literal[
+        "InvestmentScopePolicy", "PortfolioConstraintPolicy", "ApprovalPolicy", "ExecutionPolicy"
+    ]
     generation: int
     policy_snapshot_ref: Ref[object] | None
     event_id: str | None

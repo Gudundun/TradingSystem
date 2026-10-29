@@ -59,7 +59,12 @@ class PolicyLifecycle[Parameters: BaseModel]:
         evaluators: dict[str, Any],
         redactor: SecretRedactor,
         *,
-        family: Literal["InvestmentScopePolicy", "PortfolioConstraintPolicy", "ApprovalPolicy"],
+        family: Literal[
+            "InvestmentScopePolicy",
+            "PortfolioConstraintPolicy",
+            "ApprovalPolicy",
+            "ExecutionPolicy",
+        ],
         parameter_type: type[Parameters],
     ) -> None:
         if environment != "TEST":
@@ -71,7 +76,7 @@ class PolicyLifecycle[Parameters: BaseModel]:
             ):
                 raise ValueError("Governance database identity mismatch")
         self.engine, self.cas = engine, cas
-        if family not in {FAMILY, "PortfolioConstraintPolicy", "ApprovalPolicy"}:
+        if family not in {FAMILY, "PortfolioConstraintPolicy", "ApprovalPolicy", "ExecutionPolicy"}:
             raise ValueError("Unsupported policy family")
         self.family, self.parameter_type = family, parameter_type
         # Copy the registry; lookup is always by exact frozen method version.

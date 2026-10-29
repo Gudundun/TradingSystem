@@ -16,6 +16,10 @@ def main() -> int:
         "command",
         choices=[
             "health",
+            "execution-policy",
+            "execution-assess",
+            "execution-status",
+            "execution-resume",
             "approval-display",
             "approval-display-status",
             "approval-policy",
@@ -82,6 +86,10 @@ def main() -> int:
     parser.add_argument("--command-file")
     parser.add_argument("--availability-basis")
     args = parser.parse_args()
+    if args.command.startswith("execution-"):
+        from trading_system.execution_cli import execution_command
+
+        return execution_command(args, parser)
     if args.command.startswith("approval-"):
         from trading_system.approval_cli import approval_command
 

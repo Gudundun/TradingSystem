@@ -1,0 +1,69 @@
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-51252655-bd8c-4506-bf73-16f248a5c2cc\\runtime", "--port", "60268"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0004_verified_evidence"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+0004 -> 0005 repeated migration preserves actual T02/T03/T04 identities/results
+F{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-51252655-bd8c-4506-bf73-16f248a5c2cc\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-e464e50a-ef89-45cf-a1ef-44233a79d9ff\\runtime", "--port", "60285"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0004_verified_evidence"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+0004 -> 0005 repeated migration preserves actual T02/T03/T04 identities/results
+..{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-e464e50a-ef89-45cf-a1ef-44233a79d9ff\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+================================== FAILURES ===================================
+______ test_actual_published_owner_snapshot_supplies_next_day_candidate _______
+
+h = <tests.test_market_integration.Harness object at 0x0000016179128AD0>
+
+    def test_actual_published_owner_snapshot_supplies_next_day_candidate(h: Harness) -> None:
+        # Ordinary date boundaries, explicit weekend closures; no short-day calendar
+        # is manufactured to make a five-minute authorization survive to Monday.
+        rule = {**values()["RULE"], "price_tick": "0.001"}
+        rule_ref = h.ingest(h.record("RULE", data=rule))
+        instrument = {**values()["INSTRUMENT"], "rule_ref": rule_ref}
+        instrument_ref = h.ingest(h.record("INSTRUMENT", data=instrument))
+        calendar = {
+            "kind": "CALENDAR",
+            "venue": "SYNTHETIC",
+            "timezone": "Asia/Shanghai",
+            "start": "2024-01-05",
+            "end": "2024-01-08",
+            "sessions": [
+                {"day": "2024-01-05", "status": "OPEN"},
+                {"day": "2024-01-06", "status": "CLOSED"},
+                {"day": "2024-01-07", "status": "CLOSED"},
+                {"day": "2024-01-08", "status": "OPEN"},
+            ],
+        }
+        calendar_ref = h.ingest(h.record("CALENDAR", data=calendar))
+        bar = {
+            **values()["DAILY_BAR"],
+            "trade_date": "2024-01-08",
+            "market_at": "2024-01-08T15:00:00+08:00",
+        }
+>       bar_ref = h.ingest(h.record("DAILY_BAR", data=bar))
+                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_execution_opening_integration.py:43: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_market_integration.py:259: in ingest
+    _, result = self.run(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000016179128AD0>
+cmd = {'action': 'ingest', 'record_key': 'sha256/6f/6f927828de9355793c1a941f7c3a50f430525b5d2518fadce3ff07e2a03cd294', 'expected_previous': None}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E         
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_execution_opening_integration.py::test_actual_published_owner_snapshot_supplies_next_day_candidate
+1 failed, 2 passed in 21.93s

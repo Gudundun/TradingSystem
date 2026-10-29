@@ -1,1 +1,1 @@
-"""Reserved module boundary. No business implementation in T01."""
+"""T14 TEST-only candidate calculations and durable rejection; positive Fill blocked."""
