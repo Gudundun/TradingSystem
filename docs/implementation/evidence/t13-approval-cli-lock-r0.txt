@@ -1,0 +1,99 @@
+F
+================================== FAILURES ===================================
+______________________ test_cli_policy_auto_check_revoke ______________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000025790695010>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-170/test_cli_policy_auto_check_rev0')
+
+    def test_cli_policy_auto_check_revoke(research: ResearchHarness, tmp_path: Path) -> None:
+        h = Harness(research)
+        path = tmp_path / "command.json"
+    
+        def cli(operation: str, value: dict[str, Any], *args: str, expected: int = 0) -> dict[str, Any]:
+            path.write_text(json.dumps(value), encoding="utf-8")
+            process = subprocess.run(
+                ["uv", "run", "--locked", "system", operation, "--command-file", str(path), *args],
+                capture_output=True,
+                text=True,
+            )
+            # Failed commands log a redacted diagnostic to stderr; parse stdout only.
+            require_private_result(process, expected=expected)
+            return json.loads(process.stdout)  # type: ignore[no-any-return]
+    
+        version = str(uuid4())
+        params = {
+            "provenance": "SYNTHETIC_TEST",
+            "local_principal": local_principal(),
+            "declaration": "ADOPTED_T13_TEST_PERMISSIONS_NOT_REAL_AUTHORITY",
+            "auto_allowlist": [h.binding()],
+        }
+        head = cli(
+            "approval-policy",
+            {
+                "action": "register",
+                "version": version,
+                "parameters": params,
+                "reason": "synthetic adopted test",
+            },
+        )["head"]
+        cli("approval-policy", {"action": "approve_test", "version": version, "reason": "TEST only"})
+        active = cli(
+            "approval-policy",
+            {
+                "action": "activate_test",
+                "version": version,
+                "expected_generation": head["generation"],
+                "reason": "TEST only",
+            },
+        )
+        command = h.command(path="AUTO")
+        command["policy_snapshot_ref"] = active["head"]["policy_snapshot_ref"]
+        budgets = (
+            "--key",
+            str(uuid4()),
+            "--max-attempts",
+            "3",
+            "--elapsed-seconds",
+            "600",
+            "--lease-seconds",
+            "30",
+            "--backoff-seconds",
+            "0",
+            "--limit",
+            "1",
+        )
+        result = cli("approval-auto", command, *budgets)
+        assert result["state"] == "SUCCEEDED"
+        decision = result["artifacts"][0]
+        assert decision["approval_path"] == "AUTO" and decision["display_ref"] is None
+        auth = decision["authorization"]
+        assert (
+            cli(
+                "approval-check",
+                {"decision_ref": decision["decision_ref"], "expected": h.expected(auth)},
+            )
+            == auth
+        )
+        revoke = {
+            "decision_ref": decision["decision_ref"],
+            "revocation_id": str(uuid4()),
+            "reason": "synthetic revocation after exact AUTO",
+        }
+>       assert cli("approval-revoke", revoke) == cli("approval-revoke", revoke)
+E       AssertionError: assert {'id': '831dc...ct AUTO', ...} == {'id': '831dc...ct AUTO', ...}
+E         
+E         Omitting 4 identical items, use -vv to show
+E         Differing items:
+E         {'revoked_at': '2026-10-29 06:49:33.074472+00:00'} != {'revoked_at': '2026-10-29 14:49:33.074472+08:00'}
+E         Use -v to get more diff
+
+tests\test_approval_cli.py:95: AssertionError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T13-20261029-111100\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-e1134978-068e-4c7d-b6ee-6681242b584f\\runtime", "--port", "61100"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T13-20261029-111100\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-e1134978-068e-4c7d-b6ee-6681242b584f\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_approval_cli.py::test_cli_policy_auto_check_revoke - Assert...
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 21.32s

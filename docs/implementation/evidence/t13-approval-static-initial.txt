@@ -1,0 +1,200 @@
+E501 Line too long (105 > 100)
+  --> tests\test_approval_integration.py:49:101
+   |
+47 |     def binding(self) -> dict[str, Any]:
+48 |         return {"plan_ref": self.plan["plan_ref"],
+49 |                 "action_ref": self.plan["actions"][0]["action_ref"], "state_ref": self.plan["state_ref"]}
+   |                                                                                                     ^^^^^
+50 |
+51 |     def policy(self, *, auto_allowed: bool = True,
+   |
+
+E501 Line too long (106 > 100)
+  --> tests\test_approval_integration.py:63:101
+   |
+61 |         head = self.policies.head()
+62 |         assert head is not None
+63 |         return version, self.policies.activate_test(version, expected_generation=head.generation, **ACTOR)
+   |                                                                                                     ^^^^^^
+64 |
+65 |     def command(self, disposition: str | None = "APPROVE", *, path: str = "HUMAN") -> dict[str, Any]:
+   |
+
+E501 Line too long (101 > 100)
+  --> tests\test_approval_integration.py:65:101
+   |
+63 |         return version, self.policies.activate_test(version, expected_generation=head.generation, **ACTOR)
+64 |
+65 |     def command(self, disposition: str | None = "APPROVE", *, path: str = "HUMAN") -> dict[str, Any]:
+   |                                                                                                     ^
+66 |         display = None
+67 |         if path == "HUMAN":
+   |
+
+E501 Line too long (105 > 100)
+  --> tests\test_approval_integration.py:68:101
+   |
+66 |         display = None
+67 |         if path == "HUMAN":
+68 |             display = self.cap.displays.display(self.plan["plan_ref"], lambda value: None)["display_ref"]
+   |                                                                                                     ^^^^^
+69 |         return {"contract_version": DEFINITION, "applicability": "SYNTHETIC_TEST_ONLY",
+70 |                 "decision_id": str(uuid4()), "path": path, **self.binding(),
+   |
+
+E501 Line too long (107 > 100)
+  --> tests\test_approval_integration.py:84:101
+   |
+83 |     def expected(self, auth: dict[str, Any]) -> dict[str, Any]:
+84 |         return {k: auth[k] for k in ("plan_ref", "action_ref", "state_ref", "policy_snapshot_ref", "mode")}
+   |                                                                                                     ^^^^^^^
+85 |
+86 |     def counts(self, identity: str) -> list[int]:
+   |
+
+E501 Line too long (125 > 100)
+   --> tests\test_approval_integration.py:107:101
+    |
+105 |     auth = result["authorization"]
+106 |     if choice == "APPROVE":
+107 |         assert datetime.fromisoformat(auth["expires_at"]) - datetime.fromisoformat(auth["issued_at"]) == timedelta(minutes=5)
+    |                                                                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^
+108 |         assert auth["valid_from"] == auth["issued_at"] and auth["issued_at"].endswith("+00:00")
+109 |         assert auth["economic_target"] == h.plan["actions"][0]["economic_target"]
+    |
+
+E501 Line too long (104 > 100)
+   --> tests\test_approval_integration.py:121:101
+    |
+120 | @pytest.mark.parametrize("allowed", [True, False])
+121 | def test_auto_independent_exact_allowlist_never_human(research: ResearchHarness, allowed: bool) -> None:
+    |                                                                                                     ^^^^
+122 |     h = Harness(research, auto_allowed=allowed)
+123 |     command = h.command(path="AUTO")
+    |
+
+E501 Line too long (104 > 100)
+   --> tests\test_approval_integration.py:136:101
+    |
+135 | def test_os_identity_not_arbitrary_actor_and_display_must_match(research: ResearchHarness,
+136 |                                                                monkeypatch: pytest.MonkeyPatch) -> None:
+    |                                                                                                     ^^^^
+137 |     h = Harness(research)
+138 |     cmd = h.command()
+    |
+
+E501 Line too long (105 > 100)
+   --> tests\test_approval_integration.py:190:101
+    |
+190 | def test_unpublished_revoked_policy_cannot_recover_into_authorization(research: ResearchHarness) -> None:
+    |                                                                                                     ^^^^^
+191 |     h = Harness(research)
+192 |     cmd = h.command()
+    |
+
+E501 Line too long (118 > 100)
+   --> tests\test_approval_integration.py:232:101
+    |
+230 |     h.policies.revoke_test(h.version, expected_generation=head.generation, **ACTOR)
+231 |     with research.engine.begin() as c:
+232 |         c.execute(text("UPDATE workflow.attempts SET lease_until=clock_timestamp()-interval '1 second' WHERE id=:id"),
+    |                                                                                                     ^^^^^^^^^^^^^^^^^^
+233 |                   {"id": claim.attempt_id})
+234 |     h.runtime.recover(research.clock.now())
+    |
+
+E501 Line too long (108 > 100)
+   --> tests\test_approval_integration.py:241:101
+    |
+240 | def test_authorization_expiry_revocation_and_exact_consumer_bindings(research: ResearchHarness,
+241 |                                                                    monkeypatch: pytest.MonkeyPatch) -> None:
+    |                                                                                                     ^^^^^^^^
+242 |     h = Harness(research)
+243 |     cmd = h.command()
+    |
+
+E501 Line too long (120 > 100)
+   --> tests\test_approval_integration.py:254:101
+    |
+252 |     with pytest.raises(ValueError), research.engine.begin() as c:
+253 |         h.cap.authorize(c, cmd["decision_id"], h.expected(auth))
+254 |     monkeypatch.setattr(h.cap, "_now", lambda c: datetime.fromisoformat(auth["valid_from"]) - timedelta(microseconds=1))
+    |                                                                                                     ^^^^^^^^^^^^^^^^^^^^
+255 |     with pytest.raises(ValueError), research.engine.begin() as c:
+256 |         h.cap.authorize(c, cmd["decision_id"], h.expected(auth))
+    |
+
+E501 Line too long (106 > 100)
+   --> tests\test_approval_integration.py:269:101
+    |
+268 | def test_short_plan_expiry_clips_window_and_expired_commit_rejected(research: ResearchHarness,
+269 |                                                                  monkeypatch: pytest.MonkeyPatch) -> None:
+    |                                                                                                     ^^^^^^
+270 |     h = Harness(research)
+271 |     cmd = h.command()
+    |
+
+E501 Line too long (119 > 100)
+   --> tests\test_approval_integration.py:274:101
+    |
+272 |     run = h.admit(cmd)
+273 |     with research.engine.begin() as c:
+274 |         expires = datetime.fromisoformat(h.pcr.cap.approval_input(c, h.plan["plan_ref"])["expires_at"]).astimezone(UTC)
+    |                                                                                                     ^^^^^^^^^^^^^^^^^^^
+275 |     monkeypatch.setattr(h.cap, "_now", lambda c: expires - timedelta(seconds=20))
+276 |     result = h.finish(run)
+    |
+
+E501 Line too long (106 > 100)
+   --> tests\test_approval_integration.py:278:101
+    |
+276 |     result = h.finish(run)
+277 |     assert datetime.fromisoformat(result["authorization"]["expires_at"]) == expires
+278 |     assert datetime.fromisoformat(result["authorization"]["issued_at"]) == expires - timedelta(seconds=20)
+    |                                                                                                     ^^^^^^
+279 |     monkeypatch.undo()
+280 |     second = h.command()
+    |
+
+E501 Line too long (107 > 100)
+   --> tests\test_approval_integration.py:290:101
+    |
+290 | def test_plan_version_change_invalidates_admitted_and_consumed_approval(research: ResearchHarness) -> None:
+    |                                                                                                     ^^^^^^^
+291 |     h = Harness(research)
+292 |     cmd = h.command()
+    |
+
+E501 Line too long (101 > 100)
+   --> tests\test_approval_integration.py:317:101
+    |
+315 |             "--key", str(uuid4()), "--max-attempts", "3", "--elapsed-seconds", "600",
+316 |             "--lease-seconds", "30", "--backoff-seconds", "0", "--limit", "1"]
+317 |     result = json.loads(require_private_result(subprocess.run(args, capture_output=True, text=True)))
+    |                                                                                                     ^
+318 |     assert result["state"] == "SUCCEEDED" and result["artifacts"][0]["disposition"] == "DEFER"
+319 |     repeated = json.loads(require_private_result(subprocess.run(args, capture_output=True, text=True)))
+    |
+
+E501 Line too long (103 > 100)
+   --> tests\test_approval_integration.py:319:101
+    |
+317 |     result = json.loads(require_private_result(subprocess.run(args, capture_output=True, text=True)))
+318 |     assert result["state"] == "SUCCEEDED" and result["artifacts"][0]["disposition"] == "DEFER"
+319 |     repeated = json.loads(require_private_result(subprocess.run(args, capture_output=True, text=True)))
+    |                                                                                                     ^^^
+320 |     assert repeated == result
+321 |     status = subprocess.run(["uv", "run", "--locked", "system", "approval-status", "--run-id", result["run_id"]], capture_output=True…
+    |
+
+E501 Line too long (145 > 100)
+   --> tests\test_approval_integration.py:321:101
+    |
+319 | …ss.run(args, capture_output=True, text=True)))
+320 | …
+321 | …stem", "approval-status", "--run-id", result["run_id"]], capture_output=True, text=True)
+    |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+322 | …result
+    |
+
+Found 19 errors.

@@ -1,5 +1,13 @@
 # T13 Human/Auto Approval → Authorization 交付
 
+当前进展：已按下述采用决定实现完整SYNTHETIC/TEST主链，本地组合188passed；完整固定SHA独审、新候选CI和Premerge仍待执行。下文早期“部分工程/参数未采用/CI待结果”保留为对应版本历史，不代表当前授权。
+
+## 已采用决定：2026-10-29 接续
+
+用户本轮直接转交并确认已明确采用：『采用上述测试权限方案及5分钟上限』并要求Continue。仅TEST数据库/SYNTHETIC SHADOW；测试Policy绑定单用户本机OS principal；HUMAN四种正式处置；AUTO路径独立，仅明确登记的exact合成PlanVersion+ActionRef+StateRef白名单，无金额/风险自动阈值；valid_from=issued_at，expires_at=min(issued_at+5分钟,Plan expiry)，权威表示为绝对UTC时间。仅工程测试，不构成真实身份签认、真实AUTO规则或生产默认期限。此前pending段落保留为历史；发送失败parent_not_active不否定用户决定。相依签发逻辑现已解除暂停，不重复询批。
+
+本轮恢复核验cwd/root仍为本clone，branch仍codex/t13-approval-authorization，HEAD=bd5e7716981bfa11df8c70a5af7bd5e89488a9b4、clean，实时main/base仍1204aa40868dd0230da9b21fc09792a2eae9d957。原PR34接续；旧923passed仅适用于旧部分工程。复用B及有效证据，Sol负责权限/PIT/事务/集成，完整实现后按原base→固定候选独审与候选CI、Premerge收尾，不自动Merge/T14/清理归档。
+
 ## 开工与授权
 
 2026-10-29 用户直接授权 T13 实现、测试、自修、Commit/Push/PR、独立两轴审核、CI 和 Premerge，停在等待 Merge；无关联 Issue。不授权 Merge、T14、成交事实、真实资金、收费服务、清理归档或旧目录写入。
@@ -41,3 +49,25 @@ Draft PR34首次HEAD=`93db9dbb0e51a756977feef3a8ee215969c0b35b`。PR CI408123680
 [最小复现](evidence/t13-ci-platform-red.txt)为 `uv run --locked mypy --platform linux src/trading_system/platform/local_operator.py`，确定性复现完全相同两错。根因为os.name不是本工具可识别的静态平台分支；错误已明确且一文件复现，未额外增加假设枚举/运行日志。改为sys.platform==win32，移除平台专用ignore，并调整已有测试的平台注入。身份来源、拒绝任意caller身份字符串与权限边界未改变，无新框架或检查放宽。
 
 修复后单文件Linux/Windows类型检查均通过；[全库Linux](evidence/t13-ci-platform-linux-green.txt)与[全库Windows](evidence/t13-ci-platform-win32-green.txt)各158文件通过；身份+架构36passed，目标Ruff/format通过。未重复PG展示组合：改动仅平台静态分支与测试注入，既有143passed仍只覆盖原代码树；新SHA完整CI待平台事件。测试权限/AUTO/有效期决定仍未采用，Draft和完整独审/Premerge状态不变。
+
+## 采用后的主链与新增能力
+
+复用T02受理、重试预算、事务发布、completion核验与恢复；新增 `approval.decide@1`。Governance复用PolicyLifecycle/CAS，新增ApprovalPolicy参数只含SYNTHETIC声明、单用户OS principal与exact AUTO三引用白名单，不新增政策DSL/框架或真实限额。HUMAN绑定实际展示回执、精确Plan/Action/State/Policy，只允许四种正式处置；AUTO无需/禁止Human display与caller disposition，自行匹配白名单产生APPROVE或REJECT。
+
+动作时记录数据库时间、当前OS账号和完整输入；签发及消费时重验OS账号、政策、Plan版本/期限与输入完整性。APPROVE才原子写Decision+Envelope+publication/outbox，其余三种独立处置不写Envelope。目标与ActionScope从正式Plan逐字绑定，不重新计算或改写经济目标。签发时间在实际锁取得后取DB clock并规范UTC，valid_from=issued_at，expires_at=min(issued_at+5分钟,Plan expiry)，不接受caller期限或身份覆写。
+
+提供当前TEST资格消费端口 `authorize(transaction,decision_id,expected)`，精确核五键Plan/Action/State/Policy/Mode并与撤销串行化；`approval-check`只检查资格，不产生Execution/Fill。原OS账号可追加不可变撤销审计，包括已过期或原Policy已撤销的历史授权（仅缩减权限）；相同审计重试原样返回，冲突拒绝。`approval-audit`明确历史读取current_eligibility=NOT_EVALUATED。历史已发布completion可核验补完成；未发布的撤销/过期/版本冲突不能借历史路径签新Envelope。
+
+CLI入口、完整参数及权限声明见[使用说明](../development/approval.md)。HUMAN工程路径不证明真实人为签认，AUTO规则仅上述合成白名单；上游UNKNOWN不晋升为真实准入，Envelope.real_execution_eligibility=UNKNOWN。无真实行情/云模型/成交/账本写入；T14及HUMAN/AUTO执行去重、双Ledger隔离不在本票验收。
+
+新增迁移0016仅扩原Governance家族CHECK并增加6张审批历史表（actions/decisions/envelopes/publications/outbox/revocations）；加0015共7张，表数81→87，bootstrap/health revision及硬编码断言同步。原历史迁移保留，原T11 Owner Genesis升级后仍一致。
+
+## 主线失败、自修与本地验证
+
+- [审批r0](evidence/t13-approval-r0.txt)：1failed，数据库timestamptz读回的本地偏移与UTC签发文本不同，历史精确重建不匹配；_content统一UTC，未放宽引用/内容校验。
+- [审批r1](evidence/t13-approval-r1.txt)：16passed/1failed；版本变化时T02正确阻断为INPUT_INTEGRITY/PENDING，测试误期待异常外抛。仅改为检查阻断和零发布；[定向复验](evidence/t13-approval-r2-targeted.txt)2passed。
+- [CLI/锁r0](evidence/t13-approval-cli-lock-r0.txt)：1failed，撤销首返UTC与重试DB本地偏移文本不一致；首次/重试/审计均规范UTC。[复验](evidence/t13-approval-cli-lock-r1.txt)3passed/51.29s，含真实PG表锁后签发时间和消费事务与撤销串行化。
+- [完整相关组合r3](evidence/t13-adopted-combined-r3.txt)：**188passed/341.58s，-W error**。覆盖四Human、独立AUTO、非法绑定/caller覆写、三时点账号检查、版本冲突、相同key并发/内容冲突、4个发布边界回滚+同completion恢复、撤销/到期/未到valid_from、Plan期限裁剪、原配置下历史重放、Policy新head不改冻结快照、CLI跨进程/实际输出/注册激活核验撤销审计、展示CAS/append-only、Genesis迁移及原Governance回归。仅期限负例显式注入观察时间，未真等5分钟；恢复故障注入不冒充PROD实际灾难恢复。
+- 全库Ruff/format通过，Linux/Windows strict mypy各168文件通过。首轮静态格式问题见[原输出](evidence/t13-approval-static-initial.txt)，已在Sol主线修复；B未被重新委派或接管重写。
+
+额外[时区切换探索脚本](evidence/t13-timezone-replay-exploration.py.txt)及[原失败](evidence/t13-timezone-replay-red.txt)保留：切换DB session UTC/Asia-Shanghai后在既有Research._model_envelope的冻结成员核验失败，早于T13历史Decision检查；当前没有跨全链切换数据库时区的恢复验收。不将该探索加入正式通过计数，不扩大修补旧上游。原数据库配置下的T13精确历史重放与撤销恢复已在188项中通过；独审须评估此范围/限制，不能把它描述成全系统恢复通过。

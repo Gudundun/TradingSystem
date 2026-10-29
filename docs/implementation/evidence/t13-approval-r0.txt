@@ -1,0 +1,97 @@
+F
+================================== FAILURES ===================================
+____ test_four_formal_human_dispositions_and_exact_authorization[APPROVE] _____
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000027BC16FCEC0>
+choice = 'APPROVE'
+
+    @pytest.mark.parametrize("choice", ["APPROVE", "REJECT", "DEFER", "REQUEST_REEVALUATION"])
+    def test_four_formal_human_dispositions_and_exact_authorization(
+        research: ResearchHarness, choice: str
+    ) -> None:
+        h = Harness(research)
+        command = h.command(choice)
+>       result = h.finish(h.admit(command))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_approval_integration.py:139: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_approval_integration.py:106: in finish
+    Runtime(self.runtime).tick(run, self.h.clock.now(), Event())
+src\trading_system\workflow\application.py:36: in tick
+    self.store.complete(claim, now)
+src\trading_system\workflow\infrastructure.py:593: in complete
+    result = self._publication(c, request)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:227: in _publication
+    return capability.publication(c, str(request["completion_id"]))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\approval\authorization\infrastructure.py:290: in publication
+    self.read_in(c, str(identity))
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.approval.authorization.infrastructure.ApprovalStore object at 0x0000027BC16FFCB0>
+c = <sqlalchemy.engine.base.Connection object at 0x0000027BC1753200>
+identity = '03e76425-aab8-40a8-a4ac-1438d80c4f2d'
+
+    def read_in(self, c: Connection, identity: str) -> dict[str, Any]:
+        row = (
+            c.execute(text("SELECT * FROM approval.decisions WHERE id=:id"), {"id": identity})
+            .mappings()
+            .one()
+        )
+        frozen = self._load(
+            c, {"action_ref": {"object_id": identity, "version": "1"}}, historical=True
+        )
+        claim = Claim(
+            row["run_id"],
+            row["request_id"],
+            row["attempt_id"],
+            row["completion_id"],
+            "approval.decide",
+            0,
+            row["issued_at"],
+        )
+        expected = self._content(frozen, claim, row["issued_at"])
+        receipt = (
+            c.execute(
+                text("""SELECT q.specification,a.request_id AS attempt_request,
+            pub.published_at,pub.attempt_id FROM approval.publications pub
+            JOIN approval.outbox o ON o.id=pub.id AND o.decision_id=pub.decision_id
+            JOIN workflow.requests q ON q.id=:request AND q.completion_id=pub.completion_id
+            JOIN workflow.attempts a ON a.id=pub.attempt_id
+            WHERE pub.decision_id=:id AND pub.completion_id=:completion"""),
+                {"request": row["request_id"], "id": identity, "completion": row["completion_id"]},
+            )
+            .mappings()
+            .one()
+        )
+        stored_auth = c.scalar(
+            text("SELECT content FROM approval.envelopes WHERE decision_id=:id"), {"id": identity}
+        )
+        if (
+            row["content"] != expected
+            or stored_auth != expected["authorization"]
+            or receipt["attempt_id"] != row["attempt_id"]
+            or receipt["attempt_request"] != row["request_id"]
+            or receipt["published_at"] != row["issued_at"]
+            or receipt["specification"]["inputs"]
+            != {"action_ref": {"object_id": identity, "version": "1"}}
+            or parse(receipt["specification"]["admission_specification"]["inputs"]).model_dump(
+                mode="json"
+            )
+            != frozen["command"]
+        ):
+>           raise IntegrityError("Approval publication/provenance mismatch")
+E           trading_system.platform.cas.IntegrityError: Approval publication/provenance mismatch
+
+src\trading_system\approval\authorization\infrastructure.py:280: IntegrityError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T13-20261029-111100\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-bb5b055e-b602-4c15-9232-4cf990e6f7ca\\runtime", "--port", "53003"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T13-20261029-111100\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-bb5b055e-b602-4c15-9232-4cf990e6f7ca\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_approval_integration.py::test_four_formal_human_dispositions_and_exact_authorization[APPROVE]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 14.66s

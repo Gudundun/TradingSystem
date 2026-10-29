@@ -1,0 +1,99 @@
+F
+================================== FAILURES ===================================
+____________ test_history_replay_ignores_database_session_timezone ____________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001784E2B0D70>
+
+    def test_history_replay_ignores_database_session_timezone(research: ResearchHarness) -> None:
+        h = Harness(research)
+        command = h.command()
+        original = h.finish(h.admit(command))
+        for zone in ("UTC", "Asia/Shanghai"):
+            with research.engine.begin() as c:
+                c.execute(text("SELECT set_config('TimeZone', :zone, true)"), {"zone": zone})
+>               assert h.cap.read_in(c, command["decision_id"]) == original
+                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_approval_replay.py:21: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src\trading_system\approval\authorization\infrastructure.py:241: in read_in
+    frozen = self._load(
+src\trading_system\approval\authorization\infrastructure.py:128: in _load
+    expected = self._resolve(c, command, historical=historical)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\approval\authorization\infrastructure.py:65: in _resolve
+    plan = self.plans.approval_input(
+src\trading_system\pcr\infrastructure.py:490: in approval_input
+    plan = self.read(c, ref)
+           ^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:423: in read
+    snapshot, frozen = self._load(
+src\trading_system\pcr\infrastructure.py:192: in _load
+    or encoded(self._resolve(c, command, historical=historical)) != raw
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:78: in _resolve
+    candidate = self.candidates.read_candidate(
+src\trading_system\decision\infrastructure.py:280: in read_candidate
+    result = self.read(
+src\trading_system\decision\infrastructure.py:249: in read
+    snapshot, frozen = self._load(
+src\trading_system\decision\infrastructure.py:120: in _load
+    or encoded(self._resolve(c, command, historical=historical)) != raw
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:59: in _resolve
+    thesis = self.theses.read(c, command.thesis_ref.model_dump(), historical=historical)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\thesis\infrastructure.py:222: in read
+    _, frozen = self._load(
+src\trading_system\thesis\infrastructure.py:118: in _load
+    or encoded(self._resolve(c, command, historical=historical)) != raw
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\thesis\infrastructure.py:56: in _resolve
+    assessment = self.assessments.thesis_assessment(c, command.assessment_ref.model_dump())
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\research\infrastructure.py:314: in thesis_assessment
+    return self._assessment(c, assessment_id)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\research\infrastructure.py:326: in _assessment
+    _, frozen = self._load(
+src\trading_system\research\infrastructure.py:190: in _load
+    frozen = self._resolve(c, str(row["model_request_id"]), historical=historical)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.research.infrastructure.ResearchStore object at 0x000001784E2B1E80>
+c = <sqlalchemy.engine.base.Connection object at 0x000001784E30B7A0>
+request_id = '4b03f8a9-7648-43ec-afce-5f64d5ab1957', historical = True
+
+    def _resolve(
+        self, c: Connection, request_id: str, *, historical: bool = False
+    ) -> dict[str, Any]:
+        model = self.models.research_output(c, request_id)
+        frozen = model["input"]
+        if set(frozen) != {
+            "schema_version",
+            "context_ref",
+            "context",
+            "policy",
+            "synthetic_proposal",
+        } or frozen["schema_version"] not in {"research.model-input@1", "research.model-input@2"}:
+            raise ValueError("Exact Research Model input required")
+        context = self.contexts.research_context(c, frozen["context_ref"])
+        policy = self.policies.research_policy(
+            c, frozen["policy"]["evaluation_ref"]["object_id"], historical=historical
+        )
+        self._boundary(context, policy)
+        if context != frozen["context"] or policy != frozen["policy"]:
+>           raise IntegrityError("Model input does not match authoritative frozen members")
+E           trading_system.platform.cas.IntegrityError: Model input does not match authoritative frozen members
+
+src\trading_system\research\infrastructure.py:138: IntegrityError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T13-20261029-111100\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-68d48f33-23eb-45dc-a9d1-18866ff8dac6\\runtime", "--port", "51867"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T13-20261029-111100\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-68d48f33-23eb-45dc-a9d1-18866ff8dac6\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_approval_replay.py::test_history_replay_ignores_database_session_timezone
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 15.22s
