@@ -17,3 +17,19 @@
 Sol负责主链、权限/契约、Owner读取、PIT/事务恢复与集成。B局部摘要与展示清单完整实现/测试/自修，见[t13-b-brief](evidence/t13-b-brief.md)，不承担来源认证、实际展示或审批资格。已核实时capabilities：magpie/auto/deepseek-v4.1-flash[1m]支持effort=high/thinking=true，能力档案为PR32现行版本；后端构建/用量/费用UNKNOWN。
 
 尚无实现验收、CI、独审或Premerge通过声明。
+
+## 参数决定前的独立工程
+
+B平台子任务已completed，实际branch `t3/approval-display-summary`，HEAD `77002e862246e84a499b1b9d45f8028e425643f1`，仅两个白名单文件；[平台原回复](evidence/t13-b-report.md)保留其Python环境失败、测试转义期望修正和格式化自修。主执行逐文件读取并原字节整合，两文件SHA256与回执一致，独立摘要+架构检查128passed。随后主线发现自身接口简报错误：正式StateRef V0是int0，简报误将所有ref版本统一为字符串；主线仅修摘要的StateRef验证及fixture为正式int0，98passed。此为Sol接口/集成修正，不写成B交付原字节从未改变或B能力失败。
+
+Sol补充 `PlanStore.approval_input` 公共端口，复用正式Owner的完整Plan/DAG/发布回执与输入重验，当前消费额外核对Plan head/期限及未撤销政策，历史模式不取得当前资格。没有跨域读表或改变经济目标。新增本地OS账号采集及 `system approval-display/approval-display-status`，见[使用说明](../development/approval.md)。先输出并flush完整UTF-8/LF摘要，再记录不可变回执；进程身份不等于人签认，human_perception=UNKNOWN，approval_authority=false。
+
+迁移 `0015_approval_display` 仅新增1张展示表，业务表数80→81，bootstrap/health revision和两个硬编码断言同步；既有历史迁移保留。测试使用既有隔离PG18 provisioner，新建本票TEST集群，结束后仅停止测试进程，数据/失败证据保留。没有关联旧.git或历史工作区。
+
+主线原始[r0](evidence/t13-display-r0.txt) 2failed/5passed/1warning：撤销测试遗漏原有expected_generation；Windows stdout默认编码与UTF8验证不一致导致解码失败。前者补完整生命周期参数，后者CLI显式UTF8/LF输出，未降低哈希核验。[r1](evidence/t13-display-r1.txt) 13passed/39.47s（目标集+T11 Genesis跨迁移+身份单元，-W error）。首轮静态检查发现测试回调类型、错误方法名和平台API注解，已修；本轮全库Ruff/format通过，strict mypy158文件通过。r1期间又收敛了stdout类型检查/测试patch导入，最终代码需以r2复验为准。
+
+完整T13尚未完成：四种正式人工处置、独立AUTO、精确AuthorizationEnvelope、撤销与授权事务恢复尚缺；测试权限/AUTO白名单/期限方案仍等待用户明确选择。当前展示闭环不是审批验收，不申请Merge，不将局部测试或后续CI晋升为T13完整通过。
+
+最终[r2](evidence/t13-display-r2.txt) **143passed/55.06s**，`-W error`；覆盖正式链路、Windows真实CLI输出字节与跨进程读取、Plan新版本阻断旧当前展示但历史不变、撤销政策、CAS损坏、append-only、输出失败/提交失败不落回执、既有PCR CLI及Genesis跨迁移。没有调用真实行情/云模型或产生新的ModelRun。相同代码树全库Ruff check/format与strict mypy158文件通过；未本地重复全库PG回归，精确候选CI另核。当前无完整T13独审结论或Premerge通过声明。
+
+[pre-commit](evidence/t13-partial-precommit.txt)四项通过。原始r0日志保留pytest输出中的3处行尾空格，未为消除`git diff --check`提示而改写失败原件；排除该原始日志后其余暂存差异检查无空白错误。完整T13独立两轴审查延至参数采用和主链完成后，避免把局部呈现审查冒充完整授权验收。

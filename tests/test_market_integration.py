@@ -312,7 +312,7 @@ def test_empty_migration_and_reentrant() -> None:
                             "table_schema NOT IN ('public','pg_catalog','information_schema')"
                         )
                     )
-                    == 80  # T11 (71) plus T12 PC&R (9).
+                    == 81  # T12 (80) plus T13 display receipt (1).
                 )
             engine.dispose()
     finally:

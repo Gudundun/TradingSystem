@@ -6,6 +6,8 @@ import sys
 from pathlib import Path
 from threading import Event
 
+from sqlalchemy import Engine
+
 from trading_system.de.market.infrastructure import MarketCapability
 from trading_system.de.verified.infrastructure import VerifiedCapability
 from trading_system.decision.contracts import DEFINITION as DECISION_DEFINITION
@@ -34,6 +36,40 @@ from trading_system.thesis.valuation_store.infrastructure import ValuationStore
 from trading_system.workflow.application import Runtime
 from trading_system.workflow.contracts import ExecutionPolicy
 from trading_system.workflow.infrastructure import PostgresRuntime
+
+
+def build_plan_store(
+    engine: Engine,
+    cas: LocalCAS,
+    clock: SystemClock,
+    logger: StructuredLogger,
+    redactor: SecretRedactor,
+) -> PlanStore:
+    """Shared composition of the existing Owner adapters, also used by Approval CLI."""
+    governance = GovernanceStore(engine, cas, "TEST", {POLICY_METHOD: evaluate_scope}, redactor)
+    research = ResearchStore(
+        engine,
+        cas,
+        "TEST",
+        VerifiedCapability(cas, "TEST"),
+        governance,
+        GatewayCapability(engine, cas, "TEST", clock, logger, redactor),
+        redactor,
+    )
+    thesis = ThesisStore(engine, cas, "TEST", research, governance, redactor)
+    decision = DecisionStore(
+        engine, cas, "TEST", thesis, ValuationStore(thesis, "FINALIZE"), governance, redactor
+    )
+    return PlanStore(
+        engine,
+        cas,
+        "TEST",
+        decision,
+        MarketCapability(cas, "TEST"),
+        PortfolioStore(engine, "TEST"),
+        PortfolioPolicyStore(engine, cas, "TEST", redactor),
+        redactor,
+    )
 
 
 def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
@@ -105,25 +141,7 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             )
             definition, operation = DECISION_DEFINITION, DECISION_OPERATION
         if args.command.startswith("pcr-"):
-            decision = DecisionStore(
-                engine,
-                cas,
-                "TEST",
-                thesis,
-                ValuationStore(thesis, "FINALIZE"),
-                governance,
-                redactor,
-            )
-            capability = PlanStore(
-                engine,
-                cas,
-                "TEST",
-                decision,
-                MarketCapability(cas, "TEST"),
-                PortfolioStore(engine, "TEST"),
-                PortfolioPolicyStore(engine, cas, "TEST", redactor),
-                redactor,
-            )
+            capability = build_plan_store(engine, cas, clock, logger, redactor)
             definition, operation = PCR_DEFINITION, PCR_OPERATION
         store = PostgresRuntime(
             engine,
