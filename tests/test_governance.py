@@ -87,15 +87,21 @@ from trading_system.platform.secrets import EnvironmentSecrets
 e=open_engine(load_settings(),EnvironmentSecrets())
 with e.connect() as c:
  tables=c.execute(text("SELECT table_schema,table_name FROM information_schema.tables "
- "WHERE table_schema IN ('workflow','de','platform','model') ORDER BY 1,2")).all()
+ "WHERE table_schema IN ('workflow','de','platform','model') "
+ "AND NOT (table_schema='de' AND table_name IN "
+ "('opening_observations','opening_outbox')) ORDER BY 1,2")).all()
  print(c.execute(text("SELECT table_schema,table_name,column_name,data_type FROM "
  "information_schema.columns WHERE table_schema IN ('workflow','de','platform','model') "
- "ORDER BY 1,2,3")).all())
+ "AND NOT (table_schema='de' AND table_name IN "
+ "('opening_observations','opening_outbox')) ORDER BY 1,2,3")).all())
  for s,t in tables:
   rows=c.execute(text('SELECT row_to_json(t)::text FROM '+s+'.'+t+' t')).scalars()
   print(s+'.'+t,hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest())
 e.dispose()
 """
+        # T14 adds exactly these two D&E tables. Compare every pre-existing
+        # table/column/row unchanged; their presence is checked by the empty
+        # migration test rather than mistaking an addition for data corruption.
         before = private([sys.executable, "-c", fingerprint], env)
         migrate(env)
         migrate(env)

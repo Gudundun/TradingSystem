@@ -144,3 +144,15 @@ Execution新增独立Fill接口，消费真实Owner开盘观测，发布事务�
 两轴Sol独审0发现，复用适用证据；Token/费用/可靠总耗时UNKNOWN，不按平台配置推定后端能力。
 类似冻结纯局部包可继续优先评估DeepSeek High，Authority/金融关键规则/跨模块恢复由Sol主导。
 本票验收之后停止，不自动启动T15/T16或清理归档。
+
+## 正向候选 CI 迁移指纹失败与修正
+
+b1cd760fbf96e332aed7e0982acfe16619a29aa7的[PR CI40878147157](https://github.com/Gudundun/TradingSystem/actions/runs/40878147157)及[push CI40878139198](https://github.com/Gudundun/TradingSystem/actions/runs/40878139198)均FAIL。PR CI实际1076passed/39errors，DEV health与precommit后续SKIPPED，不能报告完整通过。R01两轴原报告仍保留；本轮迁移测试适配遗漏由Sol承担，独审未检出，不写零返工或整体工程已验收。
+
+[失败摘录](evidence/t14-positive-ci-b1cd760-excerpt.txt)限长保存首个失败及结果；完整原CI日志同时保留本clone `.git/t14-ci-b1cd760-original.log` 和上述CI远端原件，未将约2MB重复schema diff全量入Git。[本地原代码单例复现](evidence/t14-positive-migration-red.txt)1error/11.08s。
+
+根因：T06/T07迁移保留测试把workflow/de/platform等整个schema在旧revision与head做完全指纹相等比较；0018新增的de.opening_observations/opening_outbox进入after指纹，预期新表被误当旧结构变化。governance/model_gateway两处fixture失败，portfolio_governance复用前者，共39setup errors。不是实际旧数据被重写，也不据此忽略失败。
+
+最小修正只改tests/test_governance.py、test_model_gateway.py：表/列指纹仅精确排除上述两张本轮新增D&E表，其余旧表结构、每一行哈希和断言仍原样；新表在既有空库/重入测试单独核对存在，97表总数断言保留。没有skip/xfail、没有删除旧数据比较，没有修改运行代码、迁移、授权/价格/期限或生产参数。
+
+[受影响复验](evidence/t14-positive-migration-green.txt)40passed/73.44s（原39项+空库重入/新表1项），-W error；[precommit](evidence/t14-positive-migration-precommit.txt)四项通过。旧正向运行代码与R01覆盖仍适用；新测试保护范围改变须补独立核验，新SHA完整CI另绑，不用这40项代替全量checks。

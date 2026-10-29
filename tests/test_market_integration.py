@@ -305,6 +305,16 @@ def test_empty_migration_and_reentrant() -> None:
             engine = open_engine(settings, EnvironmentSecrets())
             with engine.connect() as c:
                 assert c.scalar(text("SELECT count(*) FROM de.market_versions")) == 0
+                assert list(
+                    c.scalars(
+                        text(
+                            "SELECT tablename FROM pg_tables WHERE "
+                            "schemaname='de' AND tablename IN "
+                            "('opening_observations','opening_outbox') "
+                            "ORDER BY tablename"
+                        )
+                    )
+                ) == ["opening_observations", "opening_outbox"]
                 assert (
                     c.scalar(
                         text(
