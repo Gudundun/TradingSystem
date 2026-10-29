@@ -2,5 +2,7 @@
 
 from trading_system.de.market_contracts import DailyBar as DailyBar
 from trading_system.de.market_contracts import Instrument as Instrument
+from trading_system.de.market_contracts import MarketRecord as MarketRecord
 from trading_system.de.market_contracts import TradingCalendar as TradingCalendar
 from trading_system.de.market_contracts import TradingRuleProfile as TradingRuleProfile
+from trading_system.de.verified_contracts import ExactRef as ExactRef

@@ -8,14 +8,15 @@ bar's own market timestamp because the T05 daily contract has no official
 opening-instant contract.
 """
 
-import re
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 from zoneinfo import ZoneInfo
 
 from trading_system.de.application import (
     DailyBar,
+    ExactRef,
     Instrument,
+    MarketRecord,
     TradingCalendar,
     TradingRuleProfile,
 )
@@ -42,17 +43,11 @@ _INPUT_FIELDS = frozenset(
     }
 )
 _MEMBER_FIELDS = frozenset({"ref", "record_key", "system_available_at", "record"})
-_RECORD_FIELDS = frozenset(
-    {"contract_version", "identity", "fixture", "valid_from", "valid_to", "provenance", "data"}
-)
-_REF_FIELDS = frozenset({"object_id", "version"})
 _SESSION_FIELDS = frozenset({"day", "status"})
 _READ_FIELDS = frozenset({"snapshot_ref", "snapshot", "published_at"})
 _MEMBERS = ("instrument", "rule", "calendar", "bar")
 _PURPOSES = {"TRADING_ACCOUNTING"}
 _PIT_MODES = {"SYSTEM_AVAILABLE", "MARKET_AVAILABLE"}
-_REF_VERSION = re.compile(r"^[1-9][0-9]*$")
-_RECORD_IDENTITY = re.compile(r"^SYNTHETIC:[A-Za-z0-9_.:/-]+$")
 
 
 class OpeningUnavailable(ValueError):
@@ -173,7 +168,9 @@ def _opening_candidate(snapshot: dict[str, Any], eligible_at: datetime) -> dict[
         raise OpeningUnavailable("derived prices are not usable accounting prices")
     if bar.open is None:
         raise OpeningUnavailable("next explicit OPEN day has no opening price")
-    if bar.open % rule.price_tick != 0:
+    price_numerator, price_denominator = bar.open.as_integer_ratio()
+    tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+    if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
         raise OpeningUnavailable("opening price does not conform to the rule price tick")
     return {
         "model_version": MODEL_VERSION,
@@ -195,34 +192,15 @@ def _opening_candidate(snapshot: dict[str, Any], eligible_at: datetime) -> dict[
 
 
 def _member_data(member: object, name: str, expected: dict[str, str]) -> dict[str, Any]:
-    # The exact ref and record envelope are validated structurally: the public
-    # D&E facade exports the four typed values, and the architecture guard keeps
-    # this module off the private contract module. The Owner read port has
-    # already replayed and hash-verified the published member bytes.
+    # Owner read verifies provenance/bytes; reuse its formal value contract here.
     where = f"snapshot.members[{name}]"
     entry = _fields(member, _MEMBER_FIELDS, where)
     if _exact_ref(entry["ref"], f"{where}.ref") != expected:
         raise OpeningUnavailable(f"{where}.ref does not exactly match snapshot.input")
     _text(entry["record_key"], f"{where}.record_key")
     _instant(entry["system_available_at"], f"{where}.system_available_at")
-    record = _fields(entry["record"], _RECORD_FIELDS, f"{where}.record")
-    if record["contract_version"] != "de.market-record@1":
-        raise OpeningUnavailable(f"{where}.record contract_version must be de.market-record@1")
-    if record["fixture"] is not True:
-        raise OpeningUnavailable(f"{where}.record must be a synthetic fixture")
-    identity = _text(record["identity"], f"{where}.record.identity")
-    if len(identity) > 200 or not _RECORD_IDENTITY.fullmatch(identity):
-        raise OpeningUnavailable(f"{where}.record identity is not a synthetic record identity")
-    valid_from = _day(record["valid_from"], f"{where}.record.valid_from")
-    if record["valid_to"] is not None:
-        valid_to = _day(record["valid_to"], f"{where}.record.valid_to")
-        if valid_to < valid_from:
-            raise OpeningUnavailable(f"{where}.record validity range is invalid")
-    provenance = _mapping(record["provenance"], f"{where}.record.provenance")
-    usage = _mapping(provenance.get("usage"), f"{where}.record.provenance.usage")
-    if usage.get("basis_kind") != "SYNTHETIC_FIXTURE":
-        raise OpeningUnavailable(f"{where}.record usage must remain a synthetic fixture")
-    return _mapping(record["data"], f"{where}.record.data")
+    record = MarketRecord.model_validate(entry["record"])
+    return record.data.model_dump(mode="json")
 
 
 def _fields(value: object, expected: frozenset[str], where: str) -> dict[str, Any]:
@@ -269,9 +247,5 @@ def _day(value: object, where: str) -> date:
 
 
 def _exact_ref(value: object, where: str) -> dict[str, str]:
-    ref = _fields(value, _REF_FIELDS, where)
-    object_id = _text(ref["object_id"], f"{where}.object_id")
-    version = _text(ref["version"], f"{where}.version")
-    if not _REF_VERSION.fullmatch(version):
-        raise OpeningUnavailable(f"{where}.version must be an exact positive revision")
-    return {"object_id": object_id, "version": version}
+    ref = ExactRef.model_validate(value)
+    return {"object_id": ref.object_id, "version": ref.version}

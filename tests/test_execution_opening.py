@@ -440,7 +440,7 @@ def test_opening_candidate_rejects_non_synthetic_record_usage() -> None:
     wrapper["snapshot"]["members"][3]["record"]["provenance"]["usage"]["basis_kind"] = (
         "REVIEWED_SOURCE_USAGE"
     )
-    with pytest.raises(OpeningUnavailable, match="synthetic"):
+    with pytest.raises(OpeningUnavailable, match="cannot promote fixture"):
         opening_candidate(wrapper, ELIGIBLE)
 
 
@@ -534,3 +534,20 @@ def test_module_has_no_io_or_foreign_infrastructure_imports() -> None:
         "zoneinfo",
         "trading_system.de.application",
     }
+
+
+def test_owner_record_provenance_uses_formal_validation() -> None:
+    wrapper = _case()
+    wrapper["snapshot"]["members"][3]["record"]["provenance"]["available_at"] = None
+    # An availability basis without an availability instant violates the Owner contract.
+    with pytest.raises(OpeningUnavailable, match="Availability needs evidence"):
+        opening_candidate(wrapper, ELIGIBLE)
+
+
+def test_tick_check_does_not_depend_on_decimal_context_precision() -> None:
+    from decimal import localcontext
+
+    wrapper = _case()
+    with localcontext() as context:
+        context.prec = 3
+        assert opening_candidate(wrapper, ELIGIBLE)["price"] == "12.001"

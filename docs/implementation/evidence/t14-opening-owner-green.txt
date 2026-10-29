@@ -1,0 +1,8 @@
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-86e29427-8145-42e9-9873-f9b99f027264\\runtime", "--port", "52176"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "0004_verified_evidence"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+0004 -> 0005 repeated migration preserves actual T02/T03/T04 identities/results
+.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-86e29427-8145-42e9-9873-f9b99f027264\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+1 passed in 9.46s
