@@ -71,3 +71,13 @@ CLI入口、完整参数及权限声明见[使用说明](../development/approval
 - 全库Ruff/format通过，Linux/Windows strict mypy各168文件通过。首轮静态格式问题见[原输出](evidence/t13-approval-static-initial.txt)，已在Sol主线修复；B未被重新委派或接管重写。
 
 额外[时区切换探索脚本](evidence/t13-timezone-replay-exploration.py.txt)及[原失败](evidence/t13-timezone-replay-red.txt)保留：切换DB session UTC/Asia-Shanghai后在既有Research._model_envelope的冻结成员核验失败，早于T13历史Decision检查；当前没有跨全链切换数据库时区的恢复验收。不将该探索加入正式通过计数，不扩大修补旧上游。原数据库配置下的T13精确历史重放与撤销恢复已在188项中通过；独审须评估此范围/限制，不能把它描述成全系统恢复通过。
+
+## R01 Spec P2与修复（原结论保留）
+
+完整base→381d694的[独立Spec原报告](evidence/t13-r01-spec-report.md)为NEEDS_CORRECTION/1P2。独审固定上游输出后复现本票自身ApprovalPolicy.activated_at和Display.emitted_at偏移变化导致冻结比较失败。此前全链探索先遇上游失败，未隔离出本票两个时间字段，主执行接受这处漏检；不能将T13自身缺陷完全排除为上游限制。381d694不记Spec通过，Standards另待独立结果。
+
+最小修复：本票两个读口新输出统一UTC；_load先验证原始冻结内容哈希、原动作身份/时间，再只对这两个字段做不改原件的UTC时间表示比较。原始frozen、content_hash、历史Decision/Envelope继续原样返回与重建，不迁移或更新历史行；其他字段和引用仍精确比较。无时区时间、真正不同的时间点及额外字段仍拒绝。
+
+[针对性red](evidence/t13-r01-time-red.txt)为1failed，证实旧输出不是规范UTC；[初次green](evidence/t13-r01-time-green.txt)2passed。使用正式Owner验证过的Plan输入副本作为稳定只读测试端口，隔离既有Research时区问题；Policy/Display/Action/Decision/Envelope仍使用真实PG。既有旧格式记录由测试在首次INSERT模拟旧writer，禁止更新已有行。UTC/Asia-Shanghai两会话下验证历史读取、validate恢复门、当前资格、撤销审计；新旧格式均保持数据库原内容和原哈希完全不变。只证明本票端口时间兼容，不冒充上游跨时区验收。
+
+[修复后组合](evidence/t13-r01-fixed-regression.txt)11passed/73.37s（-W error）：上述两种格式、时间点/naive/附加字段负例、旧展示回归及实际发布锁/撤销串行化。全库Ruff/format、strict mypy169文件通过；新增测试闭包B023告警已用显式默认参数绑定修正，未放宽lint。原188passed仍对应修复前主链，新候选CI/独立复审须绑定新SHA；P2尚待独立关闭，不自评PASS。

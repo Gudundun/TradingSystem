@@ -5,6 +5,7 @@ actions and receipts cannot publish a fresh authorization after expiry/revocatio
 """
 
 import hashlib
+from copy import deepcopy
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -26,6 +27,25 @@ from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 def parse(value: dict[str, Any]) -> ApprovalCommand:
     return ApprovalCommand.model_validate_json(encoded(value))
+
+
+def comparable_times(value: dict[str, Any]) -> dict[str, Any]:
+    """Legacy compatibility for two T13-owned timestamp representations only.
+
+    The stored action and its original byte hash remain untouched. Every other
+    field, exact reference and the represented instant still compare exactly.
+    """
+    result = deepcopy(value)
+    for owner, field in (("policy", "activated_at"), ("display", "emitted_at")):
+        if result[owner] is not None:
+            raw = result[owner][field]
+            if not isinstance(raw, str):
+                raise IntegrityError("Invalid T13 timestamp representation")
+            instant = datetime.fromisoformat(raw)
+            if instant.utcoffset() is None:
+                raise IntegrityError("T13 timestamp requires explicit UTC offset")
+            result[owner][field] = instant.astimezone(UTC).isoformat()
+    return result
 
 
 class ApprovalStore:
@@ -128,10 +148,10 @@ class ApprovalStore:
         expected = self._resolve(c, command, historical=historical)
         expected.update(local_principal=frozen["local_principal"], acted_at=frozen["acted_at"])
         if (
-            encoded(expected) != encoded(frozen)
-            or command.decision_id != row["id"]
+            command.decision_id != row["id"]
             or hashlib.sha256(encoded(frozen)).hexdigest() != row["content_hash"]
             or datetime.fromisoformat(frozen["acted_at"]) != row["acted_at"]
+            or encoded(comparable_times(expected)) != encoded(comparable_times(frozen))
         ):
             raise IntegrityError("Frozen approval action mismatch")
         disposition(command, frozen)

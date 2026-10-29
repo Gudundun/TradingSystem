@@ -1,6 +1,6 @@
 """Reuse Governance's existing TEST policy lifecycle, CAS and revocation fencing."""
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 
 from sqlalchemy import Engine, text
@@ -51,6 +51,6 @@ class ApprovalPolicyStore(PolicyLifecycle[ApprovalParameters]):
             "policy_snapshot_ref": ref,
             "policy_version_ref": {"object_id": FAMILY, "version": str(row["version"])},
             "method": str(row["method"]),
-            "activated_at": activated.isoformat(),
+            "activated_at": activated.astimezone(UTC).isoformat(),
             "parameters": parameters.model_dump(mode="json"),
         }

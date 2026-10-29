@@ -1,0 +1,67 @@
+F
+================================== FAILURES ===================================
+____ test_t13_times_replay_across_offsets_without_rewriting_history[False] ____
+
+research = <tests.test_research_integration.ResearchHarness object at 0x00000259C89F0EC0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000259C8449BA0>
+legacy = False
+
+    @pytest.mark.parametrize("legacy", [False, True])
+    def test_t13_times_replay_across_offsets_without_rewriting_history(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+        legacy: bool,
+    ) -> None:
+        h = Harness(research)
+        with research.engine.begin() as c:
+            verified = h.pcr.cap.approval_input(c, h.plan["plan_ref"])
+        upstream = StableVerifiedPlan(verified)
+        h.cap.plans = upstream
+        h.cap.displays.plans = upstream
+        original_resolve = h.cap._resolve
+    
+        def old_writer(
+            c: Connection, cmd: Any, *, historical: bool = False, admission: bool = False
+        ) -> dict[str, Any]:
+            frozen = original_resolve(c, cmd, historical=historical, admission=admission)
+            if admission:
+                for owner, field in (("policy", "activated_at"), ("display", "emitted_at")):
+                    frozen[owner][field] = (
+                        datetime.fromisoformat(frozen[owner][field])
+                        .astimezone(timezone(timedelta(hours=8)))
+                        .isoformat()
+                    )
+            return frozen
+    
+        if legacy:
+            # Simulate the old writer at initial INSERT, never UPDATE stored history.
+            monkeypatch.setattr(h.cap, "_resolve", old_writer)
+        command = h.command()
+        run = h.admit(command)
+        monkeypatch.setattr(h.cap, "_resolve", original_resolve)
+        result = h.finish(run)
+        identity = command["decision_id"]
+        with research.engine.begin() as c:
+            before = dict(
+                c.execute(text("SELECT * FROM approval.actions WHERE id=:id"), {"id": identity})
+                .mappings()
+                .one()
+            )
+        if legacy:
+            assert before["content"]["policy"]["activated_at"].endswith("+08:00")
+        else:
+>           assert before["content"]["policy"]["activated_at"].endswith("+00:00")
+E           AssertionError: assert False
+E            +  where False = <built-in method endswith of str object at 0x00000259C8E99A20>('+00:00')
+E            +    where <built-in method endswith of str object at 0x00000259C8E99A20> = '2026-10-29T15:08:56.040566+08:00'.endswith
+
+tests\test_approval_time_representation.py:78: AssertionError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T13-20261029-111100\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-1bdc654f-fc40-443e-9662-105ad49318a6\\runtime", "--port", "58786"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T13-20261029-111100\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-1bdc654f-fc40-443e-9662-105ad49318a6\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_approval_time_representation.py::test_t13_times_replay_across_offsets_without_rewriting_history[False]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 10.27s

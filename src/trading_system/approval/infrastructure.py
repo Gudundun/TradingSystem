@@ -3,6 +3,7 @@
 import hashlib
 import json
 from collections.abc import Callable
+from datetime import UTC
 from typing import Any
 from uuid import uuid4
 
@@ -103,7 +104,7 @@ class DisplayStore:
             "plan_ref": ref,
             "manifest": manifest,
             "local_principal": row["local_principal"],
-            "emitted_at": row["emitted_at"].isoformat(),
+            "emitted_at": row["emitted_at"].astimezone(UTC).isoformat(),
             "transport": row["transport"],
             "human_perception": "UNKNOWN",
             "approval_authority": False,
