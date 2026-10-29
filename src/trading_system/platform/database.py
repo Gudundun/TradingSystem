@@ -20,7 +20,7 @@ SCHEMAS = (
     "model",
     "platform",
 )
-BOOTSTRAP_REVISION = "0017_execution_rejection"
+BOOTSTRAP_REVISION = "0018_target_opening_fill"
 
 
 def verify_database(connection: Connection, settings: Settings) -> None:

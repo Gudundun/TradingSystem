@@ -2,7 +2,7 @@
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
@@ -430,6 +430,19 @@ class MarketCapability:
         if published is None:
             raise IntegrityError("MarketSnapshot lacks atomic publication")
         return {"snapshot_ref": ref, "snapshot": expected, "published_at": published.isoformat()}
+
+    def read_calendar(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        """Published immutable calendar only; no future price is involved."""
+        c = cast(Connection, transaction)
+        now = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+        row, record = self._member(c, ExactRef.model_validate(ref), now)
+        if not isinstance(record.data, TradingCalendar) or row["system_available_at"] > now:
+            raise ValueError("Published known calendar required")
+        return {
+            "calendar_ref": ref,
+            "calendar": record.data.model_dump(mode="json"),
+            "system_available_at": row["system_available_at"].astimezone(UTC).isoformat(),
+        }
 
     def inspect(self, engine: Engine, run_id: str) -> dict[str, Any]:
         with engine.connect() as c:

@@ -1,0 +1,155 @@
+E501 Line too long (101 > 100)
+  --> src\trading_system\approval\application.py:15:101
+   |
+13 |     plan = frozen["plan_input"]["plan"]
+14 |     if (
+15 |         policy["method"] not in {"approval.synthetic-exact@1", "approval.synthetic-target-opening@2"}
+   |                                                                                                     ^
+16 |         or policy["parameters"]["local_principal"] != frozen["local_principal"]
+17 |         or frozen["plan_input"]["environment"] != "TEST"
+   |
+
+E501 Line too long (104 > 100)
+  --> src\trading_system\de\opening\infrastructure.py:85:101
+   |
+83 |         if c.scalar(text("SELECT id FROM de.opening_observations WHERE id=:id"),
+84 |                     {"id": record.identity}):
+85 |             raise WorkflowConflict("Opening identity already published; revisions require new identity")
+   |                                                                                                     ^^^^
+86 |         raw = self.cas.read(inputs["record_key"])
+87 |         c.execute(text("""INSERT INTO de.opening_observations VALUES
+   |
+
+E501 Line too long (107 > 100)
+  --> src\trading_system\execution\fill\infrastructure.py:49:101
+   |
+47 |         if (command.decision_ref.version != "1" or auth is None
+48 |             or command.authorization_ref.model_dump() != auth["authorization_ref"]
+49 |             or command.expected.model_dump() != {k: auth[k] for k in type(command.expected).model_fields}):
+   |                                                                                                     ^^^^^^^
+50 |             raise ValueError("Exact Authorization/Plan/Action/State/Policy/Mode required")
+51 |         opening = self.openings.read_opening(c, command.opening_ref.model_dump())
+   |
+
+E501 Line too long (106 > 100)
+  --> src\trading_system\execution\fill\infrastructure.py:74:101
+   |
+72 |         return {"fill_request_ref": {"object_id": command.execution_id, "version": "1"}}
+73 |
+74 |     def _load(self, c: Connection, inputs: dict[str, Any], *, historical: bool = False) -> dict[str, Any]:
+   |                                                                                                     ^^^^^^
+75 |         if set(inputs) != {"fill_request_ref"} or inputs["fill_request_ref"].get("version") != "1":
+76 |             raise ValueError("Exact Fill request required")
+   |
+
+E501 Line too long (109 > 100)
+   --> src\trading_system\execution\fill\infrastructure.py:111:101
+    |
+109 |             "plan_ref", "action_ref", "state_ref")})).hexdigest()
+110 |         c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:id,19))"), {"id": effect})
+111 |         consumed = c.scalar(text("SELECT id FROM execution.fills WHERE action_identity=:id"), {"id": effect})
+    |                                                                                                     ^^^^^^^^^
+112 |         current = False
+113 |         try:
+    |
+
+E501 Line too long (102 > 100)
+   --> src\trading_system\execution\fill\infrastructure.py:114:101
+    |
+112 |         current = False
+113 |         try:
+114 |             self.approvals.authorize(c, command.decision_ref.object_id, command.expected.model_dump())
+    |                                                                                                     ^^
+115 |             current = True
+116 |         except IntegrityError:
+    |
+
+E501 Line too long (109 > 100)
+   --> src\trading_system\execution\fill\infrastructure.py:124:101
+    |
+122 |         result.update(execution_ref={"object_id": identity, "version": "1"},
+123 |                       completion_id=claim.completion_id, current_authorization_check=current,
+124 |                       workflow_run_id=claim.run_id, request_id=claim.request_id, attempt_id=claim.attempt_id)
+    |                                                                                                     ^^^^^^^^^
+125 |         c.execute(text("""INSERT INTO execution.fill_results VALUES
+126 |             (:id,CAST(:v AS jsonb),:completion,:request,:run,:attempt,:now)"""),
+    |
+
+E501 Line too long (107 > 100)
+   --> src\trading_system\execution\fill\infrastructure.py:128:101
+    |
+126 |             (:id,CAST(:v AS jsonb),:completion,:request,:run,:attempt,:now)"""),
+127 |             {"id": identity, "v": encoded(result).decode(), "completion": claim.completion_id,
+128 |              "request": claim.request_id, "run": claim.run_id, "attempt": claim.attempt_id, "now": actual})
+    |                                                                                                     ^^^^^^^
+129 |         if result["fill"] is not None:
+130 |             c.execute(text("INSERT INTO execution.fills VALUES (:id,:auth,:effect,CAST(:v AS jsonb))"),
+    |
+
+E501 Line too long (103 > 100)
+   --> src\trading_system\execution\fill\infrastructure.py:130:101
+    |
+128 |              "request": claim.request_id, "run": claim.run_id, "attempt": claim.attempt_id, "now": actual})
+129 |         if result["fill"] is not None:
+130 |             c.execute(text("INSERT INTO execution.fills VALUES (:id,:auth,:effect,CAST(:v AS jsonb))"),
+    |                                                                                                     ^^^
+131 |                       {"id": identity, "auth": auth["authorization_ref"]["object_id"],
+132 |                        "effect": effect, "v": encoded(result["fill"]).decode()})
+    |
+
+E501 Line too long (110 > 100)
+   --> src\trading_system\execution\fill\infrastructure.py:140:101
+    |
+138 |         row = c.execute(text("SELECT * FROM execution.fill_results WHERE id=:id"),
+139 |                         {"id": identity}).mappings().one()
+140 |         frozen = self._load(c, {"fill_request_ref": {"object_id": identity, "version": "1"}}, historical=True)
+    |                                                                                                     ^^^^^^^^^^
+141 |         stored = row["content"]
+142 |         expected = evaluate_fill(frozen, row["published_at"], stored["current_authorization_check"],
+    |
+
+E501 Line too long (114 > 100)
+   --> src\trading_system\execution\fill\infrastructure.py:147:101
+    |
+145 |                         completion_id=row["completion_id"],
+146 |                         current_authorization_check=stored["current_authorization_check"],
+147 |                         workflow_run_id=row["run_id"], request_id=row["request_id"], attempt_id=row["attempt_id"])
+    |                                                                                                     ^^^^^^^^^^^^^^
+148 |         receipt = c.execute(text("""SELECT q.specification,q.run_id,a.request_id,o.result_id
+149 |             FROM workflow.requests q JOIN workflow.attempts a ON a.id=:attempt
+    |
+
+E501 Line too long (103 > 100)
+   --> src\trading_system\execution\fill\infrastructure.py:157:101
+    |
+155 |         if (expected != stored or fill != expected["fill"]
+156 |             or receipt["run_id"] != row["run_id"] or receipt["request_id"] != row["request_id"]
+157 |             or receipt["result_id"] != identity or receipt["specification"]["definition"] != DEFINITION
+    |                                                                                                     ^^^
+158 |             or receipt["specification"]["inputs"] != {"fill_request_ref": {"object_id": identity, "version": "1"}}
+159 |             or receipt["specification"]["admission_specification"]["inputs"] != frozen["command"]):
+    |
+
+E501 Line too long (114 > 100)
+   --> src\trading_system\execution\fill\infrastructure.py:158:101
+    |
+156 |             or receipt["run_id"] != row["run_id"] or receipt["request_id"] != row["request_id"]
+157 |             or receipt["result_id"] != identity or receipt["specification"]["definition"] != DEFINITION
+158 |             or receipt["specification"]["inputs"] != {"fill_request_ref": {"object_id": identity, "version": "1"}}
+    |                                                                                                     ^^^^^^^^^^^^^^
+159 |             or receipt["specification"]["admission_specification"]["inputs"] != frozen["command"]):
+160 |             raise IntegrityError("Fill fact/publication/recovery mismatch")
+    |
+
+E501 Line too long (110 > 100)
+  --> src\trading_system\execution\fill_application.py:27:101
+   |
+25 |     else:
+26 |         target = auth["target_opening"]
+27 |         if not datetime.fromisoformat(auth["valid_from"]) <= now < datetime.fromisoformat(auth["expires_at"]):
+   |                                                                                                     ^^^^^^^^^^
+28 |             reasons.append("AUTHORIZATION_OUTSIDE_EXCLUSIVE_WINDOW")
+29 |         if (opening.calendar_ref.model_dump() != target["calendar_ref"]
+   |
+
+Found 16 errors (2 fixed, 14 remaining).

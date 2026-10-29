@@ -10,8 +10,13 @@ from threading import Event
 from trading_system.approval.authorization.infrastructure import ApprovalStore
 from trading_system.approval.contracts import DEFINITION, OPERATION
 from trading_system.approval.infrastructure import DisplayStore
-from trading_system.governance.approval.infrastructure import ApprovalPolicyStore
+from trading_system.de.market.infrastructure import MarketCapability
+from trading_system.governance.approval.infrastructure import (
+    ApprovalPolicyStore,
+    TargetApprovalPolicyStore,
+)
 from trading_system.governance.approval_policy import METHOD, ApprovalParameters
+from trading_system.governance.target_approval_policy import TARGET_METHOD, TargetApprovalParameters
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.clock import SystemClock
 from trading_system.platform.config import load_settings
@@ -46,7 +51,9 @@ def approval_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
         plans = build_plan_store(engine, cas, clock, logger, redactor)
         cap = DisplayStore(engine, cas, "TEST", plans, redactor)
         policies = ApprovalPolicyStore(engine, cas, "TEST", redactor)
-        authority = ApprovalStore(engine, cas, "TEST", plans, policies, redactor)
+        authority = ApprovalStore(
+            engine, cas, "TEST", plans, policies, redactor, calendars=MarketCapability(cas, "TEST")
+        )
         value = {} if runtime_command else json.loads(Path(args.command_file).read_bytes())
         if args.command == "approval-display":
             if set(value) != {"plan_ref"}:
@@ -66,16 +73,25 @@ def approval_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
             if set(value) != {"display_ref"} or value["display_ref"]["version"] != "1":
                 raise ValueError("Exact display ref required")
             print(json.dumps(cap.read(value["display_ref"]["object_id"]), ensure_ascii=True))
-        elif args.command == "approval-policy":
+        elif args.command in {"approval-policy", "approval-target-policy"}:
+            target = args.command == "approval-target-policy"
+            if target:
+                policies = TargetApprovalPolicyStore(engine, cas, "TEST", redactor)
             action = value["action"]
             actor = {"actor": local_principal(), "reason": value["reason"]}
             if action == "register":
                 if set(value) != {"action", "version", "parameters", "reason"}:
                     raise ValueError("Exact policy registration required")
-                parameters = ApprovalParameters.model_validate_json(json.dumps(value["parameters"]))
+                parameter_type = TargetApprovalParameters if target else ApprovalParameters
+                parameters = parameter_type.model_validate_json(json.dumps(value["parameters"]))
                 if parameters.local_principal != local_principal():
                     raise ValueError("Policy must bind this process OS principal")
-                policies.register(value["version"], parameters, method=METHOD, **actor)
+                policies.register(
+                    value["version"],
+                    parameters,
+                    method=TARGET_METHOD if target else METHOD,
+                    **actor,
+                )
             elif action == "approve_test":
                 if set(value) != {"action", "version", "reason"}:
                     raise ValueError("Exact TEST lifecycle action required")

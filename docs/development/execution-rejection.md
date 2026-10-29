@@ -1,5 +1,7 @@
 # T14 限定阶段：显式计算与拒绝恢复
 
+此页保留PR35合并的限定阶段契约与入口；后续显式opt-in正向版本见[目标开盘Fill](target-opening-fill.md)。旧@1五分钟授权与拒绝路径保持原行为，不因新版本自动升级。
+
 当前版本只允许 TEST/SYNTHETIC 拒绝评估；正向 Fill、权限生命周期变更、T15 重评执行和 T16 入账均未实施。整体 T14 为 PARTIAL/BLOCKED。
 
 模型：候选价格 `execution.next-trading-day-open@1`，费用试算 `execution.proportional-cost@1`，政策方法 `execution.synthetic-rejection@1`，工作流 `execution.assess-rejection@1`。费用试算不是费用事实，不形成成交。

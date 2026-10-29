@@ -1,0 +1,94 @@
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-a5398292-2161-4728-ba6b-3b5f28863aa1\\runtime", "--port", "49271"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+F{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-a5398292-2161-4728-ba6b-3b5f28863aa1\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+================================== FAILURES ===================================
+__________ test_legal_new_grant_fill_exact_fact_and_legacy_unchanged __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x00000269CBB7DA90>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000269CB4BDA70>
+
+    def test_legal_new_grant_fill_exact_fact_and_legacy_unchanged(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        legacy = LegacyApprovalHarness(research)
+        lc = legacy.command()
+        original = legacy.finish(legacy.admit(lc))
+        raw = json.dumps(original, sort_keys=True)
+        h = Harness(research, monkeypatch)
+        assert h.auth["contract_version"] == "approval.target-opening-authorization@2"
+        assert (
+            h.auth["valid_from"] == h.target.isoformat()
+            and h.auth["expires_at"] == h.cutoff.isoformat()
+        )
+        assert "price" not in h.auth["target_opening"]
+        assert datetime.fromisoformat(h.auth["issued_at"]) < h.target
+>       ref = h.publish_source()
+              ^^^^^^^^^^^^^^^^^^
+
+tests\test_target_opening_fill_integration.py:274: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_target_opening_fill_integration.py:223: in publish_source
+    Runtime(self.oruntime).tick(run, self.h.clock.now(), Event())
+src\trading_system\workflow\application.py:35: in tick
+    self.store.publish(claim, now)
+src\trading_system\workflow\infrastructure.py:576: in publish
+    result = capability.publish(c, inputs, claim, now)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.de.opening.infrastructure.OpeningStore object at 0x00000269CBC2C2F0>
+transaction = <sqlalchemy.engine.base.Connection object at 0x00000269CBC26990>
+inputs = {'record_key': 'sha256/0b/0b3cef164700f503d99834ce3a0abd77a069a7f545051b1b0501244e8457a537'}
+claim = Claim(run_id='384d83aa-7f4b-41c8-8265-07c3e99a6d2f', request_id='0521a87f-d872-4554-9f3c-9a01968bf692', attempt_id='88...ue=0, lease_until=datetime.datetime(2026, 10, 29, 20, 38, 50, 778346, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth')))
+now = datetime.datetime(2026, 10, 29, 20, 38, 20, 781801, tzinfo=zoneinfo.ZoneInfo(key='Australia/Perth'))
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        old = self.publication(c, claim.completion_id)
+        if old is not None:
+            return old
+        c.execute(text("LOCK TABLE de.opening_observations IN ROW EXCLUSIVE MODE"))
+        actual = self._now(c)
+        record = self._record(c, inputs, actual)
+        if c.scalar(
+            text("SELECT id FROM de.opening_observations WHERE id=:id"), {"id": record.identity}
+        ):
+            raise WorkflowConflict(
+                "Opening identity already published; revisions require new identity"
+            )
+        raw = self.cas.read(inputs["record_key"])
+        c.execute(
+            text("""INSERT INTO de.opening_observations VALUES
+            (:id,:key,:hash,:event,:completion,:request,:run,:attempt,:now)"""),
+            {
+                "id": record.identity,
+                "key": inputs["record_key"],
+                "hash": hashlib.sha256(raw).hexdigest(),
+                "event": hashlib.sha256(
+>                   json.dumps(
+                    ^^^^
+                        {
+                            "instrument": record.instrument_ref.model_dump(),
+                            "calendar": record.calendar_ref.model_dump(),
+                            "market_at": record.market_at.astimezone(UTC).isoformat(),
+                        },
+                        sort_keys=True,
+                    ).encode()
+                ).hexdigest(),
+                "completion": claim.completion_id,
+                "request": claim.request_id,
+                "run": claim.run_id,
+                "attempt": claim.attempt_id,
+                "now": actual,
+            },
+        )
+E       NameError: name 'json' is not defined. Did you forget to import 'json'?
+
+src\trading_system\de\opening\infrastructure.py:110: NameError
+=========================== short test summary info ===========================
+FAILED tests/test_target_opening_fill_integration.py::test_legal_new_grant_fill_exact_fact_and_legacy_unchanged
+1 failed in 18.59s

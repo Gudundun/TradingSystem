@@ -1,0 +1,292 @@
+"""Reuse T14 frozen refusal plumbing, with separate positive fact/consumption tables."""
+
+import hashlib
+from datetime import UTC, datetime
+from typing import Any, cast
+
+from sqlalchemy import Connection, Engine, text
+
+from trading_system.execution.contracts import AuthorizationReader, ExecutionPolicyReader
+from trading_system.execution.fill_application import evaluate_fill
+from trading_system.execution.fill_contracts import DEFINITION, FillCommand, OpeningReader
+from trading_system.execution.infrastructure import encoded
+from trading_system.platform.cas import IntegrityError
+from trading_system.platform.secrets import SecretRedactor
+from trading_system.workflow.contracts import Claim, WorkflowConflict
+
+
+def parse(value: dict[str, Any]) -> FillCommand:
+    return FillCommand.model_validate_json(encoded(value))
+
+
+def effect_identity(auth: dict[str, Any]) -> str:
+    value = {k: auth[k] for k in ("plan_ref", "action_ref", "state_ref")}
+    value["mode"] = {k: auth["mode"][k] for k in ("environment", "portfolio_mode")}
+    return hashlib.sha256(encoded(value)).hexdigest()
+
+
+class FillStore:
+    environment = "TEST"
+    definition = DEFINITION
+
+    def __init__(
+        self,
+        engine: Engine,
+        environment: str,
+        approvals: AuthorizationReader,
+        openings: OpeningReader,
+        policies: ExecutionPolicyReader,
+        redactor: SecretRedactor,
+    ) -> None:
+        if environment != "TEST":
+            raise ValueError("Target opening Fill requires TEST")
+        with engine.connect() as c:
+            if c.execute(text("SELECT current_database(),current_user")).one() != (
+                "ai_investment_test",
+                "ts_test",
+            ):
+                raise ValueError("Fill database identity mismatch")
+        self.engine, self.approvals, self.openings = engine, approvals, openings
+        self.policies, self.redactor = policies, redactor
+
+    def _now(self, c: Connection) -> datetime:
+        return cast(datetime, c.scalar(text("SELECT clock_timestamp()"))).astimezone(UTC)
+
+    def _resolve(
+        self,
+        c: Connection,
+        command: FillCommand,
+        *,
+        historical: bool = False,
+        admission: bool = False,
+    ) -> dict[str, Any]:
+        policy = self.policies.read_execution(
+            c, command.execution_policy_ref.model_dump(), historical=historical, admission=admission
+        )
+        decision = self.approvals.read_in(c, command.decision_ref.object_id)
+        auth = decision["authorization"]
+        if (
+            command.decision_ref.version != "1"
+            or auth is None
+            or command.authorization_ref.model_dump() != auth["authorization_ref"]
+            or command.expected.model_dump()
+            != {k: auth[k] for k in type(command.expected).model_fields}
+        ):
+            raise ValueError("Exact Authorization/Plan/Action/State/Policy/Mode required")
+        if auth["mode"]["environment"] != "TEST" or auth["mode"]["portfolio_mode"] != "SHADOW":
+            raise ValueError("Only TEST SHADOW authorization may be consumed")
+        opening = self.openings.read_opening(c, command.opening_ref.model_dump())
+        # The observed instrument/rule must be the exact Plan market basis, not
+        # an unrelated synthetic record with the same symbol.
+        return {
+            "command": command.model_dump(mode="json"),
+            "authorization": auth,
+            "policy": policy,
+            "opening": opening,
+        }
+
+    def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        c = cast(Connection, transaction)
+        command = parse(inputs)
+        frozen = self._resolve(c, command, admission=True)
+        c.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:id,18))"),
+            {"id": command.execution_id},
+        )
+        if c.scalar(
+            text("SELECT id FROM execution.fill_inputs WHERE id=:id"), {"id": command.execution_id}
+        ):
+            raise WorkflowConflict("Fill request identity already admitted")
+        raw = encoded(frozen)
+        if self.redactor.redact(raw.decode()) != raw.decode():
+            raise ValueError("Secret material refused")
+        c.execute(
+            text("INSERT INTO execution.fill_inputs VALUES (:id,CAST(:v AS jsonb),:hash)"),
+            {
+                "id": command.execution_id,
+                "v": raw.decode(),
+                "hash": hashlib.sha256(raw).hexdigest(),
+            },
+        )
+        return {"fill_request_ref": {"object_id": command.execution_id, "version": "1"}}
+
+    def _load(
+        self, c: Connection, inputs: dict[str, Any], *, historical: bool = False
+    ) -> dict[str, Any]:
+        if set(inputs) != {"fill_request_ref"} or inputs["fill_request_ref"].get("version") != "1":
+            raise ValueError("Exact Fill request required")
+        row = (
+            c.execute(
+                text("SELECT * FROM execution.fill_inputs WHERE id=:id"),
+                {"id": inputs["fill_request_ref"]["object_id"]},
+            )
+            .mappings()
+            .one()
+        )
+        frozen = cast(dict[str, Any], row["content"])
+        command = parse(frozen["command"])
+        if (
+            command.execution_id != row["id"]
+            or hashlib.sha256(encoded(frozen)).hexdigest() != row["content_hash"]
+            or encoded(self._resolve(c, command, historical=historical)) != encoded(frozen)
+        ):
+            raise IntegrityError("Frozen Fill input/source mismatch")
+        return frozen
+
+    def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
+        c = cast(Connection, transaction)
+        identity = inputs.get("fill_request_ref", {}).get("object_id")
+        old = c.scalar(text("SELECT id FROM execution.fill_results WHERE id=:id"), {"id": identity})
+        self._load(c, inputs, historical=old is not None)
+        if old is not None:
+            self.read_in(c, str(old))
+
+    def publish(self, transaction: object, inputs: dict[str, Any], claim: Claim, now: Any) -> str:
+        c = cast(Connection, transaction)
+        old = self.publication(c, claim.completion_id)
+        identity = inputs["fill_request_ref"]["object_id"]
+        if old is not None:
+            if old != identity:
+                raise IntegrityError("Completion identity mismatch")
+            return old
+        for table in ("fill_results", "fills", "fill_outbox"):
+            c.execute(text(f"LOCK TABLE execution.{table} IN ROW EXCLUSIVE MODE"))
+        frozen = self._load(c, inputs)
+        command = parse(frozen["command"])
+        auth = frozen["authorization"]
+        effect = effect_identity(auth)
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:id,19))"), {"id": effect})
+        consumed = c.scalar(
+            text("SELECT id FROM execution.fills WHERE action_identity=:id"), {"id": effect}
+        )
+        current = False
+        try:
+            self.approvals.authorize(
+                c, command.decision_ref.object_id, command.expected.model_dump()
+            )
+            current = True
+        except IntegrityError:
+            raise
+        except ValueError:
+            pass
+        actual = self._now(c)  # after every relevant lock/current-authority check
+        result = evaluate_fill(frozen, actual, current, consumed)
+        result.update(
+            execution_ref={"object_id": identity, "version": "1"},
+            completion_id=claim.completion_id,
+            current_authorization_check=current,
+            workflow_run_id=claim.run_id,
+            request_id=claim.request_id,
+            attempt_id=claim.attempt_id,
+        )
+        c.execute(
+            text("""INSERT INTO execution.fill_results VALUES
+            (:id,CAST(:v AS jsonb),:completion,:request,:run,:attempt,:now)"""),
+            {
+                "id": identity,
+                "v": encoded(result).decode(),
+                "completion": claim.completion_id,
+                "request": claim.request_id,
+                "run": claim.run_id,
+                "attempt": claim.attempt_id,
+                "now": actual,
+            },
+        )
+        if result["fill"] is not None:
+            c.execute(
+                text("INSERT INTO execution.fills VALUES (:id,:auth,:effect,CAST(:v AS jsonb))"),
+                {
+                    "id": identity,
+                    "auth": auth["authorization_ref"]["object_id"],
+                    "effect": effect,
+                    "v": encoded(result["fill"]).decode(),
+                },
+            )
+        c.execute(
+            text("INSERT INTO execution.fill_outbox VALUES (:id,:result)"),
+            {"id": claim.completion_id, "result": identity},
+        )
+        if result["execution_success"]:
+            final = evaluate_fill(frozen, self._now(c), current, consumed)
+            if not final["execution_success"]:
+                raise ValueError("Fill publication crossed its actual validity/freshness boundary")
+        return str(identity)
+
+    def read_in(self, c: Connection, identity: str) -> dict[str, Any]:
+        row = (
+            c.execute(text("SELECT * FROM execution.fill_results WHERE id=:id"), {"id": identity})
+            .mappings()
+            .one()
+        )
+        frozen = self._load(
+            c, {"fill_request_ref": {"object_id": identity, "version": "1"}}, historical=True
+        )
+        stored = row["content"]
+        expected = evaluate_fill(
+            frozen,
+            row["published_at"],
+            stored["current_authorization_check"],
+            stored["already_filled_ref"],
+        )
+        expected.update(
+            execution_ref={"object_id": identity, "version": "1"},
+            completion_id=row["completion_id"],
+            current_authorization_check=stored["current_authorization_check"],
+            workflow_run_id=row["run_id"],
+            request_id=row["request_id"],
+            attempt_id=row["attempt_id"],
+        )
+        receipt = (
+            c.execute(
+                text("""SELECT q.specification,q.run_id,a.request_id,o.result_id
+            FROM workflow.requests q JOIN workflow.attempts a ON a.id=:attempt
+            JOIN execution.fill_outbox o ON o.id=q.completion_id
+            WHERE q.id=:request AND q.completion_id=:completion"""),
+                {
+                    "attempt": row["attempt_id"],
+                    "request": row["request_id"],
+                    "completion": row["completion_id"],
+                },
+            )
+            .mappings()
+            .one()
+        )
+        fill_row = (
+            c.execute(text("SELECT * FROM execution.fills WHERE id=:id"), {"id": identity})
+            .mappings()
+            .one_or_none()
+        )
+        fill = None if fill_row is None else fill_row["content"]
+        if fill_row is not None and (
+            fill_row["authorization_id"]
+            != frozen["authorization"]["authorization_ref"]["object_id"]
+            or fill_row["action_identity"] != effect_identity(frozen["authorization"])
+        ):
+            raise IntegrityError("Fill authorization consumption metadata mismatch")
+        if (
+            expected != stored
+            or fill != expected["fill"]
+            or receipt["run_id"] != row["run_id"]
+            or receipt["request_id"] != row["request_id"]
+            or receipt["result_id"] != identity
+            or receipt["specification"]["definition"] != DEFINITION
+            or receipt["specification"]["inputs"]
+            != {"fill_request_ref": {"object_id": identity, "version": "1"}}
+            or receipt["specification"]["admission_specification"]["inputs"] != frozen["command"]
+        ):
+            raise IntegrityError("Fill fact/publication/recovery mismatch")
+        return expected
+
+    def publication(self, transaction: object, completion_id: str) -> str | None:
+        c = cast(Connection, transaction)
+        identity = c.scalar(
+            text("SELECT id FROM execution.fill_results WHERE completion_id=:id"),
+            {"id": completion_id},
+        )
+        if identity is not None:
+            self.read_in(c, str(identity))
+        return None if identity is None else str(identity)
+
+    def result(self, identity: str) -> dict[str, Any]:
+        with self.engine.begin() as c:
+            return self.read_in(c, identity)
