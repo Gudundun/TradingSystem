@@ -1,0 +1,26 @@
+"""Exploratory full-chain timezone restore repro; not a passed T13 acceptance test.
+
+Preserved with t13-timezone-replay-red.txt. It fails in pre-existing upstream
+Research frozen-input timestamp reconstruction before T13 history validation.
+No upstream fix or cross-timezone restore acceptance is claimed in this ticket.
+"""
+
+import pytest
+from sqlalchemy import text
+
+from tests.test_approval_integration import Harness
+from tests.test_research_integration import ResearchHarness
+from tests.test_valuation_integration import research as research
+from tests.test_valuation_integration import valuation_env as valuation_env
+
+pytestmark = pytest.mark.integration
+
+
+def test_history_replay_ignores_database_session_timezone(research: ResearchHarness) -> None:
+    h = Harness(research)
+    command = h.command()
+    original = h.finish(h.admit(command))
+    for zone in ("UTC", "Asia/Shanghai"):
+        with research.engine.begin() as c:
+            c.execute(text("SELECT set_config('TimeZone', :zone, true)"), {"zone": zone})
+            assert h.cap.read_in(c, command["decision_id"]) == original

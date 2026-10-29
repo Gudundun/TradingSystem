@@ -16,6 +16,16 @@ def main() -> int:
         "command",
         choices=[
             "health",
+            "approval-display",
+            "approval-display-status",
+            "approval-policy",
+            "approval-human",
+            "approval-auto",
+            "approval-status",
+            "approval-resume",
+            "approval-check",
+            "approval-revoke",
+            "approval-audit",
             "portfolio-genesis",
             "portfolio-status",
             "portfolio-resume",
@@ -72,6 +82,10 @@ def main() -> int:
     parser.add_argument("--command-file")
     parser.add_argument("--availability-basis")
     args = parser.parse_args()
+    if args.command.startswith("approval-"):
+        from trading_system.approval_cli import approval_command
+
+        return approval_command(args, parser)
     if args.command.startswith("portfolio-"):
         from trading_system.portfolio_cli import portfolio_command
 

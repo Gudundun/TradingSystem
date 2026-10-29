@@ -478,6 +478,34 @@ class PlanStore:
             raise IntegrityError("Plan publication provenance mismatch")
         return expected
 
+    def approval_input(
+        self, transaction: object, ref: dict[str, Any], *, historical: bool = False
+    ) -> dict[str, Any]:
+        """Owner-verified Plan DAG and validity; this port grants no permission.
+
+        Current consumers serialize against the PC&R head. Historical reads retain
+        exact provenance without conferring today's eligibility or changing history.
+        """
+        c = cast(Connection, transaction)
+        plan = self.read(c, ref)
+        _, frozen = self._load(
+            c, {"input_snapshot_ref": plan["input_snapshot_ref"]}, historical=historical
+        )
+        command = parse(frozen["command"])
+        state = self.states.read(c, command.state_ref.model_dump())
+        if not historical:
+            head = self._head(c, command.state_ref.object_id)
+            if head["plan_id"] != ref["object_id"] or str(head["version"]) != ref["version"]:
+                raise WorkflowConflict("Approval requires current exact Plan version")
+            self._time(c, command, frozen)
+        return {
+            "plan": plan,
+            "expires_at": frozen["candidate"]["expires_at"],
+            "environment": state["environment"],
+            "portfolio_mode": state["portfolio_mode"],
+            "state_ref": state["state_ref"],
+        }
+
     def result(self, ref: dict[str, Any]) -> dict[str, Any]:
         with self.engine.begin() as c:
             return self.read(c, ref)

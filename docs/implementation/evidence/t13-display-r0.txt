@@ -1,0 +1,73 @@
+..F..F.                                                                  [100%]
+================================== FAILURES ===================================
+_________ test_revoked_policy_blocks_new_display_but_history_replays __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x00000227F8351810>
+
+    def test_revoked_policy_blocks_new_display_but_history_replays(research: ResearchHarness) -> None:
+        pcr, plan, version, cap = setup(research)
+        receipt = cap.display(plan["plan_ref"], lambda value: None)
+>       pcr.policies.revoke_test(version, **ACTOR)
+E       TypeError: PolicyLifecycle.revoke_test() missing 1 required keyword-only argument: 'expected_generation'
+
+tests\test_approval_display_integration.py:88: TypeError
+________________ test_cli_actual_output_and_cross_process_read ________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x00000227F8521EB0>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-163/test_cli_actual_output_and_cro0')
+
+    def test_cli_actual_output_and_cross_process_read(
+        research: ResearchHarness, tmp_path: Path
+    ) -> None:
+        _, plan, _, cap = setup(research)
+        path = tmp_path / "plan.json"
+        path.write_text(json.dumps({"plan_ref": plan["plan_ref"]}), encoding="utf-8")
+        result = subprocess.run(
+            ["uv", "run", "--locked", "system", "approval-display", "--command-file", str(path)],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+        )
+>       output = require_private_result(result)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_approval_display_integration.py:142: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+result = CompletedProcess(args=['uv', 'run', '--locked', 'system', 'approval-display', '--command-file', 'C:\\Users\\tanghulu\\...ta\\Local\\Temp\\pytest-of-tanghulu\\pytest-163\\test_cli_actual_output_and_cro0\\plan.json'], returncode=0, stderr='')
+expected = 0
+
+    def require_private_result(result: CompletedProcess[str], *, expected: int = 0) -> str:
+>       output = result.stdout + result.stderr
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       TypeError: unsupported operand type(s) for +: 'NoneType' and 'str'
+
+tests\private_process.py:10: TypeError
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-ce55007a-200a-4d9f-bdb6-5f55d939f8c8\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+============================== warnings summary ===============================
+tests/test_approval_display_integration.py::test_cli_actual_output_and_cross_process_read
+  D:\TradingSystem_Development\T13-20261029-111100\.venv\Lib\site-packages\_pytest\threadexception.py:58: PytestUnhandledThreadExceptionWarning: Exception in thread Thread-23 (_readerthread)
+  
+  Traceback (most recent call last):
+    File "C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\threading.py", line 1082, in _bootstrap_inner
+      self._context.run(self.run)
+      ~~~~~~~~~~~~~~~~~^^^^^^^^^^
+    File "C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\threading.py", line 1024, in run
+      self._target(*self._args, **self._kwargs)
+      ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    File "C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\subprocess.py", line 1614, in _readerthread
+      buffer.append(fh.read())
+                    ~~~~~~~^^
+    File "<frozen codecs>", line 325, in decode
+  UnicodeDecodeError: 'utf-8' codec can't decode byte 0xc9 in position 74: invalid continuation byte
+  
+  Enable tracemalloc to get traceback where the object was allocated.
+  See https://docs.pytest.org/en/stable/how-to/capture-warnings.html#resource-warnings for more info.
+    warnings.warn(pytest.PytestUnhandledThreadExceptionWarning(msg))
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+=========================== short test summary info ===========================
+FAILED tests/test_approval_display_integration.py::test_revoked_policy_blocks_new_display_but_history_replays
+FAILED tests/test_approval_display_integration.py::test_cli_actual_output_and_cross_process_read
+2 failed, 5 passed, 1 warning in 44.12s

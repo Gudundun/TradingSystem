@@ -1,0 +1,43 @@
+................F
+================================== FAILURES ===================================
+_____ test_plan_version_change_invalidates_admitted_and_consumed_approval _____
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002539268E210>
+
+    def test_plan_version_change_invalidates_admitted_and_consumed_approval(
+        research: ResearchHarness,
+    ) -> None:
+        h = Harness(research)
+        cmd = h.command()
+        result = h.finish(h.admit(cmd))
+        pending = h.command()
+        run = h.admit(pending)
+        next_cmd = deepcopy(h.plan_command)
+        next_cmd["plan_id"] = str(uuid4())
+        next_cmd["expected_base_version"]["plan_version"] = 1
+        next_cmd["as_of"] = research.clock.now().isoformat()
+        h.pcr.finish(h.pcr.admit(next_cmd))
+        with pytest.raises(WorkflowConflict):
+>           h.finish(run)
+
+tests\test_approval_integration.py:367: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_approval_integration.Harness object at 0x000002539268F050>
+run = 'c8ce0f3b-b487-45e9-aa53-94007dd1b644'
+
+    def finish(self, run: str) -> dict[str, Any]:
+        Runtime(self.runtime).tick(run, self.h.clock.now(), Event())
+>       assert self.runtime.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E         
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_approval_integration.py:107: AssertionError
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-9f218fa4-23cc-4005-b705-b178bbee5334\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_approval_integration.py::test_plan_version_change_invalidates_admitted_and_consumed_approval
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 16 passed in 158.90s (0:02:38)
