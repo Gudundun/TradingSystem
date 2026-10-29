@@ -1,13 +1,13 @@
 """T07 public, versioned TEST contracts; no real investor mandate is implied."""
 
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Final, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from trading_system.kernel.primitives import Ref
 
-FAMILY = "InvestmentScopePolicy"
+FAMILY: Final = "InvestmentScopePolicy"
 METHOD = "investment-scope@1"
 DEFINITION = "t07.investment-scope@1"
 OPERATION = "governance.scope-check@1"
@@ -86,7 +86,7 @@ class PolicyCheckResult(FrozenModel):
 
 
 class ActiveHead(FrozenModel):
-    family: Literal["InvestmentScopePolicy"]
+    family: Literal["InvestmentScopePolicy", "PortfolioConstraintPolicy"]
     generation: int
     policy_snapshot_ref: Ref[object] | None
     event_id: str | None

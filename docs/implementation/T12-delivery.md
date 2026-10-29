@@ -24,6 +24,26 @@ B DeepSeek：PortfolioConstraintPolicy纯参数和给定目标约束检查模块
 
 平台 capabilities 已核 `magpie` / `auto/deepseek-v4.1-flash[1m]` 支持 `effort=high, thinking=true`；当前能力档案支持受控内聚局部模块，不证明复杂事务、真实金融研究、后端构建或Usage。实际派单与回执待追加；费用/Token UNKNOWN，不启用额外付费服务。
 
-## 当前成果
+## 开工时成果（历史）
 
 仅完成身份/条款核验、参数问题上报、接口拆包；尚无T12运行或验收通过声明。测试、CI、独审、PR与Premerge待实施后逐项留证。
+
+## 参数决定前的独立工程交付
+
+B包实际completed，主执行亲读[子会话](t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3Af270a5b1-acb0-4374-89a1-939fb093e911%3Adelegate-task%3At12-b-policy-20261029-01)，核实其实际worktree `C:\Users\tanghulu\.t3\worktrees\T12-20261029-094000\t3-be71d309` / branch `t3/portfolio-constraint-policy` / HEAD `a13b098f4559928dfa83d52164c454e2fe55bdcf`。仅两个新增白名单文件。主执行原字节整合，SHA256分别为 `dc16af782c2527819f96ce5e6979cea19e1cf35a9e03ea99b84d7a8f5eee471c` / `2ff65b557128af4524731e30b1c91e15f12e68c27e9f0bdd962ff9683dcae13a`，与[原交付报告](evidence/t12-b-report.md)一致。
+
+主执行独立运行 `uv run --locked pytest tests/test_portfolio_policy.py tests/test_governance.py tests/test_policy_evaluator.py tests/test_architecture.py -q`：166 passed / 34.56s；随后两文件mypy成功。此为平台工具回执摘要，非另造原始测试日志。B首轮3 failed/89 passed及Ruff/mypy失败后自主修复；Sol未改写B两文件，不写成零返工。
+
+A包当前新增：PortfolioPolicyStore复用T07原有Governance表、CAS与注册/批准/激活/撤销/历史读取，原有生命周期在原文件提取为带参数类型的PolicyLifecycle供两个具体家族共用；仅允许两个家族，不新增Policy DSL、策略框架或服务。T07原公开构造器和Scope消费者保留，snapshot读取额外拒绝跨family引用，注册重验绕过模型构造器的数据。Portfolio政策没有默认限额，只有显式SYNTHETIC参数；TEST批准是原有工程生命周期，不是人的真实投资政策签认。
+
+D&E新增公开 `MarketCapability.read_snapshot(transaction, exact_ref)`，重新核验原成员/CAS、完整快照哈希和Publication/Outbox；不由PC&R跨域读表、不把调用者DTO当正式行情。既有PortfolioStore.read与DecisionStore.read已核存在，尚未宣称完整T12集成通过。
+
+迁移 `0013_portfolio_constraint_policy` 仅扩展Governance既有family CHECK，保留71张业务表及全部历史；bootstrap/health目标revision同步。尚未增加PC&R业务表。原始[独立工程检查](evidence/t12-independent-engineering-r0.txt) 26 passed / 60.22s（含新家族5项、市场端口2项、原治理18项和空库/重复迁移/health检查1项）；首次有一条故意篡改模型的Pydantic序列化warning，测试改用Decimal NaN后[五项复验](evidence/t12-governance-corrected.txt)以 `-W error` 全通过。两轮均保留，不将首次warning写成失败。
+
+全库Ruff check/format通过；strict mypy 139源文件通过。主线首轮静态检查曾有两处长行、Any返回类型和一次机械替换缩进错误，已在A包内修复，不涉及B重写。尚未运行完整本票验收，尚无独立审核、CI通过或Premerge结论。
+
+随后[pre-commit首轮](evidence/t12-stage-precommit.txt)发现主线新适配器文件名 `portfolio_infrastructure.py` 不符合仓库仅允许 `infrastructure.py`/infrastructure目录导入SQLAlchemy的规则（1 failed/29 passed）；将本票新文件移至 `governance/portfolio/infrastructure.py` 并修正引用，没有放宽守卫。[复验](evidence/t12-stage-precommit-corrected.txt)四项全通过。该失败归A包主线，不归B。副线首轮失败与最终检查另保存[平台原始命令输出](evidence/t12-b-original-checks.txt)，来自子会话原命令，不是主执行重跑。
+
+参数问题仍pending：没有用户明确采用单候选分配法及10/10/90，PC&R目标金额/数量构建与实际Plan数值演示暂停；不存在默认目标或把SHADOW本金当风险预算。准备以Draft PR保存已实现的独立工程并验证CI；Draft不构成T12完成或合并申请。收到决定后在本分支继续主链，最终独审仍覆盖原始base到最终候选的完整差异。
+
+开发分工：B DeepSeek纯参数/给定目标检查完整交付并主线接收；A Sol生命周期/Owner端口部分完成，金融主链未完成。副线自主修复、主线自己的集成修正与接管分别记录；无比例指标。下一分配建议仅支持相近固定契约模块，不推广到复杂事务恢复或真实金融研究；Token/费用/总耗时UNKNOWN。
