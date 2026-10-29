@@ -1,5 +1,7 @@
 # T12 Candidate 到 PortfolioPlan
 
+**2026-10-29 接续：用户已明确采用[最小合成方案及10%/10%/90%测试参数](../decisions/T12_最小合成组合方案_20261029.md)，原pending阻塞已解除。以下待决内容是采用前历史，保留追溯；当前按采用决定继续T12，不重复询批。** 接续实际clone/branch未变，HEAD `cb813585049c15ccdfa08f8662f0658f428d0bb6`、clean、实时main `26924b28b398f33394c91f9861f56431fdab8cff`。旧CI783通过仅覆盖该旧SHA，后续新候选另验。
+
 ## 开工声明与边界
 
 2026-10-29 用户直接授权 T12 编码、测试、修复、Commit、Push、PR、独立两轴审核及 Premerge；无关联 Issue。不授权 Merge、T13、真实资金、付费服务、清理或归档。唯一主执行 Sol；原总调度为用户指定会话。保护用户点名的两个 E: 路径、备份及历史 clone，不读取其私有修改，不写入、不复制、不关联其 .git。
@@ -47,3 +49,27 @@ D&E新增公开 `MarketCapability.read_snapshot(transaction, exact_ref)`，重�
 参数问题仍pending：没有用户明确采用单候选分配法及10/10/90，PC&R目标金额/数量构建与实际Plan数值演示暂停；不存在默认目标或把SHADOW本金当风险预算。准备以Draft PR保存已实现的独立工程并验证CI；Draft不构成T12完成或合并申请。收到决定后在本分支继续主链，最终独审仍覆盖原始base到最终候选的完整差异。
 
 开发分工：B DeepSeek纯参数/给定目标检查完整交付并主线接收；A Sol生命周期/Owner端口部分完成，金融主链未完成。副线自主修复、主线自己的集成修正与接管分别记录；无比例指标。下一分配建议仅支持相近固定契约模块，不推广到复杂事务恢复或真实金融研究；Token/费用/总耗时UNKNOWN。
+
+## 采用后的主链实现与实际新增能力
+
+按本轮明确采用决定完成PC&R主链。新增 `pcr.construct@1` / `pcr.single-buy-genesis@1`，CLI入口 `system pcr-submit/status/resume`，详细命令和版本见[使用说明](../development/pcr.md)。PC&R是唯一Plan/Action/ActionScope写入Owner；从正式T10 ProposalRef定位其唯一Candidate，D&E精确快照读端口重验源成员和发布，Portfolio Owner重建Genesis V0，Governance冻结精确PortfolioConstraintPolicy。旧Candidate的非State context不被改写，也不被当正式State。
+
+主链仅支持采用的0.10/0.10/0.90合成参数；上限取三项约束最小值，用精确有理数向下取整买入单位，再由已接收B evaluator检查金额/现金闭包。UNKNOWN操作暴露、SELL/HOLD、缺价格、停牌/关闭、不支持价格语义、步长不一致、过期和不足一个单位均阻断，不发布成功的NO_ACTION/NO_FEASIBLE_PORTFOLIO。研究上游真实readiness/validity/consumer_eligibility等UNKNOWN原样保留；操作者的SYNTHETIC输入准入和无未确认暴露声明另列，不倒推真实准入。
+
+ExpectedBaseVersion显式包含 `portfolio_state_version` 与此前 `plan_version`。受理和发布均检查，发布锁定PC&R自有portfolio head并比较版本；同一旧基底的两个运行只能一个胜出。当前State仅支持正式Genesis V0，不用伪造State演进验证版本变化；并发冲突验证的是同一State下此前Plan版本的变化，State版本不匹配则在已知时立即拒绝。新Policy激活不改写已受理快照；撤销阻止未发布结果；仅精确已发布completion能走历史核验并补完成，重试不产生第二组Action。
+
+新增迁移 `0014_portfolio_plan`：9张PC&R表，包含input snapshots、target→risk assessment→construction evaluation→plan/actions、head、publication/outbox。同一事务原子写入并推进head；除head投影外保留append-only触发器。业务表数71→80，bootstrap/health目标revision同步，并更新全部原有硬编码表数断言。T11正式Owner创建的Genesis在0012→0014两次upgrade后重建完全一致。
+
+公共导出遵守原架构守卫：D&E经 `de.application`、Candidate经 `decision.contracts`、Portfolio政策值与evaluator经 `governance.application` 供PC&R消费；未放宽跨模块私有依赖规则。组合根复用现有thesis_cli的Owner装配，没有新增框架、Provider或服务。
+
+## 主链原始失败、自修与验证
+
+- [R0](evidence/t12-pcr-r0.txt)：16 failed / 8 passed。T05宽泛DTO fixture的收盘价12.004不对齐其合成步长0.007，新增PCR校验正确拒绝。仅T12 harness经正式Market Owner追加新合成成员，收盘价12.005（0.007×1715）；原fixture/旧行不改。
+- [R1](evidence/t12-pcr-r1.txt)：25 failed / 1 passed。新成员在原cutoff之后发布，PIT正确阻断；测试改为在新成员发布后取实际cutoff，未降低PIT检查。
+- [R2冒烟](evidence/t12-pcr-smoke-r2.txt)：1 failed。主链把同一UTC时间的`+00:00`与`Z`文本当作不同受理内容；改为经严格ConstructionCommand解析规范化后比较完整内容，未放宽引用/版本校验。[R3](evidence/t12-pcr-smoke-r3.txt)：1 passed。
+- 新跨模块导入首轮架构检查1 failed/29 passed（平台工具原回执），按既有公共契约路径显式导出后[架构复验](evidence/t12-pcr-architecture-corrected.txt)30 passed，未改守卫。
+- [R4组合](evidence/t12-pcr-r4.txt)：**66 passed / 133.89s**，实际PG18 TEST。涵盖正式Decision/Market/Genesis/Policy→Plan、目标最优到一个单位以内、无新增ModelRun、无Portfolio账务变化、同键并发复用、内容冲突、两个运行同基底原子竞争、新Policy与Plan版本历史冻结、8个发布边界注入回滚与同completion重试、撤销后的已发布补完成/未发布阻断、SELL/HOLD/UNKNOWN/错误引用/未来与迟到输入拒绝、CAS损坏、缺行情/不足单位、精确有理数取整反例、原始历史保护、实际表锁后的生成时间、T11增量迁移/health和CLI跨进程幂等。
+- 期限边界测试显式注入未来观察时间调用同一发布时间校验函数，未真实等待两天，未更改冻结Candidate或数据库时钟。锁等待测试使用实际PG表锁和事件同步，无sleep。恢复证据分别保留原始失败与成功，不冒充实际PROD恢复。
+- [主链pre-commit](evidence/t12-pcr-precommit.txt)四项通过；strict mypy覆盖149个源文件。B两文件再次哈希核对与原交付一致；上述返工全部是A包主线自己的实现/测试整合，未接管B。
+
+本段记录提交前相同代码树的实际结果；新候选SHA、CI、Standards/Spec完整独审与Premerge尚待绑定。旧cb81358的双CI783通过仍只覆盖旧部分工程。真实Policy、实际行情权益/许可、Strict PIT、投资适配性和使用价值均UNKNOWN；无自动审批、交易、T13或Merge授权。

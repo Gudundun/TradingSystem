@@ -3,6 +3,11 @@
 from typing import Protocol
 
 from trading_system.governance.contracts import ActiveHead, PolicyCheckResult, ScopeDecision
+from trading_system.governance.portfolio_policy import ConstraintTarget as ConstraintTarget
+from trading_system.governance.portfolio_policy import (
+    PortfolioConstraintParameters as PortfolioConstraintParameters,
+)
+from trading_system.governance.portfolio_policy import evaluate_constraints as evaluate_constraints
 
 
 class PolicyChecks(Protocol):

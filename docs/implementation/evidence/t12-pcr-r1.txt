@@ -1,0 +1,850 @@
+FFFFFFFFFFFFFFFFFFFFFFFF.F                                               [100%]
+================================== FAILURES ===================================
+__________ test_actual_chain_closure_atomic_actions_and_exact_replay __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43254440>
+
+    def test_actual_chain_closure_atomic_actions_and_exact_replay(research: ResearchHarness) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:202:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43256A50>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:79d40b0a-8f1b-4c65-bdb6-caf025d2399d'}...d-010f1f79370d'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:a33e90f8-66c5-48cd-9ab3-5c38419f3d86'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T12-20261029-094000\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-7b95babc-17ea-43b2-b67f-b588624e8783\\runtime", "--port", "60447"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T12-20261029-094000\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+_________________ test_duplicate_intake_and_content_conflict __________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43782C10>
+
+    def test_duplicate_intake_and_content_conflict(research: ResearchHarness) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:228:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43781F90>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:20c93b3e-6d54-4d62-99e5-ff331fbbd3fd'}...e-fcc58f422cf9'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:9d330108-be2e-4628-a42e-64261aee0aff'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+___________ test_stale_expected_base_rejected_at_atomic_publication ___________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B436CBED0>
+
+    def test_stale_expected_base_rejected_at_atomic_publication(research: ResearchHarness) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:243:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43783890>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:b91266ba-7d8d-48aa-a291-0c85924932e2'}...2-b8ddff6e0664'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:de61e194-7cc3-4cc5-aeb2-316591694a11'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+__________ test_new_policy_and_plan_versions_preserve_frozen_history __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B432EDE00>
+
+    def test_new_policy_and_plan_versions_preserve_frozen_history(research: ResearchHarness) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:267:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43113BB0>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:24c6f1ea-1018-4efb-b4c2-40d199e4a6d3'}...8-d9df9990ceef'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:e1258ae0-7608-4a17-8f3a-c5f8f6189e7c'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[targets] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43B988A0>
+table = 'targets'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:297:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B432ED220>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:9ab8cda8-66ec-4b13-8520-499adb47000a'}...2-9d686cc8512f'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:6f816b3b-d9ce-44fe-ae0e-cb19018369b2'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[assessments] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B439B04D0>
+table = 'assessments'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:297:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43C06C30>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:512a3cb1-0c17-4c85-9cb3-771c98a419c6'}...a-339537f4e703'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:31033d76-90ed-4586-9fbd-eeaf2f328d5b'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[evaluations] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B4328AF10>
+table = 'evaluations'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:297:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43063F00>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:228dc3c0-2562-4012-885b-489b8ad57b94'}...4-624740c68de8'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:eec998ed-e709-4c6a-a60e-396a813fdc53'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+__ test_failure_at_each_publication_boundary_rolls_back_then_recovers[plans] __
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43CC5150>
+table = 'plans'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:297:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B42C948D0>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:8398b5ee-5b5a-4e4f-949d-a3207b8a23ea'}...6-38a58ad93e1a'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:ace05dde-5113-4f4e-9bca-61a42f53119f'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[actions] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B4320B950>
+table = 'actions'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:297:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B4320B250>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:17377e87-194a-4861-8471-334d8fe0b20b'}...e-902c7b2c954f'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:6031b65d-1a29-4742-a3d5-538a5ec738f2'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[publications] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43E39850>
+table = 'publications'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:297:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B3FF83D50>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:4359ee16-1ea5-4f5d-aede-cf87a0276ae9'}...d-4f4dac791731'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:b480c32e-303f-4e4b-bf5a-e0228205bceb'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[outbox] __
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B4384C410>
+table = 'outbox'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:297:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43201F40>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:4c11e4cc-b776-41b7-a448-fc2cf9c57538'}...5-4e101f7261fe'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:fd246c0d-5802-4633-b78b-35cb7dda2ac1'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+__ test_failure_at_each_publication_boundary_rolls_back_then_recovers[heads] __
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B4326AE40>
+table = 'heads'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:297:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43201F40>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:179f9012-3505-48da-87bb-959cea774452'}...2-6a89f1927cf7'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:94718f9f-a901-4597-809d-14dedfe147ff'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+__ test_revoke_blocks_unpublished_but_reconciles_exact_published_completion ___
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43826430>
+
+    def test_revoke_blocks_unpublished_but_reconciles_exact_published_completion(
+        research: ResearchHarness,
+    ) -> None:
+        h = Harness(research)
+>       command, version = h.command()
+                           ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:331:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B437535B0>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:c2827846-2f05-44f5-a367-aad120f306e7'}...c-049ad5f36e2d'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:afb5ab04-ba3f-4e12-bf46-7166effc7431'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+_____________ test_unsupported_formal_candidate_is_blocked[SELL] ______________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B436F9630>
+direction = 'SELL'
+
+    @pytest.mark.parametrize("direction", ["SELL", "HOLD"])
+    def test_unsupported_formal_candidate_is_blocked(research: ResearchHarness, direction: str) -> None:
+        h = Harness(research)
+>       command, _ = h.command(direction)
+                     ^^^^^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:352:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43F2D9B0>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:6273fc35-e029-45d0-9409-16e98fbfa0e0'}...d-a9234f5eec6f'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:029ff396-5b75-4879-9027-f70f2db2c28c'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+_____________ test_unsupported_formal_candidate_is_blocked[HOLD] ______________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43C61090>
+direction = 'HOLD'
+
+    @pytest.mark.parametrize("direction", ["SELL", "HOLD"])
+    def test_unsupported_formal_candidate_is_blocked(research: ResearchHarness, direction: str) -> None:
+        h = Harness(research)
+>       command, _ = h.command(direction)
+                     ^^^^^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:352:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43C62A90>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:3548368c-7b2b-491e-8c03-e8ccf529450d'}...b-f0755d571fe5'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:349abe77-e3cb-4498-9659-3af1aa7545fe'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+_ test_unknown_inexact_and_temporal_inputs_do_not_complete[unknown_exposure] __
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B436FE690>
+invalid = 'unknown_exposure'
+
+    @pytest.mark.parametrize(
+        "invalid", ["unknown_exposure", "future", "late_input", "stale_state", "fixture", "alias"]
+    )
+    def test_unknown_inexact_and_temporal_inputs_do_not_complete(
+        research: ResearchHarness, invalid: str
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:365:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43D1CDD0>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:94e71162-1db8-447e-803b-49a828d9469d'}...b-3ef2e1843a8f'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:fa518e87-62f3-425f-9d9a-bf61d090d860'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+______ test_unknown_inexact_and_temporal_inputs_do_not_complete[future] _______
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43D1DA90>
+invalid = 'future'
+
+    @pytest.mark.parametrize(
+        "invalid", ["unknown_exposure", "future", "late_input", "stale_state", "fixture", "alias"]
+    )
+    def test_unknown_inexact_and_temporal_inputs_do_not_complete(
+        research: ResearchHarness, invalid: str
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:365:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43D1DF10>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:baca0f19-a81e-4d54-814f-a2b2944ef712'}...9-e554060bbf66'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:af1e8fd8-ce15-4018-94eb-1b6ae080b669'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+____ test_unknown_inexact_and_temporal_inputs_do_not_complete[late_input] _____
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43B2C940>
+invalid = 'late_input'
+
+    @pytest.mark.parametrize(
+        "invalid", ["unknown_exposure", "future", "late_input", "stale_state", "fixture", "alias"]
+    )
+    def test_unknown_inexact_and_temporal_inputs_do_not_complete(
+        research: ResearchHarness, invalid: str
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:365:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43ADAF10>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:0acc75a2-c06d-4dab-95c7-3e7a9c3884a3'}...b-994b691aa56f'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:49f0ac59-db08-46fe-ba0d-2a5b563bc119'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+____ test_unknown_inexact_and_temporal_inputs_do_not_complete[stale_state] ____
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43BD9DE0>
+invalid = 'stale_state'
+
+    @pytest.mark.parametrize(
+        "invalid", ["unknown_exposure", "future", "late_input", "stale_state", "fixture", "alias"]
+    )
+    def test_unknown_inexact_and_temporal_inputs_do_not_complete(
+        research: ResearchHarness, invalid: str
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:365:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43BDAF10>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:b80b339d-3793-4ec6-9fec-ae9a56284a1a'}...2-b85f858a9990'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:d18598b1-1b58-4c11-850f-3f1d5717f59f'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+______ test_unknown_inexact_and_temporal_inputs_do_not_complete[fixture] ______
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43A3B890>
+invalid = 'fixture'
+
+    @pytest.mark.parametrize(
+        "invalid", ["unknown_exposure", "future", "late_input", "stale_state", "fixture", "alias"]
+    )
+    def test_unknown_inexact_and_temporal_inputs_do_not_complete(
+        research: ResearchHarness, invalid: str
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:365:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B4386CCD0>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:48631e57-4501-48a8-91a3-7c520f644911'}...3-68f6149b4c45'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:f38fd0ca-6357-413d-b111-a6d45d3094e0'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+_______ test_unknown_inexact_and_temporal_inputs_do_not_complete[alias] _______
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B4386F570>
+invalid = 'alias'
+
+    @pytest.mark.parametrize(
+        "invalid", ["unknown_exposure", "future", "late_input", "stale_state", "fixture", "alias"]
+    )
+    def test_unknown_inexact_and_temporal_inputs_do_not_complete(
+        research: ResearchHarness, invalid: str
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:365:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43776AD0>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:b445094d-9969-46d6-9f3b-a338024043fe'}...9-31a70db53478'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:48e275f8-0156-458e-a423-42c51cb36a30'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+__________________ test_corrupt_frozen_input_cannot_publish ___________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43BA09B0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000018B43A91240>
+
+    def test_corrupt_frozen_input_cannot_publish(
+        research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:387:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B4313DBE0>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:6fc95ac2-c1fc-4e2d-bec9-0bc5509ab001'}...2-2d9d926193b4'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:ca783741-4ed2-419c-a444-a7084d0f8ef0'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+__________ test_rule_floor_and_missing_market_are_not_silent_success __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43CDC7D0>
+
+    def test_rule_floor_and_missing_market_are_not_silent_success(research: ResearchHarness) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:409:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B4367D6D0>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:22341db1-613a-4d67-8b85-dc5ee16a3941'}...3-015aaabf4c51'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:466bda6c-9644-47ba-8c36-459c76a12e87'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+________________________ test_plan_history_append_only ________________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43E06FD0>
+
+    def test_plan_history_append_only(research: ResearchHarness) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_integration.py:431:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43FDBA50>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:76cd891d-5bd3-4dce-a5f0-8542597fe669'}...4-897a53d2cc5f'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:70be7626-83f1-4d03-b62f-88f3b0f35f4b'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-7b95babc-17ea-43b2-b67f-b588624e8783\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+_________________ test_pcr_cli_round_trip_and_process_restart _________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000018B43880690>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-156/test_pcr_cli_round_trip_and_pr0')
+
+    def test_pcr_cli_round_trip_and_process_restart(research: ResearchHarness, tmp_path: Path) -> None:
+        h = Harness(research)
+>       command, _ = h.command()
+                     ^^^^^^^^^^^
+
+tests\test_pcr_cli.py:20:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:117: in command
+    _, quote = market.run(market_command)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_market_integration.Harness object at 0x0000018B43D28440>
+cmd = {'action': 'freeze', 'instrument_ref': {'version': '1', 'object_id': 'SYNTHETIC:23d148c5-4290-4e28-86ab-19ba36137186'}...c-ccd781da762d'}, 'calendar_ref': {'version': '1', 'object_id': 'SYNTHETIC:25ea0776-f589-4db2-886e-2c6068c34dd5'}, ...}
+
+    def run(self, cmd: dict[str, Any]) -> tuple[str, dict[str, Any]]:
+        run = self.admit(cmd)
+        Runtime(self.store).tick(run, self.now(), Event())
+>       assert self.store.status(run)["state"] == "SUCCEEDED"
+E       AssertionError: assert 'PENDING' == 'SUCCEEDED'
+E
+E         - SUCCEEDED
+E         + PENDING
+
+tests\test_market_integration.py:213: AssertionError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T12-20261029-094000\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-dffef936-04b4-420d-ae9c-ffea98192998\\runtime", "--port", "50927"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T12-20261029-094000\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-dffef936-04b4-420d-ae9c-ffea98192998\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_pcr_integration.py::test_actual_chain_closure_atomic_actions_and_exact_replay
+FAILED tests/test_pcr_integration.py::test_duplicate_intake_and_content_conflict
+FAILED tests/test_pcr_integration.py::test_stale_expected_base_rejected_at_atomic_publication
+FAILED tests/test_pcr_integration.py::test_new_policy_and_plan_versions_preserve_frozen_history
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[targets]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[assessments]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[evaluations]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[plans]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[actions]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[publications]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[outbox]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[heads]
+FAILED tests/test_pcr_integration.py::test_revoke_blocks_unpublished_but_reconciles_exact_published_completion
+FAILED tests/test_pcr_integration.py::test_unsupported_formal_candidate_is_blocked[SELL]
+FAILED tests/test_pcr_integration.py::test_unsupported_formal_candidate_is_blocked[HOLD]
+FAILED tests/test_pcr_integration.py::test_unknown_inexact_and_temporal_inputs_do_not_complete[unknown_exposure]
+FAILED tests/test_pcr_integration.py::test_unknown_inexact_and_temporal_inputs_do_not_complete[future]
+FAILED tests/test_pcr_integration.py::test_unknown_inexact_and_temporal_inputs_do_not_complete[late_input]
+FAILED tests/test_pcr_integration.py::test_unknown_inexact_and_temporal_inputs_do_not_complete[stale_state]
+FAILED tests/test_pcr_integration.py::test_unknown_inexact_and_temporal_inputs_do_not_complete[fixture]
+FAILED tests/test_pcr_integration.py::test_unknown_inexact_and_temporal_inputs_do_not_complete[alias]
+FAILED tests/test_pcr_integration.py::test_corrupt_frozen_input_cannot_publish
+FAILED tests/test_pcr_integration.py::test_rule_floor_and_missing_market_are_not_silent_success
+FAILED tests/test_pcr_integration.py::test_plan_history_append_only - Asserti...
+FAILED tests/test_pcr_cli.py::test_pcr_cli_round_trip_and_process_restart - A...
+25 failed, 1 passed in 103.02s (0:01:43)

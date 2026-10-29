@@ -20,7 +20,7 @@ SCHEMAS = (
     "model",
     "platform",
 )
-BOOTSTRAP_REVISION = "0013_portfolio_constraint_policy"
+BOOTSTRAP_REVISION = "0014_portfolio_plan"
 
 
 def verify_database(connection: Connection, settings: Settings) -> None:

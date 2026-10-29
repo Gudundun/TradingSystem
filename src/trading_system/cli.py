@@ -20,6 +20,9 @@ def main() -> int:
             "portfolio-status",
             "portfolio-resume",
             "portfolio-rebuild",
+            "pcr-submit",
+            "pcr-status",
+            "pcr-resume",
             "decision-submit",
             "decision-status",
             "decision-resume",
@@ -73,7 +76,7 @@ def main() -> int:
         from trading_system.portfolio_cli import portfolio_command
 
         return portfolio_command(args, parser)
-    if args.command.startswith(("thesis-", "valuation-", "decision-")):
+    if args.command.startswith(("thesis-", "valuation-", "decision-", "pcr-")):
         from trading_system.thesis_cli import thesis_command
 
         return thesis_command(args, parser)

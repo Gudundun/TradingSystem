@@ -1,8 +1,9 @@
 """Portfolio policy uses the existing Governance tables, lifecycle and CAS checks."""
 
-from typing import Any
+from datetime import datetime
+from typing import Any, cast
 
-from sqlalchemy import Connection, Engine
+from sqlalchemy import Connection, Engine, text
 
 from trading_system.governance.infrastructure import PolicyLifecycle, connection
 from trading_system.governance.portfolio_policy import FAMILY, METHOD, PortfolioConstraintParameters
@@ -37,7 +38,17 @@ class PortfolioPolicyStore(PolicyLifecycle[PortfolioConstraintParameters]):
         c: Connection = connection(transaction)
         self._head(c)  # fences lifecycle changes through the caller's transaction
         row, parameters = self._snapshot(c, ref, historical=historical)
+        activated = cast(
+            datetime,
+            c.scalar(
+                text("""SELECT e.recorded_at
+            FROM governance.snapshots s JOIN governance.events e ON e.id=s.event_id
+            WHERE s.id=:id"""),
+                {"id": ref["object_id"]},
+            ),
+        )
         return {
+            "activated_at": activated.isoformat(),
             "policy_snapshot_ref": ref,
             "policy_version_ref": {"object_id": FAMILY, "version": str(row["version"])},
             "method": str(row["method"]),

@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 from threading import Event
 
+from trading_system.de.market.infrastructure import MarketCapability
 from trading_system.de.verified.infrastructure import VerifiedCapability
 from trading_system.decision.contracts import DEFINITION as DECISION_DEFINITION
 from trading_system.decision.contracts import OPERATION as DECISION_OPERATION
@@ -13,13 +14,18 @@ from trading_system.decision.infrastructure import DecisionStore
 from trading_system.governance.contracts import METHOD as POLICY_METHOD
 from trading_system.governance.evaluator import evaluate_scope
 from trading_system.governance.infrastructure import GovernanceStore
+from trading_system.governance.portfolio.infrastructure import PortfolioPolicyStore
 from trading_system.model.infrastructure import GatewayCapability
+from trading_system.pcr.contracts import DEFINITION as PCR_DEFINITION
+from trading_system.pcr.contracts import OPERATION as PCR_OPERATION
+from trading_system.pcr.infrastructure import PlanStore
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.clock import SystemClock
 from trading_system.platform.config import load_settings
 from trading_system.platform.database import open_engine, verify_database
 from trading_system.platform.observability import StructuredLogger, TraceContext
 from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
+from trading_system.portfolio.infrastructure import PortfolioStore
 from trading_system.research.infrastructure import ResearchStore
 from trading_system.thesis.contracts import DEFINITION, OPERATION
 from trading_system.thesis.infrastructure import ThesisStore
@@ -36,6 +42,7 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         "valuation-submit",
         "valuation-finalize",
         "decision-submit",
+        "pcr-submit",
     }
     status_only = args.command.endswith("status")
     if submission and any(
@@ -78,7 +85,7 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
             redactor,
         )
         thesis = ThesisStore(engine, cas, "TEST", research, governance, redactor)
-        capability: ThesisStore | ValuationStore | DecisionStore = thesis
+        capability: ThesisStore | ValuationStore | DecisionStore | PlanStore = thesis
         definition, operation = DEFINITION, OPERATION
         if args.command.startswith("valuation-"):
             capability = ValuationStore(
@@ -97,6 +104,27 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
                 redactor,
             )
             definition, operation = DECISION_DEFINITION, DECISION_OPERATION
+        if args.command.startswith("pcr-"):
+            decision = DecisionStore(
+                engine,
+                cas,
+                "TEST",
+                thesis,
+                ValuationStore(thesis, "FINALIZE"),
+                governance,
+                redactor,
+            )
+            capability = PlanStore(
+                engine,
+                cas,
+                "TEST",
+                decision,
+                MarketCapability(cas, "TEST"),
+                PortfolioStore(engine, "TEST"),
+                PortfolioPolicyStore(engine, cas, "TEST", redactor),
+                redactor,
+            )
+            definition, operation = PCR_DEFINITION, PCR_OPERATION
         store = PostgresRuntime(
             engine,
             "TEST",
@@ -119,7 +147,7 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
                 clock.now(),
             )
         if store.status(run)["definition"] != definition:
-            raise ValueError("Exact T09 definition required")
+            raise ValueError("Exact workflow definition required")
         if not status_only:
             for _ in range(args.limit):
                 if Runtime(store).tick(run, clock.now(), Event()) is None:
@@ -128,13 +156,16 @@ def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) ->
         print(json.dumps({**status, "artifacts": capability.inspect(run)}, default=str))
         return 0 if status["state"] == "SUCCEEDED" else 2
     except Exception:
+        failure = (
+            "PCR_COMMAND_FAILED" if args.command.startswith("pcr-") else "THESIS_COMMAND_FAILED"
+        )
         logger.emit(
-            "thesis",
+            "pcr" if args.command.startswith("pcr-") else "thesis",
             args.command,
             TraceContext("thesis-cli", args.run_id),
-            failure_category="THESIS_COMMAND_FAILED",
+            failure_category=failure,
         )
-        print(json.dumps({"ok": False, "failure_category": "THESIS_COMMAND_FAILED"}))
+        print(json.dumps({"ok": False, "failure_category": failure}))
         return 1
     finally:
         if engine is not None:
