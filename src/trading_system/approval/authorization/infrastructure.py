@@ -20,6 +20,7 @@ from trading_system.approval.contracts import (
     PlanReader,
 )
 from trading_system.approval.infrastructure import DisplayStore, encoded
+from trading_system.pcr.contracts import PlanSuperseded
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.local_operator import local_principal
 from trading_system.platform.secrets import SecretRedactor
@@ -369,7 +370,13 @@ class ApprovalStore:
         """Read current TEST eligibility inside the consumer transaction; no Fill/effect."""
         c = cast(Connection, transaction)
         decision = self.read_in(c, identity)
-        frozen = self._load(c, {"action_ref": {"object_id": identity, "version": "1"}})
+        superseded = None
+        try:
+            frozen = self._load(c, {"action_ref": {"object_id": identity, "version": "1"}})
+        except PlanSuperseded as exc:
+            # Retain policy -> Plan -> decision lock order, but never classify a
+            # revoked/expired authorization as a pure stale business trigger.
+            superseded = exc
         self._lock(c, identity)
         auth = decision["authorization"]
         now = self._now(c)
@@ -389,6 +396,8 @@ class ApprovalStore:
             )
         ):
             raise ValueError("Invalid, expired, revoked or conflicting Authorization")
+        if superseded is not None:
+            raise superseded
         disposition(parse(frozen["command"]), frozen)
         return cast(dict[str, Any], auth)
 

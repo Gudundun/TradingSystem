@@ -10,6 +10,7 @@ from trading_system.execution.contracts import AuthorizationReader, ExecutionPol
 from trading_system.execution.fill_application import evaluate_fill
 from trading_system.execution.fill_contracts import DEFINITION, FillCommand, OpeningReader
 from trading_system.execution.infrastructure import encoded
+from trading_system.pcr.contracts import PlanSuperseded
 from trading_system.platform.cas import IntegrityError
 from trading_system.platform.secrets import SecretRedactor
 from trading_system.workflow.contracts import Claim, WorkflowConflict
@@ -23,6 +24,36 @@ def effect_identity(auth: dict[str, Any]) -> str:
     value = {k: auth[k] for k in ("plan_ref", "action_ref", "state_ref")}
     value["mode"] = {k: auth["mode"][k] for k in ("environment", "portfolio_mode")}
     return hashlib.sha256(encoded(value)).hexdigest()
+
+
+def first_stale(c: Connection, auth: dict[str, Any]) -> str | None:
+    """The existing immutable fact is the barrier, including pre-T15 history.
+
+    Called under the same effect lock as Fill publication. Approval path and
+    Envelope identity cannot bypass the Plan/Action/State/Mode effect identity.
+    """
+    identity = c.scalar(
+        text("""SELECT r.id FROM execution.fill_results r
+        JOIN execution.fill_inputs i ON i.id=r.id
+        WHERE r.content->>'outcome'='REJECTED'
+        AND COALESCE((r.content->>'stale_action')::boolean,false)=false
+        AND r.content->'reasons' @> '["STALE_REQUIRES_REEVALUATION"]'::jsonb
+        AND r.content->'reasons' <@ '["STALE_REQUIRES_REEVALUATION"]'::jsonb
+        AND i.content->'authorization'->'plan_ref'=CAST(:plan AS jsonb)
+        AND i.content->'authorization'->'action_ref'=CAST(:action AS jsonb)
+        AND i.content->'authorization'->'state_ref'=CAST(:state AS jsonb)
+        AND i.content->'authorization'->'mode'->>'environment'=:env
+        AND i.content->'authorization'->'mode'->>'portfolio_mode'=:mode
+        ORDER BY r.published_at,r.id LIMIT 1"""),
+        {
+            "plan": encoded(auth["plan_ref"]).decode(),
+            "action": encoded(auth["action_ref"]).decode(),
+            "state": encoded(auth["state_ref"]).decode(),
+            "env": auth["mode"]["environment"],
+            "mode": auth["mode"]["portfolio_mode"],
+        },
+    )
+    return None if identity is None else str(identity)
 
 
 class FillStore:
@@ -160,17 +191,29 @@ class FillStore:
             text("SELECT id FROM execution.fills WHERE action_identity=:id"), {"id": effect}
         )
         current = False
+        stale_base = False
+        stale_base_ref = None
         try:
             self.approvals.authorize(
                 c, command.decision_ref.object_id, command.expected.model_dump()
             )
             current = True
+        except PlanSuperseded as exc:
+            stale_base = True
+            stale_base_ref = exc.current_plan_ref
         except IntegrityError:
             raise
         except ValueError:
             pass
         actual = self._now(c)  # after every relevant lock/current-authority check
-        result = evaluate_fill(frozen, actual, current, consumed)
+        stale_action = first_stale(c, auth) is not None
+        result = evaluate_fill(
+            frozen, actual, current, consumed, stale_base=stale_base, stale_action=stale_action
+        )
+        if stale_base or stale_action:
+            result.update(stale_base=stale_base, stale_action=stale_action)
+        if stale_base_ref is not None:
+            result["stale_base_ref"] = stale_base_ref
         result.update(
             execution_ref={"object_id": identity, "version": "1"},
             completion_id=claim.completion_id,
@@ -227,7 +270,18 @@ class FillStore:
             row["published_at"],
             stored["current_authorization_check"],
             stored["already_filled_ref"],
+            stale_base=stored.get("stale_base", False),
+            stale_action=stored.get("stale_action", False),
         )
+        if "stale_base" in stored or "stale_action" in stored:
+            expected.update(stale_base=stored["stale_base"], stale_action=stored["stale_action"])
+        if stored.get("stale_base", False):
+            ref = stored["stale_base_ref"]
+            if set(ref) != {"object_id", "version"} or int(ref["version"]) <= int(
+                frozen["authorization"]["plan_ref"]["version"]
+            ):
+                raise IntegrityError("Superseding Plan reference mismatch")
+            expected["stale_base_ref"] = ref
         expected.update(
             execution_ref={"object_id": identity, "version": "1"},
             completion_id=row["completion_id"],
@@ -290,3 +344,14 @@ class FillStore:
     def result(self, identity: str) -> dict[str, Any]:
         with self.engine.begin() as c:
             return self.read_in(c, identity)
+
+    def reevaluation_source(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        c = cast(Connection, transaction)
+        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
+            raise ValueError("Exact execution result required")
+        result = self.read_in(c, ref["object_id"])
+        frozen = self._load(c, {"fill_request_ref": ref}, historical=True)
+        canonical = first_stale(c, frozen["authorization"])
+        if canonical != ref["object_id"]:
+            raise ValueError("Only the first durable stale Action fact may trigger reevaluation")
+        return {"execution": result, "authorization": frozen["authorization"]}

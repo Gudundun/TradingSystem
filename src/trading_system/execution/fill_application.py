@@ -11,14 +11,22 @@ from trading_system.governance.application import ExecutionParameters
 
 
 def evaluate_fill(
-    frozen: dict[str, Any], now: datetime, current: bool, consumed: str | None
+    frozen: dict[str, Any],
+    now: datetime,
+    current: bool,
+    consumed: str | None,
+    *,
+    stale_base: bool = False,
+    stale_action: bool = False,
 ) -> dict[str, Any]:
     auth = frozen["authorization"]
     opening = OpeningObservation.model_validate(frozen["opening"]["observation"])
     parameters = ExecutionParameters.model_validate(frozen["policy"]["parameters"])
     reasons = []
-    if not current:
+    if not current and not stale_base:
         reasons.append("AUTHORIZATION_CURRENT_CHECK_REJECTED")
+    if stale_base or stale_action:
+        reasons.append("STALE_REQUIRES_REEVALUATION")
     if consumed is not None:
         reasons.append("ACTION_ALREADY_FILLED")
     if auth["contract_version"] != "approval.target-opening-authorization@2":
