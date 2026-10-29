@@ -9,3 +9,5 @@ D&E新增独立de.opening-observation@1，不使用事后完整日线open冒充0
 模型分工：DeepSeek High只写冻结开盘值契约+测试，1轮格式自修；Sol主导PIT/Authority/事务消费与集成。Sol漏json导入、UTC字面格式断言及静态修正原失败保留，不记零返工。实际底层/Token/费用/可靠总耗时UNKNOWN。
 
 仅SYNTHETIC/TEST SHADOW工程。测试用真实Owner签发后推进合成观测时钟，不回填签发、不开真实账户、不真等跨日；真实来源许可、真实开盘规则、身份/AUTO、Strict PIT、上游全链跨DB时区恢复和投资价值仍UNKNOWN。不实现T15重评或T16入账，不清理归档。
+
+R01独立两轴：新base a72ca72de3e726abc2bfb4a96e5b924efd922e13→37f67a31cfe56e821a29af46f4a0eb6d85380091完整2提交/48文件，Standards PASS / Spec PASS_WITH_LIMITS，各0发现；原简报/报告存evidence/t14-positive-r01-*。两位Sol仅只读未重跑测试，State仅Genesis v0。后续只保存审核文档，主执行单独核对SHA变化与文档适用性；最终HEAD CI独立绑定后再作Premerge，不自动Merge。

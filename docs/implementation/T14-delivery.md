@@ -128,3 +128,19 @@ Execution新增独立Fill接口，消费真实Owner开盘观测，发布事务�
 当前等待新固定候选CI及从新base a72ca72开始的完整Standards/Spec独审；本地通过不代替新范围独审/Premerge。限定SYNTHETIC/TEST工程之外，真实来源许可/日历开盘规则/身份AUTO/Strict PIT/跨全链DB时区恢复/业务价值仍UNKNOWN。无T15/T16、真实账户资金/收费或清理归档。
 
 提交前精确暂存核对：新增原失败日志中pytest保留7处行尾空格，未改写原件；排除t14-positive-smoke-r0与t14-positive-boundaries-r2后其余本次差异无空白错误。最终precommit四项通过。正向原始代码/测试与证据全部在本新分支，不覆盖旧阶段分支。
+
+## 正向 R01 独立两轴审核完成
+
+固定新base `a72ca72de3e726abc2bfb4a96e5b924efd922e13` →实现候选 `37f67a31cfe56e821a29af46f4a0eb6d85380091`，完整2提交/48文件；没有借用PR35阶段结论。
+
+- [Standards原报告](evidence/t14-positive-r01-standards-report.md)与[原简报](evidence/t14-positive-r01-standards-brief.md)：PASS，硬规范0/heuristic0。隔离worktree t3-99361cc6，branch t3/t14-positive-review，首尾clean。
+- [Spec原报告](evidence/t14-positive-r01-spec-report.md)与[原简报](evidence/t14-positive-r01-spec-brief.md)：PASS_WITH_LIMITS，missing/partial0、scope creep0、实现错误0。隔离审查分支t3/t14-opening-authorization-review，首尾clean。
+
+两位实际模型均codex/gpt-6.1-sol Medium/default，独立于开发，只读核规范、完整diff、真实源码/迁移/测试与红绿灯；没有重跑测试、写入或再委派。主执行已读取完整平台原结果并核版本/范围，当前无待整改发现。Spec确认本轮新@2、已知日历/独立开盘、末端截止、撤销/消费串行化、Plan/State与恢复边界符合授权；保留State仅Genesis v0及所有真实业务UNKNOWN限制。
+
+本次收尾只增加原简报/报告及交付/PR状态文本，代码/测试/迁移/依赖/CI配置相对37f67a31不变。主执行按Git Workflow§6.1核对文本不扩大规格、授权或验收，原两轴结论对当前实现继续适用；文档新HEAD与受审SHA不同，不冒称审核者审过后续文档。最终完整HEAD和CI/Premerge核对记入PR及调度回执；新HEAD CI须独立成功，当前不先宣称Premerge或Merge。
+
+模型表现与后续建议：正向B冻结值契约源码/测试原字节整合，1次格式自修；Sol金融安全/PIT/事务和集成，json漏导入、时间格式断言及静态自修原失败保留。
+两轴Sol独审0发现，复用适用证据；Token/费用/可靠总耗时UNKNOWN，不按平台配置推定后端能力。
+类似冻结纯局部包可继续优先评估DeepSeek High，Authority/金融关键规则/跨模块恢复由Sol主导。
+本票验收之后停止，不自动启动T15/T16或清理归档。
