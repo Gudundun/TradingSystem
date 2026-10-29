@@ -13,3 +13,5 @@ D&E新增独立de.opening-observation@1，不使用事后完整日线open冒充0
 R01独立两轴：新base a72ca72de3e726abc2bfb4a96e5b924efd922e13→37f67a31cfe56e821a29af46f4a0eb6d85380091完整2提交/48文件，Standards PASS / Spec PASS_WITH_LIMITS，各0发现；原简报/报告存evidence/t14-positive-r01-*。两位Sol仅只读未重跑测试，State仅Genesis v0。后续只保存审核文档，主执行单独核对SHA变化与文档适用性；最终HEAD CI独立绑定后再作Premerge，不自动Merge。
 
 CI修正：b1cd760双CI失败，PR CI1076passed/39setup errors，后续health/precommit跳过。0018新增两张D&E表未从旧schema保留测试中单独区分，导致旧结构指纹比较失败；Sol补适配，只精确排除这两张新增表，所有旧表/列/行比较保留，另核新表存在及97表总数。原失败保留；受影响3模块+迁移40passed/73.44s，precommit四项通过。运行代码/迁移/权限价格期限均未改，新测试增量独审及新SHA CI待核。
+
+修正后R03独审已完成，绑定原base→d36939f0327da32b47b16179e13a5c51c857011b：Standards PASS / Spec PASS_WITH_LIMITS，各0发现，R01未变代码覆盖+本次9文件增量共同覆盖。R02曾因用量限制失败，回执保留；同Provider/同模型一次重试后完成，未换路由/付费。原简报报告及限制存evidence/t14-positive-r03-*。后续仅文档保存与主执行适用性核对，最终HEAD CI须独立成功，不自动Merge。

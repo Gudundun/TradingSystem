@@ -156,3 +156,16 @@ b1cd760fbf96e332aed7e0982acfe16619a29aa7的[PR CI40878147157](https://github.com
 最小修正只改tests/test_governance.py、test_model_gateway.py：表/列指纹仅精确排除上述两张本轮新增D&E表，其余旧表结构、每一行哈希和断言仍原样；新表在既有空库/重入测试单独核对存在，97表总数断言保留。没有skip/xfail、没有删除旧数据比较，没有修改运行代码、迁移、授权/价格/期限或生产参数。
 
 [受影响复验](evidence/t14-positive-migration-green.txt)40passed/73.44s（原39项+空库重入/新表1项），-W error；[precommit](evidence/t14-positive-migration-precommit.txt)四项通过。旧正向运行代码与R01覆盖仍适用；新测试保护范围改变须补独立核验，新SHA完整CI另绑，不用这40项代替全量checks。
+
+## CI 修正后的独立复核完成
+
+R02两轴因Provider usage limit执行失败，未形成结论；[失败回执](evidence/t14-positive-r02-usage-failure.md)及原会话保留，不记PASS或0发现。用户Continue后，仅在原codex/gpt-6.1-sol Medium/default上各重试一次新任务，没有切Provider/模型或购买额度。
+
+R03固定base a72ca72de3e726abc2bfb4a96e5b924efd922e13→候选d36939f0327da32b47b16179e13a5c51c857011b：
+
+- [Standards原报告](evidence/t14-positive-r03-standards-report.md)／[原简报](evidence/t14-positive-r03-standards-brief.md)：PASS，硬规范0/heuristic0。
+- [Spec原报告](evidence/t14-positive-r03-spec-report.md)／[原简报](evidence/t14-positive-r03-spec-brief.md)：PASS_WITH_LIMITS，missing/partial0、scope creep0、实现错误0。
+
+两位实现外的独立审核均亲读R01简报报告，核src/迁移/scripts/依赖/CI未变，复用R01完整代码覆盖，并独立审完b1cd760..d36939f全部9文件增量，共同覆盖修正后版本。确认两个新de表精确过滤，旧结构/每表行哈希/断言仍保留，新表另验存在及发布/回滚/恢复；未见白名单掩盖旧记录变化或需运行代码修复的依据。只读未重跑测试，Standards无完整原日志时采用Git摘录并披露限制。主执行已读取完整平台报告及实际绑定，无待修发现；原失败不抹去，不记零返工。
+
+本次后续仅保存失败/审核简报报告和状态，代码/测试/迁移/依赖/CI对受审d36939f不变；主执行按Git Workflow§6.1核文档未扩大规格/授权/验收，原结论继续适用于当前实现。新文档HEAD不是d36939f，最终SHA适用性与checks在PR/调度回执单独记录，不冒称审核者审过后续文档。最终CI未独立成功前不作Premerge。范围仍为单标的SYNTHETIC/TEST SHADOW、Genesis v0，真实业务UNKNOWN限制不变。
