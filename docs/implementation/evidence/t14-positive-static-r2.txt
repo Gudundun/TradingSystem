@@ -1,0 +1,133 @@
+E501 Line too long (101 > 100)
+  --> migrations\versions\0018_target_opening_fill.py:22:101
+   |
+20 |     );
+21 |     CREATE TABLE de.opening_outbox (
+22 |       id text PRIMARY KEY, observation_id text NOT NULL UNIQUE REFERENCES de.opening_observations(id)
+   |                                                                                                     ^
+23 |     );
+24 |     CREATE TABLE execution.fill_inputs (
+   |
+
+F821 Undefined name `json`
+   --> src\trading_system\de\opening\infrastructure.py:109:41
+    |
+107 |                 "key": inputs["record_key"],
+108 |                 "hash": hashlib.sha256(raw).hexdigest(),
+109 |                 "event": hashlib.sha256(json.dumps({
+    |                                         ^^^^
+110 |                     "instrument": record.instrument_ref.model_dump(),
+111 |                     "calendar": record.calendar_ref.model_dump(),
+    |
+
+E501 Line too long (102 > 100)
+  --> tests\test_target_opening_fill_integration.py:55:101
+   |
+53 |         while target.weekday() >= 5:
+54 |             target += timedelta(days=1)
+55 |         self.target = datetime.combine(target, time(9, 30), ZoneInfo("Asia/Shanghai")).astimezone(UTC)
+   |                                                                                                     ^^
+56 |         self.cutoff = self.target + timedelta(minutes=5)
+57 |         self.pcr = PlanHarness(h)
+   |
+
+E501 Line too long (105 > 100)
+  --> tests\test_target_opening_fill_integration.py:97:101
+   |
+95 |         head = self.registration.head()
+96 |         assert head is not None
+97 |         ref = self.registration.activate_test(self.version, expected_generation=head.generation, **ACTOR)
+   |                                                                                                     ^^^^^
+98 |         self.approvals = ApprovalStore(h.engine, h.cas, "TEST", self.pcr.cap,
+99 |             ApprovalPolicyStore(h.engine, h.cas, "TEST", h.redactor), h.redactor, calendars=self.pcr.market)
+   |
+
+E501 Line too long (108 > 100)
+   --> tests\test_target_opening_fill_integration.py:99:101
+    |
+ 97 |         ref = self.registration.activate_test(self.version, expected_generation=head.generation, **ACTOR)
+ 98 |         self.approvals = ApprovalStore(h.engine, h.cas, "TEST", self.pcr.cap,
+ 99 |             ApprovalPolicyStore(h.engine, h.cas, "TEST", h.redactor), h.redactor, calendars=self.pcr.market)
+    |                                                                                                     ^^^^^^^^
+100 |         self.ar = PostgresRuntime(h.engine, "TEST", definitions=frozenset({APPROVAL_DEF}),
+101 |                                   capabilities={APPROVAL_OP: self.approvals})
+    |
+
+E501 Line too long (110 > 100)
+   --> tests\test_target_opening_fill_integration.py:105:101
+    |
+103 |                    "decision_id": str(uuid4()), "path": "AUTO", **self.binding,
+104 |                    "policy_snapshot_ref": ref, "display_ref": None, "disposition": None}
+105 |         run = self.ar.admit_operation(str(uuid4()), APPROVAL_DEF, APPROVAL_OP, self.ac, BUDGET, h.clock.now())
+    |                                                                                                     ^^^^^^^^^^
+106 |         Runtime(self.ar).tick(run, h.clock.now(), Event())
+107 |         assert self.ar.status(run)["state"] == "SUCCEEDED"
+    |
+
+E501 Line too long (107 > 100)
+   --> tests\test_target_opening_fill_integration.py:121:101
+    |
+119 |         eh = self.policies.head()
+120 |         assert eh is not None
+121 |         self.execution_policy = self.policies.activate_test(ev, expected_generation=eh.generation, **ACTOR)
+    |                                                                                                     ^^^^^^^
+122 |         self.fills = FillStore(h.engine, "TEST", self.approvals, self.openings, self.policies, h.redactor)
+123 |         self.runtime = PostgresRuntime(h.engine, "TEST", definitions=frozenset({DEFINITION}),
+    |
+
+E501 Line too long (106 > 100)
+   --> tests\test_target_opening_fill_integration.py:122:101
+    |
+120 |         assert eh is not None
+121 |         self.execution_policy = self.policies.activate_test(ev, expected_generation=eh.generation, **ACTOR)
+122 |         self.fills = FillStore(h.engine, "TEST", self.approvals, self.openings, self.policies, h.redactor)
+    |                                                                                                     ^^^^^^
+123 |         self.runtime = PostgresRuntime(h.engine, "TEST", definitions=frozenset({DEFINITION}),
+124 |                                        capabilities={OPERATION: self.fills})
+    |
+
+E501 Line too long (106 > 100)
+   --> tests\test_target_opening_fill_integration.py:144:101
+    |
+142 |         self.patch.setattr(self.openings, "_now", lambda c: self.target + timedelta(seconds=delay))
+143 |         run = self.oruntime.admit_operation(str(uuid4()), OPEN_DEF, OPEN_OP,
+144 |             {"record_key": self.h.cas.put_bytes(json.dumps(source).encode())}, BUDGET, self.h.clock.now())
+    |                                                                                                     ^^^^^^
+145 |         Runtime(self.oruntime).tick(run, self.h.clock.now(), Event())
+146 |         assert self.oruntime.status(run)["state"] == "SUCCEEDED"
+    |
+
+E501 Line too long (104 > 100)
+   --> tests\test_target_opening_fill_integration.py:181:101
+    |
+179 |     h = Harness(research, monkeypatch)
+180 |     assert h.auth["contract_version"] == "approval.target-opening-authorization@2"
+181 |     assert h.auth["valid_from"] == h.target.isoformat() and h.auth["expires_at"] == h.cutoff.isoformat()
+    |                                                                                                     ^^^^
+182 |     assert "price" not in h.auth["target_opening"]
+183 |     assert datetime.fromisoformat(h.auth["issued_at"]) < h.target
+    |
+
+E501 Line too long (104 > 100)
+   --> tests\test_target_opening_fill_integration.py:244:101
+    |
+242 |     h.approvals.revoke(h.ac["decision_id"], str(uuid4()), "SYNTHETIC after published Fill")
+243 |     with research.engine.begin() as c:
+244 |         c.execute(text("UPDATE workflow.attempts SET lease_until=clock_timestamp()-interval '1 second' "
+    |                                                                                                     ^^^^
+245 |                        "WHERE id=:id"), {"id": claim.attempt_id})
+246 |     h.runtime.recover(research.clock.now())
+    |
+
+E501 Line too long (101 > 100)
+   --> tests\test_target_opening_fill_integration.py:262:101
+    |
+260 |     runs = [h.admit(command) for command in commands]
+261 |     with ThreadPoolExecutor(max_workers=2) as pool:
+262 |         list(pool.map(lambda run: Runtime(h.runtime).tick(run, research.clock.now(), Event()), runs))
+    |                                                                                                     ^
+263 |     results = [h.fills.result(command["execution_id"]) for command in commands]
+264 |     assert sum(r["fill_count"] for r in results) == 1
+    |
+
+Found 13 errors (1 fixed, 12 remaining).

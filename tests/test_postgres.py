@@ -68,7 +68,7 @@ def test_migration_from_empty_and_reentrant(settings: Settings) -> None:
                 ),
                 {"schemas": list(SCHEMAS)},
             )
-            assert business_tables == 91  # T13 (87) + T14 refusal history (4)
+            assert business_tables == 97  # T14 refusal (91) + target opening/Fill (6)
     finally:
         engine.dispose()
 

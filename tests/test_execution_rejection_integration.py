@@ -149,7 +149,23 @@ def test_formal_five_minute_authorization_at_next_day_is_zero_fill(
         tables = set(
             c.scalars(text("SELECT tablename FROM pg_tables WHERE schemaname='execution'"))
         )
-        assert tables == {"inputs", "assessments", "publications", "outbox"}
+        assert tables == {
+            "inputs",
+            "assessments",
+            "publications",
+            "outbox",
+            "fill_inputs",
+            "fill_results",
+            "fills",
+            "fill_outbox",
+        }
+        assert (
+            c.scalar(
+                text("SELECT count(*) FROM execution.fills WHERE authorization_id=:id"),
+                {"id": auth["authorization_ref"]["object_id"]},
+            )
+            == 0
+        )
     # Technical workflow completion means the refusal was saved, never a Fill.
     assert h.runtime.status(run)["state"] == "SUCCEEDED"
 

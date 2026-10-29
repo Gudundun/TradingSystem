@@ -1,0 +1,12 @@
+E501 Line too long (101 > 100)
+  --> migrations\versions\0018_target_opening_fill.py:21:101
+   |
+19 |     );
+20 |     CREATE TABLE de.opening_outbox (
+21 |       id text PRIMARY KEY, observation_id text NOT NULL UNIQUE REFERENCES de.opening_observations(id)
+   |                                                                                                     ^
+22 |     );
+23 |     CREATE TABLE execution.fill_inputs (
+   |
+
+Found 2 errors (1 fixed, 1 remaining).

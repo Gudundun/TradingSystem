@@ -16,6 +16,7 @@ from trading_system.approval.contracts import (
     DEFINITION,
     ApprovalCommand,
     ApprovalPolicyReader,
+    CalendarReader,
     PlanReader,
 )
 from trading_system.approval.infrastructure import DisplayStore, encoded
@@ -60,9 +61,11 @@ class ApprovalStore:
         plans: PlanReader,
         policies: ApprovalPolicyReader,
         redactor: SecretRedactor,
+        calendars: CalendarReader | None = None,
     ) -> None:
         self.displays = DisplayStore(engine, cas, environment, plans, redactor)
         self.engine, self.plans, self.policies, self.redactor = engine, plans, policies, redactor
+        self.calendars = calendars
 
     def _lock(self, c: Connection, identity: str) -> None:
         c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:id,13))"), {"id": identity})
@@ -90,12 +93,20 @@ class ApprovalStore:
             if command.display_ref.version != "1":
                 raise ValueError("Exact display version required")
             display = self.displays.read_in(c, command.display_ref.object_id)
-        return {
+        result = {
             "command": command.model_dump(mode="json"),
             "policy": policy,
             "plan_input": plan,
             "display": display,
         }
+        if policy["method"] == "approval.synthetic-target-opening@2":
+            if self.calendars is None:
+                raise ValueError("Target opening requires the calendar Owner port")
+            result["opening_calendar"] = self.calendars.read_calendar(
+                c, policy["parameters"]["calendar_ref"]
+            )
+            result["opening_basis"] = self.calendars.read_snapshot(c, plan["plan"]["market_ref"])
+        return result
 
     def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
         c = cast(Connection, transaction)

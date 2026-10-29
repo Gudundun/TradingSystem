@@ -1,0 +1,107 @@
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-1bc597a9-1a4b-4ba3-b06a-e15f39c341e0\\runtime", "--port", "53929"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T14-20261029-153300\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+..FF.{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-1bc597a9-1a4b-4ba3-b06a-e15f39c341e0\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+================================== FAILURES ===================================
+_ test_opening_source_rollback_and_same_completion_recovery[opening_observations] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001F4E35D1590>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001F4E3489A30>
+table = 'opening_observations'
+
+    @pytest.mark.parametrize("table", ["opening_observations", "opening_outbox"])
+    def test_opening_source_rollback_and_same_completion_recovery(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+        table: str,
+    ) -> None:
+        h = Harness(research, monkeypatch)
+        value = h.source()
+        monkeypatch.setattr(h.openings, "_now", lambda c: h.target + timedelta(seconds=2))
+        run = h.oruntime.admit_operation(
+            str(uuid4()),
+            OPEN_DEF,
+            OPEN_OP,
+            {"record_key": research.cas.put_bytes(json.dumps(value).encode())},
+            BUDGET,
+            research.clock.now(),
+        )
+        claim = h.oruntime.claim(run, research.clock.now())
+        assert claim is not None
+    
+        def fail(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+            if "INSERT INTO de." + table + " " in statement:
+                raise RuntimeError("SYNTHETIC source publication crash")
+    
+        event.listen(research.engine, "before_cursor_execute", fail)
+        try:
+            with pytest.raises(RuntimeError):
+                h.oruntime.publish(claim, research.clock.now())
+        finally:
+            event.remove(research.engine, "before_cursor_execute", fail)
+        h.oruntime.publish(claim, research.clock.now())
+        with research.engine.begin() as c:
+            read = h.openings.read_opening(c, {"object_id": value["identity"], "version": "1"})
+>       assert read["observation"] == value
+E       AssertionError: assert {'contract_ve...n': '1'}, ...} == {'contract_ve...e954c9'}, ...}
+E         
+E         Omitting 15 identical items, use -vv to show
+E         Differing items:
+E         {'provenance': {'provider': 'SYNTHETIC', 'source_version': 'opening-fixture-v1', 'source_locator': 'SYNTHETIC:opening:row:1', 'raw_key': 'sha256/d1/d146f122ee5d37d4d8976d350d13543606248f609c3c5ffdd97171f849e4eade', ...}} != {'provenance': {'provider': 'SYNTHETIC', 'source_version': 'opening-fixture-v1', 'source_locator': 'SYNTHETIC:opening:row:1', 'raw_key': 'sha256/d1/d146f122ee5d37d4d8976d350d13543606248f609c3c5ffdd97171f849e4eade', ...}}
+E         {'market_at': '2026-10-30T01:30:00Z'} != {'market_at': '2026-10-30T01:30:00+00:00'}
+E         Use -v to get more diff
+
+tests\test_target_opening_fill_integration.py:463: AssertionError
+__ test_opening_source_rollback_and_same_completion_recovery[opening_outbox] __
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001F4E27B8FC0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001F4E27599D0>
+table = 'opening_outbox'
+
+    @pytest.mark.parametrize("table", ["opening_observations", "opening_outbox"])
+    def test_opening_source_rollback_and_same_completion_recovery(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+        table: str,
+    ) -> None:
+        h = Harness(research, monkeypatch)
+        value = h.source()
+        monkeypatch.setattr(h.openings, "_now", lambda c: h.target + timedelta(seconds=2))
+        run = h.oruntime.admit_operation(
+            str(uuid4()),
+            OPEN_DEF,
+            OPEN_OP,
+            {"record_key": research.cas.put_bytes(json.dumps(value).encode())},
+            BUDGET,
+            research.clock.now(),
+        )
+        claim = h.oruntime.claim(run, research.clock.now())
+        assert claim is not None
+    
+        def fail(conn: Any, cursor: Any, statement: str, *args: Any) -> None:
+            if "INSERT INTO de." + table + " " in statement:
+                raise RuntimeError("SYNTHETIC source publication crash")
+    
+        event.listen(research.engine, "before_cursor_execute", fail)
+        try:
+            with pytest.raises(RuntimeError):
+                h.oruntime.publish(claim, research.clock.now())
+        finally:
+            event.remove(research.engine, "before_cursor_execute", fail)
+        h.oruntime.publish(claim, research.clock.now())
+        with research.engine.begin() as c:
+            read = h.openings.read_opening(c, {"object_id": value["identity"], "version": "1"})
+>       assert read["observation"] == value
+E       AssertionError: assert {'contract_ve...n': '1'}, ...} == {'contract_ve...92991f'}, ...}
+E         
+E         Omitting 15 identical items, use -vv to show
+E         Differing items:
+E         {'provenance': {'provider': 'SYNTHETIC', 'source_version': 'opening-fixture-v1', 'source_locator': 'SYNTHETIC:opening:row:1', 'raw_key': 'sha256/d1/d146f122ee5d37d4d8976d350d13543606248f609c3c5ffdd97171f849e4eade', ...}} != {'provenance': {'provider': 'SYNTHETIC', 'source_version': 'opening-fixture-v1', 'source_locator': 'SYNTHETIC:opening:row:1', 'raw_key': 'sha256/d1/d146f122ee5d37d4d8976d350d13543606248f609c3c5ffdd97171f849e4eade', ...}}
+E         {'market_at': '2026-10-30T01:30:00Z'} != {'market_at': '2026-10-30T01:30:00+00:00'}
+E         Use -v to get more diff
+
+tests\test_target_opening_fill_integration.py:463: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_target_opening_fill_integration.py::test_opening_source_rollback_and_same_completion_recovery[opening_observations]
+FAILED tests/test_target_opening_fill_integration.py::test_opening_source_rollback_and_same_completion_recovery[opening_outbox]
+2 failed, 3 passed, 10 deselected in 48.12s

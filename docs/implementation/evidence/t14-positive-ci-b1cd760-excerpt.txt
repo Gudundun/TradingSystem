@@ -1,0 +1,56 @@
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3811157Z _ ERROR at setup of test_freeze_new_head_old_run_recovery_and_exact_reevaluation _
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3811939Z 
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3812112Z     @pytest.fixture(scope="module")
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3812638Z     def governance_env() -> Iterator[dict[str, str]]:
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3813151Z         root, binary, env = provision()
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3813724Z         try:
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3814066Z             migrate(env, "0006_model_gateway")
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3814539Z             seed = """from datetime import UTC,datetime
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3814968Z     from threading import Event
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3815444Z     from trading_system.platform.config import load_settings
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3816027Z     from trading_system.platform.database import open_engine
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3816642Z     from trading_system.platform.secrets import EnvironmentSecrets
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3817254Z     from trading_system.workflow.infrastructure import PostgresRuntime
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3817771Z     from trading_system.workflow.contracts import ExecutionPolicy
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3818284Z     from trading_system.workflow.application import Runtime
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3818747Z     e=open_engine(load_settings(),EnvironmentSecrets())
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3819372Z     s=PostgresRuntime(e,'TEST')
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3819726Z     n=datetime.now(UTC)
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3820098Z     r=s.admit('t07-preserve-t02',7,ExecutionPolicy(3,600,30,0),n)
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3820544Z     for _ in range(2): Runtime(s).tick(r,n,Event())
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3821018Z     assert s.status(r)['state']=='SUCCEEDED'
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3821380Z     e.dispose()
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3821660Z     """
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3821989Z             private([sys.executable, "-c", seed], env)
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3822438Z             fingerprint = """import hashlib,json
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3822838Z     from sqlalchemy import text
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3823271Z     from trading_system.platform.config import load_settings
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3824258Z     from trading_system.platform.database import open_engine
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3824894Z     from trading_system.platform.secrets import EnvironmentSecrets
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3825479Z     e=open_engine(load_settings(),EnvironmentSecrets())
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3825937Z     with e.connect() as c:
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3826527Z      tables=c.execute(text("SELECT table_schema,table_name FROM information_schema.tables "
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3827331Z      "WHERE table_schema IN ('workflow','de','platform','model') ORDER BY 1,2")).all()
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3828099Z      print(c.execute(text("SELECT table_schema,table_name,column_name,data_type FROM "
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3839335Z      "information_schema.columns WHERE table_schema IN ('workflow','de','platform','model') "
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3840217Z      "ORDER BY 1,2,3")).all())
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3840630Z      for s,t in tables:
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3841248Z       rows=c.execute(text('SELECT row_to_json(t)::text FROM '+s+'.'+t+' t')).scalars()
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3842157Z       print(s+'.'+t,hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest())
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3842842Z     e.dispose()
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3843122Z     """
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3843417Z             before = private([sys.executable, "-c", fingerprint], env)
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3843769Z             migrate(env)
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3844032Z             migrate(env)
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3844368Z >           assert before == private([sys.executable, "-c", fingerprint], env)
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3844827Z E           assert "[('de', 'evi...06b94b4b687\n" == "[('de', 'evi...06b94b4b687\n"
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3845180Z E             
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3845510Z E             Skipping 2822 identical leading characters in diff, use -v to show
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3874969Z E             -  ('de', 'opening_observations', 'attempt_id', 'text'), ('de', 'opening_observations', 'completion_id', 'text'), ('de', 'opening_observations', 'content_hash', 'text'), ('de', 'opening_observations', 'event_identity', 'text'), ('de', 'opening_observations', 'id', 'text'), ('de', 'opening_observations [long schema diff omitted in excerpt; full original retained locally and at CI URL]
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3913483Z E             ?           ^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^ ^^ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ [long schema diff omitted in excerpt; full original retained locally and at CI URL]
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3944783Z E             +  ('de', 'outbox', 'id', 'text'), ('de', 'outbox', 'result_id', 'text'), ('de', 'publications', 'attempt_id', 'text'), ('de', 'publications', 'completion_id', 'text'), ('de', 'publications', 'id', 'text'), ('de', 'publications', 'published_at', 'timestamp with time zone'), ('de', 'publications', 'res [long schema diff omitted in excerpt; full original retained locally and at CI URL]
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3977143Z E             ?           ^^ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^ ^^^^^^^^^^^^^^^^^^^^^^^^ ^^^^^^^^^^^^^^^^ [long schema diff omitted in excerpt; full original retained locally and at CI URL]
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3978641Z E               de.evidence 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:25.3980153Z E               de.extraction_candidates 4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:26.1520963Z ##[error]Process completed with exit code 1.
+quality	Full tests including real PostgreSQL migration	2026-10-29T13:13:26.1509326Z ================= 1076 passed, 39 errors in 693.25s (0:11:33) ==================

@@ -27,6 +27,10 @@ from trading_system.workflow.infrastructure import PostgresRuntime
 
 
 def execution_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    if args.command.startswith(("execution-fill", "execution-opening")):
+        from trading_system.fill_cli import fill_command
+
+        return fill_command(args, parser)
     if args.command in {"execution-policy", "execution-assess"} and args.command_file is None:
         parser.error("Explicit scenario command file required")
     engine = None

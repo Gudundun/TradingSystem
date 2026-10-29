@@ -1,0 +1,12 @@
+E501 Line too long (105 > 100)
+   --> tests\test_target_opening_fill_integration.py:423:101
+    |
+421 |     monkeypatch.setattr(h.openings, "_now", lambda c: h.target + timedelta(seconds=2))
+422 |     run = h.oruntime.admit_operation(str(uuid4()), OPEN_DEF, OPEN_OP,
+423 |         {"record_key": research.cas.put_bytes(json.dumps(value).encode())}, BUDGET, research.clock.now())
+    |                                                                                                     ^^^^^
+424 |     claim = h.oruntime.claim(run, research.clock.now())
+425 |     assert claim is not None
+    |
+
+Found 1 error.

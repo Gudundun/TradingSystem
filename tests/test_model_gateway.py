@@ -85,15 +85,20 @@ e=open_engine(load_settings(),EnvironmentSecrets())
 with e.connect() as c:
  print(c.execute(text(\"SELECT table_schema,table_name,column_name,data_type \"
  \"FROM information_schema.columns WHERE table_schema IN ('workflow','de','platform') \"
- \"ORDER BY 1,2,3\")).all())
+ \"AND NOT (table_schema='de' AND table_name IN \"
+ \"('opening_observations','opening_outbox')) ORDER BY 1,2,3\")).all())
  tables=c.execute(text("SELECT table_schema,table_name FROM information_schema.tables "
- "WHERE table_schema IN ('workflow','de','platform') ORDER BY 1,2")).all()
+ "WHERE table_schema IN ('workflow','de','platform') "
+ "AND NOT (table_schema='de' AND table_name IN "
+ "('opening_observations','opening_outbox')) ORDER BY 1,2")).all()
  for schema,table in tables:
   rows=c.execute(text('SELECT row_to_json(t)::text FROM '+schema+'.'+table+' t')).scalars()
   body=json.dumps(sorted(rows),separators=(',',':')).encode()
   print(schema+'.'+table,hashlib.sha256(body).hexdigest())
 e.dispose()
 """
+        # Preserve the old schema and every row; only T14's two explicit new
+        # D&E tables are excluded from equality with the 0005 baseline.
         before = private([sys.executable, "-c", script], env)
         migrate(env)
         migrate(env)

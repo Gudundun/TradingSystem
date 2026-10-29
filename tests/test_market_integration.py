@@ -305,6 +305,16 @@ def test_empty_migration_and_reentrant() -> None:
             engine = open_engine(settings, EnvironmentSecrets())
             with engine.connect() as c:
                 assert c.scalar(text("SELECT count(*) FROM de.market_versions")) == 0
+                assert list(
+                    c.scalars(
+                        text(
+                            "SELECT tablename FROM pg_tables WHERE "
+                            "schemaname='de' AND tablename IN "
+                            "('opening_observations','opening_outbox') "
+                            "ORDER BY tablename"
+                        )
+                    )
+                ) == ["opening_observations", "opening_outbox"]
                 assert (
                     c.scalar(
                         text(
@@ -312,7 +322,7 @@ def test_empty_migration_and_reentrant() -> None:
                             "table_schema NOT IN ('public','pg_catalog','information_schema')"
                         )
                     )
-                    == 91  # T13 (87) plus T14 refusal history (4).
+                    == 97  # T14 refusal (91) plus target opening/Fill (6).
                 )
             engine.dispose()
     finally:
