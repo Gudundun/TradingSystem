@@ -26,7 +26,7 @@ def windows_api(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_windows_sid_is_captured_from_os_not_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(local_operator, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(local_operator, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setenv("USERNAME", "forged-caller")
 
     def run(args: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -43,7 +43,7 @@ def test_windows_sid_is_captured_from_os_not_environment(monkeypatch: pytest.Mon
 def test_windows_unverifiable_identity_refused(
     output: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(local_operator, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(local_operator, "sys", SimpleNamespace(platform="win32"))
     monkeypatch.setattr(
         subprocess,
         "run",
@@ -54,6 +54,7 @@ def test_windows_unverifiable_identity_refused(
 
 
 def test_posix_uses_effective_uid(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(local_operator, "sys", SimpleNamespace(platform="linux"))
     monkeypatch.setattr(local_operator, "os", SimpleNamespace(name="posix", geteuid=lambda: 1017))
     assert local_operator.local_principal() == "posix-uid:1017"
 

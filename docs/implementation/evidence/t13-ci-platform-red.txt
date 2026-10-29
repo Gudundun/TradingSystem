@@ -1,0 +1,3 @@
+src\trading_system\platform\local_operator.py:19: error: Module has no attribute "windll"  [attr-defined]
+src\trading_system\platform\local_operator.py:34: error: Unused "type: ignore" comment  [unused-ignore]
+Found 2 errors in 1 file (checked 1 source file)

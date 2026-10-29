@@ -33,3 +33,11 @@ Sol补充 `PlanStore.approval_input` 公共端口，复用正式Owner的完整Pl
 最终[r2](evidence/t13-display-r2.txt) **143passed/55.06s**，`-W error`；覆盖正式链路、Windows真实CLI输出字节与跨进程读取、Plan新版本阻断旧当前展示但历史不变、撤销政策、CAS损坏、append-only、输出失败/提交失败不落回执、既有PCR CLI及Genesis跨迁移。没有调用真实行情/云模型或产生新的ModelRun。相同代码树全库Ruff check/format与strict mypy158文件通过；未本地重复全库PG回归，精确候选CI另核。当前无完整T13独审结论或Premerge通过声明。
 
 [pre-commit](evidence/t13-partial-precommit.txt)四项通过。原始r0日志保留pytest输出中的3处行尾空格，未为消除`git diff --check`提示而改写失败原件；排除该原始日志后其余暂存差异检查无空白错误。完整T13独立两轴审查延至参数采用和主链完成后，避免把局部呈现审查冒充完整授权验收。
+
+## Draft CI平台类型检查修复
+
+Draft PR34首次HEAD=`93db9dbb0e51a756977feef3a8ee215969c0b35b`。PR CI40812368008在Linux mypy失败，[原日志](evidence/t13-ci-93db9db-failure.txt)保留两错：ctypes.windll不存在、Windows平台忽略注释在Linux冗余。迁移/全测试/DEV health因此SKIPPED，不能报告通过。
+
+[最小复现](evidence/t13-ci-platform-red.txt)为 `uv run --locked mypy --platform linux src/trading_system/platform/local_operator.py`，确定性复现完全相同两错。根因为os.name不是本工具可识别的静态平台分支；错误已明确且一文件复现，未额外增加假设枚举/运行日志。改为sys.platform==win32，移除平台专用ignore，并调整已有测试的平台注入。身份来源、拒绝任意caller身份字符串与权限边界未改变，无新框架或检查放宽。
+
+修复后单文件Linux/Windows类型检查均通过；[全库Linux](evidence/t13-ci-platform-linux-green.txt)与[全库Windows](evidence/t13-ci-platform-win32-green.txt)各158文件通过；身份+架构36passed，目标Ruff/format通过。未重复PG展示组合：改动仅平台静态分支与测试注入，既有143passed仍只覆盖原代码树；新SHA完整CI待平台事件。测试权限/AUTO/有效期决定仍未采用，Draft和完整独审/Premerge状态不变。

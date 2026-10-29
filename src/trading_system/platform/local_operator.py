@@ -10,11 +10,12 @@ import io
 import os
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 
 def local_principal() -> str:
-    if os.name == "nt":
+    if sys.platform == "win32":
         directory = ctypes.create_unicode_buffer(32768)
         length = ctypes.windll.kernel32.GetSystemDirectoryW(directory, len(directory))
         if not 0 < length < len(directory):
@@ -31,5 +32,5 @@ def local_principal() -> str:
             raise ValueError("Unverifiable Windows local identity")
         return "windows-sid:" + rows[0][1]
     if os.name == "posix":
-        return "posix-uid:" + str(os.geteuid())  # type: ignore[attr-defined]
+        return "posix-uid:" + str(os.geteuid())
     raise ValueError("Unsupported local identity platform")

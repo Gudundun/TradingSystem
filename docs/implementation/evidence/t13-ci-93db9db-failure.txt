@@ -1,0 +1,10 @@
+quality	Run uv run --locked mypy	﻿2026-10-29T03:29:14.4995279Z ##[group]Run uv run --locked mypy
+quality	Run uv run --locked mypy	2026-10-29T03:29:14.4995932Z ^[[36;1muv run --locked mypy^[[0m
+quality	Run uv run --locked mypy	2026-10-29T03:29:14.5028107Z shell: /usr/bin/bash -e {0}
+quality	Run uv run --locked mypy	2026-10-29T03:29:14.5028379Z env:
+quality	Run uv run --locked mypy	2026-10-29T03:29:14.5028635Z   UV_CACHE_DIR: /home/runner/work/_temp/setup-uv-cache
+quality	Run uv run --locked mypy	2026-10-29T03:29:14.5028978Z ##[endgroup]
+quality	Run uv run --locked mypy	2026-10-29T03:29:17.2437331Z src/trading_system/platform/local_operator.py:19: error: Module has no attribute "windll"  [attr-defined]
+quality	Run uv run --locked mypy	2026-10-29T03:29:17.2456838Z src/trading_system/platform/local_operator.py:34: error: Unused "type: ignore" comment  [unused-ignore]
+quality	Run uv run --locked mypy	2026-10-29T03:29:23.6723980Z Found 2 errors in 1 file (checked 158 source files)
+quality	Run uv run --locked mypy	2026-10-29T03:29:23.7063719Z ##[error]Process completed with exit code 1.
