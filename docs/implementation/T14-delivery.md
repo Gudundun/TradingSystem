@@ -73,3 +73,19 @@ B 自修3次：fixture引用别名、导入排序、格式；没有环境失败�
 完整本阶段原base→固定候选独立Standards/Spec和新SHA CI仍待执行；本段不是Premerge声明。整体T14仍PARTIAL/BLOCKED：正向Fill/权限生命周期变更未授权；真实市场与开盘时刻、真实身份/AUTO/Strict PIT/上游全链跨DB时区恢复和投资价值UNKNOWN。
 
 最终增量[边界复验](evidence/t14-stage-boundaries-final.txt)43passed/23.24s：42项计算契约（含到期独占边界）及1项实际PG并发幂等/append-only验证。既有6项PG主链与CLI/迁移有效证据复用，未重复无关全套；[阶段precommit](evidence/t14-stage-precommit.txt)四项通过。下一步固定候选并从原base完整差异独审，CI按新SHA另核。
+
+## R01 两轴独审完成（限定阶段）
+
+审核固定原base `d1dd0fecb0bbc0b8e2a93008030b5977a54309b9` →候选 `c4cb3520f31031948a03e171310d42e1025c90cd`，完整39文件/3提交；不是只审阶段最后提交。
+
+- [Standards原报告](evidence/t14-r01-standards-report.md)：PASS，硬规则0/heuristic0；[原简报](evidence/t14-r01-standards-brief.md)。平台隔离worktree t3-a32e7549，branch t3/t14-standards-review、首尾clean；实际codex/gpt-6.1-sol、Medium/default。
+- [Spec原报告](evidence/t14-r01-spec-report.md)：PASS_WITH_LIMITS，0发现；[原简报](evidence/t14-r01-spec-brief.md)。平台隔离worktree t3-35c4fd06，branch t3/t14-spec-review、clean；实际模型/选项同上。
+
+两个实现外的独立审核均亲读规范、完整diff、真实源码/测试/迁移/原始红绿灯；只读、未重跑测试。主执行已读取平台完整报告，复核所述范围及SHA一致，无待修发现。结论只支持采用后的计算/拒绝恢复阶段，不支持正向Fill或完整T14闭环。模型底层构建/Token/费用/可靠总耗时UNKNOWN。
+
+本次收尾只保存原审核简报/报告与本段状态，代码/测试/迁移/依赖/CI配置相对受审c4cb352无变化；主执行按Git Workflow§6.1核对文本不扩大规格、授权、完成或验收声明，原两轴结论继续适用于本阶段代码。文档提交与c4cb352不是相同SHA；发布后的完整HEAD与适用性最终核对记入PR/调度回复，不冒称两位审核者已审后续文档。新HEAD CI必须独立成功后才作限定阶段Premerge结论。
+
+模型表现与下一任务分配建议：B有候选解析实质实现贡献，3次自修；Sol承担公共接口/精度适配及本阶段金融契约/拒绝恢复，原失败均保留。
+两轴Sol独审0发现，复用有效测试；配置不等于后端能力，时间/Token/费用UNKNOWN。
+后续相近冻结纯局部包可继续优先评估DeepSeek High；金融关键规则/PIT/恢复继续由Sol主导。
+当前不自动启动下一票；正向Fill仍需另行明确采用权限生命周期方案。

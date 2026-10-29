@@ -9,3 +9,5 @@ T14 本次限定阶段交付显式 TEST 参数/费用试算、严格下一交易
 验证：复用原107项/B/Owner证据；本阶段单元/架构115passed；实际PG主链6passed，正式T13授权在下一交易日观察时钟下过期且零Fill、相同key并发、3发布边界回滚及撤销恢复均验证。CLI定向1passed（跨进程读取及拒绝退出码3），空库/重入迁移1passed；最终边界增量43passed，precommit四项通过。迁移0017新增4张拒绝历史表，bootstrap/health与表数同步91。原失败及修复归属见 docs/implementation/T14-delivery.md；新SHA CI及原base→阶段候选独立两轴审查待绑定。
 
 边界：仅TEST/SYNTHETIC；无真实行情/账户资金/收费服务，无T15重评、T16入账或PortfolioState更新，无清理归档。真实身份/AUTO/Strict PIT/投资价值及上游全链跨数据库时区恢复仍UNKNOWN。
+
+R01独立两轴已完成：固定原base d1dd0fecb0bbc0b8e2a93008030b5977a54309b9→c4cb3520f31031948a03e171310d42e1025c90cd完整39文件/3提交，Standards PASS / Spec PASS_WITH_LIMITS，各0发现。两位独立Sol只读核对源码与原证据，未重跑测试；原简报/报告存于evidence/t14-r01-*。后续仅文档收尾不改变代码/测试/迁移/依赖；主执行单独核对文档适用性。最终HEAD CI仍须独立绑定成功，当前不是完整T14或自动Merge授权。
