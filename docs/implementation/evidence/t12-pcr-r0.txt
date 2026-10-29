@@ -1,0 +1,1615 @@
+FFFFFFFFFFFFF........FFF                                                 [100%]
+================================== FAILURES ===================================
+__________ test_actual_chain_closure_atomic_actions_and_exact_replay __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002976F94CAD0>
+
+    def test_actual_chain_closure_atomic_actions_and_exact_replay(research: ResearchHarness) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+        with research.engine.connect() as c:
+            model_count = c.scalar(text("SELECT count(*) FROM model.calls"))
+>       result = h.finish(h.admit(command))
+                          ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:198:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='53618ae1-5866-46...FIRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 2, 188455, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': '53618ae1-5866-...909b2eaa', 'version': 0}, 'portfolio_run_id': '3fa8058a-c028-4a4e-b640-2b47909b2eaa', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T12-20261029-094000\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-2883cdc3-ed53-40af-a2d9-e9004319f06d\\runtime", "--port", "50077"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T12-20261029-094000\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+_________________ test_duplicate_intake_and_content_conflict __________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002976FFCCCD0>
+
+    def test_duplicate_intake_and_content_conflict(research: ResearchHarness) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+        key = str(uuid4())
+        with ThreadPoolExecutor(max_workers=2) as pool:
+>           runs = list(pool.map(lambda _: h.admit(command, key), range(2)))
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:224:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\_base.py:645: in result_iterator
+    yield _result_or_cancel(fs.pop())
+          ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\_base.py:312: in _result_or_cancel
+    return fut.result(timeout)
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\_base.py:454: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\_base.py:396: in __get_result
+    raise self._exception
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\thread.py:86: in run
+    result = ctx.run(self.task)
+             ^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\thread.py:73: in run
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+tests\test_pcr_integration.py:224: in <lambda>
+    runs = list(pool.map(lambda _: h.admit(command, key), range(2)))
+                                   ^^^^^^^^^^^^^^^^^^^^^
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='74a4c55a-cab0-47...FIRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 4, 559872, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': '74a4c55a-cab0-...2f2d2158', 'version': 0}, 'portfolio_run_id': '02786a7e-b3e7-4cc4-bee4-187d2f2d2158', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+___________ test_stale_expected_base_rejected_at_atomic_publication ___________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002977006A490>
+
+    def test_stale_expected_base_rejected_at_atomic_publication(research: ResearchHarness) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+        other = {**command, "plan_id": str(uuid4())}
+>       first, second = h.admit(command), h.admit(other)
+                        ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:238:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='6e98ec09-0083-4f...FIRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 6, 885077, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': '6e98ec09-0083-...9142d064', 'version': 0}, 'portfolio_run_id': '5358554c-b21c-4e8e-be78-8e339142d064', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+__________ test_new_policy_and_plan_versions_preserve_frozen_history __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002976F903950>
+
+    def test_new_policy_and_plan_versions_preserve_frozen_history(research: ResearchHarness) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:261:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='aabcd2c0-20d0-44...NFIRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 9, 45495, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': 'aabcd2c0-20d0-...0bfbe607', 'version': 0}, 'portfolio_run_id': '6ae5971c-8579-460d-9613-d7f00bfbe607', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[targets] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000029770121F30>
+table = 'targets'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:291:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='336c5099-a1fa-46...IRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 11, 193692, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': '336c5099-a1fa-...d23a7f52', 'version': 0}, 'portfolio_run_id': 'c9743bfc-c884-4bb5-a20b-a9b7d23a7f52', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[assessments] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000029770312450>
+table = 'assessments'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:291:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='0c641b7d-6e40-4b...IRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 13, 454822, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': '0c641b7d-6e40-...79c8db31', 'version': 0}, 'portfolio_run_id': '718b28d6-7a28-40e5-965a-4b9e79c8db31', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[evaluations] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002976F9D6030>
+table = 'evaluations'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:291:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='b1082523-466c-48...IRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 15, 574687, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': 'b1082523-466c-...1677751e', 'version': 0}, 'portfolio_run_id': '46cab893-2e7b-4bc2-8e68-44411677751e', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+__ test_failure_at_each_publication_boundary_rolls_back_then_recovers[plans] __
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000029770445BF0>
+table = 'plans'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:291:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='13859cd1-11e8-42...IRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 17, 885198, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': '13859cd1-11e8-...6d6b672a', 'version': 0}, 'portfolio_run_id': '1c916685-39e1-4bae-b4c9-701d6d6b672a', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[actions] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002976F93FA50>
+table = 'actions'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:291:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='c24d801b-7093-42...FIRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 20, 36191, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': 'c24d801b-7093-...d3e0c036', 'version': 0}, 'portfolio_run_id': '0911be0d-9002-442a-9f23-fa65d3e0c036', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[publications] _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000029770334B50>
+table = 'publications'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:291:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='a30cac02-e61d-42...IRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 22, 172258, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': 'a30cac02-e61d-...a852ae6b', 'version': 0}, 'portfolio_run_id': 'e2a0f681-68a7-4a00-b7b7-45aba852ae6b', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+_ test_failure_at_each_publication_boundary_rolls_back_then_recovers[outbox] __
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002976FF4D5E0>
+table = 'outbox'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:291:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='8e613257-b9b4-41...IRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 24, 375464, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': '8e613257-b9b4-...9b313e7e', 'version': 0}, 'portfolio_run_id': '63b427ee-8139-4a21-97ad-44319b313e7e', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+__ test_failure_at_each_publication_boundary_rolls_back_then_recovers[heads] __
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002976F9A6990>
+table = 'heads'
+
+    @pytest.mark.parametrize("table", [*PUBLISHED_TABLES, "heads"])
+    def test_failure_at_each_publication_boundary_rolls_back_then_recovers(
+        research: ResearchHarness,
+        table: str,
+    ) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:291:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='97e1e4ad-829c-4c...IRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 26, 529925, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': '97e1e4ad-829c-...615617a7', 'version': 0}, 'portfolio_run_id': 'd89028b0-cc7a-4705-8bb6-04ec615617a7', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+__ test_revoke_blocks_unpublished_but_reconciles_exact_published_completion ___
+
+research = <tests.test_research_integration.ResearchHarness object at 0x00000297702510F0>
+
+    def test_revoke_blocks_unpublished_but_reconciles_exact_published_completion(
+        research: ResearchHarness,
+    ) -> None:
+        h = Harness(research)
+        command, version = h.command()
+>       published_run = h.admit(command)
+                        ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:325:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='c655f9df-2d3a-4f...IRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 28, 650090, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': 'c655f9df-2d3a-...41a61196', 'version': 0}, 'portfolio_run_id': '92540f9e-d8ab-4530-9643-7ec041a61196', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+__________________ test_corrupt_frozen_input_cannot_publish ___________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x00000297705300F0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002976FDA71C0>
+
+    def test_corrupt_frozen_input_cannot_publish(
+        research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:381:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='7a289d9d-e096-43...IRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 47, 953006, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': '7a289d9d-e096-...1bd68b4c', 'version': 0}, 'portfolio_run_id': 'c158c20e-48e8-4b42-8c0d-40d81bd68b4c', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+__________ test_rule_floor_and_missing_market_are_not_silent_success __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x00000297702144B0>
+
+    def test_rule_floor_and_missing_market_are_not_silent_success(research: ResearchHarness) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       run = h.admit(command)
+              ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:403:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='b49312ab-2e73-4a...FIRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 50, 61764, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': 'b49312ab-2e73-...bf9b5503', 'version': 0}, 'portfolio_run_id': '536294fa-b3dc-4822-a78a-2a43bf9b5503', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+________________________ test_plan_history_append_only ________________________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002976FFFC4B0>
+
+    def test_plan_history_append_only(research: ResearchHarness) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+>       h.finish(h.admit(command))
+                 ^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:425:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:154: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:162: in freeze
+    frozen = self._resolve(c, command, admission=True)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:113: in _resolve
+    construct(command, frozen)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+command = ConstructionCommand(contract_version='pcr.construct@1', applicability='SYNTHETIC_TEST_ONLY', plan_id='39b42fd9-f40f-48...IRMED'), method='pcr.single-buy-genesis@1', as_of=datetime.datetime(2026, 10, 29, 2, 34, 52, 202287, tzinfo=TzInfo(0)))
+frozen = {'command': {'contract_version': 'pcr.construct@1', 'applicability': 'SYNTHETIC_TEST_ONLY', 'plan_id': '39b42fd9-f40f-...061b3f87', 'version': 0}, 'portfolio_run_id': 'c323a79e-0783-41e8-a72d-8d85061b3f87', 'environment': 'TEST', ...}, ...}
+
+    def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+        candidate = PortfolioCandidateHandoff.model_validate_json(
+            json.dumps(frozen["candidate"]["candidate"])
+        )
+        state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
+        parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
+        if (
+            candidate.direction != "BUY"
+            or command.declaration.operational_exposure != "NONE_CONFIRMED"
+            or candidate.instrument != "002594.SZ"
+            or state.environment != "TEST"
+            or state.state_ref != command.state_ref
+            or (
+                parameters.max_instrument_fraction,
+                parameters.max_risk_asset_fraction,
+                parameters.min_cash_fraction,
+            )
+            != (Decimal("0.10"), Decimal("0.10"), Decimal("0.90"))
+        ):
+            raise ValueError(
+                "Unsupported/unknown construction inputs; no successful no-feasible outcome"
+            )
+        market = frozen["market"]["snapshot"]
+        instrument, rule, calendar, bar = [member["record"]["data"] for member in market["members"]]
+        instrument = Instrument.model_validate(instrument)
+        rule = TradingRuleProfile.model_validate(rule)
+        calendar = TradingCalendar.model_validate(calendar)
+        bar = DailyBar.model_validate(bar)
+        if (
+            instrument.symbol != candidate.instrument
+            or market["session"]["status"] != "OPEN"
+            or calendar.session(bar.trade_date).status != "OPEN"
+            or bar.status != "TRADED"
+            or bar.close is None
+            or bar.price_basis != "UNADJUSTED"
+            or market["input"]["purpose"] != "TRADING_ACCOUNTING"
+            or not market["fixture"]
+        ):
+            raise ValueError("Missing/unsupported synthetic tradable market")
+        if (
+            state.positions
+            or state.currency != instrument.currency
+            or state.source != "LEDGER_PROJECTION"
+        ):
+            raise ValueError("Only formal CNY Genesis with no positions supported")
+        for value in (candidate.expires_at, datetime.fromisoformat(frozen["candidate"]["expires_at"])):
+            if value <= command.as_of:
+                raise ValueError("Expired candidate at cutoff")
+        equity = Decimal(state.confirmed_cash)
+        # Exact rational floor avoids rounding a quotient up across a lot boundary.
+        with localcontext() as ctx:
+            ctx.prec = 64
+            maximum = min(
+                equity * parameters.max_instrument_fraction,
+                equity * parameters.max_risk_asset_fraction,
+                equity * (Decimal(1) - parameters.min_cash_fraction),
+            )
+        numerator, denominator = maximum.as_integer_ratio()
+        price_numerator, price_denominator = bar.close.as_integer_ratio()
+        tick_numerator, tick_denominator = rule.price_tick.as_integer_ratio()
+        if (price_numerator * tick_denominator) % (price_denominator * tick_numerator):
+>           raise ValueError("Price does not align with exact synthetic rule tick")
+E           ValueError: Price does not align with exact synthetic rule tick
+
+src\trading_system\pcr\application.py:85: ValueError
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-2883cdc3-ed53-40af-a2d9-e9004319f06d\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_pcr_integration.py::test_actual_chain_closure_atomic_actions_and_exact_replay
+FAILED tests/test_pcr_integration.py::test_duplicate_intake_and_content_conflict
+FAILED tests/test_pcr_integration.py::test_stale_expected_base_rejected_at_atomic_publication
+FAILED tests/test_pcr_integration.py::test_new_policy_and_plan_versions_preserve_frozen_history
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[targets]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[assessments]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[evaluations]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[plans]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[actions]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[publications]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[outbox]
+FAILED tests/test_pcr_integration.py::test_failure_at_each_publication_boundary_rolls_back_then_recovers[heads]
+FAILED tests/test_pcr_integration.py::test_revoke_blocks_unpublished_but_reconciles_exact_published_completion
+FAILED tests/test_pcr_integration.py::test_corrupt_frozen_input_cannot_publish
+FAILED tests/test_pcr_integration.py::test_rule_floor_and_missing_market_are_not_silent_success
+FAILED tests/test_pcr_integration.py::test_plan_history_append_only - ValueEr...
+16 failed, 8 passed in 64.17s (0:01:04)

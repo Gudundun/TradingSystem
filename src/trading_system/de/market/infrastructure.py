@@ -392,6 +392,45 @@ class MarketCapability:
         if cmd.pit_mode == "SYSTEM_AVAILABLE" and p.first_observed_at > cmd.cutoff_at:
             raise ValueError("Observation later than cutoff")
 
+    def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        """Exact public Owner port; replay source members and require publication/outbox."""
+        c = cast(Connection, transaction)
+        exact = ExactRef.model_validate(ref)
+        if exact.version != "1":
+            raise ValueError("Exact MarketSnapshot version 1 required")
+        row = (
+            c.execute(
+                text("SELECT * FROM de.market_snapshots WHERE id=:id"),
+                {"id": exact.object_id},
+            )
+            .mappings()
+            .one()
+        )
+        content = row["content"]
+        command = FreezeMarket.model_validate(content["input"])
+        expected = self._freeze_content(c, command, row["created_at"])
+        if (
+            row["version"] != 1
+            or row["owner"] != "de"
+            or row["contract_version"] != "de.market-snapshot@1"
+            or content != expected
+            or row["content_hash"] != digest(expected)
+            or row["id"] != "market-snapshot:" + digest(expected)
+        ):
+            raise IntegrityError("MarketSnapshot replay mismatch")
+        published = c.scalar(
+            text("""SELECT min(p.published_at)
+            FROM de.t05_results r JOIN de.t05_publications p ON p.result_id=r.id
+            AND p.completion_id=r.completion_id
+            JOIN de.t05_outbox o ON o.id=p.id AND o.result_id=r.id
+            WHERE r.content->'snapshot_ref' = CAST(:ref AS jsonb)
+            AND r.content->'snapshot' = CAST(:body AS jsonb)"""),
+            {"ref": encoded(ref), "body": encoded(expected)},
+        )
+        if published is None:
+            raise IntegrityError("MarketSnapshot lacks atomic publication")
+        return {"snapshot_ref": ref, "snapshot": expected, "published_at": published.isoformat()}
+
     def inspect(self, engine: Engine, run_id: str) -> dict[str, Any]:
         with engine.connect() as c:
             rows = c.execute(

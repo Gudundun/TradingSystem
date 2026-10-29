@@ -1,0 +1,22 @@
+Ruff lint (locked).......................................................Passed
+Ruff format (locked).....................................................Passed
+mypy (locked)............................................................Passed
+architecture boundaries (locked).........................................Failed
+- hook id: architecture
+- exit code: 1
+
+F.............................                                           [100%]
+================================== FAILURES ===================================
+_________________________ test_repository_boundaries __________________________
+
+    def test_repository_boundaries() -> None:
+>       assert violations(ROOT) == []
+E       AssertionError: assert ['governance\...chemy.Engine'] == []
+E
+E         Left contains 3 more items, first extra item: 'governance\\portfolio_infrastructure.py: external SDK sqlalchemy'
+E         Use -v to get more diff
+
+tests\test_architecture.py:11: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_architecture.py::test_repository_boundaries - AssertionErro...
+1 failed, 29 passed in 0.48s

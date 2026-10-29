@@ -5,7 +5,7 @@ from typing import Any, Literal, Protocol, Self
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from trading_system.decision.candidate import PortfolioCandidateHandoff
+from trading_system.decision.candidate import PortfolioCandidateHandoff as PortfolioCandidateHandoff
 from trading_system.thesis.contracts import AssessmentRef, VersionRef
 
 DEFINITION = "t10.decision@1"

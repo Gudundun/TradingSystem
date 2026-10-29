@@ -1,0 +1,364 @@
+T12-B original platform command transcripts; source positions 50,51,61,69,70,73.
+Only line-ending/trailing whitespace normalization is applied; these are reused child results, not lead reruns.
+
+--- position 50 ---
+$ uv run --locked pytest tests/test_portfolio_policy.py -q; echo "PYTEST_EXIT=$?"
+.....F.........................................F........................ [ 78%]
+.................F..                                                     [100%]
+================================== FAILURES ===================================
+_______________ test_blank_or_untrimmed_operator_is_rejected[] ________________
+
+operator = ''
+
+    @pytest.mark.parametrize("operator", ["", "   ", "\t\n", " OP", "OP ", " OP "])
+    def test_blank_or_untrimmed_operator_is_rejected(operator: str) -> None:
+        with pytest.raises(ValidationError) as caught:
+            parameters(operator=operator)
+>       assert errors_of(caught) == [(("operator",), "value_error")]
+E       AssertionError: assert [(('operator'...g_too_short')] == [(('operator'...value_error')]
+E
+E         At index 0 diff: (('operator',), 'string_too_short') != (('operator',), 'value_error')
+E         Use -v to get more diff
+
+tests\test_portfolio_policy.py:131: AssertionError
+____ test_instrument_limit_may_exceed_risk_limit_without_invented_conflict ____
+
+    def test_instrument_limit_may_exceed_risk_limit_without_invented_conflict() -> None:
+        # The stricter bound closes the target; the looser one is not a conflict.
+        params = parameters(max_instrument_fraction="0.60", max_risk_asset_fraction="0.20")
+        decision = evaluate_constraints(params, target(target_notional="300000"))
+        assert decision.outcome == "FAIL"
+>       assert decision.violations == ("RISK_ASSET_LIMIT",)
+E       AssertionError: assert ('RISK_ASSET_...TAL_MISMATCH') == ('RISK_ASSET_LIMIT',)
+E
+E         Left contains one more item: 'CAPITAL_MISMATCH'
+E         Use -v to get more diff
+
+tests\test_portfolio_policy.py:186: AssertionError
+__________ test_inputs_are_not_mutated_and_results_are_deterministic __________
+
+    def test_inputs_are_not_mutated_and_results_are_deterministic() -> None:
+        params = parameters()
+        subject = target(target_notional="500000", remaining_cash="100000")
+        params_before = params.model_dump()
+        target_before = subject.model_dump()
+        first = evaluate_constraints(params, subject)
+        second = evaluate_constraints(params, subject)
+        assert first == second
+>       assert first.violations == (
+            "INSTRUMENT_LIMIT",
+            "RISK_ASSET_LIMIT",
+            "CASH_FLOOR",
+            "CAPITAL_MISMATCH",
+        )
+E       AssertionError: assert ('INSTRUMENT_...TAL_MISMATCH') == ('INSTRUMENT_...TAL_MISMATCH')
+E
+E         At index 1 diff: 'CASH_FLOOR' != 'RISK_ASSET_LIMIT'
+E         Right contains one more item: 'CAPITAL_MISMATCH'
+E         Use -v to get more diff
+
+tests\test_portfolio_policy.py:418: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_portfolio_policy.py::test_blank_or_untrimmed_operator_is_rejected[]
+FAILED tests/test_portfolio_policy.py::test_instrument_limit_may_exceed_risk_limit_without_invented_conflict
+FAILED tests/test_portfolio_policy.py::test_inputs_are_not_mutated_and_results_are_deterministic
+3 failed, 89 passed in 0.41s
+PYTEST_EXIT=1
+
+--- position 51 ---
+$ uv run --locked ruff check src/trading_system/governance/portfolio_policy.py tests/test_portfolio_policy.py; echo "RUFF_CHECK_EXIT=$?"; uv run --locked ruff format --check src/trading_system/governance/portfolio_policy.py tests/test_portfolio_policy.py; echo "RUFF_FORMAT_EXIT=$?"
+E501 Line too long (107 > 100)
+   --> tests\test_portfolio_policy.py:156:101
+    |
+155 | @pytest.mark.parametrize("field", FRACTIONS)
+156 | @pytest.mark.parametrize(("value", "kind"), [("-0.01", "greater_than_equal"), ("1.01", "less_than_equal")])
+    |                                                                                                     ^^^^^^^
+157 | def test_fraction_range_is_closed_unit_interval(field: str, value: str, kind: str) -> None:
+158 |     with pytest.raises(ValidationError) as caught:
+    |
+
+E501 Line too long (107 > 100)
+   --> tests\test_portfolio_policy.py:269:101
+    |
+267 | def test_each_violation_reported_individually() -> None:
+268 |     instrument = evaluate_constraints(
+269 |         parameters(max_instrument_fraction="0.05", max_risk_asset_fraction="0.9", min_cash_fraction="0.1"),
+    |                                                                                                     ^^^^^^^
+270 |         target(),
+271 |     )
+    |
+
+E501 Line too long (107 > 100)
+   --> tests\test_portfolio_policy.py:274:101
+    |
+272 |     assert (instrument.outcome, instrument.violations) == ("FAIL", ("INSTRUMENT_LIMIT",))
+273 |     risk = evaluate_constraints(
+274 |         parameters(max_instrument_fraction="0.9", max_risk_asset_fraction="0.05", min_cash_fraction="0.1"),
+    |                                                                                                     ^^^^^^^
+275 |         target(),
+276 |     )
+    |
+
+E501 Line too long (107 > 100)
+   --> tests\test_portfolio_policy.py:279:101
+    |
+277 |     assert (risk.outcome, risk.violations) == ("FAIL", ("RISK_ASSET_LIMIT",))
+278 |     cash = evaluate_constraints(
+279 |         parameters(max_instrument_fraction="0.9", max_risk_asset_fraction="0.9", min_cash_fraction="0.95"),
+    |                                                                                                     ^^^^^^^
+280 |         target(),
+281 |     )
+    |
+
+E501 Line too long (104 > 100)
+   --> tests\test_portfolio_policy.py:284:101
+    |
+282 |     assert (cash.outcome, cash.violations) == ("FAIL", ("CASH_FLOOR",))
+283 |     capital = evaluate_constraints(
+284 |         parameters(max_instrument_fraction="0.9", max_risk_asset_fraction="0.9", min_cash_fraction="0"),
+    |                                                                                                     ^^^^
+285 |         target(remaining_cash="800000"),
+286 |     )
+    |
+
+E501 Line too long (106 > 100)
+   --> tests\test_portfolio_policy.py:308:101
+    |
+306 | def test_strict_boundaries_pass_on_equality() -> None:
+307 |     assert evaluate_constraints(
+308 |         parameters(max_instrument_fraction="0.10", max_risk_asset_fraction="0.90", min_cash_fraction="0"),
+    |                                                                                                     ^^^^^^
+309 |         target(target_notional="100000", remaining_cash="900000"),
+310 |     ).violations == ()
+    |
+
+E501 Line too long (106 > 100)
+   --> tests\test_portfolio_policy.py:312:101
+    |
+310 |     ).violations == ()
+311 |     assert evaluate_constraints(
+312 |         parameters(max_instrument_fraction="0.90", max_risk_asset_fraction="0.10", min_cash_fraction="0"),
+    |                                                                                                     ^^^^^^
+313 |         target(target_notional="100000", remaining_cash="900000"),
+314 |     ).violations == ()
+    |
+
+E501 Line too long (109 > 100)
+   --> tests\test_portfolio_policy.py:316:101
+    |
+314 |     ).violations == ()
+315 |     assert evaluate_constraints(
+316 |         parameters(max_instrument_fraction="0.90", max_risk_asset_fraction="0.90", min_cash_fraction="0.90"),
+    |                                                                                                     ^^^^^^^^^
+317 |         target(target_notional="100000", remaining_cash="900000"),
+318 |     ).violations == ()
+    |
+
+E501 Line too long (150 > 100)
+   --> tests\test_portfolio_policy.py:355:101
+    |
+353 | …
+354 | …
+355 | …999999999999999999999999999", remaining_cash="2.0000000000000000000000000000000000000001"),
+    |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+356 | …
+357 | …S", ())
+    |
+
+E501 Line too long (126 > 100)
+   --> tests\test_portfolio_policy.py:433:101
+    |
+431 |     evaluate_constraints(
+432 |         parameters(max_instrument_fraction="0.33", min_cash_fraction="0.33"),
+433 |         target(equity="123456789012345678901234567890", target_notional="1", remaining_cash="123456789012345678901234567889"),
+    |                                                                                                     ^^^^^^^^^^^^^^^^^^^^^^^^^^
+434 |     )
+435 |     after = (context.prec, context.rounding, context.Emax, context.Emin, context.flags.copy())
+    |
+
+Found 10 errors.
+RUFF_CHECK_EXIT=1
+unformatted: File would be reformatted
+  --> src\trading_system\governance\portfolio_policy.py:40:46
+   |
+39 |     declaration: Literal["SYNTHETIC_CONSTRAINTS_ONLY_NOT_INVESTMENT_POLICY"]
+   -     max_instrument_fraction: Decimal = Field(
+   -         ge=Decimal(0), le=Decimal(1), allow_inf_nan=False
+   -     )
+40 +     max_instrument_fraction: Decimal = Field(ge=Decimal(0), le=Decimal(1), allow_inf_nan=False)
+41 |     max_risk_asset_fraction: Decimal = Field(ge=Decimal(0), le=Decimal(1), allow_inf_nan=False)
+   |
+
+unformatted: File would be reformatted
+   --> tests\test_portfolio_policy.py:156:26
+    |
+155 | @pytest.mark.parametrize("field", FRACTIONS)
+    - @pytest.mark.parametrize(("value", "kind"), [("-0.01", "greater_than_equal"), ("1.01", "less_than_equal")])
+156 + @pytest.mark.parametrize(
+157 +     ("value", "kind"), [("-0.01", "greater_than_equal"), ("1.01", "less_than_equal")]
+158 + )
+159 | def test_fraction_range_is_closed_unit_interval(field: str, value: str, kind: str) -> None:
+--------------------------------------------------------------------------------
+253 | def test_both_none_target_amounts_are_unknown() -> None:
+    -     decision = evaluate_constraints(
+    -         parameters(), target(target_notional=None, remaining_cash=None)
+    -     )
+254 +     decision = evaluate_constraints(parameters(), target(target_notional=None, remaining_cash=None))
+255 |     assert (decision.outcome, decision.violations) == ("INDETERMINATE", ("UNKNOWN_TARGET",))
+--------------------------------------------------------------------------------
+260 |     params = parameters(max_instrument_fraction="0", max_risk_asset_fraction="0")
+    -     decision = evaluate_constraints(
+    -         params, target(target_notional=None, remaining_cash=None)
+    -     )
+261 +     decision = evaluate_constraints(params, target(target_notional=None, remaining_cash=None))
+262 |     assert (decision.outcome, decision.violations) == ("INDETERMINATE", ("UNKNOWN_TARGET",))
+--------------------------------------------------------------------------------
+266 |     instrument = evaluate_constraints(
+    -         parameters(max_instrument_fraction="0.05", max_risk_asset_fraction="0.9", min_cash_fraction="0.1"),
+267 +         parameters(
+268 +             max_instrument_fraction="0.05", max_risk_asset_fraction="0.9", min_cash_fraction="0.1"
+269 +         ),
+270 |         target(),
+271 |     )
+272 |     assert (instrument.outcome, instrument.violations) == ("FAIL", ("INSTRUMENT_LIMIT",))
+273 |     risk = evaluate_constraints(
+    -         parameters(max_instrument_fraction="0.9", max_risk_asset_fraction="0.05", min_cash_fraction="0.1"),
+274 +         parameters(
+275 +             max_instrument_fraction="0.9", max_risk_asset_fraction="0.05", min_cash_fraction="0.1"
+276 +         ),
+277 |         target(),
+278 |     )
+279 |     assert (risk.outcome, risk.violations) == ("FAIL", ("RISK_ASSET_LIMIT",))
+280 |     cash = evaluate_constraints(
+    -         parameters(max_instrument_fraction="0.9", max_risk_asset_fraction="0.9", min_cash_fraction="0.95"),
+281 +         parameters(
+282 +             max_instrument_fraction="0.9", max_risk_asset_fraction="0.9", min_cash_fraction="0.95"
+283 +         ),
+284 |         target(),
+285 |     )
+286 |     assert (cash.outcome, cash.violations) == ("FAIL", ("CASH_FLOOR",))
+287 |     capital = evaluate_constraints(
+    -         parameters(max_instrument_fraction="0.9", max_risk_asset_fraction="0.9", min_cash_fraction="0"),
+288 +         parameters(
+289 +             max_instrument_fraction="0.9", max_risk_asset_fraction="0.9", min_cash_fraction="0"
+290 +         ),
+291 |         target(remaining_cash="800000"),
+--------------------------------------------------------------------------------
+312 | def test_strict_boundaries_pass_on_equality() -> None:
+    -     assert evaluate_constraints(
+    -         parameters(max_instrument_fraction="0.10", max_risk_asset_fraction="0.90", min_cash_fraction="0"),
+    -         target(target_notional="100000", remaining_cash="900000"),
+    -     ).violations == ()
+    -     assert evaluate_constraints(
+    -         parameters(max_instrument_fraction="0.90", max_risk_asset_fraction="0.10", min_cash_fraction="0"),
+    -         target(target_notional="100000", remaining_cash="900000"),
+    -     ).violations == ()
+    -     assert evaluate_constraints(
+    -         parameters(max_instrument_fraction="0.90", max_risk_asset_fraction="0.90", min_cash_fraction="0.90"),
+    -         target(target_notional="100000", remaining_cash="900000"),
+    -     ).violations == ()
+    -     assert evaluate_constraints(
+    -         parameters(max_instrument_fraction="1", max_risk_asset_fraction="1", min_cash_fraction="0"),
+    -         target(equity="1", target_notional="1", remaining_cash="0"),
+    -     ).outcome == "PASS"
+313 +     assert (
+314 +         evaluate_constraints(
+315 +             parameters(
+316 +                 max_instrument_fraction="0.10",
+317 +                 max_risk_asset_fraction="0.90",
+318 +                 min_cash_fraction="0",
+319 +             ),
+320 +             target(target_notional="100000", remaining_cash="900000"),
+321 +         ).violations
+322 +         == ()
+323 +     )
+324 +     assert (
+325 +         evaluate_constraints(
+326 +             parameters(
+327 +                 max_instrument_fraction="0.90",
+328 +                 max_risk_asset_fraction="0.10",
+329 +                 min_cash_fraction="0",
+330 +             ),
+331 +             target(target_notional="100000", remaining_cash="900000"),
+332 +         ).violations
+333 +         == ()
+334 +     )
+335 +     assert (
+336 +         evaluate_constraints(
+337 +             parameters(
+338 +                 max_instrument_fraction="0.90",
+339 +                 max_risk_asset_fraction="0.90",
+340 +                 min_cash_fraction="0.90",
+341 +             ),
+342 +             target(target_notional="100000", remaining_cash="900000"),
+343 +         ).violations
+344 +         == ()
+345 +     )
+346 +     assert (
+347 +         evaluate_constraints(
+348 +             parameters(
+349 +                 max_instrument_fraction="1", max_risk_asset_fraction="1", min_cash_fraction="0"
+350 +             ),
+351 +             target(equity="1", target_notional="1", remaining_cash="0"),
+352 +         ).outcome
+353 +         == "PASS"
+354 +     )
+355 |
+--------------------------------------------------------------------------------
+386 |         params,
+    -         target(equity="3", target_notional="0.9999999999999999999999999999999999999999", remaining_cash="2.0000000000000000000000000000000000000001"),
+387 +         target(
+388 +             equity="3",
+389 +             target_notional="0.9999999999999999999999999999999999999999",
+390 +             remaining_cash="2.0000000000000000000000000000000000000001",
+391 +         ),
+392 |     )
+--------------------------------------------------------------------------------
+468 |         parameters(max_instrument_fraction="0.33", min_cash_fraction="0.33"),
+    -         target(equity="123456789012345678901234567890", target_notional="1", remaining_cash="123456789012345678901234567889"),
+469 +         target(
+470 +             equity="123456789012345678901234567890",
+471 +             target_notional="1",
+472 +             remaining_cash="123456789012345678901234567889",
+473 +         ),
+474 |     )
+    |
+
+2 files would be reformatted
+RUFF_FORMAT_EXIT=1
+
+--- position 61 ---
+$ uv run --locked mypy src/trading_system/governance/portfolio_policy.py tests/test_portfolio_policy.py; echo "MYPY_EXIT=$?"
+src\trading_system\governance\portfolio_policy.py:97: error: Unsupported operand types for - ("int" and "Literal['n']")  [operator]
+src\trading_system\governance\portfolio_policy.py:97: error: Unsupported operand types for - ("int" and "Literal['N']")  [operator]
+src\trading_system\governance\portfolio_policy.py:97: error: Unsupported operand types for - ("int" and "Literal['F']")  [operator]
+src\trading_system\governance\portfolio_policy.py:97: note: Right operand is of type "Literal['n', 'N', 'F'] | int"
+tests\test_portfolio_policy.py:115: error: Unexpected keyword argument "extra" for "ConstraintDecision"  [call-arg]
+tests\test_portfolio_policy.py:122: error: Property "operator" defined in "PortfolioConstraintParameters" is read-only  [misc]
+tests\test_portfolio_policy.py:124: error: Property "equity" defined in "ConstraintTarget" is read-only  [misc]
+tests\test_portfolio_policy.py:252: error: Non-overlapping equality check (left operand type: "Literal['INDETERMINATE']", right operand type: "Literal['PASS']")  [comparison-overlap]
+Found 7 errors in 2 files (checked 2 source files)
+MYPY_EXIT=1
+
+--- position 69 ---
+$ uv run --locked ruff format src/trading_system/governance/portfolio_policy.py tests/test_portfolio_policy.py >/dev/null; uv run --locked ruff check src/trading_system/governance/portfolio_policy.py tests/test_portfolio_policy.py; echo "RUFF_CHECK_EXIT=$?"; uv run --locked ruff format --check src/trading_system/governance/portfolio_policy.py tests/test_portfolio_policy.py; echo "RUFF_FORMAT_CHECK_EXIT=$?"; uv run --locked mypy src/trading_system/governance/portfolio_policy.py tests/test_portfolio_policy.py; echo "MYPY_EXIT=$?"
+All checks passed!
+RUFF_CHECK_EXIT=0
+2 files already formatted
+RUFF_FORMAT_CHECK_EXIT=0
+Success: no issues found in 2 source files
+MYPY_EXIT=0
+
+--- position 70 ---
+$ uv run --locked pytest tests/test_portfolio_policy.py -q; echo "PYTEST_EXIT=$?"
+........................................................................ [ 78%]
+....................                                                     [100%]
+92 passed in 0.27s
+PYTEST_EXIT=0
+
+--- position 73 ---
+$ uv run --locked pytest tests/test_architecture.py tests/test_governance.py tests/test_policy_evaluator.py -q; echo "RELATED_EXIT=$?"
+........................................................................ [ 97%]
+..                                                                       [100%]
+74 passed in 32.59s
+RELATED_EXIT=0

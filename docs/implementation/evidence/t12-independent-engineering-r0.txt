@@ -1,0 +1,9 @@
+..........................                                               [100%]
+============================== warnings summary ===============================
+tests/test_portfolio_governance.py::test_untrusted_construct_cannot_register_policy
+  D:\TradingSystem_Development\T12-20261029-094000\.venv\Lib\site-packages\pydantic\main.py:520: UserWarning: Pydantic serializer warnings:
+    PydanticSerializationUnexpectedValue(Expected `decimal` - serialized value may not be as expected [field_name='max_instrument_fraction', input_value='NaN', input_type=str])
+    return self.__pydantic_serializer__.to_python(
+
+-- Docs: https://docs.pytest.org/en/stable/how-to/capture-warnings.html
+26 passed, 1 warning in 60.22s (0:01:00)

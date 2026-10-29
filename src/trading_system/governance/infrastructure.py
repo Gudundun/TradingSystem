@@ -8,9 +8,10 @@ policy remains usable by its frozen runs; revocation blocks further execution.
 import hashlib
 import json
 from datetime import datetime
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import uuid4
 
+from pydantic import BaseModel
 from sqlalchemy import Connection, Engine, RowMapping, text
 
 from trading_system.governance.contracts import (
@@ -44,7 +45,7 @@ def connection(transaction: object) -> Connection:
     return transaction
 
 
-class GovernanceStore:
+class PolicyLifecycle[Parameters: BaseModel]:
     """Explicit synthetic bootstrap, not a production ChangePromotion platform."""
 
     environment = "TEST"
@@ -55,8 +56,11 @@ class GovernanceStore:
         engine: Engine,
         cas: LocalCAS,
         environment: str,
-        evaluators: dict[str, ScopeEvaluator],
+        evaluators: dict[str, Any],
         redactor: SecretRedactor,
+        *,
+        family: Literal["InvestmentScopePolicy", "PortfolioConstraintPolicy"],
+        parameter_type: type[Parameters],
     ) -> None:
         if environment != "TEST":
             raise ValueError("T07 synthetic governance requires TEST")
@@ -67,6 +71,9 @@ class GovernanceStore:
             ):
                 raise ValueError("Governance database identity mismatch")
         self.engine, self.cas = engine, cas
+        if family not in {FAMILY, "PortfolioConstraintPolicy"}:
+            raise ValueError("Unsupported policy family")
+        self.family, self.parameter_type = family, parameter_type
         # Copy the registry; lookup is always by exact frozen method version.
         self.evaluators = dict(evaluators)
         self.redactor = redactor
@@ -81,14 +88,16 @@ class GovernanceStore:
     def head(self) -> ActiveHead | None:
         with self.engine.connect() as c:
             row = (
-                c.execute(text("SELECT * FROM governance.heads WHERE family=:f"), {"f": FAMILY})
+                c.execute(
+                    text("SELECT * FROM governance.heads WHERE family=:f"), {"f": self.family}
+                )
                 .mappings()
                 .one_or_none()
             )
             if row is None:
                 return None
             return ActiveHead(
-                family=FAMILY,
+                family=self.family,
                 generation=int(row["generation"]),
                 policy_snapshot_ref=None
                 if row["snapshot_id"] is None
@@ -99,7 +108,8 @@ class GovernanceStore:
     def _head(self, c: Connection) -> RowMapping:
         head = (
             c.execute(
-                text("SELECT * FROM governance.heads WHERE family=:f FOR UPDATE"), {"f": FAMILY}
+                text("SELECT * FROM governance.heads WHERE family=:f FOR UPDATE"),
+                {"f": self.family},
             )
             .mappings()
             .one_or_none()
@@ -112,7 +122,7 @@ class GovernanceStore:
         row = (
             c.execute(
                 text("SELECT * FROM governance.versions WHERE family=:f AND version=:v"),
-                {"f": FAMILY, "v": exact(version)},
+                {"f": self.family, "v": exact(version)},
             )
             .mappings()
             .one_or_none()
@@ -125,7 +135,7 @@ class GovernanceStore:
         state = c.scalar(
             text("""SELECT state FROM governance.events
             WHERE family=:f AND version=:v ORDER BY sequence DESC LIMIT 1"""),
-            {"f": FAMILY, "v": version},
+            {"f": self.family, "v": version},
         )
         if state is None:
             raise IntegrityError("Policy lifecycle missing")
@@ -142,7 +152,7 @@ class GovernanceStore:
             VALUES (:id,:f,:v,:s,:a,:actor,:reason,:now)"""),
             {
                 "id": event_id,
-                "f": FAMILY,
+                "f": self.family,
                 "v": version,
                 "s": state,
                 "a": action,
@@ -153,14 +163,14 @@ class GovernanceStore:
         )
         return event_id
 
-    def _parameters(self, row: RowMapping) -> ScopeParameters:
+    def _parameters(self, row: RowMapping) -> Parameters:
         raw = self.cas.read(str(row["parameter_key"]))
         if digest(raw) != row["parameter_hash"]:
             raise IntegrityError("Policy parameter hash mismatch")
-        return ScopeParameters.model_validate_json(raw)
+        return self.parameter_type.model_validate_json(raw)
 
     def register(
-        self, version: str, parameters: ScopeParameters, *, method: str, actor: str, reason: str
+        self, version: str, parameters: Parameters, *, method: str, actor: str, reason: str
     ) -> None:
         self._safe(
             {
@@ -171,6 +181,7 @@ class GovernanceStore:
                 "reason": reason,
             }
         )
+        parameters = self.parameter_type.model_validate(parameters.model_dump())
         version, method = exact(version), exact(method)
         if method not in self.evaluators:
             raise ValueError("Exact evaluator unavailable")
@@ -180,18 +191,18 @@ class GovernanceStore:
             c.execute(
                 text("""INSERT INTO governance.families VALUES (:f,'SYNTHETIC_TEST')
                 ON CONFLICT DO NOTHING"""),
-                {"f": FAMILY},
+                {"f": self.family},
             )
             c.execute(
                 text("""INSERT INTO governance.heads(family,generation)
                 VALUES (:f,0) ON CONFLICT DO NOTHING"""),
-                {"f": FAMILY},
+                {"f": self.family},
             )
             self._head(c)
             old = (
                 c.execute(
                     text("SELECT * FROM governance.versions WHERE family=:f AND version=:v"),
-                    {"f": FAMILY, "v": version},
+                    {"f": self.family, "v": version},
                 )
                 .mappings()
                 .one_or_none()
@@ -209,7 +220,7 @@ class GovernanceStore:
                 text("""INSERT INTO governance.versions
                 VALUES (:f,:v,:m,:key,:hash,:now)"""),
                 {
-                    "f": FAMILY,
+                    "f": self.family,
                     "v": version,
                     "m": method,
                     "key": key,
@@ -257,7 +268,7 @@ class GovernanceStore:
                 reason,
             )
             body = {
-                "family": FAMILY,
+                "family": self.family,
                 "policy_version": version,
                 "method": row["method"],
                 "parameter_key": row["parameter_key"],
@@ -272,7 +283,7 @@ class GovernanceStore:
                 VALUES (:id,'1',:f,:v,:key,:hash,:event)"""),
                 {
                     "id": snapshot_id,
-                    "f": FAMILY,
+                    "f": self.family,
                     "v": version,
                     "key": self.cas.put_bytes(raw),
                     "hash": digest(raw),
@@ -282,7 +293,7 @@ class GovernanceStore:
             c.execute(
                 text("""UPDATE governance.heads SET generation=generation+1,
                 snapshot_id=:id,event_id=:event WHERE family=:f"""),
-                {"id": snapshot_id, "event": event_id, "f": FAMILY},
+                {"id": snapshot_id, "event": event_id, "f": self.family},
             )
             return {"object_id": snapshot_id, "version": "1"}
 
@@ -303,12 +314,12 @@ class GovernanceStore:
                 snapshot_id=CASE WHEN snapshot_id IN
                   (SELECT id FROM governance.snapshots WHERE family=:f AND policy_version=:v)
                   THEN NULL ELSE snapshot_id END WHERE family=:f"""),
-                {"f": FAMILY, "v": version, "event": event_id},
+                {"f": self.family, "v": version, "event": event_id},
             )
 
     def _snapshot(
         self, c: Connection, ref: dict[str, Any], *, historical: bool = False
-    ) -> tuple[RowMapping, ScopeParameters]:
+    ) -> tuple[RowMapping, Parameters]:
         if set(ref) != {"object_id", "version"} or ref["version"] != "1":
             raise ValueError("Exact PolicySnapshotRef required")
         snap = (
@@ -318,14 +329,14 @@ class GovernanceStore:
             .mappings()
             .one_or_none()
         )
-        if snap is None:
+        if snap is None or snap["family"] != self.family:
             raise ValueError("Policy snapshot unavailable")
         raw = self.cas.read(str(snap["content_key"]))
         if digest(raw) != snap["content_hash"]:
             raise IntegrityError("Policy snapshot hash mismatch")
         row = self._version(c, str(snap["policy_version"]))
         expected = {
-            "family": FAMILY,
+            "family": self.family,
             "policy_version": row["version"],
             "method": row["method"],
             "parameter_key": row["parameter_key"],
@@ -340,6 +351,28 @@ class GovernanceStore:
         if not historical and self._state(c, str(row["version"])) == "REVOKED":
             raise ValueError("Revoked policy cannot execute")
         return row, self._parameters(row)
+
+
+class GovernanceStore(PolicyLifecycle[ScopeParameters]):
+    """Investment scope consumer, sharing the established family lifecycle."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        cas: LocalCAS,
+        environment: str,
+        evaluators: dict[str, ScopeEvaluator],
+        redactor: SecretRedactor,
+    ) -> None:
+        super().__init__(
+            engine,
+            cas,
+            environment,
+            evaluators,
+            redactor,
+            family=FAMILY,
+            parameter_type=ScopeParameters,
+        )
 
     def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
         c = connection(transaction)
@@ -410,7 +443,8 @@ class GovernanceStore:
         old = self.publication(c, claim.completion_id)
         if old is not None:
             return old
-        decision = self.evaluators[str(row["method"])](parameters, context)
+        evaluator = cast(ScopeEvaluator, self.evaluators[str(row["method"])])
+        decision = evaluator(parameters, context)
         result_id, publication_id = str(uuid4()), str(uuid4())
         c.execute(
             text("""INSERT INTO governance.evaluations
@@ -500,7 +534,8 @@ class GovernanceStore:
             },
             historical=historical,
         )
-        decision = self.evaluators[str(row["method"])](parameters, context)
+        evaluator = cast(ScopeEvaluator, self.evaluators[str(row["method"])])
+        decision = evaluator(parameters, context)
         if decision.model_dump(mode="json") != result["decision"]:
             raise IntegrityError("Policy evaluation mismatch")
         return {
@@ -535,7 +570,8 @@ class GovernanceStore:
             )
             if row["method"] != result["method"]:
                 raise IntegrityError("Evaluation method mismatch")
-            decision = self.evaluators[str(row["method"])](parameters, context)
+            evaluator = cast(ScopeEvaluator, self.evaluators[str(row["method"])])
+            decision = evaluator(parameters, context)
             if decision.model_dump(mode="json") != result["decision"]:
                 raise IntegrityError("Exact evaluator result mismatch")
             return decision

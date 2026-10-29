@@ -1,0 +1,110 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+__________ test_actual_chain_closure_atomic_actions_and_exact_replay __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001A45F8A42F0>
+
+    def test_actual_chain_closure_atomic_actions_and_exact_replay(research: ResearchHarness) -> None:
+        h = Harness(research)
+        command, _ = h.command()
+        with research.engine.connect() as c:
+            model_count = c.scalar(text("SELECT count(*) FROM model.calls"))
+>       result = h.finish(h.admit(command))
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_pcr_integration.py:209:
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_pcr_integration.py:170: in finish
+    Runtime(self.runtime).tick(run, self.h.clock.now(), Event())
+src\trading_system\workflow\application.py:36: in tick
+    self.store.complete(claim, now)
+src\trading_system\workflow\infrastructure.py:593: in complete
+    result = self._publication(c, request)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:227: in _publication
+    return capability.publication(c, str(request["completion_id"]))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:409: in publication
+    self.read(c, {"object_id": row["id"], "version": str(row["version"])})
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.pcr.infrastructure.PlanStore object at 0x000001A45F8A63C0>
+transaction = <sqlalchemy.engine.base.Connection object at 0x000001A45F8B6A80>
+ref = {'object_id': '2a1b04dc-7665-413b-9024-8969eda987c9', 'version': '1'}
+
+    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        c = cast(Connection, transaction)
+        exact = VersionRef.model_validate(ref)
+        row = (
+            c.execute(
+                text("SELECT * FROM pcr.plans WHERE id=:id AND version=:v"),
+                {"id": exact.object_id, "v": int(exact.version)},
+            )
+            .mappings()
+            .one()
+        )
+        snapshot, frozen = self._load(
+            c,
+            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
+            historical=True,
+        )
+        expected = self._content(
+            snapshot,
+            frozen,
+            row["run_id"],
+            row["request_id"],
+            row["attempt_id"],
+            row["generated_at"],
+        )
+        command = parse(frozen["command"])
+        if (
+            row["content"] != expected
+            or expected["plan_ref"] != ref
+            or row["portfolio_run_id"] != command.state_ref.object_id
+        ):
+            raise IntegrityError("Plan exact replay mismatch")
+        for table, item, identity in (
+            ("targets", expected["target"], command.plan_id + ":target"),
+            ("assessments", expected["risk_assessment"], command.plan_id + ":risk"),
+            ("evaluations", expected["construction_evaluation"], command.plan_id + ":evaluation"),
+            ("actions", expected["actions"][0], command.plan_id + ":action"),
+        ):
+            if (
+                c.scalar(text(f"SELECT content FROM pcr.{table} WHERE id=:id"), {"id": identity})
+                != item
+            ):
+                raise IntegrityError("Incomplete Plan construction DAG/actions")
+        receipt = (
+            c.execute(
+                text("""SELECT pub.*,q.specification,a.request_id AS attempt_request
+            FROM pcr.publications pub JOIN pcr.outbox o ON o.id=pub.id AND o.plan_id=pub.plan_id
+            JOIN workflow.requests q ON q.id=:request AND q.completion_id=pub.completion_id
+            JOIN workflow.attempts a ON a.id=pub.attempt_id
+            WHERE pub.plan_id=:plan"""),
+                {"request": row["request_id"], "plan": row["id"]},
+            )
+            .mappings()
+            .one()
+        )
+        if (
+            receipt["completion_id"] != row["completion_id"]
+            or receipt["attempt_id"] != row["attempt_id"]
+            or receipt["attempt_request"] != row["request_id"]
+            or receipt["published_at"] != row["generated_at"]
+            or receipt["specification"]["inputs"]
+            != {"input_snapshot_ref": {"object_id": snapshot, "version": "1"}}
+            or receipt["specification"]["admission_specification"]["inputs"]
+            != command.model_dump(mode="json")
+        ):
+>           raise IntegrityError("Plan publication provenance mismatch")
+E           trading_system.platform.cas.IntegrityError: Plan publication provenance mismatch
+
+src\trading_system\pcr\infrastructure.py:476: IntegrityError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T12-20261029-094000\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-f61a52e1-4a1b-4b35-a2e3-0e2b4461e666\\runtime", "--port", "53534"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T12-20261029-094000\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-f61a52e1-4a1b-4b35-a2e3-0e2b4461e666\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_pcr_integration.py::test_actual_chain_closure_atomic_actions_and_exact_replay
+1 failed in 9.47s

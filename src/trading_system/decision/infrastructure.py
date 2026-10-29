@@ -266,6 +266,32 @@ class DecisionStore:
             raise IntegrityError("Decision/Proposal replay mismatch")
         return expected
 
+    def read_candidate(
+        self, transaction: object, ref: dict[str, Any], *, historical: bool = False
+    ) -> dict[str, Any]:
+        """Address the single Candidate through its existing exact ProposalRef."""
+        c = cast(Connection, transaction)
+        identity = AssessmentRef.model_validate(ref).object_id
+        decision_id = c.scalar(
+            text("SELECT decision_id FROM decision.proposals WHERE id=:id"), {"id": identity}
+        )
+        if decision_id is None:
+            raise ValueError("Exact published Candidate container unavailable")
+        result = self.read(
+            c, {"object_id": str(decision_id), "version": "1"}, historical=historical
+        )
+        proposal = result["proposal"]
+        if proposal is None or proposal["proposal_ref"] != ref:
+            raise IntegrityError("Candidate container reference mismatch")
+        return {
+            "candidate_ref": ref,
+            "candidate": proposal["candidate"],
+            "decision_ref": {"object_id": str(decision_id), "version": "1"},
+            "expires_at": result["expires_at"],
+            "generated_at": result["generated_at"],
+            "upstream_status": result["upstream_status"],
+        }
+
     def result(self, identity: str) -> dict[str, Any]:
         with self.engine.begin() as c:
             return self.read(c, {"object_id": identity, "version": "1"}, historical=True)

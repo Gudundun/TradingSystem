@@ -1,1 +1,1 @@
-"""Reserved module boundary. No business implementation in T01."""
+"""PC&R is the sole PortfolioPlan, PlanAction and ActionScope Owner."""
