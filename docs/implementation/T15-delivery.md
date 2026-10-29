@@ -19,3 +19,40 @@
 ## 当前状态
 
 规格核对完成，限定方案实施中。测试、独审、PR、Premerge 尚未完成，不声明验收通过。
+
+## 实现与自然分工
+
+B 为严格请求契约/身份绑定/纯函数测试内聚包，实际平台回执 magpie / auto/deepseek-v4.1-flash[1m] / high / thinking=true；[原简报](evidence/t15-b-brief.md)、[原报告](evidence/t15-b-report.md)。平台隔离 worktree `C:/Users/tanghulu/.t3/worktrees/T15-20261029-222000/t3-bc5fe4f2`，branch `t3/reevaluation-contract-tests`，原提交 `74bfdae8620a129117de6d6cc16e2664f8d20611` 两文件原字节 cherry-pick 为 `1101798`；主执行复跑77契约+30架构107passed。B失败驱动自修0轮、提交前1次整理，底层/Token/费用/可靠总耗时UNKNOWN；不能据此称整票零返工。实际Envelope无execution_mode键，保留既有TEST/portfolio SHADOW语义；原Decision身份由主执行从PC&R Plan取得，不猜测。
+
+Sol负责金融/契约/事务/PIT/主链集成。复用原fill-result@1，默认路径不增加字段或修改历史输出；仅有新stale_base/stale_action事实时显式保存两个分类标记。PC&R当前head冲突通过PlanSuperseded（兼容原WorkflowConflict父类）明确标识；Approval保持policy→Plan→decision锁序，先排除撤销/到期，再向Execution返回Plan替代信号。其他来源完整性/撤销/技术错误不提升为纯stale。
+
+主线简化：旧Action阻断直接读取既有不可变纯stale Execution事实，沿用Mode+Plan/Action/State效果锁；不另增Execution表或权限系统，也覆盖T15以前的历史纯stale记录。同效果后续拒绝保存stale_action标记，不改变首个触发身份；HUMAN/AUTO路径或更宽新TEST ExecutionPolicy不能绕过。原Envelope保留历史，不自动续期/撤销/消费。
+
+Main实现位于workflow/reevaluation，命令为main.reevaluation@1。四张append-only表分别保存受理输入、正式重评、outbox、两个下游路由，首个stale事实唯一受理。新Decision/Construction是操作者显式输入；Main核同subject/BUY/exact State和新身份，先发布请求再以稳定intake key调用原Decision/PC&R。PC&R新请求cutoff在Decision完成后从实际DB时间取得并保存路由，重试原样复用；没有更新任何旧对象或延长Candidate/Plan/Envelope期限。两域仍执行原当前Policy/证据/expiry/ExpectedBaseVersion及原子DAG检查；只有同completion已发布效果才由T02恢复对账。Main不调用Approval，不产生新Authorization。
+
+0019只新增四张workflow表，97→101，bootstrap/health及两处表数同步。T06/T07旧schema/row指纹仅精确排除四张Main新增表，保留旧表列/每行hash比较；另有0018实际Owner历史→head完整结构/行保留、新表集合、总数、health与重入验证，不默认照搬T14豁免。
+
+入口与恢复说明见[使用文档](../development/reevaluation.md)。T16只读核对：其依赖为T11/T14，消费FillFact/费用后承担Ledger/Posting/CurrentState CAS/rebuild和HUMAN/AUTO Ledger隔离；本票无这些写入。未来State v1须由Portfolio正式Owner/当前State契约提供并在Execution事务重验，不能把Genesis测试推广为该能力完成。
+
+## 实际失败、修复与验证（阶段记录）
+
+- [r0](evidence/t15-integration-r0.txt)1failed：Main provenance逐字比较调用者ISO时间与模型规范化时间，修为解析原admission command后比较规范模型；仍精确核原输入、哈希和时间点。
+- [r1](evidence/t15-integration-r1.txt)1failed：受控TEST未来时钟用UTC文本，而既有Decision的DB读取为Asia/Shanghai偏移，旧Owner重建文本不等；仅修测试seam返回原DB时间表示，不扩大修补旧上游跨时区。Main自有时间仍规范UTC。Decision/PC&R新增_now测试seam的生产实现仍原SELECT clock_timestamp，不启用Replay。
+- [r2](evidence/t15-integration-r2.txt)7passed/130.42s，含真实Owner新Plan、并发/重复、两处Main发布回滚、丢completion后撤销旧授权的历史恢复、新输入撤销阻断和旧Action重试拒绝。
+- [r3](evidence/t15-integration-r3.txt)11passed/1failed：已通过Decision/PC&R两种提交后丢completion恢复、Plan替代/撤销分类和更宽TEST Policy仍不能恢复旧Action。失败是新增Market测试两次取时导致cutoff>asof，被原契约正确拒绝；测试共用一次时钟后定向复验，未放宽PIT。
+- [迁移保留](evidence/t15-migration-r0.txt)1passed/18.37s：0018真实Owner链/拒绝事实，旧97表全部结构/每表行hash不变，恰新增四表、101总数、重入/health通过。[旧指纹相关](evidence/t15-migration-legacy-r0.txt)39passed/76.33s，包含T06/T07及Portfolio Governance。
+- [纯值/契约/架构](evidence/t15-values-green.txt)125passed；此前122/107集合重叠，不相加。全库strict mypy Linux/Windows各205文件通过，Ruff/format通过；开发静态原失败保留[t15-static-r0](evidence/t15-static-r0.txt)，由Sol格式自修，不归因B。新候选CI、完整独审、Premerge另核。
+
+T14合并后[CI40888931939](https://github.com/Gudundun/TradingSystem/actions/runs/40888931939)已实际查得COMPLETED/SUCCESS，head=c93d8d1cb86515263b73e8486269027ac51f6344；开工IN_PROGRESS陈述保留为当时状态。
+
+## 固定候选前补验
+
+[r4定向](evidence/t15-integration-r4-targeted.txt)6passed/73.70s（11deselected），关闭r3 Market时点取值失败并覆盖剩余future-source/冲突声明和新增四类拒绝；与r3先前通过的11项共同覆盖当前17项T15集成用例，不冒称同轮完整17passed。[旧Fill回归](evidence/t15-existing-fill-regression.txt)17passed/166.23s，保持原Fill/锁/撤销/恢复/末端截止语义。
+
+主执行自检补齐Plan替代证据：PlanSuperseded携带真正当前head的exact PlanRef，Approval在撤销/到期排除后原样传出，Execution保存stale_base_ref；Main另核该Plan的Owner历史及生成时间不晚于stale观察。不是把新head当成新权限。[分类补验](evidence/t15-plan-cause-green.txt)6passed/83.74s，覆盖Plan替代/撤销及其他拒绝，不重复全量PG。上面旧17项组合和Fill证据复用；新SHA完整CI仍须独立完成。
+
+实时GitHub直接依赖已核：T10 PR30 MERGED (`59414b0`)、T12 PR33 MERGED (`1204aa4`)、T13 PR34 MERGED (`d1dd0fe`)、T14 PR36 MERGED (`c93d8d1`)，均为本基线祖先。PR32实际是模型能力策略，未误当T10。无关联Issue，不新建或改tracker。
+
+当前入口限定为显式PROPOSAL→新Plan的最小单BUY闭环；不是自动选择重评结论、全品种/多State重评或Monitoring触发。旧T10的NO_ACTION入口原样保留，本新编排不冒称覆盖全部未来重评形态。真实政策/来源许可/真实身份与AUTO/Strict PIT/上游全链跨DB时区/投资价值仍UNKNOWN。模型分工B契约包与Sol金融事务集成明确，Sol的上述失败/普通静态自修保留，不称零返工。
+
+下一步为固定base→候选完整两轴独审、PR/新SHA CI及Premerge；尚未Merge，也未启动T16/Offline Replay/清理归档。
