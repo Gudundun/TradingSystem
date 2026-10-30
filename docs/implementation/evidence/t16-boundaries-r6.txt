@@ -1,0 +1,49 @@
+..F                                                                      [100%]
+================================== FAILURES ===================================
+_ test_missing_next_day_coverage_preserves_booked_truth_and_unknown_sellability _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x00000289EC24A210>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x00000289EC2D4DD0>
+
+    def test_missing_next_day_coverage_preserves_booked_truth_and_unknown_sellability(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+>       h = LedgerHarness(research, monkeypatch, tail=0)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_portfolio_ledger_boundaries.py:106: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_portfolio_ledger_integration.py:100: in __init__
+    opened = self.finish(self.open_command)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+tests\test_portfolio_ledger_integration.py:150: in finish
+    Runtime(self.runtime).tick(run, self.h.clock.now(), Event())
+src\trading_system\workflow\application.py:29: in tick
+    self.store.recover(now)
+src\trading_system\workflow\infrastructure.py:364: in recover
+    capability.validate(c, item["specification"]["inputs"])
+src\trading_system\portfolio\ledger\infrastructure.py:351: in validate
+    self._load(cast(Connection, transaction), inputs)
+src\trading_system\portfolio\ledger\infrastructure.py:346: in _load
+    if command.command_id != row["id"] or self._resolve(c, command) != frozen:
+                                          ^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\portfolio\ledger\infrastructure.py:295: in _resolve
+    result["fill_result"] = self.fills.read_fill(c, command.fill_ref.model_dump())
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_portfolio_ledger_integration.LedgerHarness object at 0x00000289EC5AD1D0>
+transaction = <sqlalchemy.engine.base.Connection object at 0x00000289EBE03980>
+ref = {'object_id': '91f2602a-549c-4867-a6a9-1496e8ba52e0', 'version': '1'}
+
+    def read_fill(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+>       raise AssertionError("OPEN never reads a Fill")
+E       AssertionError: OPEN never reads a Fill
+
+tests\test_portfolio_ledger_integration.py:115: AssertionError
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-07984409-b79c-4791-a588-ad1ba92fc00c\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_portfolio_ledger_boundaries.py::test_missing_next_day_coverage_preserves_booked_truth_and_unknown_sellability
+1 failed, 2 passed in 27.39s

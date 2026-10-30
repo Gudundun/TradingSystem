@@ -1,0 +1,6 @@
+tests\test_portfolio_ledger_integration.py:183: error: "PostgresRuntime" has no attribute "validate_inputs"  [attr-defined]
+tests\test_portfolio_ledger_integration.py:191: error: Too many arguments for "recover" of "PostgresRuntime"  [call-arg]
+tests\test_portfolio_ledger_integration.py:191: error: Argument 1 to "recover" of "PostgresRuntime" has incompatible type "str"; expected "datetime"  [arg-type]
+tests\test_portfolio_ledger_integration.py:252: error: Too many arguments for "recover" of "PostgresRuntime"  [call-arg]
+tests\test_portfolio_ledger_integration.py:252: error: Argument 1 to "recover" of "PostgresRuntime" has incompatible type "str"; expected "datetime"  [arg-type]
+Found 5 errors in 1 file (checked 208 source files)

@@ -1,0 +1,115 @@
+FF............                                                           [100%]
+================================== FAILURES ===================================
+____ test_owner_chain_unique_ledger_state_rebuild_and_stale_v0[UTC-HUMAN] _____
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C5882AEBA0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001C587D5BCE0>
+path = 'HUMAN', db_timezone = 'UTC'
+
+    @pytest.mark.parametrize("path", ["HUMAN", "AUTO"])
+    def test_owner_chain_unique_ledger_state_rebuild_and_stale_v0(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+        path: str,
+        db_timezone: str,
+    ) -> None:
+        h = LedgerHarness(research, monkeypatch, path)
+        original_v0 = deepcopy(h.v0)
+        fill = h.fill()
+        cmd = command(h.identity, path, fill=fill["execution_ref"], kind="BOOK_FILL", version=0)
+        booked = h.finish(cmd)
+        state = booked["state"]
+        assert state["state_ref"]["version"] == 1
+        assert state["approval_path"] == path
+        costs = fill["fill"]["costs"]
+        expected_cost = sum(Fraction(costs[k]) for k in ("notional", "fee", "tax"))
+        assert Fraction(state["confirmed_cash"]) == 1000000 - expected_cost
+        position = next(iter(state["positions"].values()))
+        assert position["shares"] == fill["fill"]["shares"]
+        assert Fraction(position["total_cost"]) == expected_cost
+        assert sellability(position, fill["fill"]["market_at"]) == {"status": "KNOWN", "shares": 0}
+        assert sellability(position, position["lots"][0]["unlock_at"])["shares"] == position["shares"]
+        reader = PortfolioStore(research.engine, "TEST")
+        assert reader.result({"object_id": h.identity, "version": 0}) == original_v0
+        assert reader.result(booked["state_ref"]) == state
+        for entrypoint in ("portfolio-accounting-status", "portfolio-accounting-rebuild"):
+            output = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "from trading_system.cli import main; raise SystemExit(main())",
+                    entrypoint,
+                    "--run-id",
+                    booked["workflow_run_id"],
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+>           assert output.returncode == 0, output.stderr + output.stdout
+E           AssertionError: {"ok": false, "failure_category": "PORTFOLIO_ACCOUNTING_FAILED", "error_type": "IntegrityError"}
+E             
+E           assert 1 == 0
+E            +  where 1 = CompletedProcess(args=['D:\\TradingSystem_Development\\T16-20261030-095500\\.venv\\Scripts\\python.exe', '-c', 'from t...stdout='{"ok": false, "failure_category": "PORTFOLIO_ACCOUNTING_FAILED", "error_type": "IntegrityError"}\n', stderr='').returncode
+
+tests\test_portfolio_ledger_integration.py:204: AssertionError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T16-20261030-095500\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-2c9fa0d5-b5f4-41dc-a1ef-7bcc5d60e74e\\runtime", "--port", "56537"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T16-20261030-095500\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+_____ test_owner_chain_unique_ledger_state_rebuild_and_stale_v0[UTC-AUTO] _____
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001C588A7C910>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001C5882B75C0>
+path = 'AUTO', db_timezone = 'UTC'
+
+    @pytest.mark.parametrize("path", ["HUMAN", "AUTO"])
+    def test_owner_chain_unique_ledger_state_rebuild_and_stale_v0(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+        path: str,
+        db_timezone: str,
+    ) -> None:
+        h = LedgerHarness(research, monkeypatch, path)
+        original_v0 = deepcopy(h.v0)
+        fill = h.fill()
+        cmd = command(h.identity, path, fill=fill["execution_ref"], kind="BOOK_FILL", version=0)
+        booked = h.finish(cmd)
+        state = booked["state"]
+        assert state["state_ref"]["version"] == 1
+        assert state["approval_path"] == path
+        costs = fill["fill"]["costs"]
+        expected_cost = sum(Fraction(costs[k]) for k in ("notional", "fee", "tax"))
+        assert Fraction(state["confirmed_cash"]) == 1000000 - expected_cost
+        position = next(iter(state["positions"].values()))
+        assert position["shares"] == fill["fill"]["shares"]
+        assert Fraction(position["total_cost"]) == expected_cost
+        assert sellability(position, fill["fill"]["market_at"]) == {"status": "KNOWN", "shares": 0}
+        assert sellability(position, position["lots"][0]["unlock_at"])["shares"] == position["shares"]
+        reader = PortfolioStore(research.engine, "TEST")
+        assert reader.result({"object_id": h.identity, "version": 0}) == original_v0
+        assert reader.result(booked["state_ref"]) == state
+        for entrypoint in ("portfolio-accounting-status", "portfolio-accounting-rebuild"):
+            output = subprocess.run(
+                [
+                    sys.executable,
+                    "-c",
+                    "from trading_system.cli import main; raise SystemExit(main())",
+                    entrypoint,
+                    "--run-id",
+                    booked["workflow_run_id"],
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+>           assert output.returncode == 0, output.stderr + output.stdout
+E           AssertionError: {"ok": false, "failure_category": "PORTFOLIO_ACCOUNTING_FAILED", "error_type": "IntegrityError"}
+E             
+E           assert 1 == 0
+E            +  where 1 = CompletedProcess(args=['D:\\TradingSystem_Development\\T16-20261030-095500\\.venv\\Scripts\\python.exe', '-c', 'from t...stdout='{"ok": false, "failure_category": "PORTFOLIO_ACCOUNTING_FAILED", "error_type": "IntegrityError"}\n', stderr='').returncode
+
+tests\test_portfolio_ledger_integration.py:204: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_portfolio_ledger_integration.py::test_owner_chain_unique_ledger_state_rebuild_and_stale_v0[UTC-HUMAN]
+FAILED tests/test_portfolio_ledger_integration.py::test_owner_chain_unique_ledger_state_rebuild_and_stale_v0[UTC-AUTO]
+2 failed, 12 passed in 133.61s (0:02:13)

@@ -1,0 +1,260 @@
+F
+================================== FAILURES ===================================
+______ test_owner_chain_unique_ledger_state_rebuild_and_stale_v0[HUMAN] _______
+
+self = <sqlalchemy.engine.base.Connection object at 0x000001BF40EF73E0>
+dialect = <sqlalchemy.dialects.postgresql.psycopg.PGDialect_psycopg object at 0x000001BF40E05BE0>
+context = <sqlalchemy.dialects.postgresql.psycopg.PGExecutionContext_psycopg object at 0x000001BF40E99750>
+statement = <sqlalchemy.dialects.postgresql.psycopg.PGCompiler_psycopg object at 0x000001BF413E0050>
+parameters = [{'id': '6232eef5-1b1f-43d0-b9ae-7ed752e08b05'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -> CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                if not self.engine.hide_parameters:
+                    self._log_info(
+                        "[%s] %r",
+                        stats,
+                        sql_util._repr_params(
+                            effective_parameters,
+                            batches=10,
+                            ismulti=context.executemany,
+                        ),
+                    )
+                else:
+                    self._log_info(
+                        "[%s] [SQL parameters hidden due to "
+                        "hide_parameters=True]",
+                        stats,
+                    )
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+>                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1958: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <psycopg.Cursor [closed] [IDLE] (host=127.0.0.1 port=57111 user=ts_test database=ai_investment_test) at 0x1bf40e3de50>
+query = 'INSERT INTO pcr.heads(portfolio_run_id,version)\n            VALUES (%(id)s,0) ON CONFLICT DO NOTHING'
+params = {'id': '6232eef5-1b1f-43d0-b9ae-7ed752e08b05'}, prepare = None
+binary = None
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.ForeignKeyViolation: insert or update on table "heads" violates foreign key constraint "heads_portfolio_run_id_fkey"
+E           DETAIL:  Key (portfolio_run_id)=(6232eef5-1b1f-43d0-b9ae-7ed752e08b05) is not present in table "runs".
+
+.venv\Lib\site-packages\psycopg\cursor.py:117: ForeignKeyViolation
+
+The above exception was the direct cause of the following exception:
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000001BF40E06F90>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000001BF407E3E10>
+path = 'HUMAN'
+
+    @pytest.mark.parametrize("path", ["HUMAN", "AUTO"])
+    def test_owner_chain_unique_ledger_state_rebuild_and_stale_v0(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+        path: str,
+    ) -> None:
+>       h = LedgerHarness(research, monkeypatch, path)
+            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_portfolio_ledger_integration.py:111: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_portfolio_ledger_integration.py:73: in __init__
+    self.execution = Harness(
+tests\test_target_opening_fill_integration.py:85: in __init__
+    self.plan = self.pcr.finish(self.pcr.admit(pc))
+                                ^^^^^^^^^^^^^^^^^^
+tests\test_pcr_integration.py:163: in admit
+    return self.runtime.admit_operation(
+src\trading_system\workflow\infrastructure.py:114: in admit_operation
+    return self._admit(intake_key, specification, policy, now, (operation,), admission)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:149: in _admit
+    "inputs": admission.freeze(c, specification["inputs"]),
+              ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:159: in freeze
+    self._expected(c, command)
+src\trading_system\pcr\infrastructure.py:134: in _expected
+    head = self._head(c, command.state_ref.object_id)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:118: in _head
+    c.execute(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1463: in execute
+    return meth(
+.venv\Lib\site-packages\sqlalchemy\sql\elements.py:533: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1683: in _execute_clauseelement
+    ret = self._execute_context(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1837: in _execute_context
+    return self._exec_single_context(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self._handle_dbapi_exception(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:2347: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1958: in _exec_single_context
+    self.dialect.do_execute(
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <psycopg.Cursor [closed] [IDLE] (host=127.0.0.1 port=57111 user=ts_test database=ai_investment_test) at 0x1bf40e3de50>
+query = 'INSERT INTO pcr.heads(portfolio_run_id,version)\n            VALUES (%(id)s,0) ON CONFLICT DO NOTHING'
+params = {'id': '6232eef5-1b1f-43d0-b9ae-7ed752e08b05'}, prepare = None
+binary = None
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           sqlalchemy.exc.IntegrityError: (psycopg.errors.ForeignKeyViolation) insert or update on table "heads" violates foreign key constraint "heads_portfolio_run_id_fkey"
+E           DETAIL:  Key (portfolio_run_id)=(6232eef5-1b1f-43d0-b9ae-7ed752e08b05) is not present in table "runs".
+E           [SQL: INSERT INTO pcr.heads(portfolio_run_id,version)
+E                       VALUES (%(id)s,0) ON CONFLICT DO NOTHING]
+E           [SQL parameters hidden due to hide_parameters=True]
+E           (Background on this error at: https://sqlalche.me/e/21/gkpj)
+
+.venv\Lib\site-packages\psycopg\cursor.py:117: IntegrityError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\T16-20261030-095500\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-8a8e127a-ae01-4461-8afd-63c30cd709f9\\runtime", "--port", "57111"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T16-20261030-095500\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-8a8e127a-ae01-4461-8afd-63c30cd709f9\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_portfolio_ledger_integration.py::test_owner_chain_unique_ledger_state_rebuild_and_stale_v0[HUMAN]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 10.71s

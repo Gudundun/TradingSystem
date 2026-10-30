@@ -57,3 +57,9 @@ class ExecutionPolicyReader(Protocol):
 
 class ReevaluationSource(Protocol):
     def reevaluation_source(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class FillFactReader(Protocol):
+    """Exact published Fill/cost read only; no Execution write authority."""
+
+    def read_fill(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...

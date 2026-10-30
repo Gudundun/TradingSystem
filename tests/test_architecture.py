@@ -42,6 +42,14 @@ def test_repository_boundaries() -> None:
         ("portfolio/bad.py", "from trading_system.pcr.application import plan"),
         ("portfolio/bad.py", "from trading_system.approval.contracts import Envelope"),
         ("portfolio/bad.py", "from trading_system.execution.application import execute"),
+        (
+            "portfolio/ledger/infrastructure.py",
+            "from trading_system.execution.infrastructure import execute",
+        ),
+        (
+            "portfolio/ledger/infrastructure.py",
+            "from trading_system.execution.contracts import Order",
+        ),
     ],
 )
 def test_guard_rejects_illegal_fixtures(tmp_path: Path, path: str, source: str) -> None:
@@ -63,3 +71,15 @@ def test_orm_allowed_only_in_infrastructure(tmp_path: Path) -> None:
     file.parent.mkdir(parents=True)
     file.write_text("from sqlalchemy import text", encoding="utf-8")
     assert violations(tmp_path) == []
+
+
+def test_t16_exact_read_only_fill_port_does_not_relax_t11(tmp_path: Path) -> None:
+    path = tmp_path / "portfolio" / "ledger" / "infrastructure.py"
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "from trading_system.execution.contracts import FillFactReader", encoding="utf-8"
+    )
+    assert violations(tmp_path) == []
+    original = tmp_path / "portfolio" / "infrastructure.py"
+    original.write_text(path.read_text(encoding="utf-8"), encoding="utf-8")
+    assert violations(tmp_path)

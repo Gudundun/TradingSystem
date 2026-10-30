@@ -28,6 +28,21 @@ ADDITIONS = {
 }
 
 
+ADDITIONS |= {
+    ("portfolio", "accounting_" + name)
+    for name in (
+        "inputs",
+        "runs",
+        "events",
+        "states",
+        "heads",
+        "publications",
+        "outbox",
+        "receipts",
+    )
+}
+
+
 def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
     tables = c.execute(
         text("""SELECT table_schema,table_name FROM information_schema.tables
@@ -83,7 +98,7 @@ def test_old_owner_fill_history_schema_rows_health_and_reentry(
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 101
+                assert len(tables) == 109
                 assert (
                     c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
                 )

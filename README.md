@@ -1,5 +1,7 @@
 # TradingSystem｜证据驱动投资研究系统
 
+2026-10-30 T16 本地实施中：限定 SYNTHETIC/TEST 的 Fill→Portfolio Ledger／State、HUMAN/AUTO Run 隔离、移动加权费用成本与 T+1、追加纠错及重建入口见 [T16 接续与验证记录](docs/implementation/T16-delivery.md)及[账务操作说明](docs/development/portfolio-accounting.md)。当前质量、候选审核与远端状态分别以该记录和实际回执为准，不由本入口声明完成或授权 Merge。
+
 本地 T01 工程入口见 [开发环境复现说明](docs/development/bootstrap.md)。可安装并运行基础设施健康检查；业务能力尚未实现。实际验收状态和未运行项见 [T01 交付记录](docs/implementation/T01-delivery.md)。
 
 2026-10-25 本地 T02 更新：Durable Workflow 最小合成闭环已完成最终独立复审，**PASS_WITH_LIMITS（带明确限制通过）**；原日志关联 P2 已关闭。代码在独立任务分支，尚未推送、创建 PR 或合入远端 main。范围、三项低优先级限制及证据见 [T02 交付记录](docs/implementation/T02-delivery.md)。

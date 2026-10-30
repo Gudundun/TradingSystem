@@ -13,6 +13,7 @@ from trading_system.execution.infrastructure import encoded
 from trading_system.pcr.contracts import PlanSuperseded
 from trading_system.platform.cas import IntegrityError
 from trading_system.platform.secrets import SecretRedactor
+from trading_system.thesis.contracts import AssessmentRef
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 
@@ -344,6 +345,25 @@ class FillStore:
     def result(self, identity: str) -> dict[str, Any]:
         with self.engine.begin() as c:
             return self.read_in(c, identity)
+
+    def read_fill(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        """Owner-authenticated historical Fill for Portfolio, independent of current eligibility.
+
+        Reuse the full frozen-source/publication/consumption reconciliation. A
+        refusal result is an Execution fact but cannot be booked as a Fill.
+        This read grants neither a new execution right nor a PortfolioRun binding.
+        """
+        exact = AssessmentRef.model_validate(ref)
+        result = self.read_in(cast(Connection, transaction), exact.object_id)
+        if (
+            result["execution_ref"] != exact.model_dump()
+            or result["outcome"] != "FILLED"
+            or result["fill_count"] != 1
+            or result["fill"] is None
+            or not result["fill"]["costs"]["is_fill_cost_fact"]
+        ):
+            raise ValueError("Exact published Fill with confirmed cost facts required")
+        return result
 
     def reevaluation_source(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
         c = cast(Connection, transaction)

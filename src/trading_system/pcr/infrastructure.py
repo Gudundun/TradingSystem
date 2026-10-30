@@ -130,6 +130,7 @@ class PlanStore:
         )
 
     def _expected(self, c: Connection, command: ConstructionCommand) -> None:
+        self.states.assert_current(c, command.state_ref.model_dump())
         head = self._head(c, command.state_ref.object_id)
         if head["version"] != command.expected_base_version.plan_version:
             raise WorkflowConflict("Stale ExpectedBaseVersion Plan head")
@@ -142,6 +143,14 @@ class PlanStore:
 
     def _now(self, c: Connection) -> datetime:
         return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+
+    def assert_unused(self, transaction: object, identity: str) -> None:
+        """Read-only enrollment check under Portfolio's shared qualification lock."""
+        c = cast(Connection, transaction)
+        if c.scalar(
+            text("SELECT id FROM pcr.plans WHERE portfolio_run_id=:id LIMIT 1"), {"id": identity}
+        ):
+            raise WorkflowConflict("Previously planned/shared Run cannot enter T16 accounting")
 
     def _time(
         self, c: Connection, command: ConstructionCommand, frozen: dict[str, Any]
@@ -498,6 +507,7 @@ class PlanStore:
         command = parse(frozen["command"])
         state = self.states.read(c, command.state_ref.model_dump())
         if not historical:
+            self.states.assert_current(c, command.state_ref.model_dump())
             head = self._head(c, command.state_ref.object_id)
             if head["plan_id"] != ref["object_id"] or str(head["version"]) != ref["version"]:
                 raise PlanSuperseded(
@@ -505,13 +515,17 @@ class PlanStore:
                     {"object_id": str(head["plan_id"]), "version": str(head["version"])},
                 )
             self._time(c, command, frozen)
-        return {
+        result = {
             "plan": plan,
             "expires_at": frozen["candidate"]["expires_at"],
             "environment": state["environment"],
             "portfolio_mode": state["portfolio_mode"],
             "state_ref": state["state_ref"],
         }
+        path = self.states.approval_path(c, command.state_ref.model_dump())
+        if path is not None:
+            result["approval_path"] = path
+        return result
 
     def result(self, ref: dict[str, Any]) -> dict[str, Any]:
         with self.engine.begin() as c:
