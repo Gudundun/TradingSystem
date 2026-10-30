@@ -25,3 +25,9 @@ class FillCommand(BaseModel):
 
 class OpeningReader(Protocol):
     def read_opening(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class FillFactReader(Protocol):
+    """Exact published Fill and confirmed costs; no Execution write authority."""
+
+    def read_fill(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...

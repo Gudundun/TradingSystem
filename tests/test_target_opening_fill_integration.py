@@ -284,6 +284,16 @@ def test_legal_new_grant_fill_exact_fact_and_legacy_unchanged(
     assert result["fill"]["opening_ref"] == ref and result["fill"]["price"] == "12.005"
     assert result["fill"]["costs"]["slippage_model"] == "ZERO_V1"
     assert result["authorization_consumed"]
+    with research.engine.begin() as c:
+        assert h.fills.read_fill(c, result["execution_ref"]) == result
+        for invalid in (
+            {**result["execution_ref"], "version": "2"},
+            {**result["execution_ref"], "version": 1},
+            {**result["execution_ref"], "unexpected": "field"},
+            {"object_id": "", "version": "1"},
+        ):
+            with pytest.raises(ValueError):
+                h.fills.read_fill(c, invalid)
     status = subprocess.run(
         [
             sys.executable,
@@ -323,6 +333,8 @@ def test_late_revoked_missing_or_unavailable_price_zero_fill(
     result = h.finish(h.command(ref))
     assert result["outcome"] == "REJECTED" and result["fill_count"] == 0
     assert not result["authorization_consumed"] and result["fill"] is None
+    with research.engine.begin() as c, pytest.raises(ValueError, match="Exact published Fill"):
+        h.fills.read_fill(c, result["execution_ref"])
 
 
 @pytest.mark.parametrize("table", ["fill_results", "fills", "fill_outbox"])
