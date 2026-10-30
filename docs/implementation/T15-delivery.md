@@ -1,6 +1,6 @@
 # T15 Stale Action 正式返回 Reevaluation
 
-2026-10-30 当前接续：R02 Standards PASS、Spec PASS_WITH_LIMITS，原NO_ACTION P2已在c32b5df0b79d37a236badcee4aa05c8b6c249a20独立关闭；R01原需整改结论及返工历史保留。文档候选2e12ed6最终CI实际FAIL（13failed/1207passed），Premerge暂停。现仅修T15测试时钟硬编码会话时区，原运行源码/迁移/规则不改，UTC/Asia-Shanghai各独立新库×两种正式结论4项通过；测试修正独立复核及新SHA CI仍待完成。PR37既有链接/监控保留，未Merge/T16/清理归档。
+2026-10-30 当前接续：R03 Standards PASS、Spec PASS_WITH_LIMITS，绑定8953f9b69979d4d5e5632e6920234847a44776f6；原NO_ACTION P2已由R02在c32b5df独立关闭，R01需整改及2e12ed6 CI实际FAIL（13failed/1207passed）历史保留。T15测试时钟平台前提已最小修正，运行源码/迁移/规则不改，UTC/Asia-Shanghai独立新库×两种结论4项通过；新最终HEAD CI及Premerge仍待完成。PR37既有链接/监控保留，未Merge/T16/清理归档。
 
 ## 开工声明与限定方案（2026-10-29）
 
@@ -108,3 +108,16 @@ base c93d8d1cb86515263b73e8486269027ac51f6344 → 修复候选c32b5df0b79d37a236
 新增回归UTC/Asia-Shanghai × PROPOSAL/NO_ACTION，各用独立新库，在构造所有Owner事实前设定会话时区；finally移除checkout listener，沿用原fixture只停止本测试进程并保留外部证据。[green](evidence/t15-ci-timezone-green.txt)**4passed/114.29s**（22deselected），同时验证新Decision业务完成、Plan/NO_ACTION分支及旧事实零Fill；[precommit](evidence/t15-ci-timezone-precommit.txt)四项通过。没有skip/xfail、没有改掉原失败断言，也没有全库重复本地回归。
 
 这证明两个初始会话设置的测试兼容性，**不是**对已存在上游历史原地切换时区的恢复验收；全链跨DB时区/Strict PIT/真实业务仍UNKNOWN。采用diagnosing-bugs的真实红绿闭环，单例已定位测试时区前提，未扩大成生产时间序列化或架构改造。该修正归Sol，B未新增调用/自修，运行源码无接管重写。
+
+## R03 测试平台修正独立复核完成
+
+固定base c93d8d1cb86515263b73e8486269027ac51f6344 → 候选8953f9b69979d4d5e5632e6920234847a44776f6，共7提交/60文件。两位新Sol均读取R01/R02两轴原简报报告和真实源文件，复用R02未受影响完整5提交/52文件覆盖，亲查c32b5df..2e12ed6全部5文件、2e12ed6..8953f9b全部6文件增量及受影响原路径；不虚称重新运行全量审核或测试。
+
+- [Standards简报](evidence/t15-r03-standards-brief.md)/[原报告](evidence/t15-r03-standards-report.md)：PASS，硬规范0/heuristic0。实际worktree t3-fa2bd723，最终Git/平台branch均t3/t15-r03-independent-review-1，HEAD始终匹配、首尾clean；初始Git分支短名与平台字段不同后由平台一致化，审核者未切分支或写入。确认会话timezone只作用于每例自有engine，finally移除listener，源代码和严格比较未改变，无skip/xfail/吞失败。
+- [Spec简报](evidence/t15-r03-spec-brief.md)/[原报告](evidence/t15-r03-spec-report.md)：PASS_WITH_LIMITS，missing/partial0、scope creep0、实现错误0。实际worktree t3-6876f1e0、branch t3/t15-r03-independent-review，merge-base正确、首尾clean。确认clock保留同一未来instant、旧expiry/Plan/Authorization不改，两个初始session设置/两种正式结论均真实Owner链，不冒充既有历史原地切区；原NO_ACTION闭环/恢复资格仍成立。
+
+两轴实际平台均codex/gpt-6.1-sol/medium/default，主执行已读取完整结果并核验实际绑定，无待处置发现。运行证据均为复用并结合源码复核，本审未重跑；本地4项不等于把原CI13个失败逐个重跑通过，后者必须由新SHA全量CI提供。原Standards/Spec结论、NO_ACTION P2和CI失败/修正各按版本保留，不能相互覆盖。
+
+本次收尾仅保存四份R03原简报报告和本交付段；代码/测试/迁移/依赖/CI配置对受审8953f9b完全一致。主执行按§6.1核文档不扩大规格、授权或验收，原两轴结论继续适用当前实现；文档HEAD与受审SHA不同，最终HEAD/CI/live main/无冲突/Premerge以PR和总调度的实际回执为准。8953f9b的CI40980286177/40980279019本轮仍IN_PROGRESS，新最终文档SHA也须独立完成检查，不提前写Premerge通过。
+
+模型表现最终补充：Sol的原范围/接口漏NO_ACTION由Spec发现并修复；Sol测试时区假设导致Linux CI失败，本机证据与R02独审均未检出，UTC红绿及R03已核修正。B按原合同的局部交付有效，修后两文件由Sol改动，不能称原对象全程未变或零返工。底层路由/Token/费用/可靠总耗时UNKNOWN。类似DTO局部包仍可评估DeepSeek High，真实金融/PIT/状态事务由Sol负责；这不是启动T16或其他票的授权。
