@@ -146,3 +146,11 @@ S-01/P2：新增 Accounting CLI 在受理后失败丢失已知Run/Request/Attemp
 新增5阶段诊断测试（admission/before claim/publication/completion/status）：先复现[5 failed红证据](evidence/t16-cli-s01-red.txt)，再验证[41 passed in 1.16s](evidence/t16-cli-s01-green.txt)，含新5项、旧Genesis CLI3项及33架构项。测试检查身份可得性、跨调用trace唯一、stdout/stderr一致、实际耗时、driver/秘密canary不外泄和资源释放；这不是一次新的122项完整回归，也不移用旧SHA的独审结论。
 
 H-01/P3：事件链与命令回执存在局部重复查询/身份检查。作为非阻塞维护建议保留；本轮不为此引入通用框架或扩大稳定账务模块重构。当前Spec R01仍等待原平台完成事件；未因Standards返回而轮询、预设另一轴或创建PR。下一次复核须包含本S-01修复和原报告，针对新固定SHA判定关闭，旧8b75fbe FAIL继续保留。
+
+## R01 Spec 完成与统一新候选复核
+
+原 Spec R01 已返回并亲核：**PASS_WITH_LIMITS，missing/partial=0、scope creep=0、实现逻辑错误=0，无P级发现**，绑定旧 `8b75fbecdb325d7c0cacb569f3922d4f0d242024` 的完整base→候选45文件/3提交。实际Sol/medium、隔离t3-6fd7c51e/branch t3/t16-spec-review、首尾clean；测试全部复用未重跑。全文[原报告](evidence/t16-r01-spec-report.md)与[原简报](evidence/t16-r01-spec-brief.md)保留，Standards[原简报](evidence/t16-r01-standards-brief.md)同时保存，不以摘要替代下一轮上下文。
+
+实际会话：<t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3Ac60b8cdc-4937-4f99-bc64-f781f6e1fd83%3Adelegate-task%3At16-r01-spec-20261030-01>。
+
+S-01修复已独立本地提交=`d9c18112d618858c4e43b1ccc1aa3b51671c762a`，仅CLI诊断/新测试/证据；[precommit-r2](evidence/t16-precommit-r2.txt)四项通过。随后仅增补本轮R01 Spec/简报/接续证据，源账务和原122项测试覆盖代码未变化。接下来在同一新固定SHA做R02：Standards亲核S-01关闭，Spec亲核增量无规格回归；明确复用R01完整覆盖与亲核增量的边界，不无故再跑/再审未变的整套账务。当前仍无PR/推送/候选完整Linux CI，不将局部复核或R01 Spec通过当作最终Premerge。
