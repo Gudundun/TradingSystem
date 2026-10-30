@@ -19,6 +19,7 @@ from trading_system.pcr.contracts import (
     ConstraintPolicyReader,
     ConstructionCommand,
     MarketReader,
+    PlanSuperseded,
     StateReader,
 )
 from trading_system.platform.cas import IntegrityError, LocalCAS
@@ -139,10 +140,13 @@ class PlanStore:
         if c.scalar(text("SELECT id FROM pcr.plans WHERE id=:id"), {"id": command.plan_id}):
             raise WorkflowConflict("Plan identity already published")
 
+    def _now(self, c: Connection) -> datetime:
+        return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+
     def _time(
         self, c: Connection, command: ConstructionCommand, frozen: dict[str, Any]
     ) -> datetime:
-        now = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+        now = self._now(c)
         check_publication_time(command, frozen, now)
         return now
 
@@ -496,7 +500,10 @@ class PlanStore:
         if not historical:
             head = self._head(c, command.state_ref.object_id)
             if head["plan_id"] != ref["object_id"] or str(head["version"]) != ref["version"]:
-                raise WorkflowConflict("Approval requires current exact Plan version")
+                raise PlanSuperseded(
+                    "Approval requires current exact Plan version",
+                    {"object_id": str(head["plan_id"]), "version": str(head["version"])},
+                )
             self._time(c, command, frozen)
         return {
             "plan": plan,

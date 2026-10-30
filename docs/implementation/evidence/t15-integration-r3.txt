@@ -1,0 +1,120 @@
+{"command": ["D:\\TradingSystem_Development\\T15-20261029-222000\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-cade7ac5-9933-41c7-83de-bb2587e5e276\\runtime", "--port", "58225"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T15-20261029-222000\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+...........F{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-cade7ac5-9933-41c7-83de-bb2587e5e276\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+================================== FAILURES ===================================
+_ test_new_exact_market_snapshot_changes_new_plan_economics_without_old_mutation _
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002724B29EB70>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002724ABF57E0>
+
+    def test_new_exact_market_snapshot_changes_new_plan_economics_without_old_mutation(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        h, _, runner, command = setup(research, monkeypatch)
+        runtime = PostgresRuntime(
+            research.engine,
+            "TEST",
+            definitions=frozenset({MARKET_DEF}),
+            capabilities={MARKET_OP: h.pcr.market},
+        )
+        market = MarketHarness(research.engine, h.pcr.market, runtime)
+        with research.engine.begin() as c:
+            old = h.pcr.market.read_snapshot(c, h.plan_command["market_ref"])
+        snapshot_input = deepcopy(old["snapshot"]["input"])
+        bar = values()["DAILY_BAR"]
+        bar.update(open="24.010", high="24.010", low="24.010", close="24.010", amount="624.260")
+        snapshot_input["bar_ref"] = market.ingest(market.record("DAILY_BAR", data=bar))
+        snapshot_input.update(
+            requested_as_of=market.now().isoformat(), cutoff_at=market.now().isoformat()
+        )
+>       _, new_market = market.run(snapshot_input)
+                        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_reevaluation_integration.py:381: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_market_integration.py:211: in run
+    run = self.admit(cmd)
+          ^^^^^^^^^^^^^^^
+tests\test_market_integration.py:205: in admit
+    parse_command(cmd).model_dump(mode="json"),
+    ^^^^^^^^^^^^^^^^^^
+src\trading_system\de\market_contracts.py:244: in parse_command
+    return COMMAND.validate_python(value)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = TypeAdapter(Annotated[Union[Ingest, FreezeMarket], FieldInfo(annotation=NoneType, required=True, discriminator='action')])
+object = {'action': 'freeze', 'instrument_ref': {'object_id': 'SYNTHETIC:efa98eb4-b824-4b91-8b8c-b77f058cd0f4', 'version': '1'}... 'version': '1'}, 'calendar_ref': {'object_id': 'SYNTHETIC:a0d3cc10-fc23-4c7a-9852-9de8dcf4ab78', 'version': '1'}, ...}
+strict = None, extra = None, from_attributes = None, context = None
+experimental_allow_partial = False, by_alias = None, by_name = None
+
+    def validate_python(
+        self,
+        object: Any,
+        /,
+        *,
+        strict: bool | None = None,
+        extra: ExtraValues | None = None,
+        from_attributes: bool | None = None,
+        context: Any | None = None,
+        experimental_allow_partial: bool | Literal['off', 'on', 'trailing-strings'] = False,
+        by_alias: bool | None = None,
+        by_name: bool | None = None,
+    ) -> T:
+        """Validate a Python object against the model.
+    
+        A [`ValidationError`][pydantic_core.ValidationError] reports the rejected locations and values.
+        If you record validations with [Logfire](../integrations/logfire.md), the complete object and trace
+        context are retained alongside the error �� `TypeAdapter` validations are captured the same way as
+        model validations (see [Troubleshooting validation errors](../errors/troubleshooting.md)).
+    
+        Args:
+            object: The Python object to validate against the model.
+            strict: Whether to strictly check types.
+            extra: Whether to ignore, allow, or forbid extra data during model validation.
+                See the [`extra` configuration value][pydantic.ConfigDict.extra] for details.
+            from_attributes: Whether to extract data from object attributes.
+            context: Additional context to pass to the validator.
+            experimental_allow_partial: **Experimental** whether to enable
+                [partial validation](../concepts/experimental.md#partial-validation), e.g. to process streams.
+                * False / 'off': Default behavior, no partial validation.
+                * True / 'on': Enable partial validation.
+                * 'trailing-strings': Enable partial validation and allow trailing strings in the input.
+            by_alias: Whether to use the field's alias when validating against the provided input data.
+            by_name: Whether to use the field's name when validating against the provided input data.
+    
+        !!! note
+            When using `TypeAdapter` with a Pydantic `dataclass`, the use of the `from_attributes`
+            argument is not supported.
+    
+        Returns:
+            The validated object.
+        """
+        if by_alias is False and by_name is not True:
+            raise PydanticUserError(
+                'At least one of `by_alias` or `by_name` must be set to True.',
+                code='validate-by-alias-and-name-false',
+            )
+    
+>       return self.validator.validate_python(
+            object,
+            strict=strict,
+            extra=extra,
+            from_attributes=from_attributes,
+            context=context,
+            allow_partial=experimental_allow_partial,
+            by_alias=by_alias,
+            by_name=by_name,
+        )
+E       pydantic_core._pydantic_core.ValidationError: 1 validation error for tagged-union[Ingest,function-after[boundary(), FreezeMarket]]
+E       freeze
+E         Value error, Cutoff cannot exceed as-of [type=value_error, input_value={'action': 'freeze', 'ins...': 'TRADING_ACCOUNTING'}, input_type=dict]
+E           For further information visit https://errors.pydantic.dev/2.14/v/value_error
+
+.venv\Lib\site-packages\pydantic\type_adapter.py:410: ValidationError
+=========================== short test summary info ===========================
+FAILED tests/test_reevaluation_integration.py::test_new_exact_market_snapshot_changes_new_plan_economics_without_old_mutation
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 11 passed in 241.40s (0:04:01)

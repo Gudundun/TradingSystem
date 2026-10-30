@@ -1,0 +1,97 @@
+{"command": ["D:\\TradingSystem_Development\\T15-20261029-222000\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-cd26c5d1-639a-4b60-95ca-3d3b4563326e\\runtime", "--port", "63674"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T15-20261029-222000\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+F{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-cd26c5d1-639a-4b60-95ca-3d3b4563326e\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+================================== FAILURES ===================================
+_ test_future_publication_clock_keeps_actual_database_session_timezone[PROPOSAL-UTC] _
+
+isolated_research = <tests.test_research_integration.ResearchHarness object at 0x0000013E2A7A6900>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000013E2A25FE10>
+timezone = 'UTC', outcome = 'PROPOSAL'
+
+    @pytest.mark.parametrize("timezone", ["UTC", "Asia/Shanghai"])
+    @pytest.mark.parametrize("outcome", ["PROPOSAL", "NO_ACTION"])
+    def test_future_publication_clock_keeps_actual_database_session_timezone(
+        isolated_research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+        timezone: str,
+        outcome: str,
+    ) -> None:
+        # Each case starts with a new DB: this is two supported session settings,
+        # not a claim that existing upstream history can switch timezones in place.
+        def session_zone(connection: Any, record: Any, proxy: Any) -> None:
+            with connection.cursor() as cursor:
+                cursor.execute("SELECT set_config('TimeZone',%s,false)", (timezone,))
+            connection.commit()
+    
+        event.listen(isolated_research.engine, "checkout", session_zone)
+        try:
+            h, _, runner, command = setup(isolated_research, monkeypatch)
+            with isolated_research.engine.connect() as c:
+                assert c.scalar(text("SELECT current_setting('TimeZone')")) == timezone
+            if outcome == "NO_ACTION":
+                command = no_action(command)
+            run = admit(runner, command)
+>           result = runner.advance(run, BUDGET, 3)
+                     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_reevaluation_integration.py:599: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src\trading_system\reevaluation_cli.py:79: in advance
+    if stage == "DECISION" and self.status(run)["business_outcome"] == "NO_ACTION":
+                               ^^^^^^^^^^^^^^^^
+src\trading_system\reevaluation_cli.py:117: in status
+    result["decision"] = self.main.decision_in(c, identity)
+                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\reevaluation\infrastructure.py:289: in decision_in
+    return self._decision(c, self.read_in(c, identity), historical=True)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\reevaluation\infrastructure.py:254: in _decision
+    decision = self.decisions.read(
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.decision.infrastructure.DecisionStore object at 0x0000013E2A88C830>
+transaction = <sqlalchemy.engine.base.Connection object at 0x0000013E2740A7B0>
+ref = {'object_id': 'b467c940-8e94-40bf-b105-59407cd611df', 'version': '1'}
+historical = True
+
+    def read(
+        self, transaction: object, ref: dict[str, Any], *, historical: bool = False
+    ) -> dict[str, Any]:
+        identity = AssessmentRef.model_validate(ref).object_id
+        c = cast(Connection, transaction)
+        row = (
+            c.execute(
+                text("""SELECT r.* FROM decision.results r
+            JOIN decision.publications p ON p.decision_id=r.id AND p.completion_id=r.completion_id
+            WHERE r.id=:id"""),
+                {"id": identity},
+            )
+            .mappings()
+            .one()
+        )
+        snapshot, frozen = self._load(
+            c,
+            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
+            historical=historical,
+        )
+        expected = self._content(
+            frozen,
+            snapshot,
+            str(row["run_id"]),
+            str(row["request_id"]),
+            str(row["attempt_id"]),
+            row["generated_at"],
+        )
+        proposal = c.scalar(
+            text("SELECT content FROM decision.proposals WHERE decision_id=:id"), {"id": identity}
+        )
+        if row["content"] != expected or proposal != expected["proposal"]:
+>           raise IntegrityError("Decision/Proposal replay mismatch")
+E           trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+
+src\trading_system\decision\infrastructure.py:274: IntegrityError
+=========================== short test summary info ===========================
+FAILED tests/test_reevaluation_integration.py::test_future_publication_clock_keeps_actual_database_session_timezone[PROPOSAL-UTC]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 25 deselected in 21.54s

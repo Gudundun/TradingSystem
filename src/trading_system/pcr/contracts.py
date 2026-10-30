@@ -7,10 +7,19 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from trading_system.portfolio.contracts import StateRef
 from trading_system.thesis.contracts import AssessmentRef
+from trading_system.workflow.contracts import WorkflowConflict
 
 DEFINITION = "pcr.construct@1"
 OPERATION = "pcr.construct"
 METHOD = "pcr.single-buy-genesis@1"
+
+
+class PlanSuperseded(WorkflowConflict):
+    """The exact historical Plan is valid history but is no longer the current head."""
+
+    def __init__(self, message: str, current_plan_ref: dict[str, str]) -> None:
+        super().__init__(message)
+        self.current_plan_ref = current_plan_ref
 
 
 class FrozenModel(BaseModel):

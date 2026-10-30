@@ -1,0 +1,93 @@
+{"command": ["D:\\TradingSystem_Development\\T15-20261029-222000\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-78f6cdf2-8038-4ea2-a9ff-efed891e8772\\runtime", "--port", "50957"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T15-20261029-222000\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+F{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-78f6cdf2-8038-4ea2-a9ff-efed891e8772\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+================================== FAILURES ===================================
+____ test_owner_stale_main_new_plan_no_authorization_and_immutable_history ____
+
+research = <tests.test_research_integration.ResearchHarness object at 0x000002653B4BA3C0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002653AF1D6E0>
+
+    def test_owner_stale_main_new_plan_no_authorization_and_immutable_history(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        h, fact, runner, command = setup(research, monkeypatch)
+        assert set(fact["reasons"]) == {"STALE_REQUIRES_REEVALUATION"}
+        old = deepcopy(h.plan)
+        run = admit(runner, command)
+>       result = runner.advance(run, BUDGET, 3)
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_reevaluation_integration.py:102: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+src\trading_system\reevaluation_cli.py:75: in advance
+    if Runtime(self.runtime).tick(child, self.clock.now(), Event()) is None:
+       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\application.py:36: in tick
+    self.store.complete(claim, now)
+src\trading_system\workflow\infrastructure.py:593: in complete
+    result = self._publication(c, request)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:227: in _publication
+    return capability.publication(c, str(request["completion_id"]))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\reevaluation\infrastructure.py:230: in publication
+    self.read_in(c, str(identity))
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.workflow.reevaluation.infrastructure.ReevaluationStore object at 0x000002653B584C20>
+c = <sqlalchemy.engine.base.Connection object at 0x000002653B5A18B0>
+identity = 'eaca6d7c-e992-40e3-bfb2-d28e36b97857'
+
+    def read_in(self, c: Connection, identity: str) -> dict[str, Any]:
+        frozen = self._load(c, {"reevaluation_ref": {"object_id": identity, "version": "1"}})
+        row = (
+            c.execute(text("SELECT * FROM workflow.reevaluations WHERE id=:id"), {"id": identity})
+            .mappings()
+            .one()
+        )
+        receipt = (
+            c.execute(
+                text("""SELECT q.specification,q.run_id,a.request_id,o.reevaluation_id
+            FROM workflow.requests q JOIN workflow.attempts a ON a.id=:attempt
+            JOIN workflow.reevaluation_outbox o ON o.id=q.completion_id
+            WHERE q.id=:request AND q.completion_id=:completion"""),
+                {
+                    "attempt": row["attempt_id"],
+                    "request": row["request_id"],
+                    "completion": row["completion_id"],
+                },
+            )
+            .mappings()
+            .one()
+        )
+        expected = {
+            "owner": "main",
+            "contract_version": DEFINITION,
+            "reevaluation_ref": {"object_id": identity, "version": "1"},
+            "state": "REQUESTED",
+            "published_at": row["published_at"].astimezone(UTC).isoformat(),
+            "workflow_run_id": row["run_id"],
+            "request_id": row["request_id"],
+            "attempt_id": row["attempt_id"],
+            "completion_id": row["completion_id"],
+        }
+        if (
+            row["content"] != expected
+            or receipt["run_id"] != row["run_id"]
+            or receipt["request_id"] != row["request_id"]
+            or receipt["reevaluation_id"] != identity
+            or receipt["specification"]["definition"] != DEFINITION
+            or receipt["specification"]["inputs"]
+            != {"reevaluation_ref": expected["reevaluation_ref"]}
+            or receipt["specification"]["admission_specification"]["inputs"] != frozen["command"]
+        ):
+>           raise IntegrityError("Reevaluation publication provenance mismatch")
+E           trading_system.platform.cas.IntegrityError: Reevaluation publication provenance mismatch
+
+src\trading_system\workflow\reevaluation\infrastructure.py:220: IntegrityError
+=========================== short test summary info ===========================
+FAILED tests/test_reevaluation_integration.py::test_owner_stale_main_new_plan_no_authorization_and_immutable_history
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 24.85s

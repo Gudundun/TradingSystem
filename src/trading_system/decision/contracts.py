@@ -18,6 +18,12 @@ class DecisionReader(Protocol):
     ) -> dict[str, Any]: ...
 
 
+class ReevaluationDecisionReader(DecisionReader, Protocol):
+    def reevaluation_subject(
+        self, transaction: object, command: dict[str, Any], *, historical: bool = False
+    ) -> str: ...
+
+
 class PortfolioTestContext(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     context_ref: VersionRef

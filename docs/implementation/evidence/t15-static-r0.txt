@@ -1,0 +1,5 @@
+tests\test_governance.py:94:101: E501 Line too long (108 > 100)
+tests\test_governance.py:100:101: E501 Line too long (111 > 100)
+tests\test_model_gateway.py:91:101: E501 Line too long (113 > 100)
+tests\test_model_gateway.py:97:101: E501 Line too long (108 > 100)
+Found 4 errors.

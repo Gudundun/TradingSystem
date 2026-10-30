@@ -1,0 +1,95 @@
+Source: https://github.com/Gudundun/TradingSystem/actions/runs/40977554209
+HEAD: 2e12ed64fd1e8315b817164d88644ded83100289
+Excerpt: first failure and final summary; complete original retained in .git/t15-ci-2e12ed6-failed.log and remote run.
+
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1879510Z =================================== FAILURES ===================================
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1880357Z ____ test_owner_stale_main_new_plan_no_authorization_and_immutable_history _____
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1880979Z 
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1881683Z research = <tests.test_research_integration.ResearchHarness object at 0x7c5491323250>
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1882768Z monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x7c54943587c0>
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1883349Z 
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1883778Z     def test_owner_stale_main_new_plan_no_authorization_and_immutable_history(
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1884524Z         research: ResearchHarness,
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1885071Z         monkeypatch: pytest.MonkeyPatch,
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1885630Z     ) -> None:
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1886139Z         h, fact, runner, command = setup(research, monkeypatch)
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1886873Z         assert set(fact["reasons"]) == {"STALE_REQUIRES_REEVALUATION"}
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1887531Z         old = deepcopy(h.plan)
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1888103Z         state = h.pcr.portfolio.result(h.plan["state_ref"])
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1888706Z         run = admit(runner, command)
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1889232Z >       result = runner.advance(run, BUDGET, 3)
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1889772Z                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1890168Z 
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1890447Z tests/test_reevaluation_integration.py:112: 
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1891064Z _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1891962Z src/trading_system/reevaluation_cli.py:79: in advance
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1892712Z     if stage == "DECISION" and self.status(run)["business_outcome"] == "NO_ACTION":
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1893465Z                                ^^^^^^^^^^^^^^^^
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1894018Z src/trading_system/reevaluation_cli.py:117: in status
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1894697Z     result["decision"] = self.main.decision_in(c, identity)
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1895289Z                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1896004Z src/trading_system/workflow/reevaluation/infrastructure.py:289: in decision_in
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1896871Z     return self._decision(c, self.read_in(c, identity), historical=True)
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1897571Z            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1898306Z src/trading_system/workflow/reevaluation/infrastructure.py:254: in _decision
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1899027Z     decision = self.decisions.read(
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1899600Z _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ 
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1900063Z 
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1900571Z self = <trading_system.decision.infrastructure.DecisionStore object at 0x7c5493f319d0>
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1901674Z transaction = <sqlalchemy.engine.base.Connection object at 0x7c54933be120>
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1902581Z ref = {'object_id': 'a27031d9-ceec-450c-91f9-9e1bb3754e68', 'version': '1'}
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1903262Z historical = True
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1903557Z 
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1903763Z     def read(
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1904340Z         self, transaction: object, ref: dict[str, Any], *, historical: bool = False
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1905041Z     ) -> dict[str, Any]:
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1905567Z         identity = AssessmentRef.model_validate(ref).object_id
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1906171Z         c = cast(Connection, transaction)
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1906670Z         row = (
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1907057Z             c.execute(
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1907573Z                 text("""SELECT r.* FROM decision.results r
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1908408Z             JOIN decision.publications p ON p.decision_id=r.id AND p.completion_id=r.completion_id
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1909491Z             WHERE r.id=:id"""),
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1909955Z                 {"id": identity},
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1910401Z             )
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1910790Z             .mappings()
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1911626Z             .one()
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1912036Z         )
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1912433Z         snapshot, frozen = self._load(
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1912918Z             c,
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1913638Z             {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1914333Z             historical=historical,
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1914790Z         )
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1915168Z         expected = self._content(
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1915619Z             frozen,
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1916018Z             snapshot,
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1916446Z             str(row["run_id"]),
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1916905Z             str(row["request_id"]),
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1917375Z             str(row["attempt_id"]),
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1917857Z             row["generated_at"],
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1918309Z         )
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1918685Z         proposal = c.scalar(
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1919395Z             text("SELECT content FROM decision.proposals WHERE decision_id=:id"), {"id": identity}
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1920330Z         )
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1920881Z         if row["content"] != expected or proposal != expected["proposal"]:
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1921818Z >           raise IntegrityError("Decision/Proposal replay mismatch")
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1922689Z E           trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1923305Z 
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.1923657Z src/trading_system/decision/infrastructure.py:274: IntegrityError
+
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2534494Z =========================== short test summary info ============================
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2536233Z FAILED tests/test_reevaluation_integration.py::test_owner_stale_main_new_plan_no_authorization_and_immutable_history - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2538560Z FAILED tests/test_reevaluation_integration.py::test_duplicate_concurrent_intake_and_conflicting_second_request - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2540956Z FAILED tests/test_reevaluation_integration.py::test_main_atomic_rollback_and_lost_completion_reconciles[reevaluations] - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2543537Z FAILED tests/test_reevaluation_integration.py::test_main_atomic_rollback_and_lost_completion_reconciles[reevaluation_outbox] - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2545674Z FAILED tests/test_reevaluation_integration.py::test_downstream_publication_without_completion_reconciles_same_causal_run[DECISION] - assert None is not None
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2547768Z FAILED tests/test_reevaluation_integration.py::test_downstream_publication_without_completion_reconciles_same_causal_run[PCR] - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2550145Z FAILED tests/test_reevaluation_integration.py::test_superseded_plan_is_stale_but_revocation_remains_a_separate_rejection[False] - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2552708Z FAILED tests/test_reevaluation_integration.py::test_superseded_plan_is_stale_but_revocation_remains_a_separate_rejection[True] - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2555042Z FAILED tests/test_reevaluation_integration.py::test_new_exact_market_snapshot_changes_new_plan_economics_without_old_mutation - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2557722Z FAILED tests/test_reevaluation_integration.py::test_no_action_formally_completes_same_causal_reevaluation_without_plan_or_grant[ordinary] - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2560055Z FAILED tests/test_reevaluation_integration.py::test_no_action_formally_completes_same_causal_reevaluation_without_plan_or_grant[lost_completion] - assert (False)
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2562587Z FAILED tests/test_reevaluation_integration.py::test_no_action_formally_completes_same_causal_reevaluation_without_plan_or_grant[revoke_after_completion] - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2564994Z FAILED tests/test_reevaluation_integration.py::test_no_action_concurrent_requests_keep_one_formal_result - trading_system.platform.cas.IntegrityError: Decision/Proposal replay mismatch
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.2566442Z ================= 13 failed, 1207 passed in 972.01s (0:16:12) ==================
+quality	Full tests including real PostgreSQL migration	2026-10-30T00:23:20.5537464Z ##[error]Process completed with exit code 1.

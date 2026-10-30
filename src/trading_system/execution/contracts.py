@@ -53,3 +53,7 @@ class ExecutionPolicyReader(Protocol):
         historical: bool = False,
         admission: bool = False,
     ) -> dict[str, Any]: ...
+
+
+class ReevaluationSource(Protocol):
+    def reevaluation_source(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...

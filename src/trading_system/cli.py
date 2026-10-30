@@ -16,6 +16,9 @@ def main() -> int:
         "command",
         choices=[
             "health",
+            "reevaluation-submit",
+            "reevaluation-status",
+            "reevaluation-resume",
             "execution-policy",
             "execution-assess",
             "execution-status",
@@ -91,6 +94,10 @@ def main() -> int:
     parser.add_argument("--command-file")
     parser.add_argument("--availability-basis")
     args = parser.parse_args()
+    if args.command.startswith("reevaluation-"):
+        from trading_system.reevaluation_cli import reevaluation_command
+
+        return reevaluation_command(args, parser)
     if args.command.startswith("execution-"):
         from trading_system.execution_cli import execution_command
 

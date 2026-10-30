@@ -53,6 +53,16 @@ class DecisionStore:
         self.theses, self.valuations, self.policies = theses, valuations, policies
         self.redactor = redactor
 
+    def _now(self, c: Connection) -> datetime:
+        return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+
+    def reevaluation_subject(
+        self, transaction: object, command: dict[str, Any], *, historical: bool = False
+    ) -> str:
+        """Exact consumed Thesis subject; inspection creates no Decision or permission."""
+        frozen = self._resolve(cast(Connection, transaction), parse(command), historical=historical)
+        return str(frozen["thesis"]["input_dimensions"]["scope"]["instrument"])
+
     def _resolve(
         self, c: Connection, command: DecisionCommand, *, historical: bool = False
     ) -> dict[str, Any]:
@@ -84,7 +94,7 @@ class DecisionStore:
         command = parse(inputs)
         c.execute(text("LOCK TABLE decision.snapshots IN ROW EXCLUSIVE MODE"))
         frozen = self._resolve(c, command)
-        check_expiry(command, cast(datetime, c.scalar(text("SELECT clock_timestamp()"))))
+        check_expiry(command, self._now(c))
         raw, identity = encoded(frozen), str(uuid4())
         key = self.cas.put_bytes(raw)
         c.execute(
@@ -136,9 +146,7 @@ class DecisionStore:
         if published is not None:
             self.read(c, {"object_id": str(published), "version": "1"}, historical=True)
         else:
-            check_expiry(
-                parse(frozen["command"]), cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
-            )
+            check_expiry(parse(frozen["command"]), self._now(c))
 
     def publication(self, transaction: object, completion_id: str) -> str | None:
         identity = cast(Connection, transaction).scalar(
@@ -174,7 +182,7 @@ class DecisionStore:
         for table in ("results", "proposals", "publications", "outbox"):
             c.execute(text(f"LOCK TABLE decision.{table} IN ROW EXCLUSIVE MODE"))
         snapshot, frozen = self._load(c, inputs)
-        generated = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+        generated = self._now(c)
         command = parse(frozen["command"])
         check_expiry(command, generated)
         # A newly committed Decision cannot precede the actual inputs it consumed.
