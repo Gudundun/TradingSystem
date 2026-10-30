@@ -19,7 +19,7 @@ class PortfolioPolicyStore(PolicyLifecycle[PortfolioConstraintParameters]):
             engine,
             cas,
             environment,
-            {METHOD: True},
+            {METHOD: True, "portfolio-constraint-replanning@2": True},
             redactor,
             family=FAMILY,
             parameter_type=PortfolioConstraintParameters,

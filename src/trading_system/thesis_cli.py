@@ -8,13 +8,18 @@ from threading import Event
 
 from sqlalchemy import Engine
 
+from trading_system.approval.authorization.infrastructure import ApprovalStore
 from trading_system.de.market.infrastructure import MarketCapability
+from trading_system.de.opening.infrastructure import OpeningStore
 from trading_system.de.verified.infrastructure import VerifiedCapability
 from trading_system.decision.contracts import DEFINITION as DECISION_DEFINITION
 from trading_system.decision.contracts import OPERATION as DECISION_OPERATION
 from trading_system.decision.infrastructure import DecisionStore
+from trading_system.execution.fill.infrastructure import FillStore
+from trading_system.governance.approval.infrastructure import ApprovalPolicyStore
 from trading_system.governance.contracts import METHOD as POLICY_METHOD
 from trading_system.governance.evaluator import evaluate_scope
+from trading_system.governance.execution.infrastructure import ExecutionPolicyStore
 from trading_system.governance.infrastructure import GovernanceStore
 from trading_system.governance.portfolio.infrastructure import PortfolioPolicyStore
 from trading_system.model.infrastructure import GatewayCapability
@@ -28,6 +33,7 @@ from trading_system.platform.database import open_engine, verify_database
 from trading_system.platform.observability import StructuredLogger, TraceContext
 from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
 from trading_system.portfolio.infrastructure import PortfolioStore
+from trading_system.portfolio.planning.infrastructure import PlanningStore
 from trading_system.research.infrastructure import ResearchStore
 from trading_system.thesis.contracts import DEFINITION, OPERATION
 from trading_system.thesis.infrastructure import ThesisStore
@@ -60,7 +66,7 @@ def build_plan_store(
     decision = DecisionStore(
         engine, cas, "TEST", thesis, ValuationStore(thesis, "FINALIZE"), governance, redactor
     )
-    return PlanStore(
+    plans = PlanStore(
         engine,
         cas,
         "TEST",
@@ -70,6 +76,23 @@ def build_plan_store(
         PortfolioPolicyStore(engine, cas, "TEST", redactor),
         redactor,
     )
+
+    policies = ExecutionPolicyStore(engine, cas, "TEST", redactor)
+    approvals = ApprovalStore(
+        engine,
+        cas,
+        "TEST",
+        plans,
+        ApprovalPolicyStore(engine, cas, "TEST", redactor),
+        redactor,
+        calendars=MarketCapability(cas, "TEST"),
+    )
+    fills = FillStore(
+        engine, "TEST", approvals, OpeningStore(engine, cas, "TEST"), policies, redactor
+    )
+    plans.planning = PlanningStore(engine, plans.states, plans.markets, fills)
+    plans.execution_policies = policies
+    return plans
 
 
 def thesis_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:

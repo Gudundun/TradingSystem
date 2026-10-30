@@ -4,6 +4,7 @@ from typing import Literal
 
 from pydantic import Field
 
+from trading_system.portfolio.contracts import PortfolioStateRef as PortfolioStateRef
 from trading_system.portfolio.contracts import StrictRecord
 from trading_system.thesis.contracts import AssessmentRef
 
@@ -11,11 +12,6 @@ DEFINITION = "portfolio.accounting@1"
 OPERATION = "portfolio.accounting"
 ACCOUNTING_POLICY = "portfolio.synthetic-moving-average@1"
 SETTLEMENT_POLICY = "portfolio.synthetic-t-plus-one@1"
-
-
-class PortfolioStateRef(StrictRecord):
-    object_id: str = Field(min_length=1, max_length=200)
-    version: int = Field(ge=0)
 
 
 class AccountingCommand(StrictRecord):

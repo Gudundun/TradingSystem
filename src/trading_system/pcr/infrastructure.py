@@ -6,7 +6,7 @@ PC&R portfolio head -> plan identity. No writes to any upstream Owner tables.
 
 import hashlib
 import json
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any, cast
 from uuid import uuid4
 
@@ -20,10 +20,12 @@ from trading_system.pcr.contracts import (
     ConstructionCommand,
     MarketReader,
     PlanSuperseded,
+    ReplanningCommand,
     StateReader,
 )
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.secrets import SecretRedactor
+from trading_system.portfolio.contracts import PlanningReader
 from trading_system.thesis.contracts import VersionRef
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
@@ -33,7 +35,11 @@ def encoded(value: Any) -> bytes:
 
 
 def parse(value: dict[str, Any]) -> ConstructionCommand:
-    return ConstructionCommand.model_validate_json(encoded(value))
+    return (
+        ReplanningCommand
+        if value.get("contract_version") == "pcr.construct@2"
+        else ConstructionCommand
+    ).model_validate_json(encoded(value))
 
 
 class PlanStore:
@@ -50,6 +56,8 @@ class PlanStore:
         states: StateReader,
         policies: ConstraintPolicyReader,
         redactor: SecretRedactor,
+        planning: PlanningReader | None = None,
+        execution_policies: Any = None,
     ) -> None:
         if environment != "TEST":
             raise ValueError("PC&R supports adopted SYNTHETIC TEST only")
@@ -67,6 +75,7 @@ class PlanStore:
             policies,
         )
         self.redactor = redactor
+        self.planning, self.execution_policies = planning, execution_policies
 
     def _resolve(
         self,
@@ -111,6 +120,26 @@ class PlanStore:
         }
         if self.redactor.redact(encoded(frozen).decode()) != encoded(frozen).decode():
             raise ValueError("Secret material refused")
+        if isinstance(command, ReplanningCommand):
+            if self.planning is None or self.execution_policies is None:
+                raise ValueError("Explicit Portfolio Planning and Governance budget ports required")
+            snapshot = self.planning.read_snapshot(c, command.planning_snapshot_ref.model_dump())
+            if (
+                snapshot["state"] != state
+                or snapshot["market"] != market
+                or datetime.fromisoformat(snapshot["created_at"]) > command.as_of
+            ):
+                raise ValueError("PlanningSnapshot exact State/Market/cutoff mismatch")
+            frozen["planning"] = snapshot
+            frozen["execution_policy"] = self.execution_policies.read_execution(
+                c,
+                command.execution_policy_ref.model_dump(),
+                historical=historical,
+                admission=admission,
+            )
+            self.execution_policies.assert_budget_available(
+                c, command.execution_policy_ref.model_dump(), command.as_of
+            )
         construct(command, frozen)
         return frozen
 
@@ -130,7 +159,11 @@ class PlanStore:
         )
 
     def _expected(self, c: Connection, command: ConstructionCommand) -> None:
-        self.states.assert_current(c, command.state_ref.model_dump())
+        if isinstance(command, ReplanningCommand):
+            assert self.planning is not None
+            self.planning.assert_current(c, command.planning_snapshot_ref.model_dump())
+        else:
+            self.states.assert_current(c, command.state_ref.model_dump())
         head = self._head(c, command.state_ref.object_id)
         if head["version"] != command.expected_base_version.plan_version:
             raise WorkflowConflict("Stale ExpectedBaseVersion Plan head")
@@ -240,6 +273,8 @@ class PlanStore:
         generated: datetime,
     ) -> dict[str, Any]:
         command = parse(frozen["command"])
+        if isinstance(command, ReplanningCommand):
+            generated = generated.astimezone(UTC)
         version = str(command.expected_base_version.plan_version + 1)
         target = construct(command, frozen)
         target_ref = {"object_id": command.plan_id + ":target", "version": "1"}
@@ -262,7 +297,9 @@ class PlanStore:
         }
         return {
             "owner": "pcr",
-            "contract_version": "pcr.plan@1",
+            "contract_version": "pcr.plan@2"
+            if isinstance(command, ReplanningCommand)
+            else "pcr.plan@1",
             "applicability": "SYNTHETIC_TEST_ONLY",
             "plan_ref": plan_ref,
             "method": command.method,
@@ -354,11 +391,13 @@ class PlanStore:
             )
         c.execute(
             text("""INSERT INTO pcr.plans VALUES
-            (:id,:portfolio,:version,0,:snapshot,:evaluation,:completion,CAST(:content AS jsonb),
+            (:id,:portfolio,:version,:base_state,:snapshot,:evaluation,:completion,
+             CAST(:content AS jsonb),
              :request,:run,:attempt,:now)"""),
             {
                 "id": command.plan_id,
                 "portfolio": command.state_ref.object_id,
+                "base_state": command.state_ref.version,
                 "version": command.expected_base_version.plan_version + 1,
                 "snapshot": snapshot,
                 "evaluation": evaluation["evaluation_ref"]["object_id"],
@@ -451,6 +490,7 @@ class PlanStore:
             row["content"] != expected
             or expected["plan_ref"] != ref
             or row["portfolio_run_id"] != command.state_ref.object_id
+            or row["base_state_version"] != command.state_ref.version
         ):
             raise IntegrityError("Plan exact replay mismatch")
         for table, item, identity in (
@@ -507,7 +547,10 @@ class PlanStore:
         command = parse(frozen["command"])
         state = self.states.read(c, command.state_ref.model_dump())
         if not historical:
-            self.states.assert_current(c, command.state_ref.model_dump())
+            if isinstance(command, ReplanningCommand):
+                self.states.assert_planning_current(c, command.state_ref.model_dump())
+            else:
+                self.states.assert_current(c, command.state_ref.model_dump())
             head = self._head(c, command.state_ref.object_id)
             if head["plan_id"] != ref["object_id"] or str(head["version"]) != ref["version"]:
                 raise PlanSuperseded(

@@ -10,7 +10,7 @@ from typing import Any, Literal, Self
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from trading_system.decision.contracts import DecisionCommand
-from trading_system.pcr.contracts import ConstructionCommand
+from trading_system.pcr.contracts import ConstructionCommand, ReplanningCommand
 from trading_system.thesis.contracts import VersionRef
 
 DEFINITION = "main.reevaluation@1"
@@ -132,3 +132,10 @@ def _original_binding(authorization: dict[str, Any], command: ReevaluationComman
         candidate.direction,
     ):
         raise ValueError("Reevaluation must keep the original instrument and BUY direction")
+
+
+class ReplanningReevaluationCommand(ReevaluationCommand):
+    """Opt-in reference compatibility; still requires a real original stale fact."""
+
+    contract_version: Literal["main.reevaluation@2"]  # type: ignore[assignment]
+    construction: ReplanningCommand | None

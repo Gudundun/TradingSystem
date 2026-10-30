@@ -13,7 +13,11 @@ def disposition(command: ApprovalCommand, frozen: dict[str, Any]) -> str:
     plan = frozen["plan_input"]["plan"]
     if (
         policy["method"]
-        not in {"approval.synthetic-exact@1", "approval.synthetic-target-opening@2"}
+        not in {
+            "approval.synthetic-exact@1",
+            "approval.synthetic-target-opening@2",
+            "approval.synthetic-replanning-opening@3",
+        }
         or policy["parameters"]["local_principal"] != frozen["local_principal"]
         or frozen["plan_input"]["environment"] != "TEST"
         or frozen["plan_input"]["portfolio_mode"] != "SHADOW"
@@ -75,7 +79,10 @@ def envelope(
         "valid_from": issued.isoformat(),
         "expires_at": expires.isoformat(),
     }
-    if frozen["policy"]["method"] == "approval.synthetic-target-opening@2":
+    if frozen["policy"]["method"] in {
+        "approval.synthetic-target-opening@2",
+        "approval.synthetic-replanning-opening@3",
+    }:
         calendar_input = frozen["opening_calendar"]
         calendar = TradingCalendar.model_validate(calendar_input["calendar"])
         if datetime.fromisoformat(calendar_input["system_available_at"]) > issued:
@@ -109,4 +116,7 @@ def envelope(
             "instrument_ref": basis["snapshot"]["input"]["instrument_ref"],
             "rule_ref": basis["snapshot"]["input"]["rule_ref"],
         }
+    if frozen["policy"]["method"] == "approval.synthetic-replanning-opening@3":
+        result["contract_version"] = "approval.replanning-opening-authorization@3"
+        result["authorization_ref"]["version"] = "3"
     return result

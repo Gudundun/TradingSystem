@@ -242,6 +242,9 @@ class PortfolioStore:
     def assert_current(self, transaction: object, ref: dict[str, Any]) -> None:
         current(cast(Connection, transaction), ref)
 
+    def assert_planning_current(self, transaction: object, ref: dict[str, Any]) -> None:
+        current(cast(Connection, transaction), ref, planning=True)
+
     def approval_path(self, transaction: object, ref: dict[str, Any]) -> str | None:
         c = cast(Connection, transaction)
         identity = str(ref.get("object_id", ""))

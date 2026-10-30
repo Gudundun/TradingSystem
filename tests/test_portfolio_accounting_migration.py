@@ -22,6 +22,7 @@ ADDITIONS = {
     ("portfolio", "accounting_" + n)
     for n in ("inputs", "runs", "events", "states", "heads", "publications", "outbox", "receipts")
 }
+ADDITIONS.add(("portfolio", "planning_snapshots"))
 
 
 def snapshot(c: Connection) -> dict[tuple[str, str], Any]:
@@ -45,6 +46,15 @@ def snapshot(c: Connection) -> dict[tuple[str, str], Any]:
             FROM pg_constraint WHERE conrelid=CAST(:name AS regclass) ORDER BY conname"""),
             {"name": schema + "." + name},
         ).all()
+        # Only this exact constraint is deliberately versioned by 0021.
+        # All other legacy columns, constraints, indexes, triggers and rows remain compared.
+        constraints = [
+            row
+            for row in constraints
+            if not (
+                schema == "pcr" and name == "plans" and row[0] == "plans_base_state_version_check"
+            )
+        ]
         indexes = c.execute(
             text("""SELECT indexname,indexdef FROM pg_indexes
             WHERE schemaname=:s AND tablename=:n ORDER BY indexname"""),
@@ -104,7 +114,7 @@ def test_t15_complete_schema_rowhash_positive_fill_reentry_health(
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 109
+                assert len(tables) == 110
                 assert (
                     c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
                 )

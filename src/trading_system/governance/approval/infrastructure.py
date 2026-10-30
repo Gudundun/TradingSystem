@@ -7,7 +7,12 @@ from sqlalchemy import Engine, text
 
 from trading_system.governance.approval_policy import FAMILY, METHOD, ApprovalParameters
 from trading_system.governance.infrastructure import PolicyLifecycle, connection
-from trading_system.governance.target_approval_policy import TARGET_METHOD, TargetApprovalParameters
+from trading_system.governance.target_approval_policy import (
+    REPLANNING_METHOD,
+    TARGET_METHOD,
+    ReplanningApprovalParameters,
+    TargetApprovalParameters,
+)
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.secrets import SecretRedactor
 
@@ -20,7 +25,7 @@ class ApprovalPolicyStore(PolicyLifecycle[ApprovalParameters]):
             engine,
             cas,
             environment,
-            {METHOD: True, TARGET_METHOD: True},
+            {METHOD: True, TARGET_METHOD: True, REPLANNING_METHOD: True},
             redactor,
             family="ApprovalPolicy",
             parameter_type=ApprovalParameters,
@@ -32,6 +37,8 @@ class ApprovalPolicyStore(PolicyLifecycle[ApprovalParameters]):
         raw = self.cas.read(str(row["parameter_key"]))
         if hashlib.sha256(raw).hexdigest() != row["parameter_hash"]:
             raise IntegrityError("Approval Policy parameter hash mismatch")
+        if row["method"] == REPLANNING_METHOD:
+            return ReplanningApprovalParameters.model_validate_json(raw)
         if row["method"] == TARGET_METHOD:
             return TargetApprovalParameters.model_validate_json(raw)
         return ApprovalParameters.model_validate_json(raw)
@@ -39,8 +46,12 @@ class ApprovalPolicyStore(PolicyLifecycle[ApprovalParameters]):
     def register(
         self, version: str, parameters: ApprovalParameters, *, method: str, actor: str, reason: str
     ) -> None:
-        if (method == TARGET_METHOD) != isinstance(parameters, TargetApprovalParameters):
+        if (method in {TARGET_METHOD, REPLANNING_METHOD}) != isinstance(
+            parameters, TargetApprovalParameters
+        ):
             raise ValueError("Explicit matching target-opening Policy parameters required")
+        if (method == REPLANNING_METHOD) != isinstance(parameters, ReplanningApprovalParameters):
+            raise ValueError("Explicit matching replanning permission parameters required")
         super().register(version, parameters, method=method, actor=actor, reason=reason)
 
     def read_approval(
@@ -87,4 +98,20 @@ class TargetApprovalPolicyStore(ApprovalPolicyStore):
             redactor,
             family="ApprovalPolicy",
             parameter_type=TargetApprovalParameters,
+        )
+
+
+class ReplanningApprovalPolicyStore(ApprovalPolicyStore):
+    def __init__(
+        self, engine: Engine, cas: LocalCAS, environment: str, redactor: SecretRedactor
+    ) -> None:
+        PolicyLifecycle.__init__(
+            self,
+            engine,
+            cas,
+            environment,
+            {REPLANNING_METHOD: True},
+            redactor,
+            family="ApprovalPolicy",
+            parameter_type=ReplanningApprovalParameters,
         )

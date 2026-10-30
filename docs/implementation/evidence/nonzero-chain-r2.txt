@@ -1,0 +1,79 @@
+F
+================================== FAILURES ===================================
+_______ test_two_independent_buy_intents_owner_state_v2_rebuild[HUMAN] ________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000029238AF3A10>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002923862C770>
+path = 'HUMAN'
+
+    @pytest.mark.parametrize("path", ["HUMAN", "AUTO"])
+    def test_two_independent_buy_intents_owner_state_v2_rebuild(
+        research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, path: str
+    ) -> None:
+        h = Chain(research, monkeypatch, path)
+>       first = h.new_plan(0, 0)
+                ^^^^^^^^^^^^^^^^
+
+tests\test_nonzero_replanning_integration.py:333: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_nonzero_replanning_integration.py:252: in new_plan
+    finish(self.h, self.pcr.cap, PLAN_DEF, PLAN_OP, cmd)
+tests\test_nonzero_replanning_integration.py:69: in finish
+    store.complete(claim, h.clock.now())
+src\trading_system\workflow\infrastructure.py:593: in complete
+    result = self._publication(c, request)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:227: in _publication
+    return capability.publication(c, str(request["completion_id"]))
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:459: in publication
+    self.read(c, {"object_id": row["id"], "version": str(row["version"])})
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <trading_system.pcr.infrastructure.PlanStore object at 0x0000029238BF5E80>
+transaction = <sqlalchemy.engine.base.Connection object at 0x0000029238C028A0>
+ref = {'object_id': '3de93174-aad8-4637-b6c4-c49b98a821f3', 'version': '1'}
+
+    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        c = cast(Connection, transaction)
+        exact = VersionRef.model_validate(ref)
+        row = (
+            c.execute(
+                text("SELECT * FROM pcr.plans WHERE id=:id AND version=:v"),
+                {"id": exact.object_id, "v": int(exact.version)},
+            )
+            .mappings()
+            .one()
+        )
+        snapshot, frozen = self._load(
+            c,
+            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
+            historical=True,
+        )
+        expected = self._content(
+            snapshot,
+            frozen,
+            row["run_id"],
+            row["request_id"],
+            row["attempt_id"],
+            row["generated_at"],
+        )
+        command = parse(frozen["command"])
+        if (
+            row["content"] != expected
+            or expected["plan_ref"] != ref
+            or row["portfolio_run_id"] != command.state_ref.object_id
+        ):
+>           raise IntegrityError("Plan exact replay mismatch")
+E           trading_system.platform.cas.IntegrityError: Plan exact replay mismatch
+
+src\trading_system\pcr\infrastructure.py:492: IntegrityError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\nonzero-state-planning-20261030\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-b21417b7-8c8d-4ce4-8c49-46bd26641b6c\\runtime", "--port", "57212"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\nonzero-state-planning-20261030\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-b21417b7-8c8d-4ce4-8c49-46bd26641b6c\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_nonzero_replanning_integration.py::test_two_independent_buy_intents_owner_state_v2_rebuild[HUMAN]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 23.43s

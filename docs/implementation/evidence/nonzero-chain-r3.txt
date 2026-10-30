@@ -1,0 +1,8 @@
+E
+=================================== ERRORS ====================================
+_ ERROR at setup of test_two_independent_buy_intents_owner_state_v2_rebuild[HUMAN] _
+Private subprocess returned an unexpected exit code
+=========================== short test summary info ===========================
+ERROR tests/test_nonzero_replanning_integration.py::test_two_independent_buy_intents_owner_state_v2_rebuild[HUMAN]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 error in 3.28s

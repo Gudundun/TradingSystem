@@ -4,7 +4,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from trading_system.portfolio.contracts import StateRef
+from trading_system.portfolio.contracts import PortfolioStateRef, StateRef
 from trading_system.thesis.contracts import VersionRef
 
 DEFINITION = "execution.assess-rejection@1"
@@ -33,6 +33,8 @@ class AssessmentCommand(BaseModel):
 
 
 class AuthorizationReader(Protocol):
+    def operational_grants(self, transaction: object, identity: str) -> list[dict[str, Any]]: ...
+
     def read_in(self, c: Any, identity: str) -> dict[str, Any]: ...
 
     def authorize(
@@ -63,3 +65,7 @@ class FillFactReader(Protocol):
     """Exact published Fill/cost read only; no Execution write authority."""
 
     def read_fill(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class ReplanningExpectedAuthorization(ExpectedAuthorization):
+    state_ref: PortfolioStateRef  # type: ignore[assignment]

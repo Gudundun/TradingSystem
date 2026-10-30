@@ -207,7 +207,9 @@ def read_state(c: Connection, ref: dict[str, Any]) -> dict[str, Any]:
     return projected
 
 
-def current(c: Connection, ref: dict[str, Any], path: str | None = None) -> None:
+def current(
+    c: Connection, ref: dict[str, Any], path: str | None = None, *, planning: bool = False
+) -> None:
     exact = PortfolioStateRef.model_validate(ref)
     c.execute(
         text("SELECT pg_advisory_xact_lock(hashtextextended(:id,23))"), {"id": exact.object_id}
@@ -226,7 +228,7 @@ def current(c: Connection, ref: dict[str, Any], path: str | None = None) -> None
     if version != latest:
         raise IntegrityError("CurrentState head does not identify latest immutable Ledger version")
     read_state(c, exact.model_dump())
-    if version != exact.version or exact.version != 0:
+    if version != exact.version or (exact.version != 0 and not planning):
         raise WorkflowConflict(
             "Current PortfolioState advanced; downstream nonzero trading unsupported"
         )
@@ -300,6 +302,8 @@ class AccountingStore:
                 "approval_path": command.approval_path,
             }:
                 raise ValueError("Fill belongs to another Run/path/mode; legacy migration refused")
+            if fill["state_ref"]["version"] != command.expected_version:
+                raise ValueError("Fill base State does not match exact accounting expected version")
             result["calendar"] = self.calendars.read_calendar(c, fill["calendar_ref"])
             settlement(fill, result["calendar"])
         elif command.fill_ref is not None or command.target_event_id is None:

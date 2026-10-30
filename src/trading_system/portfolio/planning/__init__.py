@@ -1,0 +1,1 @@
+"""Explicit planning snapshot infrastructure."""

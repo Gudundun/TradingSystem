@@ -34,7 +34,7 @@ ConfirmedCash 与 AvailableCash 分列；AvailableCash=ConfirmedCash-已知占�
 
 新方法按 P 及费用预算 B=Q*P*r 约束交易后现金 C-Q*P-B、市值 (H+Q)*P、权益 C+H*P-B。两项风险上限与现金底线必须同时满足；固定 10%/90% 下等价于：
 
-`Q <= (0.10*C - 0.90*H*P) / (P*(0.90 + 0.10*r))`。
+`Q <= (0.10*C - 0.90*H*P) / (P*(1 + 0.10*r))`。
 
 以精确有理数计算，按真实 rule 的 buy_lot_shares 向下取整；规划价和真实执行价须符合 exact tick。无正余量/不足一手拒绝。上式同时覆盖首次 V0 BUY 和后续非零 BUY，避免首单照抄旧忽略费用的近上限数量。合成正向场景可选择已有政策内的合法价格余量，不改阈值。
 
@@ -67,3 +67,41 @@ Admission 及事务发布重新验证 exact State head、Plan expected head、Op
 以上为主执行本阶段最小工程契约，不变更真实金融政策。现有 Governance 参数足够提供比例费用及价格偏移预算，不新增数值费率/预算/放宽阈值；若实现核查证明还需要新的金融选择，仅暂停对应项并具体上报。当前无待用户采用的新增金融数值；尚未声称正式接口已实现。
 
 DeepSeek 分包候选仅上述固定纯计算+测试+自修；Sol 保留 Owner/PIT、正式政策读口、跨模块 DTO opt-in、迁移、事务与最终验收。capabilities 实核提供 magpie / auto/deepseek-v4.1-flash[1m]、effort=high、thinking=true；实际后端构建/有效档位/token/费用/可靠耗时 UNKNOWN。待文档输入提交固定后才派隔离包。
+
+## 分包接收与契约纠正
+
+固定输入 `fc08df9b26d7a70e7211807a9d42cab12c88f0ee` 的原公式分母误写为 `P*(0.90+0.10*r)`。DeepSeek 按两条主不等式独立解出正确分母 `P*(1+0.10*r)`；Sol亲核代数后接受，这是 Sol 契约错误，不是分包实现返工。旧提交保留。分包在其白名单内自行修正 Ruff 格式/导入，未因测试改变规则。
+
+原交付 `eeffe84f31a72199cac7f6f36d3e3d6b8e538240`，隔离 `C:\Users\tanghulu\.t3\worktrees\nonzero-state-planning-20261030\t3-a914d7c5`、实际 branch=`t3/portfolio-state-replanning`，两文件 blob=`9c207e0979fcabc88caf84de1e13331cbdae4324` / `e0be083ed867db91309f7da513d6e18544126b1e`；原字节整合 `2946eda`。主执行实际复跑 `uv run --locked python -m pytest tests/test_replanning_math.py tests/test_architecture.py -q`：96 passed in 1.78s。仅证明局部计算和当时架构守卫，不证明 PG/两次BUY链。子报告链接 UNKNOWN 的自述已由真实平台回执纠正：
+
+<t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3Ad42d24aa-9156-4667-b75a-1ba29b8de0cc%3Adelegate-task%3Anonzero-sizing-deepseek-20261030-01>
+
+## Sol 集成工作稿与当前真实阻塞
+
+目前是未通过 PG 验收的工作稿，不是最终候选。新命令显式 opt-in：`pcr.construct@2` / `pcr.single-buy-replanning@2` → `pcr.plan@2`；`approval.decide@2` 与 Governance `approval.synthetic-replanning-opening@3` → `approval.replanning-opening-authorization@3`；`execution.target-opening-fill@2` 与严格新 ExpectedAuthorization。旧类保持原严格零版本；新 StateRef 类型移至 Portfolio 公共 contracts，原 T16 accounting_contracts 原名称重导出，内容形状不变。T15 仅加新 opt-in construction/ref 承载，不自动发起重评，不造 stale，也未声称非零 stale 全链已验收。
+
+Portfolio 的 `PlanningStore.create/read_snapshot/assert_current` 提供不可变读投影缓存，正式 PC&R T02 请求引用该 exact snapshot；不引入独立审批/授权生命周期，不写账务 State。`portfolio-planning --command-file` 是入口，文件只含 exact `state_ref/market_ref/as_of`；新 Approval Policy 使用 `approval-replanning-policy`，其余提交/审批/执行入口沿用现有 CLI 并由 command_version 显式选择新 DTO。Governance Portfolio policy 显式方法 `portfolio-constraint-replanning@2` 复用原 10%/90% typed 参数；预算通过 exact ExecutionPolicy 读口提供，规划 cutoff 的价格年龄复用其 max_data_age_seconds，不新增数值阈值。
+
+Portfolio 通过正式 Execution 暴露 inventory 及 Approval grant inventory 保守判定：任何未消费且未过期/撤销的授权算已知占用，任何 Fill 尚无 Portfolio receipt 算已确认待入账，缺来源/发布不完整/receipt 不一致拒绝。inventory 不重授资格，不以当前政策重放替代已发布事实；Portfolio Run 锁覆盖当前版本与暴露检查。原成功 Fill 的完整认证读口仍用于 BOOK_FILL。Admission/发布验证当前 State/Plan head；Approval/消费验证 exact 新版本、当前 State/Plan 与 Run path。Execution 按真实合法 opening 复核全持仓市值、实际费用、预算及含费 10%/90%，不改股数。
+
+必要追加 migration 为 `0021_nonzero_planning`：一张不可变 `portfolio.planning_snapshots` 表；仅版本化原 `pcr.plans` 的 `plans_base_state_version_check`，同时要求 stored base_state 与 content State version 相符，非零只能 `pcr.plan@2`。无旧行 UPDATE，无新账务机制。bootstrap/head/tablecount 改为110；旧 migration 盾只允许这一项确切约束变化，仍比对其余 schema/行哈希；另加覆盖 T16 全109表、真实 Fill/State、重入/health 的迁移盾。以上 migration 测试尚未运行，不宣称兼容通过。
+
+失败与定向修复保留原文件：
+
+| 回执 | 实际结果 | 归属/当前处置 |
+|---|---|---|
+| [chain-r0](evidence/nonzero-chain-r0.txt) | 1 failed/49.88s | Sol 新行情 published_at 带小数秒，违反原 SECOND 精度正则；fixture 改为明确整秒，没有放宽 D&E |
+| [chain-r1](evidence/nonzero-chain-r1.txt) | 1 failed/40.77s | Sol 合成 cutoff 早于真实新 Decision/政策提交；受控 TEST 时钟调整，未删 PIT 检查 |
+| [chain-r2](evidence/nonzero-chain-r2.txt) | 1 failed/23.43s | 新 Plan 的生成时间跨 UTC/上海 DB 表示导致回读不同；仅 @2 生成内容转 UTC，旧算法/历史不动；修复尚未 PG 复验 |
+| [chain-r3](evidence/nonzero-chain-r3.txt) | 1 setup error/3.28s | 新测试运行目录放入 clone 后，现有 provisioner 明确拒绝；未创建该轮数据库，不能算链路通过 |
+| [unit-r0](evidence/nonzero-unit-r0.txt) | 1 failed/220 passed | 旧展示回归发现只改 header 即冒充新 Plan；增加 @2 method/PlanningSnapshot 结构要求，旧拒绝用例保留 |
+| [unit-r1](evidence/nonzero-unit-r1.txt) | 299 passed/1.86s | 新 refs/预算与原展示/执行/架构定向组合；不含 PG |
+| [unit-r2](evidence/nonzero-unit-r2.txt) | 1066 passed/337 deselected/12.58s | 当前所有非 integration 测试，包括 CLI/旧公开契约；不是完整 CI/PG 或业务闭环 |
+
+类型检查早轮错误及修正见 `nonzero-types-r0/r1/r2/r3.txt`；最新实际完整 mypy 229 文件通过。新数学包首轮 Ruff 导入/格式自修归 DeepSeek；上述集成/时间/展示/测试环境问题均归 Sol，不转记分包。
+
+**必要待决仅运行目录写边界。** `scripts/provision_postgres.py` 的 `provision` 明确拒绝源码 checkout 内数据库/凭据；本轮用户又限定 clone+平台隔离为唯一写范围。前 r0/r1/r2 沿现有 helper 默认在用户本地 `.local/share/tradingsystem-t05/integration-*` 创建本任务全新独立库，均已按原 helper 停止并保留，未触碰任何旧实例；这是 Sol 漏设任务专用运行目录，不能把既有 helper 默认视为本轮无限写授权。r3 移至 clone 后命中现有 guard。没有删/改 guard、没有清理历史。
+
+已异步请求仅为本任务授权 `D:\TradingSystem_Development\nonzero-state-runtime-20261030`，用于独立 TEST 库/凭据/运行证据并保留不清理。未答复不视为授权；当前暂停后续 PG provision/复验，不扩大到真实数据、付费调用或其他目录。此阻塞不是金融政策缺口，不涉及重新批准整项实施。
+
+下一步在目录决定后固定 `RUNNER_TEMP` 到该任务目录，先跑修正后的真实两 BUY 链及新增 V2 回滚/丢完成/旧规划拒绝，再补并发/未知暴露/迁移盾与旧 PG 回归。实现外完整 Standards/Spec、PR、固定新 SHA CI、Premerge 均未完成，禁止报告可合并。尚无 push/PR/远端写入；live main 最近亲核仍 `94cc8aa63b131d7880de3b375974eaeace06e6a2`。

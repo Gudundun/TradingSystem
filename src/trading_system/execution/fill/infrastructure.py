@@ -8,7 +8,12 @@ from sqlalchemy import Connection, Engine, text
 
 from trading_system.execution.contracts import AuthorizationReader, ExecutionPolicyReader
 from trading_system.execution.fill_application import evaluate_fill
-from trading_system.execution.fill_contracts import DEFINITION, FillCommand, OpeningReader
+from trading_system.execution.fill_contracts import (
+    DEFINITION,
+    FillCommand,
+    OpeningReader,
+    ReplanningFillCommand,
+)
 from trading_system.execution.infrastructure import encoded
 from trading_system.pcr.contracts import PlanSuperseded
 from trading_system.platform.cas import IntegrityError
@@ -18,7 +23,11 @@ from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 
 def parse(value: dict[str, Any]) -> FillCommand:
-    return FillCommand.model_validate_json(encoded(value))
+    return (
+        ReplanningFillCommand
+        if value.get("contract_version") == "execution.target-opening-fill@2"
+        else FillCommand
+    ).model_validate_json(encoded(value))
 
 
 def effect_identity(auth: dict[str, Any]) -> str:
@@ -107,6 +116,10 @@ class FillStore:
             raise ValueError("Exact Authorization/Plan/Action/State/Policy/Mode required")
         if auth["mode"]["environment"] != "TEST" or auth["mode"]["portfolio_mode"] != "SHADOW":
             raise ValueError("Only TEST SHADOW authorization may be consumed")
+        if (
+            auth["contract_version"] == "approval.replanning-opening-authorization@3"
+        ) != isinstance(command, ReplanningFillCommand):
+            raise ValueError("Explicit matching Execution/Authorization versions required")
         opening = self.openings.read_opening(c, command.opening_ref.model_dump())
         # The observed instrument/rule must be the exact Plan market basis, not
         # an unrelated synthetic record with the same symbol.
@@ -375,3 +388,44 @@ class FillStore:
         if canonical != ref["object_id"]:
             raise ValueError("Only the first durable stale Action fact may trigger reevaluation")
         return {"execution": result, "authorization": frozen["authorization"]}
+
+    def operational(self, transaction: object, identity: str) -> dict[str, Any]:
+        """Synchronous TEST effect inventory; never infer no exposure from an error.
+
+        Positive fills are conservatively counted regardless of eligibility.
+        Portfolio alone reconciles this inventory with its immutable receipts.
+        No re-authorization or recursive current-policy evaluation occurs here.
+        """
+        c = cast(Connection, transaction)
+        rows = list(
+            c.execute(
+                text("""SELECT f.id,f.authorization_id,f.content,r.content AS result
+            FROM execution.fills f JOIN execution.fill_results r ON r.id=f.id
+            JOIN execution.fill_outbox o ON o.result_id=r.id AND o.id=r.completion_id
+            WHERE f.content->'state_ref'->>'object_id'=:id"""),
+                {"id": identity},
+            ).mappings()
+        )
+        total = c.scalar(
+            text(
+                "SELECT count(*) FROM execution.fills WHERE content->'state_ref'->>'object_id'=:id"
+            ),
+            {"id": identity},
+        )
+        if total != len(rows):
+            raise IntegrityError("Incomplete operational Fill publication")
+        fills, consumed = [], set()
+        for row in rows:
+            if row["content"] != row["result"]["fill"] or row["result"]["outcome"] != "FILLED":
+                raise IntegrityError("Operational confirmed effect inventory mismatch")
+            fills.append(row["result"])
+            consumed.add(row["authorization_id"])
+        grants = self.approvals.operational_grants(c, identity)
+        now = self._now(c)
+        pending = [
+            a["authorization_ref"]
+            for a in grants
+            if a["authorization_ref"]["object_id"] not in consumed
+            and datetime.fromisoformat(a["expires_at"]) > now
+        ]
+        return {"status": "KNOWN", "fills": fills, "pending_authorizations": pending}
