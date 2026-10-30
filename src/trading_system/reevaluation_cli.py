@@ -76,6 +76,8 @@ class ReevaluationRunner:
                     break
             if self.runtime.status(child)["state"] != "SUCCEEDED":
                 break
+            if stage == "DECISION" and self.status(run)["business_outcome"] == "NO_ACTION":
+                break
         return self.status(run)
 
     def status(self, run: str) -> dict[str, Any]:
@@ -88,6 +90,9 @@ class ReevaluationRunner:
             "reevaluation": None,
             "stages": {},
             "plan": None,
+            "decision": None,
+            "business_completed": False,
+            "business_outcome": "PENDING",
             "new_authorization": None,
             "real_investment_eligibility": "UNKNOWN",
         }
@@ -107,6 +112,11 @@ class ReevaluationRunner:
                     )
                     result["stages"][stage] = None if child is None else self.runtime.status(child)
             pcr = result["stages"].get("PCR")
+            decision = result["stages"].get("DECISION")
+            if decision is not None and decision["state"] == "SUCCEEDED":
+                result["decision"] = self.main.decision_in(c, identity)
+                if result["decision"]["business_outcome"] == "NO_ACTION":
+                    result.update(business_completed=True, business_outcome="NO_ACTION")
             if pcr is not None and pcr["state"] == "SUCCEEDED":
                 command = record["command"]["construction"]
                 result["plan"] = self.plans.read(
@@ -116,6 +126,7 @@ class ReevaluationRunner:
                         "version": str(command["expected_base_version"]["plan_version"] + 1),
                     },
                 )
+                result.update(business_completed=True, business_outcome="PLAN_FORMED")
         return result
 
 
@@ -191,7 +202,7 @@ def reevaluation_command(args: argparse.Namespace, parser: argparse.ArgumentPars
             else runner.advance(run, cast(ExecutionPolicy, budget), args.limit)
         )
         print(json.dumps(result, default=str))
-        return 0 if result["plan"] is not None else 2
+        return 0 if result["business_completed"] else 2
     except Exception:
         print(json.dumps({"ok": False, "failure_category": "REEVALUATION_COMMAND_FAILED"}))
         return 1

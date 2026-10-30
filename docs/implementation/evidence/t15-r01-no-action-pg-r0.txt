@@ -1,0 +1,31 @@
+{"command": ["D:\\TradingSystem_Development\\T15-20261029-222000\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-fe89543c-013e-459f-bd7c-9aca669ff417\\runtime", "--port", "51508"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\T15-20261029-222000\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+....F{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-fe89543c-013e-459f-bd7c-9aca669ff417\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+
+================================== FAILURES ===================================
+__________ test_no_action_concurrent_requests_keep_one_formal_result __________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000026487EB1F30>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000026487F81AE0>
+
+    def test_no_action_concurrent_requests_keep_one_formal_result(
+        research: ResearchHarness,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        _, _, runner, command = setup(research, monkeypatch)
+        command = no_action(command)
+        key = str(uuid4())
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            runs = list(pool.map(lambda _: admit(runner, deepcopy(command), key), range(2)))
+        assert runs[0] == runs[1]
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(lambda _: runner.advance(runs[0], BUDGET, 3), range(2)))
+>       assert all(r["business_outcome"] == "NO_ACTION" for r in results)
+E       assert False
+E        +  where False = all(<generator object test_no_action_concurrent_requests_keep_one_formal_result.<locals>.<genexpr> at 0x00000264886635E0>)
+
+tests\test_reevaluation_integration.py:535: AssertionError
+=========================== short test summary info ===========================
+FAILED tests/test_reevaluation_integration.py::test_no_action_concurrent_requests_keep_one_formal_result
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 4 passed, 16 deselected in 152.04s (0:02:32)

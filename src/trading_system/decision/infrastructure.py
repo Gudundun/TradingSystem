@@ -56,6 +56,13 @@ class DecisionStore:
     def _now(self, c: Connection) -> datetime:
         return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
 
+    def reevaluation_subject(
+        self, transaction: object, command: dict[str, Any], *, historical: bool = False
+    ) -> str:
+        """Exact consumed Thesis subject; inspection creates no Decision or permission."""
+        frozen = self._resolve(cast(Connection, transaction), parse(command), historical=historical)
+        return str(frozen["thesis"]["input_dimensions"]["scope"]["instrument"])
+
     def _resolve(
         self, c: Connection, command: DecisionCommand, *, historical: bool = False
     ) -> dict[str, Any]:

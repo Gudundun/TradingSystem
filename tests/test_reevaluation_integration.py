@@ -432,3 +432,141 @@ def test_freshness_business_base_and_other_rejections_use_distinct_routes(
         with research.engine.begin() as c:
             with pytest.raises(ValueError, match="first durable stale"):
                 h.fills.reevaluation_source(c, fact["execution_ref"])
+
+
+def no_action(command: dict[str, Any]) -> dict[str, Any]:
+    value = deepcopy(command)
+    value["decision"].update(outcome="NO_ACTION", candidate=None)
+    value["decision"]["declaration"]["business_reason"] = (
+        "SYNTHETIC stale review: no further action"
+    )
+    value["construction"] = None
+    return value
+
+
+@pytest.mark.parametrize("case", ["ordinary", "lost_completion", "revoke_after_completion"])
+def test_no_action_formally_completes_same_causal_reevaluation_without_plan_or_grant(
+    research: ResearchHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    case: str,
+) -> None:
+    h, fact, runner, proposal = setup(research, monkeypatch)
+    command = no_action(proposal)
+    state = h.pcr.portfolio.result(h.plan["state_ref"])
+    key = str(uuid4())
+    run = admit(runner, command, key)
+    if case == "lost_completion":
+        runner.advance(run, BUDGET, 1)
+        child = runner.status(run)["stages"]["DECISION"]["run_id"]
+        claim = runner.runtime.claim(child, research.clock.now())
+        assert claim is not None
+        runner.runtime.publish(claim, research.clock.now())
+    result = runner.advance(run, BUDGET, 3)
+    assert result["business_completed"] and result["business_outcome"] == "NO_ACTION"
+    assert result["decision"]["decision_ref"] == {
+        "object_id": command["decision"]["decision_id"],
+        "version": "1",
+    }
+    assert result["decision"]["proposal"] is None
+    assert result["plan"] is None and result["new_authorization"] is None
+    assert set(result["stages"]) == {"DECISION"}
+    assert result["reevaluation"]["source"]["execution"] == fact
+    if case == "revoke_after_completion":
+        with research.engine.begin() as c:
+            thesis = runner.decisions.theses.read(c, command["decision"]["thesis_ref"])
+        head = research.gov.head()
+        assert head is not None
+        research.gov.revoke_test(
+            thesis["policy"]["policy_version"],
+            expected_generation=head.generation,
+            actor="SYNTHETIC_TEST_OPERATOR",
+            reason="SYNTHETIC completed review revoked input",
+        )
+    assert admit(runner, deepcopy(command), key) == run
+    assert runner.advance(run, BUDGET, 3) == result
+    with pytest.raises(ValueError, match="NO_ACTION"):
+        runner.main.route(command["reevaluation_id"], "PCR", BUDGET)
+    with research.engine.connect() as c:
+        assert (
+            c.scalar(
+                text("SELECT count(*) FROM workflow.reevaluation_routes WHERE reevaluation_id=:id"),
+                {"id": command["reevaluation_id"]},
+            )
+            == 1
+        )
+        assert (
+            c.scalar(
+                text("SELECT count(*) FROM pcr.plans WHERE id=:id"),
+                {"id": proposal["construction"]["plan_id"]},
+            )
+            == 0
+        )
+    assert h.pcr.cap.result(h.plan["plan_ref"]) == h.plan
+    assert h.pcr.portfolio.result(h.plan["state_ref"]) == state
+    process = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "from trading_system.cli import main; raise SystemExit(main())",
+            "reevaluation-status",
+            "--run-id",
+            run,
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert process.returncode == 0
+    assert json.loads(process.stdout)["business_outcome"] == "NO_ACTION"
+
+
+def test_no_action_concurrent_requests_keep_one_formal_result(
+    research: ResearchHarness,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, runner, command = setup(research, monkeypatch)
+    command = no_action(command)
+    key = str(uuid4())
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        runs = list(pool.map(lambda _: admit(runner, deepcopy(command), key), range(2)))
+    assert runs[0] == runs[1]
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(lambda _: runner.advance(runs[0], BUDGET, 3), range(2)))
+    # A bounded caller may observe the other worker's active claim and return
+    # PENDING. It must not wait indefinitely or fabricate a completed outcome.
+    assert all(r["business_outcome"] in {"PENDING", "NO_ACTION"} for r in results)
+    assert all(r["plan"] is None for r in results)
+    assert runner.advance(runs[0], BUDGET, 3)["business_outcome"] == "NO_ACTION"
+    with research.engine.connect() as c:
+        assert (
+            c.scalar(
+                text("SELECT count(*) FROM decision.results WHERE id=:id"),
+                {"id": command["decision"]["decision_id"]},
+            )
+            == 1
+        )
+
+
+def test_revoked_unpublished_no_action_cannot_use_historical_inspection_as_eligibility(
+    research: ResearchHarness,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _, _, runner, command = setup(research, monkeypatch)
+    command = no_action(command)
+    run = admit(runner, command)
+    runner.advance(run, BUDGET, 1)
+    with research.engine.begin() as c:
+        thesis = runner.decisions.theses.read(c, command["decision"]["thesis_ref"])
+    head = research.gov.head()
+    assert head is not None
+    research.gov.revoke_test(
+        thesis["policy"]["policy_version"],
+        expected_generation=head.generation,
+        actor="SYNTHETIC_TEST_OPERATOR",
+        reason="SYNTHETIC uncompleted review revoked",
+    )
+    result = runner.advance(run, BUDGET, 3)
+    assert not result["business_completed"] and result["business_outcome"] == "PENDING"
+    assert result["decision"] is None and result["plan"] is None
+    assert result["stages"]["DECISION"]["blocked_reason"] == "INPUT_INTEGRITY"
+    assert "PCR" not in result["stages"]

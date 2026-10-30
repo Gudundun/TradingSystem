@@ -1,5 +1,7 @@
 # T15 Stale Action 正式返回 Reevaluation
 
+2026-10-30 当前接续：R01 Standards PASS、Spec 需整改/P2 NO_ACTION 缺口分别保留。主执行接受 Spec 发现并在原授权内补正式 NO_ACTION 因果完成，代码与定向验证已推进，P2 须由新固定 SHA 独立复审关闭；不沿用先前范围声明宣布完整验收。Draft PR37 已创建并关联，旧候选为67bf30b，CI/最终Premerge另绑新HEAD。未Merge/T16/清理归档。
+
 ## 开工声明与限定方案（2026-10-29）
 
 来源为本轮用户直接任务，无关联 Issue；Commit/Push/PR、完整 Standards/Spec 独审和 Premerge 已授权，Merge 未授权。唯一主执行为 Sol。base/live main=`c93d8d1cb86515263b73e8486269027ac51f6344`，本 clone `D:/TradingSystem_Development/T15-20261029-222000`，branch `codex/t15-stale-reevaluation`，首次 clean、独立 .git、无 alternates、worktree 仅本 clone。平台当前会话 projectId=`mcp:9b9985b4-13d2-4f61-b743-55a843bc8f3f`，项目 workspaceRoot 和 repository rootPath 均与本 clone 一致；不以 thread 空字段推断绑定。
@@ -56,3 +58,22 @@ T14合并后[CI40888931939](https://github.com/Gudundun/TradingSystem/actions/ru
 当前入口限定为显式PROPOSAL→新Plan的最小单BUY闭环；不是自动选择重评结论、全品种/多State重评或Monitoring触发。旧T10的NO_ACTION入口原样保留，本新编排不冒称覆盖全部未来重评形态。真实政策/来源许可/真实身份与AUTO/Strict PIT/上游全链跨DB时区/投资价值仍UNKNOWN。模型分工B契约包与Sol金融事务集成明确，Sol的上述失败/普通静态自修保留，不称零返工。
 
 下一步为固定base→候选完整两轴独审、PR/新SHA CI及Premerge；尚未Merge，也未启动T16/Offline Replay/清理归档。
+
+## R01 独立两轴及 Spec P2 修复
+
+固定base c93d8d1cb86515263b73e8486269027ac51f6344 → 候选67bf30b9468599e19ce4bd690decd15151855c13，完整4提交/42文件，两位实现外Sol均核真实隔离绑定并首尾clean，复用原测试证据、没有重跑测试。
+
+- [Standards原简报](evidence/t15-r01-standards-brief.md)/[原报告](evidence/t15-r01-standards-report.md)：PASS，硬规范0/heuristic0；认为单BUY/PROPOSAL最小链足够，明确不覆盖NO_ACTION结束。
+- [Spec原简报](evidence/t15-r01-spec-brief.md)/[原报告](evidence/t15-r01-spec-report.md)：需整改，missing/partial1(P2)、scope creep0、实现错误0。IP6D§4.12规定NO_ACTION为正式完成业务结论，§4.23重评须回Decision；旧独立Decision没有本次因果绑定，执行者自行缩减声明不足以取代该条款。
+
+主执行接受Spec发现，不寻求缩减验收。旧Standards PASS不能覆盖Spec P2；原报告及早期范围声明作为历史保留。平台两审核各显示原run cancelled、后续run completed；这里只采用已读取完整最终报告，不从取消run或窗口状态推断验收、原因或费用。
+
+修复复用原T10 NO_ACTION业务语义：Main命令允许decision.outcome=NO_ACTION、candidate=null、construction必须显式null；PROPOSAL仍必须精确Construction。NO_ACTION实际Thesis标的由新增Decision只读Owner端口核对，不能借无Candidate绕过原instrument；当前Decision受理/发布仍使用原Policy/expiry/证据检查。历史端口只验证不可变源和已发布Decision，不签发权限。
+
+Main统一核对Decision Owner结果、路由内容hash、实际admission命令、run身份和生成时间的本次因果绑定。NO_ACTION成功后不创建PCR route、Plan/Action/Authorization；状态输出business_completed=true/business_outcome=NO_ACTION、精确DecisionRef，CLI成功退出。PROPOSAL只有新Plan发布后才PLAN_FORMED；PENDING/当前撤销阻断不能伪造NO_ACTION。无需新表、迁移、投资参数或规则。
+
+[契约red](evidence/t15-r01-no-action-red.txt)1failed证明旧契约拒绝合法NO_ACTION；[修复后纯值/架构](evidence/t15-r01-no-action-unit-green.txt)112passed（79契约、3值、30架构，集合与旧125重叠）。[PG首轮](evidence/t15-r01-no-action-pg-r0.txt)4passed/1failed：正常NO_ACTION、丢completion恢复、完成后撤销与原PROPOSAL通过；并发断言错误地要求两个有界调用都立即完成，可能观察另一worker活动claim时正确返回PENDING。只改测试为最终唯一NO_ACTION，禁止无限等待或伪造成功；并补未发布NO_ACTION遇撤销的历史资格隔离。后续定向回执另记。
+
+该P2归于Sol冻结B接口/最小范围判断遗漏，B此前准确完成所给PROPOSAL-only合同。修复由Sol修改B两文件及集成，不再声称修复后文件与B原提交对象完全相同；原67bf30b范围内原字节整合证据仍成立。没有新增DeepSeek调用或收费/Provider切换。P2当前待独立关闭，不自评Spec PASS。
+
+[PG定向复验](evidence/t15-r01-no-action-pg-r1-targeted.txt)2passed/50.76s（20deselected）：同key并发仅一个正式NO_ACTION/零PCR，以及未发布Decision在当前Policy撤销后INPUT_INTEGRITY/PENDING、未冒充业务完成。与首轮已通过的4项共同覆盖此次受影响分支，未重跑不受影响的全库/迁移。修复后[precommit](evidence/t15-r01-no-action-precommit.txt)四项通过，全库strict mypy205文件与Ruff/format通过。旧源码/迁移保护证据按影响复用，新SHA CI及R02独立两轴另核。

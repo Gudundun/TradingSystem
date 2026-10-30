@@ -21,7 +21,7 @@ SOURCE_KEYS = frozenset({"execution", "authorization", "old_decision_id"})
 
 
 class ReevaluationCommand(BaseModel):
-    """Exact new Decision/Construction pair returned by a pure stale rejection."""
+    """Exact new Decision, with Construction only for an explicit proposal."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, strict=True)
     contract_version: Literal["main.reevaluation@1"]
@@ -29,14 +29,18 @@ class ReevaluationCommand(BaseModel):
     reevaluation_id: str = Field(pattern=r"^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
     execution_ref: VersionRef
     decision: DecisionCommand
-    construction: ConstructionCommand
+    construction: ConstructionCommand | None
 
     @model_validator(mode="after")
     def exact_new_chain(self) -> Self:
         if self.execution_ref.version != "1":
             raise ValueError("Reevaluation consumes exact Fill result version 1")
+        if self.decision.outcome == "NO_ACTION":
+            if self.construction is not None:
+                raise ValueError("NO_ACTION must not carry a construction request")
+            return self
         candidate = self.decision.candidate
-        if self.decision.outcome != "PROPOSAL" or candidate is None:
+        if candidate is None or self.construction is None:
             raise ValueError("Reevaluation requires an explicit PROPOSAL candidate")
         if candidate.direction != "BUY":
             raise ValueError("Only the closed Genesis BUY closure is supported")
@@ -109,6 +113,13 @@ def _original_binding(authorization: dict[str, Any], command: ReevaluationComman
         raise ValueError("Only SHADOW execution authorization may be reevaluated")
     plan_ref = VersionRef.model_validate(authorization.get("plan_ref"))
     VersionRef.model_validate(authorization.get("action_ref"))
+    scope = authorization.get("action_scope")
+    if not isinstance(scope, dict):
+        raise ValueError("Exact original action scope required")
+    if command.construction is None:
+        # Main verifies the new NO_ACTION Thesis subject through Decision's Owner
+        # port. No Plan/State/economic target is constructed by this outcome.
+        return
     if command.construction.plan_id == plan_ref.object_id:
         raise ValueError("Reevaluation must construct a new Plan identity")
     if authorization.get("state_ref") != command.construction.state_ref.model_dump():
@@ -116,9 +127,6 @@ def _original_binding(authorization: dict[str, Any], command: ReevaluationComman
     candidate = command.decision.candidate
     if candidate is None:
         raise ValueError("Reevaluation requires an explicit PROPOSAL candidate")
-    scope = authorization.get("action_scope")
-    if not isinstance(scope, dict):
-        raise ValueError("Exact original action scope required")
     if (scope.get("instrument"), scope.get("direction")) != (
         candidate.instrument,
         candidate.direction,

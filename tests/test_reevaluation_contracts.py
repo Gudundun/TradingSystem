@@ -436,12 +436,26 @@ def test_extra_source_keys_are_refused() -> None:
         validate_replacement(command(), source(fresh_price="12.001"))
 
 
-def test_no_action_cannot_open_a_reevaluation() -> None:
+def test_no_action_is_a_formal_reevaluation_without_construction() -> None:
     data = reevaluation_payload()
     data["decision"]["outcome"] = "NO_ACTION"
     data["decision"]["candidate"] = None
-    with pytest.raises(ValidationError, match="PROPOSAL candidate"):
+    data["construction"] = None
+    value = ReevaluationCommand.model_validate(data)
+    validate_replacement(value, source())
+    assert value.construction is None
+
+
+def test_no_action_cannot_carry_a_construction_request() -> None:
+    data = reevaluation_payload()
+    data["decision"].update(outcome="NO_ACTION", candidate=None)
+    with pytest.raises(ValidationError, match="NO_ACTION"):
         ReevaluationCommand.model_validate(data)
+
+
+def test_proposal_still_requires_exact_construction() -> None:
+    with pytest.raises(ValidationError):
+        command(construction=None)
 
 
 def test_no_action_cannot_smuggle_a_candidate() -> None:

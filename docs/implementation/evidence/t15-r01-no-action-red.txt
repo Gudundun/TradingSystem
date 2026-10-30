@@ -1,0 +1,20 @@
+F                                                                        [100%]
+================================== FAILURES ===================================
+________ test_no_action_is_a_formal_reevaluation_without_construction _________
+
+    def test_no_action_is_a_formal_reevaluation_without_construction() -> None:
+        data = reevaluation_payload()
+        data["decision"]["outcome"] = "NO_ACTION"
+        data["decision"]["candidate"] = None
+        data["construction"] = None
+>       value = ReevaluationCommand.model_validate(data)
+                ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+E       pydantic_core._pydantic_core.ValidationError: 1 validation error for ReevaluationCommand
+E       construction
+E         Input should be a valid dictionary or instance of ConstructionCommand [type=model_type, input_value=None, input_type=NoneType]
+E           For further information visit https://errors.pydantic.dev/2.14/v/model_type
+
+tests\test_reevaluation_contracts.py:444: ValidationError
+=========================== short test summary info ===========================
+FAILED tests/test_reevaluation_contracts.py::test_no_action_is_a_formal_reevaluation_without_construction
+1 failed, 78 deselected in 0.44s

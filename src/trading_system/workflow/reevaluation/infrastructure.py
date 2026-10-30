@@ -13,7 +13,7 @@ from typing import Any, cast
 from sqlalchemy import Connection, Engine, text
 
 from trading_system.approval.contracts import PlanReader
-from trading_system.decision.contracts import DecisionReader
+from trading_system.decision.contracts import ReevaluationDecisionReader
 from trading_system.execution.contracts import ReevaluationSource
 from trading_system.platform.cas import IntegrityError
 from trading_system.platform.secrets import SecretRedactor
@@ -43,7 +43,7 @@ class ReevaluationStore:
         environment: str,
         sources: ReevaluationSource,
         plans: PlanReader,
-        decisions: DecisionReader,
+        decisions: ReevaluationDecisionReader,
         redactor: SecretRedactor,
     ) -> None:
         if environment != "TEST":
@@ -76,6 +76,12 @@ class ReevaluationStore:
             ):
                 raise IntegrityError("Superseding Plan cannot follow the stale observation")
         validate_replacement(command, source)
+        if command.construction is None:
+            subject = self.decisions.reevaluation_subject(
+                c, command.decision.model_dump(mode="json"), historical=True
+            )
+            if subject != source["authorization"]["action_scope"]["instrument"]:
+                raise ValueError("NO_ACTION must reevaluate the exact original instrument")
         return source
 
     def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
@@ -241,6 +247,47 @@ class ReevaluationStore:
             self.read_in(c, str(identity))
         return None if identity is None else str(identity)
 
+    def _decision(
+        self, c: Connection, record: dict[str, Any], *, historical: bool = False
+    ) -> dict[str, Any]:
+        command = parse(record["command"])
+        decision = self.decisions.read(
+            c, {"object_id": command.decision.decision_id, "version": "1"}, historical=historical
+        )
+        route = (
+            c.execute(
+                text("""SELECT * FROM workflow.reevaluation_routes
+            WHERE reevaluation_id=:id AND stage='DECISION'"""),
+                {"id": command.reevaluation_id},
+            )
+            .mappings()
+            .one()
+        )
+        body = route["content"]
+        run = (
+            c.execute(
+                text("SELECT * FROM workflow.runs WHERE intake_key=:key"),
+                {"key": route["intake_key"]},
+            )
+            .mappings()
+            .one()
+        )
+        if (
+            hashlib.sha256(encoded(body)).hexdigest() != route["content_hash"]
+            or body["inputs"] != command.decision.model_dump(mode="json")
+            or run["specification"]["admission_specification"]["inputs"] != body["inputs"]
+            or decision["workflow_run_id"] != run["id"]
+            or decision["business_outcome"] != command.decision.outcome
+            or datetime.fromisoformat(decision["generated_at"])
+            < datetime.fromisoformat(record["published_at"])
+        ):
+            raise IntegrityError("New Decision must follow this exact formal reevaluation route")
+        return decision
+
+    def decision_in(self, c: Connection, identity: str) -> dict[str, Any]:
+        """Historical result inspection reconciles the exact already-published cause."""
+        return self._decision(c, self.read_in(c, identity), historical=True)
+
     def route(self, identity: str, stage: str, budget: ExecutionPolicy) -> dict[str, Any]:
         """Durably bind exact new inputs before dispatch; repeat returns the same route.
 
@@ -251,6 +298,9 @@ class ReevaluationStore:
             raise ValueError("Unknown reevaluation stage")
         with self.engine.begin() as c:
             record = self.read_in(c, identity)
+            command = parse(record["command"])
+            if stage == "PCR" and command.construction is None:
+                raise ValueError("NO_ACTION completes reevaluation without a PC&R route")
             c.execute(
                 text("SELECT pg_advisory_xact_lock(hashtextextended(:id,21))"), {"id": identity}
             )
@@ -268,6 +318,7 @@ class ReevaluationStore:
                 command = parse(record["command"])
                 expected_inputs = command.decision.model_dump(mode="json")
                 if stage == "PCR":
+                    assert command.construction is not None
                     expected_inputs = command.construction.model_dump(mode="json")
                     expected_inputs["as_of"] = old["created_at"].astimezone(UTC).isoformat()
                 if (
@@ -285,25 +336,10 @@ class ReevaluationStore:
             command = parse(record["command"])
             inputs = command.decision.model_dump(mode="json")
             if stage == "PCR":
-                decision = self.decisions.read(
-                    c, {"object_id": command.decision.decision_id, "version": "1"}
-                )
-                decision_route = c.execute(
-                    text("""SELECT content FROM workflow.reevaluation_routes
-                    WHERE reevaluation_id=:id AND stage='DECISION'"""),
-                    {"id": identity},
-                ).scalar_one()
-                run = c.execute(
-                    text("SELECT id FROM workflow.runs WHERE intake_key=:key"),
-                    {"key": decision_route["intake_key"]},
-                ).scalar_one()
-                if (
-                    decision["workflow_run_id"] != run
-                    or datetime.fromisoformat(decision["generated_at"])
-                    < datetime.fromisoformat(record["published_at"])
-                    or datetime.fromisoformat(decision["generated_at"]) > now
-                ):
+                decision = self._decision(c, record)
+                if datetime.fromisoformat(decision["generated_at"]) > now:
                     raise IntegrityError("New Decision must follow this formal reevaluation route")
+                assert command.construction is not None
                 inputs = command.construction.model_dump(mode="json")
                 inputs["as_of"] = now.isoformat()
             body = {
