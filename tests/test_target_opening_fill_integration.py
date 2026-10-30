@@ -49,7 +49,16 @@ pytestmark = pytest.mark.integration
 
 
 class Harness:
-    def __init__(self, h: ResearchHarness, patch: pytest.MonkeyPatch) -> None:
+    def __init__(
+        self,
+        h: ResearchHarness,
+        patch: pytest.MonkeyPatch,
+        *,
+        portfolio_ref: dict[str, Any] | None = None,
+        path: str = "AUTO",
+        calendar_tail: int = 0,
+        execution_parameters: dict[str, Any] | None = None,
+    ) -> None:
         self.h, self.patch = h, patch
         today = datetime.now(ZoneInfo("Asia/Shanghai")).date()
         target = today + timedelta(days=1)
@@ -71,6 +80,8 @@ class Harness:
 
         patch.setattr(self.pcr.decision, "command", fresh_candidate)
         pc, _ = self.pcr.command()
+        if portfolio_ref is not None:
+            pc["state_ref"] = portfolio_ref
         self.plan_command = pc
         self.plan = self.pcr.finish(self.pcr.admit(pc))
         mr = PostgresRuntime(
@@ -80,13 +91,13 @@ class Harness:
             capabilities={MARKET_OP: self.pcr.market},
         )
         market = MarketHarness(h.engine, self.pcr.market, mr)
-        days = (target - today).days
+        days = (target - today).days + calendar_tail
         calendar = {
             "kind": "CALENDAR",
             "venue": "SYNTHETIC",
             "timezone": "Asia/Shanghai",
             "start": today.isoformat(),
-            "end": target.isoformat(),
+            "end": (target + timedelta(days=calendar_tail)).isoformat(),
             "sessions": [
                 {
                     "day": (today + timedelta(days=i)).isoformat(),
@@ -144,12 +155,17 @@ class Harness:
             "contract_version": APPROVAL_DEF,
             "applicability": "SYNTHETIC_TEST_ONLY",
             "decision_id": str(uuid4()),
-            "path": "AUTO",
+            "path": path,
             **self.binding,
             "policy_snapshot_ref": ref,
             "display_ref": None,
             "disposition": None,
         }
+        if path == "HUMAN":
+            self.ac["display_ref"] = self.approvals.displays.display(
+                self.plan["plan_ref"], lambda value: None
+            )["display_ref"]
+            self.ac["disposition"] = "APPROVE"
         run = self.ar.admit_operation(
             str(uuid4()), APPROVAL_DEF, APPROVAL_OP, self.ac, BUDGET, h.clock.now()
         )
@@ -169,7 +185,10 @@ class Harness:
         self.policies.register(
             ev,
             ExecutionParameters.model_validate(
-                parameters(scenario_version="SYNTHETIC:T14:positive@1", max_data_age_seconds="300")
+                execution_parameters
+                or parameters(
+                    scenario_version="SYNTHETIC:T14:positive@1", max_data_age_seconds="300"
+                )
             ),
             method=EXEC_METHOD,
             **ACTOR,

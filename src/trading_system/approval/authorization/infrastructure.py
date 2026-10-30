@@ -89,6 +89,8 @@ class ApprovalStore:
         plan = self.plans.approval_input(
             c, command.plan_ref.model_dump(), historical=historical or not current_plan
         )
+        if plan.get("approval_path", command.path) != command.path:
+            raise ValueError("Approval path does not match immutable PortfolioRun path")
         display = None
         if command.display_ref is not None:
             if command.display_ref.version != "1":

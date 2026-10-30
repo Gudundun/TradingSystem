@@ -39,6 +39,10 @@ def main() -> int:
             "execution-fill-resume",
             "execution-opening-submit",
             "portfolio-genesis",
+            "portfolio-accounting",
+            "portfolio-accounting-status",
+            "portfolio-accounting-rebuild",
+            "portfolio-accounting-resume",
             "portfolio-status",
             "portfolio-resume",
             "portfolio-rebuild",
@@ -106,6 +110,10 @@ def main() -> int:
         from trading_system.approval_cli import approval_command
 
         return approval_command(args, parser)
+    if args.command.startswith("portfolio-accounting"):
+        from trading_system.accounting_cli import accounting_command
+
+        return accounting_command(args, parser)
     if args.command.startswith("portfolio-"):
         from trading_system.portfolio_cli import portfolio_command
 

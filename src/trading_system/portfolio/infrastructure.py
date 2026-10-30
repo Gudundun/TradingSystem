@@ -9,6 +9,7 @@ from sqlalchemy import Connection, Engine, text
 
 from trading_system.portfolio.application import rebuild_genesis
 from trading_system.portfolio.contracts import DEFINITION, GenesisCommand, GenesisFact, StateRef
+from trading_system.portfolio.ledger.infrastructure import _run, current, has_run, read_state
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 
@@ -157,6 +158,13 @@ class PortfolioStore:
     def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
         """Rebuild from immutable Owner ledger, checking the complete publication chain."""
         c = cast(Connection, transaction)
+        if has_run(c, str(ref.get("object_id", ""))):
+            return read_state(c, ref)
+        return self.read_genesis(c, ref)
+
+    def read_genesis(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        """Original Genesis authority; T16 enrollment never rewrites this chain."""
+        c = cast(Connection, transaction)
         identity = StateRef.model_validate(ref).object_id
         command = self._load(c, {"genesis_ref": ref})
         run = (
@@ -230,6 +238,14 @@ class PortfolioStore:
         ):
             raise ValueError("Portfolio ledger/projection/provenance mismatch")
         return rebuilt.model_dump(mode="json")
+
+    def assert_current(self, transaction: object, ref: dict[str, Any]) -> None:
+        current(cast(Connection, transaction), ref)
+
+    def approval_path(self, transaction: object, ref: dict[str, Any]) -> str | None:
+        c = cast(Connection, transaction)
+        identity = str(ref.get("object_id", ""))
+        return str(_run(c, identity)["approval_path"]) if has_run(c, identity) else None
 
     def result(self, ref: dict[str, Any]) -> dict[str, Any]:
         with self.engine.begin() as c:

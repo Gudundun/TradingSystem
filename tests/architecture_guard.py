@@ -134,7 +134,21 @@ def violations(root: Path) -> list[str]:
                     errors.append(f"{relative}: external SDK {imported}")
                 if top == "trading_system" and len(target) > 1:
                     neighbor = target[1]
-                    if owner == "portfolio" and neighbor in {"pcr", "approval", "execution"}:
+                    # T16 permits exactly one read-only Execution port in its new adapter.
+                    # T11 and every other downstream dependency retain the original shield.
+                    fill_port = (
+                        relative.as_posix() == "portfolio/ledger/infrastructure.py"
+                        and imported
+                        in {
+                            "trading_system.execution.contracts",
+                            "trading_system.execution.contracts.FillFactReader",
+                        }
+                    )
+                    if (
+                        owner == "portfolio"
+                        and neighbor in {"pcr", "approval", "execution"}
+                        and not fill_port
+                    ):
                         errors.append(f"{relative}: T11 cannot access plan/approval/execution")
                     if owner == "decision" and neighbor in {
                         "pcr",
