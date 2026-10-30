@@ -239,6 +239,15 @@ class PortfolioStore:
             raise ValueError("Portfolio ledger/projection/provenance mismatch")
         return rebuilt.model_dump(mode="json")
 
+    def fence(self, transaction: object, ref: dict[str, Any]) -> None:
+        """Serialize one Run before source Policy locks; this grants no current eligibility."""
+        from trading_system.portfolio.contracts import PortfolioStateRef
+
+        exact = PortfolioStateRef.model_validate(ref)
+        cast(Connection, transaction).execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:id,23))"), {"id": exact.object_id}
+        )
+
     def assert_current(self, transaction: object, ref: dict[str, Any]) -> None:
         current(cast(Connection, transaction), ref)
 

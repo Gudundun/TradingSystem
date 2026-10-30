@@ -27,7 +27,7 @@ class PortfolioPolicyStore(PolicyLifecycle[PortfolioConstraintParameters]):
 
     def freeze_portfolio(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
         c = connection(transaction)
-        head = self._head(c)
+        head = self._head(c, read_only=True)
         if head["snapshot_id"] != ref.get("object_id"):
             raise ValueError("Admission requires the exact active PortfolioConstraintPolicy")
         return self.read_portfolio(c, ref)
@@ -36,7 +36,7 @@ class PortfolioPolicyStore(PolicyLifecycle[PortfolioConstraintParameters]):
         self, transaction: object, ref: dict[str, Any], *, historical: bool = False
     ) -> dict[str, Any]:
         c: Connection = connection(transaction)
-        self._head(c)  # fences lifecycle changes through the caller's transaction
+        self._head(c, read_only=True)  # fences lifecycle changes through the caller's transaction
         row, parameters = self._snapshot(c, ref, historical=historical)
         activated = cast(
             datetime,

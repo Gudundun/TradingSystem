@@ -1,16 +1,18 @@
 """Real Owner two-intent BUY chain. Every future instant is an explicit TEST clock."""
 
 import json
+from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
-from threading import Event
+from threading import Barrier, Event, current_thread
 from typing import Any, cast
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import event, text
+from sqlalchemy.exc import OperationalError
 
 from tests.test_execution_assessment import parameters
 from tests.test_market_integration import Harness as MarketHarness
@@ -55,6 +57,68 @@ from trading_system.workflow.contracts import WorkflowConflict
 from trading_system.workflow.infrastructure import PostgresRuntime
 
 pytestmark = pytest.mark.integration
+
+
+def test_policy_read_fences_allow_reverse_family_order(research: ResearchHarness) -> None:
+    """Independent Runs share policies; read fences must not deadlock each other."""
+    pcr = PlanHarness(research)
+    _, portfolio_ref = pcr.policy()
+    execution = ExecutionPolicyStore(research.engine, research.cas, "TEST", research.redactor)
+    version = str(uuid4())
+    execution.register(
+        version, ExecutionParameters.model_validate(parameters()), method=EXEC_METHOD, **ACTOR
+    )
+    execution.approve_test(version, **ACTOR)
+    head = execution.head()
+    assert head is not None
+    execution_ref = execution.activate_test(version, expected_generation=head.generation, **ACTOR)
+    barrier = Barrier(2)
+
+    def read_both(reverse: bool) -> None:
+        with research.engine.begin() as c:
+            if reverse:
+                execution.read_execution(c, execution_ref)
+            else:
+                pcr.policies.read_portfolio(c, portfolio_ref)
+            barrier.wait(timeout=30)
+            if reverse:
+                pcr.policies.read_portfolio(c, portfolio_ref)
+            else:
+                execution.read_execution(c, execution_ref)
+
+    with ThreadPoolExecutor(2) as pool:
+        futures = [pool.submit(read_both, reverse) for reverse in (False, True)]
+        for future in futures:
+            future.result(timeout=60)
+
+    # Shared read fences must still prevent revocation until consumer commit.
+    # A TEST-only bounded lock timeout makes the refusal deterministic, without sleeps.
+    def bounded_writer(c: Any) -> None:
+        if current_thread().name.startswith("policy-revoker"):
+            c.exec_driver_sql("SET LOCAL lock_timeout='200ms'")
+
+    event.listen(research.engine, "begin", bounded_writer)
+    try:
+        with research.engine.begin() as c:
+            execution.read_execution(c, execution_ref)
+            with ThreadPoolExecutor(1, thread_name_prefix="policy-revoker") as pool:
+                pending = pool.submit(
+                    execution.revoke_test, version, expected_generation=head.generation + 1, **ACTOR
+                )
+                with pytest.raises(OperationalError, match="lock timeout"):
+                    pending.result(timeout=10)
+    finally:
+        event.remove(research.engine, "begin", bounded_writer)
+    active = execution.head()
+    assert active is not None and active.generation == head.generation + 1
+    execution.revoke_test(version, expected_generation=active.generation, **ACTOR)
+    with research.engine.begin() as c:
+        with pytest.raises(ValueError, match="Revoked"):
+            execution.read_execution(c, execution_ref)
+        assert (
+            execution.read_execution(c, execution_ref, historical=True)["policy_snapshot_ref"]
+            == execution_ref
+        )
 
 
 def finish(
@@ -331,11 +395,42 @@ def test_two_independent_buy_intents_owner_state_v2_rebuild(
     research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, path: str
 ) -> None:
     h = Chain(research, monkeypatch, path)
+
+    class UnknownExposure:
+        def operational(self, transaction: object, identity: str) -> dict[str, Any]:
+            return {"status": "UNKNOWN"}
+
+    with monkeypatch.context() as patch:
+        patch.setattr(h.planning, "effects", UnknownExposure())
+        with pytest.raises(ValueError, match="UNKNOWN_EXPOSURE"):
+            h.planning.create(h.v0["state_ref"], h.pc["market_ref"], h.now)
     first = h.new_plan(0, 0)
     first_auth = deepcopy(h.approve())
     with pytest.raises(ValueError, match="KNOWN_PENDING_EXPOSURE"):
         h.planning.create(first["state_ref"], first["market_ref"], h.now)
     fill1 = h.buy()
+    with research.engine.begin() as c:
+        before = c.scalar(
+            text("SELECT count(*) FROM pg_locks WHERE pid=pg_backend_pid() AND locktype='advisory'")
+        )
+        wrong_state = {"object_id": str(uuid4()), "version": 0}
+        with pytest.raises(ValueError, match="binding required"):
+            h.approvals.fence(c, wrong_state, decision_ref=h.decision["decision_ref"])
+        with pytest.raises(ValueError, match="binding required"):
+            h.pcr.cap.fence(c, wrong_state, plan_ref=first["plan_ref"])
+        with pytest.raises(ValueError, match="another Run"):
+            h.fills.read_fill(
+                c, fill1["execution_ref"], portfolio_run_id=str(wrong_state["object_id"])
+            )
+        assert (
+            c.scalar(
+                text(
+                    "SELECT count(*) FROM pg_locks WHERE pid=pg_backend_pid() "
+                    "AND locktype='advisory'"
+                )
+            )
+            == before
+        )
     with pytest.raises(ValueError, match="PENDING_LEDGER"):
         h.planning.create(first["state_ref"], first["market_ref"], h.now)
     v1 = h.book(fill1, 0)["state"]
@@ -402,7 +497,25 @@ def test_two_independent_buy_intents_owner_state_v2_rebuild(
             )
             == 1
         )
-    ar.publish(claim, research.clock.now())
+    barrier = Barrier(2)
+
+    def advance_state() -> str:
+        barrier.wait(timeout=30)
+        return ar.publish(claim, research.clock.now())
+
+    def publish_old_plan() -> Exception:
+        barrier.wait(timeout=30)
+        try:
+            plan_runtime.publish(pending_claim, research.clock.now())
+        except (WorkflowConflict, ValueError) as exc:
+            return exc
+        raise AssertionError("Old planning published during a pending/committed State effect")
+
+    with ThreadPoolExecutor(2) as pool:
+        state_future, plan_future = pool.submit(advance_state), pool.submit(publish_old_plan)
+        assert state_future.result(timeout=60) == second_book["command_id"]
+        refusal = plan_future.result(timeout=60)
+        assert "advanced" in str(refusal) or "PENDING_LEDGER" in str(refusal)
     ar.recover(research.clock.now())  # omit complete, reconcile exact prior publication
     assert ar.status(booking)["state"] == "SUCCEEDED"
     v2 = h.accounting.result(second_book["command_id"])["state"]
@@ -416,6 +529,17 @@ def test_two_independent_buy_intents_owner_state_v2_rebuild(
     repeated = {**second_book, "command_id": str(uuid4())}
     finish(research, h.accounting, ACCOUNTING_DEF, ACCOUNTING_OP, repeated)
     assert h.accounting.result(repeated["command_id"])["state"] == v2
+    wrong_mode = {
+        **h.command(fill2["fill"]["opening_ref"]),
+        "contract_version": "execution.target-opening-fill@2",
+    }
+    wrong_mode["expected"] = deepcopy(wrong_mode["expected"])
+    wrong_mode["expected"]["mode"]["portfolio_mode"] = "REAL"
+    with pytest.raises(ValueError, match="Exact Authorization"):
+        h.admit(wrong_mode)
+    # Actual Owner V2, legal fresh mark and explicit new intent, but no remaining lot.
+    with pytest.raises(ValueError, match="whole lot|headroom"):
+        h.new_plan(2, 2)
     assert v2["state_ref"]["version"] == 2
     assert h.pcr.portfolio.result(v2["state_ref"]) == v2
     assert h.pcr.portfolio.result(h.v0["state_ref"]) == h.v0

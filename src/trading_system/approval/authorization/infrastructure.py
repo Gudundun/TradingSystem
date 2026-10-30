@@ -1,4 +1,4 @@
-"""T13 Approval Owner on T02. Lock order: workflow -> policy -> Plan -> decision.
+"""Approval on T02: exact parent preflight -> Portfolio Run -> policy -> Plan -> decision.
 
 Only matching durable publication may use historical reconciliation. Historical
 actions and receipts cannot publish a fresh authorization after expiry/revocation.
@@ -73,6 +73,27 @@ class ApprovalStore:
         self.engine, self.plans, self.policies, self.redactor = engine, plans, policies, redactor
         self.calendars = calendars
 
+    def fence(
+        self,
+        transaction: object,
+        ref: dict[str, Any],
+        *,
+        decision_ref: dict[str, Any] | None = None,
+    ) -> None:
+        plan_ref = None
+        if decision_ref is not None:
+            if set(decision_ref) != {"object_id", "version"} or decision_ref["version"] != "1":
+                raise ValueError("Exact decision required before Run fence")
+            stored = cast(Connection, transaction).scalar(
+                text("SELECT content FROM approval.decisions WHERE id=:id"),
+                {"id": decision_ref["object_id"]},
+            )
+            auth = None if stored is None else stored["authorization"]
+            if auth is None or auth["state_ref"] != ref:
+                raise ValueError("Exact Authorization/State binding required before Run fence")
+            plan_ref = auth["plan_ref"]
+        self.plans.fence(transaction, ref, plan_ref=plan_ref)
+
     def _lock(self, c: Connection, identity: str) -> None:
         c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:id,13))"), {"id": identity})
 
@@ -87,6 +108,7 @@ class ApprovalStore:
         historical: bool = False,
         admission: bool = False,
     ) -> dict[str, Any]:
+        self.plans.fence(c, command.state_ref.model_dump(), plan_ref=command.plan_ref.model_dump())
         policy = self.policies.read_approval(
             c, command.policy_snapshot_ref.model_dump(), historical=historical, admission=admission
         )

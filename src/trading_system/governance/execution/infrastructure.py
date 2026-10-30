@@ -34,7 +34,7 @@ class ExecutionPolicyStore(PolicyLifecycle[ExecutionParameters]):
         admission: bool = False,
     ) -> dict[str, Any]:
         c = connection(transaction)
-        head = self._head(c)
+        head = self._head(c, read_only=True)
         if admission and head["snapshot_id"] != ref.get("object_id"):
             raise ValueError("Exact active ExecutionPolicy required at admission")
         row, parameters = self._snapshot(c, ref, historical=historical)

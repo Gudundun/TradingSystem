@@ -35,6 +35,10 @@ class ApprovalCommand(BaseModel):
 
 
 class PlanReader(Protocol):
+    def fence(
+        self, transaction: object, ref: dict[str, Any], *, plan_ref: dict[str, Any] | None = None
+    ) -> None: ...
+
     def approval_input(
         self, transaction: object, ref: dict[str, Any], *, historical: bool = False
     ) -> dict[str, Any]: ...

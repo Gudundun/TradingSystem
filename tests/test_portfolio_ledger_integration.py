@@ -111,7 +111,9 @@ class LedgerHarness:
         )
         self.cap.fills, self.cap.calendars = self.execution.fills, self.execution.pcr.market
 
-    def read_fill(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+    def read_fill(
+        self, transaction: object, ref: dict[str, Any], *, portfolio_run_id: str | None = None
+    ) -> dict[str, Any]:
         raise AssertionError("OPEN never reads a Fill")
 
     def read_calendar(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
@@ -170,7 +172,9 @@ class LedgerHarness:
 
 
 class UnavailableFillPort:
-    def read_fill(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+    def read_fill(
+        self, transaction: object, ref: dict[str, Any], *, portfolio_run_id: str | None = None
+    ) -> dict[str, Any]:
         raise RuntimeError("SYNTHETIC source unavailable")
 
 

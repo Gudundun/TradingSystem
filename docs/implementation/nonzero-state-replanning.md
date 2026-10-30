@@ -105,3 +105,29 @@ Portfolio 通过正式 Execution 暴露 inventory 及 Approval grant inventory �
 已异步请求仅为本任务授权 `D:\TradingSystem_Development\nonzero-state-runtime-20261030`，用于独立 TEST 库/凭据/运行证据并保留不清理。未答复不视为授权；当前暂停后续 PG provision/复验，不扩大到真实数据、付费调用或其他目录。此阻塞不是金融政策缺口，不涉及重新批准整项实施。
 
 下一步在目录决定后固定 `RUNNER_TEMP` 到该任务目录，先跑修正后的真实两 BUY 链及新增 V2 回滚/丢完成/旧规划拒绝，再补并发/未知暴露/迁移盾与旧 PG 回归。实现外完整 Standards/Spec、PR、固定新 SHA CI、Premerge 均未完成，禁止报告可合并。尚无 push/PR/远端写入；live main 最近亲核仍 `94cc8aa63b131d7880de3b375974eaeace06e6a2`。
+
+## 运行目录采用、真实闭环与事务修复
+
+用户已明确选择“授权该专用运行目录（推荐）”。主执行亲核 `D:\TradingSystem_Development\nonzero-state-runtime-20261030` 不存在后创建，后续 PG 命令显式固定 RUNNER_TEMP 到此目录。旧实例/目录未写入或清理。本段覆盖上面的历史待决状态；原失败和暂停事实保留。原始直接任务及该次采用见[任务来源](evidence/nonzero-direct-task.md)。
+
+本地正式链已完成：真实 Owner Genesis/OPEN → 新版本含费首次 BUY Plan → HUMAN/AUTO 各自新批准/授权 → Execution Fill → Portfolio Ledger/V1 → 合法当前 D&E mark/PlanningSnapshot → 操作人显式新 DecisionProposal → PC&R 新 Plan → 再批准/新授权 → 第二次真实 TEST Fill → Ledger/V2 → 完整原 Ledger rebuild 等于在线。两次 Proposal、Plan、Action、Authorization、Fill 均独立；HUMAN/AUTO Run/账本隔离。测试逐项检查股数、确认现金、真实费用、成本、市值与权益；两次价格相同时权益下降额正是确认费用，不以成本充当市值。新风险预算不放宽 10%/90%，不足一手的 V2 新意图构建被拒绝。
+
+新增并发测试首先捕获真实死锁：Plan 发布先持 Scope/Portfolio Policy，而 BOOK_FILL 的历史认证先持 Execution/Approval Policy，交叉等待。按 diagnosing-bugs 技能保留原全链反馈、隔离最小公开 Policy reader 反馈：原 `FOR UPDATE` 消费读锁反向取得两个 family 会死锁，`FOR SHARE` 允许只读事务共存，同时阻止生命周期变更直至消费提交。Governance 生命周期 register/activate/revoke 保持排他锁，未改变政策参数或撤销语义。真实撤销测试用 TEST-only lock_timeout 检验持读锁时 revoke 被数据库阻断，消费事务结束后 revoke 成功，当前消费拒绝、历史读取可用。
+
+Portfolio Run fence 在跨 Owner Policy 读取前取得，不代表当前资格；原 CurrentState/Plan head/CAS/授权三时点检查仍执行。Plan/Decision/Fill 的错 Run 父引用在跨 Run 持锁前由各自 Owner 做保守 exact 预检，完整历史认证仍在后续原读口完成。真实 pg_locks 断言证明错误引用未新增另一 Run 的 advisory lock；不引入全局业务锁或平行 Authority。原 Fill 去重与两路径隔离保持。
+
+| 原始回执 | 实际结果 | 适用范围 |
+|---|---|---|
+| [chain-r4](evidence/nonzero-chain-r4.txt) | **2 passed / 112.37s** | 首次正式两 BUY/HUMAN+AUTO/新授权/V2 重建；尚未加入后续并发增强 |
+| [owner-r5](evidence/nonzero-owner-r5.txt) | **1 failed / 82.84s** | Sol 并发实现捕获真实 PostgreSQL Policy head 死锁，未报通过 |
+| [owner-r6](evidence/nonzero-owner-r6.txt) | **3 passed / 171.01s** | Run fence 初修、两条完整链/并发旧规划/回滚恢复、完整109表历史迁移盾 |
+| [legacy-pg-r0](evidence/nonzero-legacy-pg-r0.txt) | **15 passed / 386.46s** | 原 T16/T15/T12 PG 与迁移批次；锁修复前已启动，不冒称最终锁代码的完整验证 |
+| [fence-r7](evidence/nonzero-fence-r7.txt) | **6 passed / 10 deselected / 180.43s** | exact 错父引用持锁预检、两 BUY、旧 T13 时区端口、原 CAS/path/并发去重；在 Governance shared-read 改动前 |
+| [policy-lock-red](evidence/nonzero-policy-lock-red.txt) | **1 failed / 2 deselected / 9.60s** | 两真实公开 Policy 读口反序最小死锁反馈，无假 Policy/State/Fill |
+| [policy-lock-green](evidence/nonzero-policy-lock-green.txt) | **1 passed / 2 deselected / 7.98s** | 共享消费读锁修复后同一反序反馈；不代替后续撤销/整链组合 |
+| [integrated-r8](evidence/nonzero-integrated-r8.txt) | **11 passed / 141.33s** | 当前金融源码组合：反序读取+撤销阻断、两条完整链、V2 并发/旧规划/回滚/丢完成/去重/UNKNOWN/模式拒绝、全109表历史及新迁移、旧 T13 时区与 Portfolio Governance |
+| [unit-r3](evidence/nonzero-unit-r3.txt) | **1066 passed / 337 deselected / 12.07s** | Run fence/预检后的非 integration 组合；后续 shared-read 只改基础设施锁模式，最终新 SHA 全 CI 仍必需 |
+
+各批为分别实际运行，不合并成一次全量通过。上述金融规则、锁顺序/模式、DTO/迁移/CLI 与集成测试改动归 Sol；DeepSeek 原两文件在接收后仍保持原字节，没有将 Sol 的并发返工转归分包。未启用真实市场数据、账户、资金、生产 AUTO、收费模型或 T17。当前尚未有最终固定候选独审/远端 CI/Premerge 结论，下一步仅按原授权完成这些门。
+
+T17 后续研究可复用的入口与未验收故障面见[操作说明末节](../development/nonzero-replanning.md#限制与研究接口)；该信息不构成启动授权。旧研究链任意跨数据库会话时区重算仍未声称修复；本阶段保证已发布 Ledger 历史重建与新版本规划入口，实际投资价值 UNKNOWN。模型后端构建、有效档位、token/费用/可靠总耗时仍 UNKNOWN。

@@ -63,7 +63,7 @@ class ApprovalPolicyStore(PolicyLifecycle[ApprovalParameters]):
         admission: bool = False,
     ) -> dict[str, Any]:
         c = connection(transaction)
-        head = self._head(c)
+        head = self._head(c, read_only=True)
         if admission and head["snapshot_id"] != ref.get("object_id"):
             raise ValueError("Admission requires exact active ApprovalPolicy")
         row, parameters = self._snapshot(c, ref, historical=historical)

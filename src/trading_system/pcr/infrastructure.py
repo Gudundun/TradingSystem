@@ -1,6 +1,6 @@
 """PC&R Plan Owner on the existing T02 admission/lease/atomic publication seam.
 
-Lock order: workflow run/intake -> upstream Scope policy -> Portfolio policy ->
+Lock order: workflow run/intake -> Portfolio Run fence -> upstream policies ->
 PC&R portfolio head -> plan identity. No writes to any upstream Owner tables.
 """
 
@@ -85,6 +85,7 @@ class PlanStore:
         admission: bool = False,
         historical: bool = False,
     ) -> dict[str, Any]:
+        self.fence(c, command.state_ref.model_dump())
         candidate = self.candidates.read_candidate(
             c, command.candidate_ref.model_dump(), historical=historical
         )
@@ -142,6 +143,28 @@ class PlanStore:
             )
         construct(command, frozen)
         return frozen
+
+    def fence(
+        self, transaction: object, ref: dict[str, Any], *, plan_ref: dict[str, Any] | None = None
+    ) -> None:
+        if plan_ref is not None:
+            exact = VersionRef.model_validate(plan_ref)
+            row = (
+                cast(Connection, transaction)
+                .execute(
+                    text("SELECT version,content FROM pcr.plans WHERE id=:id"),
+                    {"id": exact.object_id},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            if (
+                row is None
+                or str(row["version"]) != exact.version
+                or row["content"]["state_ref"] != ref
+            ):
+                raise ValueError("Exact Plan/State binding required before Run fence")
+        self.states.fence(transaction, ref)
 
     def _head(self, c: Connection, portfolio_run_id: str) -> RowMapping:
         c.execute(

@@ -1,0 +1,282 @@
+F
+================================== FAILURES ===================================
+_____________ test_policy_read_fences_allow_reverse_family_order ______________
+
+self = <sqlalchemy.engine.base.Connection object at 0x0000021E0FC4EB70>
+dialect = <sqlalchemy.dialects.postgresql.psycopg.PGDialect_psycopg object at 0x0000021E0FB1AA50>
+context = <sqlalchemy.dialects.postgresql.psycopg.PGExecutionContext_psycopg object at 0x0000021E0FBCE650>
+statement = <sqlalchemy.dialects.postgresql.psycopg.PGCompiler_psycopg object at 0x0000021E0FB47890>
+parameters = [{'f': 'ExecutionPolicy'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -> CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                if not self.engine.hide_parameters:
+                    self._log_info(
+                        "[%s] %r",
+                        stats,
+                        sql_util._repr_params(
+                            effective_parameters,
+                            batches=10,
+                            ismulti=context.executemany,
+                        ),
+                    )
+                else:
+                    self._log_info(
+                        "[%s] [SQL parameters hidden due to "
+                        "hide_parameters=True]",
+                        stats,
+                    )
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+>                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1958: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <psycopg.Cursor [closed] [IDLE] (host=127.0.0.1 port=64355 user=ts_test database=ai_investment_test) at 0x21e0fc68290>
+query = 'SELECT * FROM governance.heads WHERE family=%(f)s FOR UPDATE'
+params = {'f': 'ExecutionPolicy'}, prepare = None, binary = None
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.DeadlockDetected: deadlock detected
+E           DETAIL:  Process 27324 waits for ShareLock on transaction 771; blocked by process 40512.
+E           Process 40512 waits for ShareLock on transaction 770; blocked by process 27324.
+E           HINT:  See server log for query details.
+E           CONTEXT:  while locking tuple (0,4) in relation "heads"
+
+.venv\Lib\site-packages\psycopg\cursor.py:117: DeadlockDetected
+
+The above exception was the direct cause of the following exception:
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000021E0FB1BE00>
+
+    def test_policy_read_fences_allow_reverse_family_order(research: ResearchHarness) -> None:
+        """Independent Runs share policies; read fences must not deadlock each other."""
+        pcr = PlanHarness(research)
+        _, portfolio_ref = pcr.policy()
+        execution = ExecutionPolicyStore(research.engine, research.cas, "TEST", research.redactor)
+        version = str(uuid4())
+        execution.register(
+            version, ExecutionParameters.model_validate(parameters()), method=EXEC_METHOD, **ACTOR
+        )
+        execution.approve_test(version, **ACTOR)
+        head = execution.head()
+        assert head is not None
+        execution_ref = execution.activate_test(version, expected_generation=head.generation, **ACTOR)
+        barrier = Barrier(2)
+    
+        def read_both(reverse: bool) -> None:
+            with research.engine.begin() as c:
+                if reverse:
+                    execution.read_execution(c, execution_ref)
+                else:
+                    pcr.policies.read_portfolio(c, portfolio_ref)
+                barrier.wait(timeout=30)
+                if reverse:
+                    pcr.policies.read_portfolio(c, portfolio_ref)
+                else:
+                    execution.read_execution(c, execution_ref)
+    
+        with ThreadPoolExecutor(2) as pool:
+            futures = [pool.submit(read_both, reverse) for reverse in (False, True)]
+            for future in futures:
+>               future.result(timeout=60)
+
+tests\test_nonzero_replanning_integration.py:91: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\_base.py:454: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\_base.py:396: in __get_result
+    raise self._exception
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\thread.py:86: in run
+    result = ctx.run(self.task)
+             ^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\thread.py:73: in run
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+tests\test_nonzero_replanning_integration.py:86: in read_both
+    execution.read_execution(c, execution_ref)
+src\trading_system\governance\execution\infrastructure.py:37: in read_execution
+    head = self._head(c)
+           ^^^^^^^^^^^^^
+src\trading_system\governance\infrastructure.py:115: in _head
+    c.execute(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1463: in execute
+    return meth(
+.venv\Lib\site-packages\sqlalchemy\sql\elements.py:533: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1683: in _execute_clauseelement
+    ret = self._execute_context(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1837: in _execute_context
+    return self._exec_single_context(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self._handle_dbapi_exception(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:2347: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1958: in _exec_single_context
+    self.dialect.do_execute(
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <psycopg.Cursor [closed] [IDLE] (host=127.0.0.1 port=64355 user=ts_test database=ai_investment_test) at 0x21e0fc68290>
+query = 'SELECT * FROM governance.heads WHERE family=%(f)s FOR UPDATE'
+params = {'f': 'ExecutionPolicy'}, prepare = None, binary = None
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           sqlalchemy.exc.OperationalError: (psycopg.errors.DeadlockDetected) deadlock detected
+E           DETAIL:  Process 27324 waits for ShareLock on transaction 771; blocked by process 40512.
+E           Process 40512 waits for ShareLock on transaction 770; blocked by process 27324.
+E           HINT:  See server log for query details.
+E           CONTEXT:  while locking tuple (0,4) in relation "heads"
+E           [SQL: SELECT * FROM governance.heads WHERE family=%(f)s FOR UPDATE]
+E           [SQL parameters hidden due to hide_parameters=True]
+E           (Background on this error at: https://sqlalche.me/e/21/e3q8)
+
+.venv\Lib\site-packages\psycopg\cursor.py:117: OperationalError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\nonzero-state-planning-20261030\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\nonzero-state-runtime-20261030\\integration-c7a8c010-e49a-4619-b912-c4e3c8bf0ece\\runtime", "--port", "64355"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\nonzero-state-planning-20261030\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\nonzero-state-runtime-20261030\\integration-c7a8c010-e49a-4619-b912-c4e3c8bf0ece\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_nonzero_replanning_integration.py::test_policy_read_fences_allow_reverse_family_order
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed, 2 deselected in 9.60s

@@ -33,6 +33,14 @@ class AssessmentCommand(BaseModel):
 
 
 class AuthorizationReader(Protocol):
+    def fence(
+        self,
+        transaction: object,
+        ref: dict[str, Any],
+        *,
+        decision_ref: dict[str, Any] | None = None,
+    ) -> None: ...
+
     def operational_grants(self, transaction: object, identity: str) -> list[dict[str, Any]]: ...
 
     def read_in(self, c: Any, identity: str) -> dict[str, Any]: ...
@@ -64,7 +72,9 @@ class ReevaluationSource(Protocol):
 class FillFactReader(Protocol):
     """Exact published Fill/cost read only; no Execution write authority."""
 
-    def read_fill(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+    def read_fill(
+        self, transaction: object, ref: dict[str, Any], *, portfolio_run_id: str | None = None
+    ) -> dict[str, Any]: ...
 
 
 class ReplanningExpectedAuthorization(ExpectedAuthorization):

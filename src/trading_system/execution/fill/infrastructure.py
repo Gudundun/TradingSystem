@@ -1,4 +1,4 @@
-"""Reuse T14 frozen refusal plumbing, with separate positive fact/consumption tables."""
+"""Positive facts/consumption. Fence the exact parent Run before any Policy locks."""
 
 import hashlib
 from datetime import UTC, datetime
@@ -101,6 +101,11 @@ class FillStore:
         historical: bool = False,
         admission: bool = False,
     ) -> dict[str, Any]:
+        self.approvals.fence(
+            c,
+            command.expected.state_ref.model_dump(),
+            decision_ref=command.decision_ref.model_dump(),
+        )
         policy = self.policies.read_execution(
             c, command.execution_policy_ref.model_dump(), historical=historical, admission=admission
         )
@@ -359,7 +364,9 @@ class FillStore:
         with self.engine.begin() as c:
             return self.read_in(c, identity)
 
-    def read_fill(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+    def read_fill(
+        self, transaction: object, ref: dict[str, Any], *, portfolio_run_id: str | None = None
+    ) -> dict[str, Any]:
         """Owner-authenticated historical Fill for Portfolio, independent of current eligibility.
 
         Reuse the full frozen-source/publication/consumption reconciliation. A
@@ -367,6 +374,16 @@ class FillStore:
         This read grants neither a new execution right nor a PortfolioRun binding.
         """
         exact = AssessmentRef.model_validate(ref)
+        if portfolio_run_id is not None:
+            stored = cast(Connection, transaction).scalar(
+                text("SELECT content FROM execution.fill_results WHERE id=:id"),
+                {"id": exact.object_id},
+            )
+            fill = None if stored is None else stored["fill"]
+            if fill is None:
+                raise ValueError("Exact published Fill with confirmed cost facts required")
+            if fill["state_ref"]["object_id"] != portfolio_run_id:
+                raise ValueError("Fill belongs to another Run; source fence refused")
         result = self.read_in(cast(Connection, transaction), exact.object_id)
         if (
             result["execution_ref"] != exact.model_dump()
