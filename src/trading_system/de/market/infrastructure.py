@@ -53,6 +53,9 @@ class MarketCapability:
             raise ValueError("T05 synthetic capability requires TEST; real selection pending")
         self.cas, self.environment = cas, environment
 
+    def _now(self, c: Connection) -> datetime:
+        return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+
     def _basis(self, key: str) -> None:
         if not self.cas.read(key).strip():
             raise IntegrityError("Empty market evidence")
@@ -126,7 +129,7 @@ class MarketCapability:
 
     def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
         c = cast(Connection, transaction)
-        now = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+        now = self._now(c)
         command = parse_command(inputs)
         if isinstance(command, Ingest):
             self._record(command.record_key, now)
@@ -160,7 +163,7 @@ class MarketCapability:
         if isinstance(command, Ingest):
             result = self._ingest(c, command, claim)
         else:
-            now = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+            now = self._now(c)
             content = self._freeze_content(c, command, now)
             snapshot_id = "market-snapshot:" + digest(content)
             c.execute(
@@ -181,7 +184,7 @@ class MarketCapability:
                 "fixture": True,
                 "snapshot": content,
             }
-        now = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+        now = self._now(c)
         result_id, publication_id = str(uuid4()), str(uuid4())
         c.execute(
             text("""INSERT INTO de.t05_results(id,completion_id,content,created_at)
@@ -217,7 +220,7 @@ class MarketCapability:
         c.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:id,0))"), {"id": record.identity}
         )
-        now = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+        now = self._now(c)
         record = self._record(cmd.record_key, now)
         old = (
             c.execute(
@@ -295,7 +298,7 @@ class MarketCapability:
         version = len(old) + 1
         original_payload = self.cas.read(cmd.record_key).decode("utf-8")
         # Stamp after all lock waits, provenance reads and origin checks.
-        now = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+        now = self._now(c)
         c.execute(
             text("""INSERT INTO de.market_versions
             (id,version,kind,owner,contract_version,record_key,content,system_available_at,request_id)
@@ -434,7 +437,7 @@ class MarketCapability:
     def read_calendar(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
         """Published immutable calendar only; no future price is involved."""
         c = cast(Connection, transaction)
-        now = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+        now = self._now(c)
         row, record = self._member(c, ExactRef.model_validate(ref), now)
         if not isinstance(record.data, TradingCalendar) or row["system_available_at"] > now:
             raise ValueError("Published known calendar required")

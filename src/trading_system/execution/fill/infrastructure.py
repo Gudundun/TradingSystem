@@ -1,4 +1,4 @@
-"""Reuse T14 frozen refusal plumbing, with separate positive fact/consumption tables."""
+"""Positive facts/consumption. Fence the exact parent Run before any Policy locks."""
 
 import hashlib
 from datetime import UTC, datetime
@@ -8,7 +8,12 @@ from sqlalchemy import Connection, Engine, text
 
 from trading_system.execution.contracts import AuthorizationReader, ExecutionPolicyReader
 from trading_system.execution.fill_application import evaluate_fill
-from trading_system.execution.fill_contracts import DEFINITION, FillCommand, OpeningReader
+from trading_system.execution.fill_contracts import (
+    DEFINITION,
+    FillCommand,
+    OpeningReader,
+    ReplanningFillCommand,
+)
 from trading_system.execution.infrastructure import encoded
 from trading_system.pcr.contracts import PlanSuperseded
 from trading_system.platform.cas import IntegrityError
@@ -18,7 +23,11 @@ from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 
 def parse(value: dict[str, Any]) -> FillCommand:
-    return FillCommand.model_validate_json(encoded(value))
+    return (
+        ReplanningFillCommand
+        if value.get("contract_version") == "execution.target-opening-fill@2"
+        else FillCommand
+    ).model_validate_json(encoded(value))
 
 
 def effect_identity(auth: dict[str, Any]) -> str:
@@ -92,6 +101,11 @@ class FillStore:
         historical: bool = False,
         admission: bool = False,
     ) -> dict[str, Any]:
+        self.approvals.fence(
+            c,
+            command.expected.state_ref.model_dump(),
+            decision_ref=command.decision_ref.model_dump(),
+        )
         policy = self.policies.read_execution(
             c, command.execution_policy_ref.model_dump(), historical=historical, admission=admission
         )
@@ -107,6 +121,10 @@ class FillStore:
             raise ValueError("Exact Authorization/Plan/Action/State/Policy/Mode required")
         if auth["mode"]["environment"] != "TEST" or auth["mode"]["portfolio_mode"] != "SHADOW":
             raise ValueError("Only TEST SHADOW authorization may be consumed")
+        if (
+            auth["contract_version"] == "approval.replanning-opening-authorization@3"
+        ) != isinstance(command, ReplanningFillCommand):
+            raise ValueError("Explicit matching Execution/Authorization versions required")
         opening = self.openings.read_opening(c, command.opening_ref.model_dump())
         # The observed instrument/rule must be the exact Plan market basis, not
         # an unrelated synthetic record with the same symbol.
@@ -346,7 +364,9 @@ class FillStore:
         with self.engine.begin() as c:
             return self.read_in(c, identity)
 
-    def read_fill(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+    def read_fill(
+        self, transaction: object, ref: dict[str, Any], *, portfolio_run_id: str | None = None
+    ) -> dict[str, Any]:
         """Owner-authenticated historical Fill for Portfolio, independent of current eligibility.
 
         Reuse the full frozen-source/publication/consumption reconciliation. A
@@ -354,6 +374,16 @@ class FillStore:
         This read grants neither a new execution right nor a PortfolioRun binding.
         """
         exact = AssessmentRef.model_validate(ref)
+        if portfolio_run_id is not None:
+            stored = cast(Connection, transaction).scalar(
+                text("SELECT content FROM execution.fill_results WHERE id=:id"),
+                {"id": exact.object_id},
+            )
+            fill = None if stored is None else stored["fill"]
+            if fill is None:
+                raise ValueError("Exact published Fill with confirmed cost facts required")
+            if fill["state_ref"]["object_id"] != portfolio_run_id:
+                raise ValueError("Fill belongs to another Run; source fence refused")
         result = self.read_in(cast(Connection, transaction), exact.object_id)
         if (
             result["execution_ref"] != exact.model_dump()
@@ -375,3 +405,44 @@ class FillStore:
         if canonical != ref["object_id"]:
             raise ValueError("Only the first durable stale Action fact may trigger reevaluation")
         return {"execution": result, "authorization": frozen["authorization"]}
+
+    def operational(self, transaction: object, identity: str) -> dict[str, Any]:
+        """Synchronous TEST effect inventory; never infer no exposure from an error.
+
+        Positive fills are conservatively counted regardless of eligibility.
+        Portfolio alone reconciles this inventory with its immutable receipts.
+        No re-authorization or recursive current-policy evaluation occurs here.
+        """
+        c = cast(Connection, transaction)
+        rows = list(
+            c.execute(
+                text("""SELECT f.id,f.authorization_id,f.content,r.content AS result
+            FROM execution.fills f JOIN execution.fill_results r ON r.id=f.id
+            JOIN execution.fill_outbox o ON o.result_id=r.id AND o.id=r.completion_id
+            WHERE f.content->'state_ref'->>'object_id'=:id"""),
+                {"id": identity},
+            ).mappings()
+        )
+        total = c.scalar(
+            text(
+                "SELECT count(*) FROM execution.fills WHERE content->'state_ref'->>'object_id'=:id"
+            ),
+            {"id": identity},
+        )
+        if total != len(rows):
+            raise IntegrityError("Incomplete operational Fill publication")
+        fills, consumed = [], set()
+        for row in rows:
+            if row["content"] != row["result"]["fill"] or row["result"]["outcome"] != "FILLED":
+                raise IntegrityError("Operational confirmed effect inventory mismatch")
+            fills.append(row["result"])
+            consumed.add(row["authorization_id"])
+        grants = self.approvals.operational_grants(c, identity)
+        now = self._now(c)
+        pending = [
+            a["authorization_ref"]
+            for a in grants
+            if a["authorization_ref"]["object_id"] not in consumed
+            and datetime.fromisoformat(a["expires_at"]) > now
+        ]
+        return {"status": "KNOWN", "fills": fills, "pending_authorizations": pending}

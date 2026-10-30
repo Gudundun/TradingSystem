@@ -1,4 +1,4 @@
-"""T13 Approval Owner on T02. Lock order: workflow -> policy -> Plan -> decision.
+"""Approval on T02: exact parent preflight -> Portfolio Run -> policy -> Plan -> decision.
 
 Only matching durable publication may use historical reconciliation. Historical
 actions and receipts cannot publish a fresh authorization after expiry/revocation.
@@ -18,6 +18,7 @@ from trading_system.approval.contracts import (
     ApprovalPolicyReader,
     CalendarReader,
     PlanReader,
+    ReplanningApprovalCommand,
 )
 from trading_system.approval.infrastructure import DisplayStore, encoded
 from trading_system.pcr.contracts import PlanSuperseded
@@ -28,7 +29,11 @@ from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 
 def parse(value: dict[str, Any]) -> ApprovalCommand:
-    return ApprovalCommand.model_validate_json(encoded(value))
+    return (
+        ReplanningApprovalCommand
+        if value.get("contract_version") == "approval.decide@2"
+        else ApprovalCommand
+    ).model_validate_json(encoded(value))
 
 
 def comparable_times(value: dict[str, Any]) -> dict[str, Any]:
@@ -68,6 +73,27 @@ class ApprovalStore:
         self.engine, self.plans, self.policies, self.redactor = engine, plans, policies, redactor
         self.calendars = calendars
 
+    def fence(
+        self,
+        transaction: object,
+        ref: dict[str, Any],
+        *,
+        decision_ref: dict[str, Any] | None = None,
+    ) -> None:
+        plan_ref = None
+        if decision_ref is not None:
+            if set(decision_ref) != {"object_id", "version"} or decision_ref["version"] != "1":
+                raise ValueError("Exact decision required before Run fence")
+            stored = cast(Connection, transaction).scalar(
+                text("SELECT content FROM approval.decisions WHERE id=:id"),
+                {"id": decision_ref["object_id"]},
+            )
+            auth = None if stored is None else stored["authorization"]
+            if auth is None or auth["state_ref"] != ref:
+                raise ValueError("Exact Authorization/State binding required before Run fence")
+            plan_ref = auth["plan_ref"]
+        self.plans.fence(transaction, ref, plan_ref=plan_ref)
+
     def _lock(self, c: Connection, identity: str) -> None:
         c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:id,13))"), {"id": identity})
 
@@ -82,6 +108,7 @@ class ApprovalStore:
         historical: bool = False,
         admission: bool = False,
     ) -> dict[str, Any]:
+        self.plans.fence(c, command.state_ref.model_dump(), plan_ref=command.plan_ref.model_dump())
         policy = self.policies.read_approval(
             c, command.policy_snapshot_ref.model_dump(), historical=historical, admission=admission
         )
@@ -91,6 +118,11 @@ class ApprovalStore:
         )
         if plan.get("approval_path", command.path) != command.path:
             raise ValueError("Approval path does not match immutable PortfolioRun path")
+        replanning = isinstance(command, ReplanningApprovalCommand)
+        if (plan["plan"]["contract_version"] == "pcr.plan@2") != replanning or (
+            (policy["method"] == "approval.synthetic-replanning-opening@3") != replanning
+        ):
+            raise ValueError("Explicit matching Plan/Approval/Policy versions required")
         display = None
         if command.display_ref is not None:
             if command.display_ref.version != "1":
@@ -102,7 +134,10 @@ class ApprovalStore:
             "plan_input": plan,
             "display": display,
         }
-        if policy["method"] == "approval.synthetic-target-opening@2":
+        if policy["method"] in {
+            "approval.synthetic-target-opening@2",
+            "approval.synthetic-replanning-opening@3",
+        }:
             if self.calendars is None:
                 raise ValueError("Target opening requires the calendar Owner port")
             result["opening_calendar"] = self.calendars.read_calendar(
@@ -450,3 +485,38 @@ class ApprovalStore:
                 "reason": reason,
                 "revoked_at": now.isoformat(),
             }
+
+    def operational_grants(self, transaction: object, identity: str) -> list[dict[str, Any]]:
+        """Conservative inventory only, not current authorization or a policy replay.
+
+        Planning must reject any unconsumed unexpired grant, even if its current
+        eligibility is not established. No upstream policy/head locks are taken.
+        """
+        c = cast(Connection, transaction)
+        rows = c.execute(
+            text("""SELECT e.content, d.content AS decision, r.id AS revoked
+            FROM approval.envelopes e JOIN approval.decisions d ON d.id=e.decision_id
+            JOIN approval.publications p ON p.decision_id=d.id
+            JOIN approval.outbox o ON o.id=p.id AND o.decision_id=d.id
+            LEFT JOIN approval.revocations r ON r.envelope_id=e.id
+            WHERE e.content->'state_ref'->>'object_id'=:id"""),
+            {"id": identity},
+        ).mappings()
+        inventory = list(rows)
+        total = c.scalar(
+            text(
+                "SELECT count(*) FROM approval.envelopes "
+                "WHERE content->'state_ref'->>'object_id'=:id"
+            ),
+            {"id": identity},
+        )
+        if total != len(inventory):
+            raise IntegrityError("Incomplete operational authorization publication")
+        result = []
+        for row in inventory:
+            auth = row["content"]
+            if row["decision"]["authorization"] != auth:
+                raise IntegrityError("Operational authorization inventory mismatch")
+            if row["revoked"] is None:
+                result.append(auth)
+        return result

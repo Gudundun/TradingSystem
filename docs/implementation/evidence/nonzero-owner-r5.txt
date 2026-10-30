@@ -1,0 +1,426 @@
+F
+================================== FAILURES ===================================
+_______ test_two_independent_buy_intents_owner_state_v2_rebuild[HUMAN] ________
+
+self = <sqlalchemy.engine.base.Connection object at 0x0000025E77AD89B0>
+dialect = <sqlalchemy.dialects.postgresql.psycopg.PGDialect_psycopg object at 0x0000025E7735A900>
+context = <sqlalchemy.dialects.postgresql.psycopg.PGExecutionContext_psycopg object at 0x0000025E77412550>
+statement = <sqlalchemy.dialects.postgresql.psycopg.PGCompiler_psycopg object at 0x0000025E77861BD0>
+parameters = [{'f': 'InvestmentScopePolicy'}]
+
+    def _exec_single_context(
+        self,
+        dialect: Dialect,
+        context: ExecutionContext,
+        statement: Union[str, Compiled],
+        parameters: Optional[_AnyMultiExecuteParams],
+    ) -> CursorResult[Unpack[TupleAny]]:
+        """continue the _execute_context() method for a single DBAPI
+        cursor.execute() or cursor.executemany() call.
+    
+        """
+        if dialect.bind_typing is BindTyping.SETINPUTSIZES:
+            generic_setinputsizes = context._prepare_set_input_sizes()
+    
+            if generic_setinputsizes:
+                try:
+                    dialect.do_set_input_sizes(
+                        context.cursor, generic_setinputsizes, context
+                    )
+                except BaseException as e:
+                    self._handle_dbapi_exception(
+                        e, str(statement), parameters, None, context
+                    )
+    
+        cursor, str_statement, parameters = (
+            context.cursor,
+            context.statement,
+            context.parameters,
+        )
+    
+        effective_parameters: Optional[_AnyExecuteParams]
+    
+        if not context.executemany:
+            effective_parameters = parameters[0]
+        else:
+            effective_parameters = parameters
+    
+        evt_handled: bool = False
+        try:
+            if self._has_events or self.engine._has_events:
+                for fn in self.dispatch.before_cursor_execute:
+                    str_statement, effective_parameters = fn(
+                        self,
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                        context.executemany,
+                    )
+    
+            if self._echo:
+                self._log_info(str_statement)
+    
+                stats = context._get_cache_stats()
+    
+                if not self.engine.hide_parameters:
+                    self._log_info(
+                        "[%s] %r",
+                        stats,
+                        sql_util._repr_params(
+                            effective_parameters,
+                            batches=10,
+                            ismulti=context.executemany,
+                        ),
+                    )
+                else:
+                    self._log_info(
+                        "[%s] [SQL parameters hidden due to "
+                        "hide_parameters=True]",
+                        stats,
+                    )
+            if context.execute_style is ExecuteStyle.EXECUTEMANY:
+                effective_parameters = cast(
+                    "_CoreMultiExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_executemany:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_executemany(
+                        cursor,
+                        str_statement,
+                        effective_parameters,
+                        context,
+                    )
+            elif not effective_parameters and context.no_parameters:
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute_no_params:
+                        if fn(cursor, str_statement, context):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+                    self.dialect.do_execute_no_params(
+                        cursor, str_statement, context
+                    )
+            else:
+                effective_parameters = cast(
+                    "_CoreSingleExecuteParams", effective_parameters
+                )
+                if self.dialect._has_events:
+                    for fn in self.dialect.dispatch.do_execute:
+                        if fn(
+                            cursor,
+                            str_statement,
+                            effective_parameters,
+                            context,
+                        ):
+                            evt_handled = True
+                            break
+                if not evt_handled:
+>                   self.dialect.do_execute(
+                        cursor, str_statement, effective_parameters, context
+                    )
+
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1958: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <psycopg.Cursor [closed] [IDLE] (host=127.0.0.1 port=51201 user=ts_test database=ai_investment_test) at 0x25e77805a90>
+query = 'SELECT * FROM governance.heads WHERE family=%(f)s FOR UPDATE'
+params = {'f': 'InvestmentScopePolicy'}, prepare = None, binary = None
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           psycopg.errors.DeadlockDetected: deadlock detected
+E           DETAIL:  Process 39140 waits for ShareLock on transaction 1071; blocked by process 40564.
+E           Process 40564 waits for ShareLock on transaction 1072; blocked by process 39140.
+E           HINT:  See server log for query details.
+E           CONTEXT:  while locking tuple (0,11) in relation "heads"
+
+.venv\Lib\site-packages\psycopg\cursor.py:117: DeadlockDetected
+
+The above exception was the direct cause of the following exception:
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000025E7735BCB0>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000025E76EC8770>
+path = 'HUMAN'
+
+    @pytest.mark.parametrize("path", ["HUMAN", "AUTO"])
+    def test_two_independent_buy_intents_owner_state_v2_rebuild(
+        research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, path: str
+    ) -> None:
+        h = Chain(research, monkeypatch, path)
+    
+        class UnknownExposure:
+            def operational(self, transaction: object, identity: str) -> dict[str, Any]:
+                return {"status": "UNKNOWN"}
+    
+        with monkeypatch.context() as patch:
+            patch.setattr(h.planning, "effects", UnknownExposure())
+            with pytest.raises(ValueError, match="UNKNOWN_EXPOSURE"):
+                h.planning.create(h.v0["state_ref"], h.pc["market_ref"], h.now)
+        first = h.new_plan(0, 0)
+        first_auth = deepcopy(h.approve())
+        with pytest.raises(ValueError, match="KNOWN_PENDING_EXPOSURE"):
+            h.planning.create(first["state_ref"], first["market_ref"], h.now)
+        fill1 = h.buy()
+        with pytest.raises(ValueError, match="PENDING_LEDGER"):
+            h.planning.create(first["state_ref"], first["market_ref"], h.now)
+        v1 = h.book(fill1, 0)["state"]
+        with research.engine.begin() as c, pytest.raises(WorkflowConflict, match="advanced"):
+            h.pcr.cap.approval_input(c, first["plan_ref"])
+        second = h.new_plan(1, 1)
+        # Freeze another request on exact V1 before the second approval/effect.
+        # It has no new authority; publishing after V2 must reject its original base.
+        pending = {
+            **h.plan_command,
+            "plan_id": str(uuid4()),
+            "expected_base_version": {"portfolio_state_version": 1, "plan_version": 2},
+        }
+        plan_runtime = PostgresRuntime(
+            research.engine,
+            "TEST",
+            definitions=frozenset({PLAN_DEF}),
+            capabilities={PLAN_OP: h.pcr.cap},
+        )
+        pending_run = plan_runtime.admit_operation(
+            str(uuid4()), PLAN_DEF, PLAN_OP, pending, BUDGET, research.clock.now()
+        )
+        pending_claim = plan_runtime.claim(pending_run, research.clock.now())
+        assert pending_claim is not None
+        second_auth = h.approve()
+        assert first["candidate_ref"] != second["candidate_ref"]
+        assert first_auth["authorization_ref"] != second_auth["authorization_ref"]
+        assert second_auth["state_ref"]["version"] == 1
+        fill2 = h.buy()
+        h.now += timedelta(seconds=1)
+        second_book = accounting_command(
+            h.identity, path, fill=fill2["execution_ref"], kind="BOOK_FILL", version=1
+        )
+        ar = PostgresRuntime(
+            research.engine,
+            "TEST",
+            definitions=frozenset({ACCOUNTING_DEF}),
+            capabilities={ACCOUNTING_OP: h.accounting},
+        )
+        booking = ar.admit_operation(
+            str(uuid4()), ACCOUNTING_DEF, ACCOUNTING_OP, second_book, BUDGET, research.clock.now()
+        )
+        claim = ar.claim(booking, research.clock.now())
+        assert claim is not None
+    
+        def fail_outbox(
+            c: Any, cursor: Any, statement: str, parameters: Any, context: Any, many: bool
+        ) -> None:
+            if "INSERT INTO portfolio.accounting_outbox" in statement:
+                raise RuntimeError("SYNTHETIC second Fill rollback")
+    
+        event.listen(research.engine, "before_cursor_execute", fail_outbox)
+        try:
+            with pytest.raises(RuntimeError, match="second Fill rollback"):
+                ar.publish(claim, research.clock.now())
+        finally:
+            event.remove(research.engine, "before_cursor_execute", fail_outbox)
+        assert h.pcr.portfolio.result(v1["state_ref"]) == v1
+        with research.engine.connect() as c:
+            assert (
+                c.scalar(
+                    text("SELECT version FROM portfolio.accounting_heads WHERE run_id=:id"),
+                    {"id": h.identity},
+                )
+                == 1
+            )
+        barrier = Barrier(2)
+    
+        def advance_state() -> str:
+            barrier.wait(timeout=30)
+            return ar.publish(claim, research.clock.now())
+    
+        def publish_old_plan() -> Exception:
+            barrier.wait(timeout=30)
+            try:
+                plan_runtime.publish(pending_claim, research.clock.now())
+            except (WorkflowConflict, ValueError) as exc:
+                return exc
+            raise AssertionError("Old planning published during a pending/committed State effect")
+    
+        with ThreadPoolExecutor(2) as pool:
+            state_future, plan_future = pool.submit(advance_state), pool.submit(publish_old_plan)
+>           assert state_future.result(timeout=60) == second_book["command_id"]
+                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_nonzero_replanning_integration.py:431: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\_base.py:454: in result
+    return self.__get_result()
+           ^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\_base.py:396: in __get_result
+    raise self._exception
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\thread.py:86: in run
+    result = ctx.run(self.task)
+             ^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\concurrent\futures\thread.py:73: in run
+    return fn(*args, **kwargs)
+           ^^^^^^^^^^^^^^^^^^^
+tests\test_nonzero_replanning_integration.py:419: in advance_state
+    return ar.publish(claim, research.clock.now())
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\workflow\infrastructure.py:575: in publish
+    capability.validate(c, inputs)
+src\trading_system\portfolio\ledger\infrastructure.py:370: in validate
+    self._load(c, inputs)  # No committed authority: re-authenticate Owner sources.
+    ^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\portfolio\ledger\infrastructure.py:356: in _load
+    not published and self._resolve(c, command) != frozen
+                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\portfolio\ledger\infrastructure.py:297: in _resolve
+    result["fill_result"] = self.fills.read_fill(c, command.fill_ref.model_dump())
+                            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\execution\fill\infrastructure.py:370: in read_fill
+    result = self.read_in(cast(Connection, transaction), exact.object_id)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\execution\fill\infrastructure.py:278: in read_in
+    frozen = self._load(
+src\trading_system\execution\fill\infrastructure.py:176: in _load
+    or encoded(self._resolve(c, command, historical=historical)) != encoded(frozen)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\execution\fill\infrastructure.py:107: in _resolve
+    decision = self.approvals.read_in(c, command.decision_ref.object_id)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\approval\authorization\infrastructure.py:288: in read_in
+    frozen = self._load(
+src\trading_system\approval\authorization\infrastructure.py:175: in _load
+    expected = self._resolve(c, command, historical=historical)
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\approval\authorization\infrastructure.py:94: in _resolve
+    plan = self.plans.approval_input(
+src\trading_system\pcr\infrastructure.py:543: in approval_input
+    plan = self.read(c, ref)
+           ^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:475: in read
+    snapshot, frozen = self._load(
+src\trading_system\pcr\infrastructure.py:238: in _load
+    or encoded(self._resolve(c, command, historical=historical)) != raw
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\pcr\infrastructure.py:88: in _resolve
+    candidate = self.candidates.read_candidate(
+src\trading_system\decision\infrastructure.py:288: in read_candidate
+    result = self.read(
+src\trading_system\decision\infrastructure.py:257: in read
+    snapshot, frozen = self._load(
+src\trading_system\decision\infrastructure.py:130: in _load
+    or encoded(self._resolve(c, command, historical=historical)) != raw
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\decision\infrastructure.py:69: in _resolve
+    thesis = self.theses.read(c, command.thesis_ref.model_dump(), historical=historical)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\thesis\infrastructure.py:222: in read
+    _, frozen = self._load(
+src\trading_system\thesis\infrastructure.py:118: in _load
+    or encoded(self._resolve(c, command, historical=historical)) != raw
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\thesis\infrastructure.py:56: in _resolve
+    assessment = self.assessments.thesis_assessment(c, command.assessment_ref.model_dump())
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\research\infrastructure.py:314: in thesis_assessment
+    return self._assessment(c, assessment_id)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\research\infrastructure.py:326: in _assessment
+    _, frozen = self._load(
+src\trading_system\research\infrastructure.py:190: in _load
+    frozen = self._resolve(c, str(row["model_request_id"]), historical=historical)
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+src\trading_system\research\infrastructure.py:133: in _resolve
+    policy = self.policies.research_policy(
+src\trading_system\governance\infrastructure.py:533: in research_policy
+    row, parameters, context = self._load(
+src\trading_system\governance\infrastructure.py:413: in _load
+    self._head(c)  # fence revocation through the outer publication commit
+    ^^^^^^^^^^^^^
+src\trading_system\governance\infrastructure.py:115: in _head
+    c.execute(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1463: in execute
+    return meth(
+.venv\Lib\site-packages\sqlalchemy\sql\elements.py:533: in _execute_on_connection
+    return connection._execute_clauseelement(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1683: in _execute_clauseelement
+    ret = self._execute_context(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1837: in _execute_context
+    return self._exec_single_context(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1977: in _exec_single_context
+    self._handle_dbapi_exception(
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:2347: in _handle_dbapi_exception
+    raise sqlalchemy_exception.with_traceback(exc_info[2]) from e
+.venv\Lib\site-packages\sqlalchemy\engine\base.py:1958: in _exec_single_context
+    self.dialect.do_execute(
+.venv\Lib\site-packages\sqlalchemy\engine\default.py:1192: in do_execute
+    cursor.execute(statement, parameters)
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <psycopg.Cursor [closed] [IDLE] (host=127.0.0.1 port=51201 user=ts_test database=ai_investment_test) at 0x25e77805a90>
+query = 'SELECT * FROM governance.heads WHERE family=%(f)s FOR UPDATE'
+params = {'f': 'InvestmentScopePolicy'}, prepare = None, binary = None
+
+    def execute(
+        self,
+        query: Query,
+        params: Params | None = None,
+        *,
+        prepare: bool | None = None,
+        binary: bool | None = None,
+    ) -> Self:
+        """
+        Execute a query or command to the database.
+        """
+        try:
+            with self._conn.lock:
+                self._conn.wait(
+                    self._execute_gen(query, params, prepare=prepare, binary=binary)
+                )
+        except e._NO_TRACEBACK as ex:
+>           raise ex.with_traceback(None)
+E           sqlalchemy.exc.OperationalError: (psycopg.errors.DeadlockDetected) deadlock detected
+E           DETAIL:  Process 39140 waits for ShareLock on transaction 1071; blocked by process 40564.
+E           Process 40564 waits for ShareLock on transaction 1072; blocked by process 39140.
+E           HINT:  See server log for query details.
+E           CONTEXT:  while locking tuple (0,11) in relation "heads"
+E           [SQL: SELECT * FROM governance.heads WHERE family=%(f)s FOR UPDATE]
+E           [SQL parameters hidden due to hide_parameters=True]
+E           (Background on this error at: https://sqlalche.me/e/21/e3q8)
+
+.venv\Lib\site-packages\psycopg\cursor.py:117: OperationalError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\nonzero-state-planning-20261030\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "D:\\TradingSystem_Development\\nonzero-state-runtime-20261030\\integration-e8bd3388-dba8-4321-af17-421a79cf5472\\runtime", "--port", "51201"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\nonzero-state-planning-20261030\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "D:\\TradingSystem_Development\\nonzero-state-runtime-20261030\\integration-e8bd3388-dba8-4321-af17-421a79cf5472\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_nonzero_replanning_integration.py::test_two_independent_buy_intents_owner_state_v2_rebuild[HUMAN]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 82.84s (0:01:22)

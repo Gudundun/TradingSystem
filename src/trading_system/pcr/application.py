@@ -17,7 +17,8 @@ from trading_system.governance.application import (
     PortfolioConstraintParameters,
     evaluate_constraints,
 )
-from trading_system.pcr.contracts import ConstructionCommand
+from trading_system.pcr.contracts import ConstructionCommand, ReplanningCommand
+from trading_system.pcr.replanning import construct_replanning
 from trading_system.portfolio.contracts import PortfolioStateV0
 
 
@@ -37,13 +38,16 @@ def check_publication_time(
 
 
 def construct(command: ConstructionCommand, frozen: dict[str, Any]) -> dict[str, Any]:
+    if isinstance(command, ReplanningCommand):
+        return construct_replanning(command, frozen)
     candidate = PortfolioCandidateHandoff.model_validate_json(
         json.dumps(frozen["candidate"]["candidate"])
     )
     state = PortfolioStateV0.model_validate_json(json.dumps(frozen["state"]))
     parameters = PortfolioConstraintParameters.model_validate(frozen["policy"]["parameters"])
     if (
-        candidate.direction != "BUY"
+        frozen["policy"]["method"] != "portfolio-constraint@1"
+        or candidate.direction != "BUY"
         or command.declaration.operational_exposure != "NONE_CONFIRMED"
         or candidate.instrument != "002594.SZ"
         or state.environment != "TEST"

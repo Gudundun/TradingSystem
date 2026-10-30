@@ -1,5 +1,7 @@
 # TradingSystem｜证据驱动投资研究系统
 
+2026-10-30 独立非零 PortfolioState 再规划兼容阶段：显式新版本的 Portfolio PlanningSnapshot、含费增量 BUY、新批准与第二次 TEST Fill→V2 入口见[操作说明](docs/development/nonzero-replanning.md)及[阶段交付与原始验证](docs/implementation/nonzero-state-replanning.md)。这是独立 SYNTHETIC/TEST/SHADOW 阶段，不代表 T17 完成或启动；当前独审、PR/CI 与 Premerge 状态以交付记录及实时回执分别核实。
+
 2026-10-30 T16 本地实施中：限定 SYNTHETIC/TEST 的 Fill→Portfolio Ledger／State、HUMAN/AUTO Run 隔离、移动加权费用成本与 T+1、追加纠错及重建入口见 [T16 接续与验证记录](docs/implementation/T16-delivery.md)及[账务操作说明](docs/development/portfolio-accounting.md)。当前质量、候选审核与远端状态分别以该记录和实际回执为准，不由本入口声明完成或授权 Merge。
 
 本地 T01 工程入口见 [开发环境复现说明](docs/development/bootstrap.md)。可安装并运行基础设施健康检查；业务能力尚未实现。实际验收状态和未运行项见 [T01 交付记录](docs/implementation/T01-delivery.md)。

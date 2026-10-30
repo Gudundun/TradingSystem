@@ -5,6 +5,8 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from trading_system.portfolio.planning_contracts import PlanningReader as PlanningReader
+
 OPERATION = "portfolio.genesis"
 DEFINITION = "portfolio.genesis@1"
 CONTRACT = "portfolio.genesis@1"
@@ -73,3 +75,10 @@ class PortfolioStateV0(StrictRecord):
     confirmed_cash: Literal["1000000.00"]
     positions: tuple[()]
     as_of: datetime
+
+
+class PortfolioStateRef(StrictRecord):
+    """Opt-in exact accounting reference; original StateRef remains integer zero."""
+
+    object_id: str = Field(min_length=1, max_length=200)
+    version: int = Field(ge=0)

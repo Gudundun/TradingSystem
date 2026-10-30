@@ -4,7 +4,10 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from trading_system.execution.contracts import ExpectedAuthorization
+from trading_system.execution.contracts import (
+    ExpectedAuthorization,
+    ReplanningExpectedAuthorization,
+)
 from trading_system.thesis.contracts import VersionRef
 
 DEFINITION = "execution.target-opening-fill@1"
@@ -25,3 +28,8 @@ class FillCommand(BaseModel):
 
 class OpeningReader(Protocol):
     def read_opening(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class ReplanningFillCommand(FillCommand):
+    contract_version: Literal["execution.target-opening-fill@2"]  # type: ignore[assignment]
+    expected: ReplanningExpectedAuthorization

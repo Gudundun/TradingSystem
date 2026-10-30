@@ -21,6 +21,7 @@ from trading_system.workflow.contracts import Claim, ExecutionPolicy, WorkflowCo
 from trading_system.workflow.reevaluation_contracts import (
     DEFINITION,
     ReevaluationCommand,
+    ReplanningReevaluationCommand,
     validate_replacement,
 )
 
@@ -30,7 +31,11 @@ def encoded(value: Any) -> bytes:
 
 
 def parse(value: dict[str, Any]) -> ReevaluationCommand:
-    return ReevaluationCommand.model_validate_json(encoded(value))
+    return (
+        ReplanningReevaluationCommand
+        if value.get("contract_version") == "main.reevaluation@2"
+        else ReevaluationCommand
+    ).model_validate_json(encoded(value))
 
 
 class ReevaluationStore:
@@ -156,11 +161,12 @@ class ReevaluationStore:
             if old != identity:
                 raise IntegrityError("Reevaluation completion mismatch")
             return old
-        self._load(c, inputs)
+        frozen = self._load(c, inputs)
+        command = parse(frozen["command"])
         actual = self._now(c)
         content = {
             "owner": "main",
-            "contract_version": DEFINITION,
+            "contract_version": command.contract_version,
             "reevaluation_ref": inputs["reevaluation_ref"],
             "state": "REQUESTED",
             "published_at": actual.isoformat(),
@@ -210,9 +216,10 @@ class ReevaluationStore:
             .mappings()
             .one()
         )
+        command = parse(frozen["command"])
         expected = {
             "owner": "main",
-            "contract_version": DEFINITION,
+            "contract_version": command.contract_version,
             "reevaluation_ref": {"object_id": identity, "version": "1"},
             "state": "REQUESTED",
             "published_at": row["published_at"].astimezone(UTC).isoformat(),

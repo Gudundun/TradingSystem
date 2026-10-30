@@ -13,10 +13,16 @@ from trading_system.approval.infrastructure import DisplayStore
 from trading_system.de.market.infrastructure import MarketCapability
 from trading_system.governance.approval.infrastructure import (
     ApprovalPolicyStore,
+    ReplanningApprovalPolicyStore,
     TargetApprovalPolicyStore,
 )
 from trading_system.governance.approval_policy import METHOD, ApprovalParameters
-from trading_system.governance.target_approval_policy import TARGET_METHOD, TargetApprovalParameters
+from trading_system.governance.target_approval_policy import (
+    REPLANNING_METHOD,
+    TARGET_METHOD,
+    ReplanningApprovalParameters,
+    TargetApprovalParameters,
+)
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.clock import SystemClock
 from trading_system.platform.config import load_settings
@@ -73,23 +79,36 @@ def approval_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
             if set(value) != {"display_ref"} or value["display_ref"]["version"] != "1":
                 raise ValueError("Exact display ref required")
             print(json.dumps(cap.read(value["display_ref"]["object_id"]), ensure_ascii=True))
-        elif args.command in {"approval-policy", "approval-target-policy"}:
+        elif args.command in {
+            "approval-policy",
+            "approval-target-policy",
+            "approval-replanning-policy",
+        }:
+            replanning = args.command == "approval-replanning-policy"
             target = args.command == "approval-target-policy"
             if target:
                 policies = TargetApprovalPolicyStore(engine, cas, "TEST", redactor)
+            if replanning:
+                policies = ReplanningApprovalPolicyStore(engine, cas, "TEST", redactor)
             action = value["action"]
             actor = {"actor": local_principal(), "reason": value["reason"]}
             if action == "register":
                 if set(value) != {"action", "version", "parameters", "reason"}:
                     raise ValueError("Exact policy registration required")
-                parameter_type = TargetApprovalParameters if target else ApprovalParameters
+                parameter_type = (
+                    ReplanningApprovalParameters
+                    if replanning
+                    else TargetApprovalParameters
+                    if target
+                    else ApprovalParameters
+                )
                 parameters = parameter_type.model_validate_json(json.dumps(value["parameters"]))
                 if parameters.local_principal != local_principal():
                     raise ValueError("Policy must bind this process OS principal")
                 policies.register(
                     value["version"],
                     parameters,
-                    method=TARGET_METHOD if target else METHOD,
+                    method=REPLANNING_METHOD if replanning else TARGET_METHOD if target else METHOD,
                     **actor,
                 )
             elif action == "approve_test":

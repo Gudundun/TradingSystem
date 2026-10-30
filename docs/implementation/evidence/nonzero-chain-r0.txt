@@ -1,0 +1,57 @@
+F
+================================== FAILURES ===================================
+_______ test_two_independent_buy_intents_owner_state_v2_rebuild[HUMAN] ________
+
+research = <tests.test_research_integration.ResearchHarness object at 0x0000016C45E5F230>
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x0000016C4453AB10>
+path = 'HUMAN'
+
+    @pytest.mark.parametrize("path", ["HUMAN", "AUTO"])
+    def test_two_independent_buy_intents_owner_state_v2_rebuild(
+        research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, path: str
+    ) -> None:
+        h = Chain(research, monkeypatch, path)
+>       first = h.new_plan(0, 0)
+                ^^^^^^^^^^^^^^^^
+
+tests\test_nonzero_replanning_integration.py:333: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+tests\test_nonzero_replanning_integration.py:231: in new_plan
+    market = self.market()
+             ^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <tests.test_nonzero_replanning_integration.Chain object at 0x0000016C46FE4980>
+
+    def market(self) -> dict[str, Any]:
+        day = self.now.astimezone(ZoneInfo("Asia/Shanghai")).date()
+        data = values()["DAILY_BAR"]
+        observed = self.now - timedelta(seconds=1)
+        data.update(
+            trade_date=day.isoformat(),
+            market_at=observed.isoformat(),
+            close="12.005",
+            open="12.005",
+            amount="312.130",
+        )
+        record = self.market_harness.record("DAILY_BAR", data=data).model_dump(mode="json")
+        for field in ("published_at", "available_at", "first_observed_at"):
+            record["provenance"][field] = observed.isoformat()
+        bar = self.market_harness.ingest(
+>           type(self.market_harness.record("DAILY_BAR")).model_validate(record)
+        )
+E       pydantic_core._pydantic_core.ValidationError: 1 validation error for MarketRecord
+E       provenance
+E         Value error, Missing publication [type=value_error, input_value={'provider': 'SYNTHETIC',...c51a2acf0b131fc3eba686'}, input_type=dict]
+E           For further information visit https://errors.pydantic.dev/2.14/v/value_error
+
+tests\test_nonzero_replanning_integration.py:209: ValidationError
+---------------------------- Captured stdout setup ----------------------------
+{"command": ["D:\\TradingSystem_Development\\nonzero-state-planning-20261030\\.venv\\Scripts\\python.exe", "scripts/provision_postgres.py", "--bin-dir", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin", "--root", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-1bceafe7-3193-4d40-88f3-7eb56c62a11a\\runtime", "--port", "50665"], "exit": 0}
+{"command": ["D:\\TradingSystem_Development\\nonzero-state-planning-20261030\\.venv\\Scripts\\python.exe", "-m", "alembic", "upgrade", "head"], "exit": 0}
+-------------------------- Captured stdout teardown ---------------------------
+{"command": ["C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t01\\binaries\\pgsql\\bin\\pg_ctl.exe", "-D", "C:\\Users\\tanghulu\\.local\\share\\tradingsystem-t05\\integration-1bceafe7-3193-4d40-88f3-7eb56c62a11a\\runtime\\cluster", "-m", "fast", "-w", "stop"], "exit": 0}
+=========================== short test summary info ===========================
+FAILED tests/test_nonzero_replanning_integration.py::test_two_independent_buy_intents_owner_state_v2_rebuild[HUMAN]
+!!!!!!!!!!!!!!!!!!!!!!!!!! stopping after 1 failures !!!!!!!!!!!!!!!!!!!!!!!!!!
+1 failed in 49.88s

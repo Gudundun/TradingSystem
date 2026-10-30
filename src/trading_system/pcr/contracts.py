@@ -5,7 +5,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
-from trading_system.portfolio.contracts import StateRef
+from trading_system.portfolio.contracts import PortfolioStateRef, StateRef
 from trading_system.thesis.contracts import AssessmentRef
 from trading_system.workflow.contracts import WorkflowConflict
 
@@ -79,8 +79,11 @@ class MarketReader(Protocol):
 
 
 class StateReader(Protocol):
+    def fence(self, transaction: object, ref: dict[str, Any]) -> None: ...
+
     def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
     def assert_current(self, transaction: object, ref: dict[str, Any]) -> None: ...
+    def assert_planning_current(self, transaction: object, ref: dict[str, Any]) -> None: ...
     def approval_path(self, transaction: object, ref: dict[str, Any]) -> str | None: ...
 
 
@@ -89,3 +92,13 @@ class ConstraintPolicyReader(Protocol):
     def read_portfolio(
         self, transaction: object, ref: dict[str, Any], *, historical: bool = False
     ) -> dict[str, Any]: ...
+
+
+class ReplanningCommand(ConstructionCommand):
+    """Explicit opt-in; original ConstructionCommand stays closed."""
+
+    contract_version: Literal["pcr.construct@2"]  # type: ignore[assignment]
+    method: Literal["pcr.single-buy-replanning@2"]  # type: ignore[assignment]
+    state_ref: PortfolioStateRef  # type: ignore[assignment]
+    planning_snapshot_ref: AssessmentRef
+    execution_policy_ref: AssessmentRef

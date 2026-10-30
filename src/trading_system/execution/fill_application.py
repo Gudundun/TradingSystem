@@ -29,7 +29,10 @@ def evaluate_fill(
         reasons.append("STALE_REQUIRES_REEVALUATION")
     if consumed is not None:
         reasons.append("ACTION_ALREADY_FILLED")
-    if auth["contract_version"] != "approval.target-opening-authorization@2":
+    if auth["contract_version"] not in {
+        "approval.target-opening-authorization@2",
+        "approval.replanning-opening-authorization@3",
+    }:
         reasons.append("TARGET_OPENING_AUTHORIZATION_REQUIRED")
     else:
         target = auth["target_opening"]
@@ -71,6 +74,14 @@ def evaluate_fill(
             Fraction(baseline) * Fraction(parameters.max_price_movement_fraction)
         ):
             reasons.append("STALE_REQUIRES_REEVALUATION")
+    if (
+        auth["contract_version"] == "approval.replanning-opening-authorization@3"
+        and opening.price is not None
+    ):
+        target = auth["economic_target"]
+        costs = cost_quote(parameters, opening.price, target["shares"])
+        if not budget_allows(target, frozen["policy"], str(opening.price), costs):
+            reasons.append("PLANNING_BUDGET_OR_POST_TRADE_CONSTRAINT_REJECTED")
     result: dict[str, Any] = {
         "contract_version": "execution.fill-result@1",
         "owner": "execution",
@@ -116,3 +127,23 @@ def evaluate_fill(
             "costs": costs,
         }
     return result
+
+
+def budget_allows(
+    target: dict[str, Any], policy: dict[str, Any], price: str, costs: dict[str, Any]
+) -> bool:
+    """Recheck the fixed approved target against actual gross/cost facts; no resizing."""
+    p, q, h = Fraction(price), target["shares"], target["held_shares"]
+    cash, fee = Fraction(target["confirmed_cash"]), Fraction(costs["total_cost"])
+    equity = cash + h * p - fee
+    return not (
+        policy != target["execution_policy"]
+        or p <= 0
+        or fee < 0
+        or p % Fraction(target["price_tick"])
+        or p > Fraction(target["maximum_price"])
+        or fee > Fraction(target["fee_budget"])
+        or Fraction(costs["notional"]) != p * q
+        or (h + q) * p * 10 > equity
+        or (cash - q * p - fee) * 10 < equity * 9
+    )

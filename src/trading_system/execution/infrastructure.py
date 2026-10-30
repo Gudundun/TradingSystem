@@ -64,6 +64,11 @@ class ExecutionStore:
         historical: bool = False,
         admission: bool = False,
     ) -> dict[str, Any]:
+        self.approvals.fence(
+            c,
+            command.expected.state_ref.model_dump(),
+            decision_ref=command.decision_ref.model_dump(),
+        )
         policy = self.policies.read_execution(
             c, command.execution_policy_ref.model_dump(), historical=historical, admission=admission
         )

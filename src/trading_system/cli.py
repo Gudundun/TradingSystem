@@ -27,6 +27,7 @@ def main() -> int:
             "approval-display-status",
             "approval-policy",
             "approval-target-policy",
+            "approval-replanning-policy",
             "approval-human",
             "approval-auto",
             "approval-status",
@@ -39,6 +40,7 @@ def main() -> int:
             "execution-fill-resume",
             "execution-opening-submit",
             "portfolio-genesis",
+            "portfolio-planning",
             "portfolio-accounting",
             "portfolio-accounting-status",
             "portfolio-accounting-rebuild",
@@ -110,6 +112,10 @@ def main() -> int:
         from trading_system.approval_cli import approval_command
 
         return approval_command(args, parser)
+    if args.command == "portfolio-planning":
+        from trading_system.replanning_cli import planning_command
+
+        return planning_command(args, parser)
     if args.command.startswith("portfolio-accounting"):
         from trading_system.accounting_cli import accounting_command
 

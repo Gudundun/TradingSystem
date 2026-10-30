@@ -110,10 +110,13 @@ class PolicyLifecycle[Parameters: BaseModel]:
                 event_id=row["event_id"],
             )
 
-    def _head(self, c: Connection) -> RowMapping:
+    def _head(self, c: Connection, *, read_only: bool = False) -> RowMapping:
         head = (
             c.execute(
-                text("SELECT * FROM governance.heads WHERE family=:f FOR UPDATE"),
+                text(
+                    "SELECT * FROM governance.heads WHERE family=:f "
+                    + ("FOR SHARE" if read_only else "FOR UPDATE")
+                ),
                 {"f": self.family},
             )
             .mappings()
@@ -383,7 +386,7 @@ class GovernanceStore(PolicyLifecycle[ScopeParameters]):
         c = connection(transaction)
         self._safe(inputs)
         context = ScopeInput.model_validate(inputs)
-        head = self._head(c)
+        head = self._head(c, read_only=True)
         if head["snapshot_id"] is None:
             raise ValueError("No active policy")
         ref = {"object_id": head["snapshot_id"], "version": "1"}
@@ -410,7 +413,7 @@ class GovernanceStore(PolicyLifecycle[ScopeParameters]):
     ) -> tuple[RowMapping, ScopeParameters, ScopeInput]:
         if set(inputs) != {"policy_snapshot_ref", "evaluation_context_ref", "head_generation"}:
             raise ValueError("Frozen governance inputs required")
-        self._head(c)  # fence revocation through the outer publication commit
+        self._head(c, read_only=True)  # fence revocation through the outer publication commit
         row, parameters = self._snapshot(c, inputs["policy_snapshot_ref"], historical=historical)
         ref = inputs["evaluation_context_ref"]
         if set(ref) != {"object_id", "version"} or ref["version"] != "1":

@@ -1,0 +1,32 @@
+....................................F................................... [ 32%]
+........................................................................ [ 65%]
+........................................................................ [ 97%]
+.....                                                                    [100%]
+================================== FAILURES ===================================
+_ test_fixed_headers_and_eligibility_cannot_be_promoted[contract_version-pcr.plan@2] _
+
+field = 'contract_version', value = 'pcr.plan@2'
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("owner", "decision"),
+            ("contract_version", "pcr.plan@2"),
+            ("applicability", "REAL_TRADING"),
+            ("execution_authority", True),
+            ("execution_authority", 0),
+            ("real_investment_eligibility", "ELIGIBLE"),
+            ("real_investment_eligibility", "UNKNOWN "),
+        ],
+    )
+    def test_fixed_headers_and_eligibility_cannot_be_promoted(field: str, value: object) -> None:
+        plan = base_plan()
+        plan[field] = value
+>       with pytest.raises(ValueError):
+             ^^^^^^^^^^^^^^^^^^^^^^^^^
+E       Failed: DID NOT RAISE ValueError
+
+tests\test_approval_presentation.py:370: Failed
+=========================== short test summary info ===========================
+FAILED tests/test_approval_presentation.py::test_fixed_headers_and_eligibility_cannot_be_promoted[contract_version-pcr.plan@2]
+1 failed, 220 passed in 36.21s

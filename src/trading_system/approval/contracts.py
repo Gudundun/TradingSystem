@@ -4,7 +4,7 @@ from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from trading_system.portfolio.contracts import StateRef
+from trading_system.portfolio.contracts import PortfolioStateRef, StateRef
 from trading_system.thesis.contracts import VersionRef
 
 DEFINITION = "approval.decide@1"
@@ -35,6 +35,10 @@ class ApprovalCommand(BaseModel):
 
 
 class PlanReader(Protocol):
+    def fence(
+        self, transaction: object, ref: dict[str, Any], *, plan_ref: dict[str, Any] | None = None
+    ) -> None: ...
+
     def approval_input(
         self, transaction: object, ref: dict[str, Any], *, historical: bool = False
     ) -> dict[str, Any]: ...
@@ -54,3 +58,8 @@ class ApprovalPolicyReader(Protocol):
 class CalendarReader(Protocol):
     def read_calendar(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
     def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class ReplanningApprovalCommand(ApprovalCommand):
+    contract_version: Literal["approval.decide@2"]  # type: ignore[assignment]
+    state_ref: PortfolioStateRef  # type: ignore[assignment]

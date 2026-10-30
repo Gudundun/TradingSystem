@@ -16,14 +16,20 @@ from tests.test_approval_integration import Harness
 from tests.test_research_integration import ResearchHarness
 from tests.test_valuation_integration import research as research
 from tests.test_valuation_integration import valuation_env as valuation_env
+from trading_system.approval.contracts import PlanReader
 from trading_system.platform.cas import IntegrityError
 
 pytestmark = pytest.mark.integration
 
 
 class StableVerifiedPlan:
-    def __init__(self, value: dict[str, Any]) -> None:
-        self.value = value
+    def __init__(self, value: dict[str, Any], owner: PlanReader) -> None:
+        self.value, self.owner = value, owner
+
+    def fence(
+        self, transaction: object, ref: dict[str, Any], *, plan_ref: dict[str, Any] | None = None
+    ) -> None:
+        self.owner.fence(transaction, ref, plan_ref=plan_ref)
 
     def approval_input(
         self, transaction: object, ref: dict[str, Any], *, historical: bool = False
@@ -41,7 +47,7 @@ def test_t13_times_replay_across_offsets_without_rewriting_history(
     h = Harness(research)
     with research.engine.begin() as c:
         verified = h.pcr.cap.approval_input(c, h.plan["plan_ref"])
-    upstream = StableVerifiedPlan(verified)
+    upstream = StableVerifiedPlan(verified, h.pcr.cap)
     h.cap.plans = upstream
     h.cap.displays.plans = upstream
     original_resolve = h.cap._resolve

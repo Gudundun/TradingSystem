@@ -135,8 +135,13 @@ def _validate(
 
     if plan_object["owner"] != PLAN_OWNER:
         raise ValueError(f"plan.owner must be {PLAN_OWNER!r}")
-    if plan_object["contract_version"] != PLAN_CONTRACT_VERSION:
+    if plan_object["contract_version"] not in {PLAN_CONTRACT_VERSION, "pcr.plan@2"}:
         raise ValueError(f"plan.contract_version must be {PLAN_CONTRACT_VERSION!r}")
+    if plan_object["contract_version"] == "pcr.plan@2" and (
+        plan_object.get("method") != "pcr.single-buy-replanning@2"
+        or "planning_snapshot_ref" not in plan_object.get("target", {}).get("economic_target", {})
+    ):
+        raise ValueError("Explicit complete replanning Plan required")
     if plan_object["applicability"] != APPLICABILITY:
         raise ValueError(f"plan.applicability must be {APPLICABILITY!r}")
     if plan_object["execution_authority"] is not False:
@@ -149,7 +154,11 @@ def _validate(
     if set(state_ref) != {"object_id", "version"}:
         raise ValueError("StateRef requires exact object_id/version")
     _require_nonblank_string(state_ref["object_id"], "plan.state_ref.object_id")
-    if type(state_ref["version"]) is not int or state_ref["version"] != 0:
+    if (
+        type(state_ref["version"]) is not int
+        or state_ref["version"] < 0
+        or (plan_object["contract_version"] == PLAN_CONTRACT_VERSION and state_ref["version"] != 0)
+    ):
         raise ValueError("Formal Portfolio Genesis StateRef requires integer zero")
     _require_object(plan_object["candidate_ref"], "plan.candidate_ref")
     _require_object(plan_object["market_ref"], "plan.market_ref")
@@ -173,10 +182,15 @@ def _build_text(
     state_ref: dict[str, Any],
     actions: list[dict[str, Any]],
 ) -> str:
+    display_contract = (
+        CONTRACT_VERSION
+        if plan["contract_version"] == PLAN_CONTRACT_VERSION
+        else "approval.display@2"
+    )
     lines: list[str] = [
         "=" * 72,
         "审批可读摘要 / APPROVAL DISPLAY",
-        f"contract_version: {CONTRACT_VERSION}",
+        f"contract_version: {display_contract}",
         "=" * 72,
         "",
         "【醒目声明 / PROMINENT NOTICE】",
@@ -246,7 +260,9 @@ def build_display(plan: dict[str, Any]) -> dict[str, Any]:
     plan_object, plan_ref, state_ref, actions = _validate(plan)
     text = _build_text(plan_object, plan_ref, state_ref, actions)
     return {
-        "contract_version": CONTRACT_VERSION,
+        "contract_version": CONTRACT_VERSION
+        if plan_object["contract_version"] == PLAN_CONTRACT_VERSION
+        else "approval.display@2",
         "plan_hash": _sha256_text(_canonical_json(plan_object, "plan")),
         "text": text,
         "display_hash": _sha256_text(text),

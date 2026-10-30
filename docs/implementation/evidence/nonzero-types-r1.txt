@@ -1,0 +1,6 @@
+src\trading_system\thesis_cli.py:88: error: Argument "calendars" to "ApprovalStore" has incompatible type "MarketReader"; expected "CalendarReader | None"  [arg-type]
+src\trading_system\thesis_cli.py:88: note: "MarketReader" is missing following "CalendarReader" protocol member:
+src\trading_system\thesis_cli.py:88: note:     read_calendar
+src\trading_system\replanning_cli.py:49: error: Unexpected keyword argument "duration_ms" for "emit" of "StructuredLogger"; did you mean "duration"?  [call-arg]
+src\trading_system\replanning_cli.py:49: note: "emit" defined in "trading_system.platform.observability"
+Found 2 errors in 2 files (checked 227 source files)
