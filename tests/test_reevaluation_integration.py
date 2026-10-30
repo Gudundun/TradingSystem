@@ -5,19 +5,19 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import uuid4
-from zoneinfo import ZoneInfo
 
 import pytest
-from sqlalchemy import event, text
+from sqlalchemy import Connection, event, text
 
 from tests.test_execution_assessment import parameters
 from tests.test_market_integration import Harness as MarketHarness
 from tests.test_market_reference import values
 from tests.test_research_integration import ACTOR, BUDGET, ResearchHarness
 from tests.test_target_opening_fill_integration import Harness
+from tests.test_valuation_integration import isolated_research as isolated_research
 from tests.test_valuation_integration import research as research
 from tests.test_valuation_integration import valuation_env as valuation_env
 from trading_system.de.market_contracts import DEFINITION as MARKET_DEF
@@ -58,10 +58,18 @@ def setup(
         research.engine, "TEST", h.fills, h.pcr.cap, h.pcr.decision.cap, research.redactor
     )
     patch.setattr(main, "_now", lambda c: now)
+
     # These are observation/publication clocks after the real Owner-issued grant;
     # no historical issuance/expiry or database records are rewritten.
-    patch.setattr(h.pcr.decision.cap, "_now", lambda c: now.astimezone(ZoneInfo("Asia/Shanghai")))
-    patch.setattr(h.pcr.cap, "_now", lambda c: now.astimezone(ZoneInfo("Asia/Shanghai")))
+    def publication_clock(c: Connection) -> datetime:
+        # Preserve the session's real timestamptz representation when moving the
+        # TEST observation forward. CI may use UTC; local PostgreSQL may not.
+        database_now = c.scalar(text("SELECT clock_timestamp()"))
+        assert isinstance(database_now, datetime) and database_now.tzinfo is not None
+        return now.astimezone(database_now.tzinfo)
+
+    patch.setattr(h.pcr.decision.cap, "_now", publication_clock)
+    patch.setattr(h.pcr.cap, "_now", publication_clock)
     runner = ReevaluationRunner(main, h.pcr.decision.cap, h.pcr.cap)
     old_id = h.plan["candidate_ref"]["object_id"].removesuffix(":proposal")
     with research.engine.begin() as c:
@@ -570,3 +578,37 @@ def test_revoked_unpublished_no_action_cannot_use_historical_inspection_as_eligi
     assert result["decision"] is None and result["plan"] is None
     assert result["stages"]["DECISION"]["blocked_reason"] == "INPUT_INTEGRITY"
     assert "PCR" not in result["stages"]
+
+
+@pytest.mark.parametrize("timezone", ["UTC", "Asia/Shanghai"])
+@pytest.mark.parametrize("outcome", ["PROPOSAL", "NO_ACTION"])
+def test_future_publication_clock_keeps_actual_database_session_timezone(
+    isolated_research: ResearchHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    timezone: str,
+    outcome: str,
+) -> None:
+    # Each case starts with a new DB: this is two supported session settings,
+    # not a claim that existing upstream history can switch timezones in place.
+    def session_zone(connection: Any, record: Any, proxy: Any) -> None:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT set_config('TimeZone',%s,false)", (timezone,))
+        connection.commit()
+
+    event.listen(isolated_research.engine, "checkout", session_zone)
+    try:
+        h, _, runner, command = setup(isolated_research, monkeypatch)
+        with isolated_research.engine.connect() as c:
+            assert c.scalar(text("SELECT current_setting('TimeZone')")) == timezone
+        if outcome == "NO_ACTION":
+            command = no_action(command)
+        run = admit(runner, command)
+        result = runner.advance(run, BUDGET, 3)
+        assert result["business_completed"]
+        assert result["business_outcome"] == (
+            "NO_ACTION" if outcome == "NO_ACTION" else "PLAN_FORMED"
+        )
+        assert result["decision"]["business_outcome"] == outcome
+        assert h.fills.result(command["execution_ref"]["object_id"])["fill_count"] == 0
+    finally:
+        event.remove(isolated_research.engine, "checkout", session_zone)

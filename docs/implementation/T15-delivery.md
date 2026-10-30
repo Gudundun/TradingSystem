@@ -1,6 +1,6 @@
 # T15 Stale Action 正式返回 Reevaluation
 
-2026-10-30 当前接续：R02 Standards PASS、Spec PASS_WITH_LIMITS，原NO_ACTION P2已在c32b5df0b79d37a236badcee4aa05c8b6c249a20独立关闭；R01原需整改结论及返工历史保留。PR37已推送关联，最终证据文档提交不改受审代码/测试/迁移，最终HEAD的CI/Premerge尚待实际核验，未Merge/T16/清理归档。
+2026-10-30 当前接续：R02 Standards PASS、Spec PASS_WITH_LIMITS，原NO_ACTION P2已在c32b5df0b79d37a236badcee4aa05c8b6c249a20独立关闭；R01原需整改结论及返工历史保留。文档候选2e12ed6最终CI实际FAIL（13failed/1207passed），Premerge暂停。现仅修T15测试时钟硬编码会话时区，原运行源码/迁移/规则不改，UTC/Asia-Shanghai各独立新库×两种正式结论4项通过；测试修正独立复核及新SHA CI仍待完成。PR37既有链接/监控保留，未Merge/T16/清理归档。
 
 ## 开工声明与限定方案（2026-10-29）
 
@@ -94,3 +94,17 @@ base c93d8d1cb86515263b73e8486269027ac51f6344 → 修复候选c32b5df0b79d37a236
 - Sol负责金融/PIT/并发/事务/集成；时间表示、测试取时/并发断言自修及NO_ACTION规格漏项均保留，后者由Spec检出后Sol补齐，不称零返工。
 - 两轴独审分别保留Standards PASS与R01 Spec P2，R02独立关闭；不能以某一轴或测试替代另一轴。
 - T16仍需由Portfolio Owner落实Fill入账、CurrentState CAS/rebuild及HUMAN/AUTO Ledger隔离；本票仅Genesis v0，尚无State v1当前状态变更验收。复用现有精确Fill/费用/Mode与恢复边界，不能借重评改写账务或冒充Replay。
+
+## 最终候选 CI 的平台时钟失败与测试修正
+
+文档HEAD `2e12ed64fd1e8315b817164d88644ded83100289` 的[PR CI40977554209](https://github.com/Gudundun/TradingSystem/actions/runs/40977554209) FAIL：**13failed/1207passed，972.01s**；静态/类型/DEV迁移成功，后续DEV health/precommit SKIPPED。[Push CI40977546874](https://github.com/Gudundun/TradingSystem/actions/runs/40977546874)亦实际FAIL，不称已验收或Premerge。
+
+[原失败摘录](evidence/t15-ci-2e12ed6-failure-excerpt.txt)保存首个完整失败与最终13项摘要，完整原失败日志保留本clone `.git/t15-ci-2e12ed6-failed.log` 及上述远端原件。11项直接报Decision/Proposal replay mismatch，另两项为同源重建失败后的恢复/完成断言；未把技术失败转换成NO_ACTION或stale成功。
+
+复现使用全新TEST PostgreSQL、固定UTC会话、串行真实Owner链，不改旧记录：[UTC单例red](evidence/t15-ci-timezone-red.txt)1failed/21.54s，精确重现同一Decision/Proposal错误，非只靠静态推测。根因是Sol先前把未来TEST clock返回文本硬编码为Asia/Shanghai以匹配本机DB，而Linux CI实际会话为UTC；实际同一时刻入库后由UTC读回，与+08:00重建文本不等。R02两轴复用本机证据未检出这一平台前提；原PASS和CI失败分别保留，不宣称零返工。
+
+最小修正仅 `tests/test_reevaluation_integration.py`：TEST clock在真实事务连接读取clock_timestamp的tzinfo，把**同一**未来观察时刻表示为该会话时区；不返回实际当前时刻、不改期限、不重置历史、不放宽比较。Decision/PC&R/Main/Execution运行代码、Owner、迁移、依赖和CI配置对受审c32b5df完全不变。先前NO_ACTION P2业务修复保留，CI/test覆盖适用性仍须独立核验。
+
+新增回归UTC/Asia-Shanghai × PROPOSAL/NO_ACTION，各用独立新库，在构造所有Owner事实前设定会话时区；finally移除checkout listener，沿用原fixture只停止本测试进程并保留外部证据。[green](evidence/t15-ci-timezone-green.txt)**4passed/114.29s**（22deselected），同时验证新Decision业务完成、Plan/NO_ACTION分支及旧事实零Fill；[precommit](evidence/t15-ci-timezone-precommit.txt)四项通过。没有skip/xfail、没有改掉原失败断言，也没有全库重复本地回归。
+
+这证明两个初始会话设置的测试兼容性，**不是**对已存在上游历史原地切换时区的恢复验收；全链跨DB时区/Strict PIT/真实业务仍UNKNOWN。采用diagnosing-bugs的真实红绿闭环，单例已定位测试时区前提，未扩大成生产时间序列化或架构改造。该修正归Sol，B未新增调用/自修，运行源码无接管重写。
