@@ -4,9 +4,7 @@ from __future__ import annotations
 
 import json
 import re
-import shutil
-import tempfile
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
@@ -54,12 +52,10 @@ def source(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def external_runner() -> Iterator[Path]:
-    directory = Path(tempfile.mkdtemp(prefix="t17-runner-"))
-    try:
-        yield directory
-    finally:
-        shutil.rmtree(directory, ignore_errors=True)
+def external_runner(tmp_path: Path) -> Path:
+    directory = tmp_path / "t17-runner"
+    directory.mkdir()
+    return directory
 
 
 def make_document(root: Path, **overrides: Any) -> dict[str, Any]:
@@ -284,6 +280,9 @@ def test_whitelist_is_static_and_exact() -> None:
         "execution.fills",
         "execution.fill_outbox",
         "portfolio.ledger",
+        "portfolio.accounting_runs",
+        "portfolio.accounting_events",
+        "portfolio.accounting_receipts",
         "portfolio.accounting_states",
         "portfolio.accounting_heads",
         "portfolio.accounting_publications",

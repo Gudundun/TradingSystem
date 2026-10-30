@@ -78,6 +78,9 @@ TABLE_WHITELIST: tuple[tuple[str, tuple[str, ...]], ...] = (
     ("execution.fills", ("id",)),
     ("execution.fill_outbox", ("id",)),
     ("portfolio.ledger", ("id",)),
+    ("portfolio.accounting_runs", ("id",)),
+    ("portfolio.accounting_events", ("run_id", "sequence")),
+    ("portfolio.accounting_receipts", ("fill_id",)),
     ("portfolio.accounting_states", ("run_id", "version")),
     ("portfolio.accounting_heads", ("run_id",)),
     ("portfolio.accounting_publications", ("id",)),
@@ -486,7 +489,11 @@ def compose(packet: Packet) -> Composition:
         "ACCOUNTING": accounting,
     }
     capability: Any = by_operation[packet.operation]
-    apply_test_clock((approvals, fills, accounting), packet.now)
+    # Parent nonzero chain explicitly advances its market/Plan clocks too.
+    # Reconstruct that same TEST instant when reading future synthetic calendars.
+    apply_test_clock(
+        (approvals, fills, accounting, market, plans.markets, plans, plans.planning), packet.now
+    )
     runtime = PostgresRuntime(
         engine,
         "TEST",
@@ -765,8 +772,23 @@ def main(
         return 1
     try:
         return run_mode(packet, deps, exit_fn=exit_fn)
-    except Exception:
-        print(json.dumps({"ok": False, "failure_category": "T17_WORKER_FAILED"}))
+    except Exception as exc:
+        trace = exc.__traceback__
+        while trace is not None and trace.tb_next is not None:
+            trace = trace.tb_next
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "failure_category": "T17_WORKER_FAILED",
+                    "exception_type": type(exc).__name__,
+                    "source": None
+                    if trace is None
+                    else Path(trace.tb_frame.f_code.co_filename).name,
+                    "line": None if trace is None else trace.tb_lineno,
+                }
+            )
+        )
         return 1
     finally:
         try:
