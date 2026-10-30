@@ -1,6 +1,6 @@
 # T15 Stale Action 正式返回 Reevaluation
 
-2026-10-30 当前接续：R01 Standards PASS、Spec 需整改/P2 NO_ACTION 缺口分别保留。主执行接受 Spec 发现并在原授权内补正式 NO_ACTION 因果完成，代码与定向验证已推进，P2 须由新固定 SHA 独立复审关闭；不沿用先前范围声明宣布完整验收。Draft PR37 已创建并关联，旧候选为67bf30b，CI/最终Premerge另绑新HEAD。未Merge/T16/清理归档。
+2026-10-30 当前接续：R02 Standards PASS、Spec PASS_WITH_LIMITS，原NO_ACTION P2已在c32b5df0b79d37a236badcee4aa05c8b6c249a20独立关闭；R01原需整改结论及返工历史保留。PR37已推送关联，最终证据文档提交不改受审代码/测试/迁移，最终HEAD的CI/Premerge尚待实际核验，未Merge/T16/清理归档。
 
 ## 开工声明与限定方案（2026-10-29）
 
@@ -77,3 +77,20 @@ Main统一核对Decision Owner结果、路由内容hash、实际admission命令�
 该P2归于Sol冻结B接口/最小范围判断遗漏，B此前准确完成所给PROPOSAL-only合同。修复由Sol修改B两文件及集成，不再声称修复后文件与B原提交对象完全相同；原67bf30b范围内原字节整合证据仍成立。没有新增DeepSeek调用或收费/Provider切换。P2当前待独立关闭，不自评Spec PASS。
 
 [PG定向复验](evidence/t15-r01-no-action-pg-r1-targeted.txt)2passed/50.76s（20deselected）：同key并发仅一个正式NO_ACTION/零PCR，以及未发布Decision在当前Policy撤销后INPUT_INTEGRITY/PENDING、未冒充业务完成。与首轮已通过的4项共同覆盖此次受影响分支，未重跑不受影响的全库/迁移。修复后[precommit](evidence/t15-r01-no-action-precommit.txt)四项通过，全库strict mypy205文件与Ruff/format通过。旧源码/迁移保护证据按影响复用，新SHA CI及R02独立两轴另核。
+
+## R02 完整覆盖与 P2 独立关闭
+
+base c93d8d1cb86515263b73e8486269027ac51f6344 → 修复候选c32b5df0b79d37a236badcee4aa05c8b6c249a20，完整5提交/52文件。两位新独立只读Sol均先读R01两轴原简报报告，复用未受影响的完整4提交/42文件覆盖，亲查67bf30b..c32b5df全部18文件增量与受影响原路径；没有把增量复查写成重跑全量测试。
+
+- [Standards简报](evidence/t15-r02-standards-brief.md)/[原报告](evidence/t15-r02-standards-report.md)：PASS，硬规范0/heuristic0。平台worktree t3-70d61212、branch t3/review-t15-r02、首尾clean。确认Owner端口、可选Construction兼容性、共享因果核验、当前与历史资格界线及最小性符合规范，不代签Spec关闭。
+- [Spec简报](evidence/t15-r02-spec-brief.md)/[原报告](evidence/t15-r02-spec-report.md)：PASS_WITH_LIMITS，missing/partial0、scope creep0、实现错误0；明确R01 P2已关闭。平台worktree t3-89c9da37、实际branch t3/complete-no-action-reevaluation-review（报告正文写t3/89c9da37，主执行以平台回读为准）、首尾clean。关闭依据是同标的/精确源→Main正式重评→本次新Decision因果→NO_ACTION业务完成/CLI成功，且零PCR/Plan/Authorization；新发布仍核当前资格，历史不晋升权限。
+
+两位平台实际回执均codex/gpt-6.1-sol/medium/default。主执行已读取完整最终报告、实际会话绑定与固定版本，无待处置发现；审核未运行测试、安装依赖、改文件或远端。工程合格不等于真实业务验收或Merge授权。
+
+本次收尾仅保存四份R02简报/报告及本交付状态，代码/测试/迁移/依赖/CI配置与受审c32b5df完全相同。按GitWorkflow§6.1核文档未扩大规格、授权或验收，原两轴结论适用于当前实现；文档新HEAD不是受审SHA，不冒称审核者审过后续文字。最终HEAD、适用CI、live main、无冲突和Premerge结果在PR/调度实际回执中记录。c32b5df的CI40976947097/40976943302本轮查得仍IN_PROGRESS，后续文档HEAD也须独立完成CI；不能用本地结果或旧SHA绿灯替代。
+
+模型表现与接续建议（仅建议，不启动下票）：
+- DeepSeek High交付局部严格DTO/测试，原77项首轮通过、提交前整理1次；只证明给定合同内能力，底层/Token/费用/可靠耗时UNKNOWN。
+- Sol负责金融/PIT/并发/事务/集成；时间表示、测试取时/并发断言自修及NO_ACTION规格漏项均保留，后者由Spec检出后Sol补齐，不称零返工。
+- 两轴独审分别保留Standards PASS与R01 Spec P2，R02独立关闭；不能以某一轴或测试替代另一轴。
+- T16仍需由Portfolio Owner落实Fill入账、CurrentState CAS/rebuild及HUMAN/AUTO Ledger隔离；本票仅Genesis v0，尚无State v1当前状态变更验收。复用现有精确Fill/费用/Mode与恢复边界，不能借重评改写账务或冒充Replay。
