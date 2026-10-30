@@ -136,3 +136,13 @@ Ruff lint/format、mypy（213源文件）当前通过；[提交前检查r0](evid
 主要限制：①旧共享 Fill 仅审计，非零 State 后续新交易/完整 SELL/完整 Action Loop 未实现；②所有数据、政策、时钟场景均 SYNTHETIC TEST，真实身份/AUTO/来源许可/资金账户/Strict PIT/完整 OfflineReplay 与投资价值仍 UNKNOWN；③较早上游研究链任意跨 DB 时区重算未证明，本票保留 Ledger 历史独立恢复，未扩大修复旧票。下一最小业务链仅建议研究“非零 State 被 PC&R 新 Plan 消费并重新 Approval”的限定闭环，本轮不启动。
 
 下一已授权动作是固定本候选，按 code-review 技能在实现外隔离开展完整 base→候选 Standards/Spec；修复发现后必要复审，审核通过再 push/创建并立即关联 PR，取得新候选完整 exact-SHA CI、Premerge 后停止等待用户 Merge。模型费用/Token/可靠总耗时 UNKNOWN。无 Merge、清理/归档或其他 Ticket 授权。
+
+## R01 Standards 原发现与主执行修复
+
+首候选=`8b75fbecdb325d7c0cacb569f3922d4f0d242024`；base=`ec54cb1d35ff98f4df3629a68c3a5a9a988b1f50`，完整45文件/3提交。独立 Standards 的原结论为 **FAIL，1项P2硬规范＋1项P3启发式**，不改写为通过。[原报告](evidence/t16-r01-standards-report.md)已按平台全文保存；实际会话 <t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3Ac60b8cdc-4937-4f99-bc64-f781f6e1fd83%3Adelegate-task%3At16-r01-standards-20261030-01>，Sol/medium/default，隔离t3-1c601463/branch t3/t16-standards-review，首尾clean，已亲读完整差异/规范/原回执，未重跑测试。
+
+S-01/P2：新增 Accounting CLI 在受理后失败丢失已知Run/Request/Attempt及结构化trace/耗时，违反prebuild02§9日志关联。Sol接受并自行按原Portfolio CLI模式修复：保留单个Runtime和active_claim；命令开始即创建trace与计时；stdout错误回执和结构化stderr共用trace/可得Run/Request/Attempt，记录实际duration和安全异常类型；不输出原异常正文或秘密，最后释放engine。成功输出与账务算法/迁移/事务/Owner写入不变。
+
+新增5阶段诊断测试（admission/before claim/publication/completion/status）：先复现[5 failed红证据](evidence/t16-cli-s01-red.txt)，再验证[41 passed in 1.16s](evidence/t16-cli-s01-green.txt)，含新5项、旧Genesis CLI3项及33架构项。测试检查身份可得性、跨调用trace唯一、stdout/stderr一致、实际耗时、driver/秘密canary不外泄和资源释放；这不是一次新的122项完整回归，也不移用旧SHA的独审结论。
+
+H-01/P3：事件链与命令回执存在局部重复查询/身份检查。作为非阻塞维护建议保留；本轮不为此引入通用框架或扩大稳定账务模块重构。当前Spec R01仍等待原平台完成事件；未因Standards返回而轮询、预设另一轴或创建PR。下一次复核须包含本S-01修复和原报告，针对新固定SHA判定关闭，旧8b75fbe FAIL继续保留。

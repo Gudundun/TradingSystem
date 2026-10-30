@@ -1,0 +1,414 @@
+FFFFF                                                                    [100%]
+================================== FAILURES ===================================
+_ test_failed_accounting_retains_identity_trace_duration_and_safe_type[admission] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002638E51DE00>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-224/test_failed_accounting_retains0')
+capsys = <_pytest.capture.CaptureFixture object at 0x000002638BA4C590>
+phase = 'admission'
+
+    @pytest.mark.parametrize("phase", ["admission", "before_claim", "publication", "completion", "status"])
+    def test_failed_accounting_retains_identity_trace_duration_and_safe_type(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], phase: str,
+    ) -> None:
+        canary = "SYNTHETIC private driver payload"
+        source = tmp_path/"command.json"
+        source.write_text("{}", encoding="utf-8")
+        args = argparse.Namespace(command="portfolio-accounting-status" if phase == "status" else "portfolio-accounting",
+            command_file=str(source), run_id="known-run" if phase == "status" else None,
+            key="synthetic-key", max_attempts=3, elapsed_seconds=600, lease_seconds=30,
+            backoff_seconds=0, limit=1)
+        monkeypatch.setenv("TS_DB_PASSWORD", "synthetic-secret-canary")
+        engine, store = MagicMock(), MagicMock()
+        store.admit_operation.return_value = "known-run"
+        store.status.return_value = {"definition": DEFINITION}
+        if phase == "admission":
+            store.admit_operation.side_effect = RuntimeError(canary)
+        if phase == "status":
+            store.status.side_effect = RuntimeError(canary)
+        claim = Claim("known-run", "known-request", "known-attempt", "known-completion",
+            "portfolio.accounting", 0, datetime.now(UTC)+timedelta(seconds=30))
+        class FailedRuntime:
+            def __init__(self, value: object) -> None:
+                assert value is store
+                self.active_claim = claim if phase in {"publication", "completion"} else None
+            def tick(self, *args: Any) -> None:
+                raise RuntimeError(canary)
+        monkeypatch.setattr(accounting_cli, "load_settings", lambda: Settings(environment=DeploymentEnvironment.TEST))
+        monkeypatch.setattr(accounting_cli, "open_engine", lambda *_: engine)
+        monkeypatch.setattr(accounting_cli, "verify_database", lambda *_: None)
+        for name in ("LocalCAS", "MarketCapability", "build_plan_store", "ApprovalStore",
+            "ApprovalPolicyStore", "FillStore", "OpeningStore", "ExecutionPolicyStore", "PortfolioStore", "AccountingStore"):
+            monkeypatch.setattr(accounting_cli, name, lambda *_, **__: object())
+        monkeypatch.setattr(accounting_cli, "PostgresRuntime", lambda *_, **__: store)
+        monkeypatch.setattr(accounting_cli, "Runtime", FailedRuntime)
+        ticks = iter((10.0, 10.75, 20.0, 20.75))
+        monkeypatch.setattr(accounting_cli, "perf_counter", lambda: next(ticks), raising=False)
+        traces = []
+        for _ in range(2):
+            assert accounting_cli.accounting_command(args, argparse.ArgumentParser()) == 1
+            captured = capsys.readouterr()
+            assert canary not in captured.out+captured.err
+            assert "synthetic-secret-canary" not in captured.out+captured.err
+>           output, log = json.loads(captured.out), json.loads(captured.err)
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_accounting_cli.py:63: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\__init__.py:352: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:345: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <json.decoder.JSONDecoder object at 0x00000263891CC050>, s = '', idx = 0
+
+    def raw_decode(self, s, idx=0):
+        """Decode a JSON document from ``s`` (a ``str`` beginning with
+        a JSON document) and return a 2-tuple of the Python
+        representation and the index in ``s`` where the document ended.
+    
+        This can be used to decode a JSON document from a string that may
+        have extraneous data at the end.
+    
+        """
+        try:
+            obj, end = self.scan_once(s, idx)
+        except StopIteration as err:
+>           raise JSONDecodeError("Expecting value", s, err.value) from None
+E           json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:363: JSONDecodeError
+_ test_failed_accounting_retains_identity_trace_duration_and_safe_type[before_claim] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002638E51EB10>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-224/test_failed_accounting_retains1')
+capsys = <_pytest.capture.CaptureFixture object at 0x000002638E644550>
+phase = 'before_claim'
+
+    @pytest.mark.parametrize("phase", ["admission", "before_claim", "publication", "completion", "status"])
+    def test_failed_accounting_retains_identity_trace_duration_and_safe_type(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], phase: str,
+    ) -> None:
+        canary = "SYNTHETIC private driver payload"
+        source = tmp_path/"command.json"
+        source.write_text("{}", encoding="utf-8")
+        args = argparse.Namespace(command="portfolio-accounting-status" if phase == "status" else "portfolio-accounting",
+            command_file=str(source), run_id="known-run" if phase == "status" else None,
+            key="synthetic-key", max_attempts=3, elapsed_seconds=600, lease_seconds=30,
+            backoff_seconds=0, limit=1)
+        monkeypatch.setenv("TS_DB_PASSWORD", "synthetic-secret-canary")
+        engine, store = MagicMock(), MagicMock()
+        store.admit_operation.return_value = "known-run"
+        store.status.return_value = {"definition": DEFINITION}
+        if phase == "admission":
+            store.admit_operation.side_effect = RuntimeError(canary)
+        if phase == "status":
+            store.status.side_effect = RuntimeError(canary)
+        claim = Claim("known-run", "known-request", "known-attempt", "known-completion",
+            "portfolio.accounting", 0, datetime.now(UTC)+timedelta(seconds=30))
+        class FailedRuntime:
+            def __init__(self, value: object) -> None:
+                assert value is store
+                self.active_claim = claim if phase in {"publication", "completion"} else None
+            def tick(self, *args: Any) -> None:
+                raise RuntimeError(canary)
+        monkeypatch.setattr(accounting_cli, "load_settings", lambda: Settings(environment=DeploymentEnvironment.TEST))
+        monkeypatch.setattr(accounting_cli, "open_engine", lambda *_: engine)
+        monkeypatch.setattr(accounting_cli, "verify_database", lambda *_: None)
+        for name in ("LocalCAS", "MarketCapability", "build_plan_store", "ApprovalStore",
+            "ApprovalPolicyStore", "FillStore", "OpeningStore", "ExecutionPolicyStore", "PortfolioStore", "AccountingStore"):
+            monkeypatch.setattr(accounting_cli, name, lambda *_, **__: object())
+        monkeypatch.setattr(accounting_cli, "PostgresRuntime", lambda *_, **__: store)
+        monkeypatch.setattr(accounting_cli, "Runtime", FailedRuntime)
+        ticks = iter((10.0, 10.75, 20.0, 20.75))
+        monkeypatch.setattr(accounting_cli, "perf_counter", lambda: next(ticks), raising=False)
+        traces = []
+        for _ in range(2):
+            assert accounting_cli.accounting_command(args, argparse.ArgumentParser()) == 1
+            captured = capsys.readouterr()
+            assert canary not in captured.out+captured.err
+            assert "synthetic-secret-canary" not in captured.out+captured.err
+>           output, log = json.loads(captured.out), json.loads(captured.err)
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_accounting_cli.py:63: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\__init__.py:352: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:345: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <json.decoder.JSONDecoder object at 0x00000263891CC050>, s = '', idx = 0
+
+    def raw_decode(self, s, idx=0):
+        """Decode a JSON document from ``s`` (a ``str`` beginning with
+        a JSON document) and return a 2-tuple of the Python
+        representation and the index in ``s`` where the document ended.
+    
+        This can be used to decode a JSON document from a string that may
+        have extraneous data at the end.
+    
+        """
+        try:
+            obj, end = self.scan_once(s, idx)
+        except StopIteration as err:
+>           raise JSONDecodeError("Expecting value", s, err.value) from None
+E           json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:363: JSONDecodeError
+_ test_failed_accounting_retains_identity_trace_duration_and_safe_type[publication] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002638E601C70>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-224/test_failed_accounting_retains2')
+capsys = <_pytest.capture.CaptureFixture object at 0x000002638E645090>
+phase = 'publication'
+
+    @pytest.mark.parametrize("phase", ["admission", "before_claim", "publication", "completion", "status"])
+    def test_failed_accounting_retains_identity_trace_duration_and_safe_type(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], phase: str,
+    ) -> None:
+        canary = "SYNTHETIC private driver payload"
+        source = tmp_path/"command.json"
+        source.write_text("{}", encoding="utf-8")
+        args = argparse.Namespace(command="portfolio-accounting-status" if phase == "status" else "portfolio-accounting",
+            command_file=str(source), run_id="known-run" if phase == "status" else None,
+            key="synthetic-key", max_attempts=3, elapsed_seconds=600, lease_seconds=30,
+            backoff_seconds=0, limit=1)
+        monkeypatch.setenv("TS_DB_PASSWORD", "synthetic-secret-canary")
+        engine, store = MagicMock(), MagicMock()
+        store.admit_operation.return_value = "known-run"
+        store.status.return_value = {"definition": DEFINITION}
+        if phase == "admission":
+            store.admit_operation.side_effect = RuntimeError(canary)
+        if phase == "status":
+            store.status.side_effect = RuntimeError(canary)
+        claim = Claim("known-run", "known-request", "known-attempt", "known-completion",
+            "portfolio.accounting", 0, datetime.now(UTC)+timedelta(seconds=30))
+        class FailedRuntime:
+            def __init__(self, value: object) -> None:
+                assert value is store
+                self.active_claim = claim if phase in {"publication", "completion"} else None
+            def tick(self, *args: Any) -> None:
+                raise RuntimeError(canary)
+        monkeypatch.setattr(accounting_cli, "load_settings", lambda: Settings(environment=DeploymentEnvironment.TEST))
+        monkeypatch.setattr(accounting_cli, "open_engine", lambda *_: engine)
+        monkeypatch.setattr(accounting_cli, "verify_database", lambda *_: None)
+        for name in ("LocalCAS", "MarketCapability", "build_plan_store", "ApprovalStore",
+            "ApprovalPolicyStore", "FillStore", "OpeningStore", "ExecutionPolicyStore", "PortfolioStore", "AccountingStore"):
+            monkeypatch.setattr(accounting_cli, name, lambda *_, **__: object())
+        monkeypatch.setattr(accounting_cli, "PostgresRuntime", lambda *_, **__: store)
+        monkeypatch.setattr(accounting_cli, "Runtime", FailedRuntime)
+        ticks = iter((10.0, 10.75, 20.0, 20.75))
+        monkeypatch.setattr(accounting_cli, "perf_counter", lambda: next(ticks), raising=False)
+        traces = []
+        for _ in range(2):
+            assert accounting_cli.accounting_command(args, argparse.ArgumentParser()) == 1
+            captured = capsys.readouterr()
+            assert canary not in captured.out+captured.err
+            assert "synthetic-secret-canary" not in captured.out+captured.err
+>           output, log = json.loads(captured.out), json.loads(captured.err)
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_accounting_cli.py:63: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\__init__.py:352: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:345: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <json.decoder.JSONDecoder object at 0x00000263891CC050>, s = '', idx = 0
+
+    def raw_decode(self, s, idx=0):
+        """Decode a JSON document from ``s`` (a ``str`` beginning with
+        a JSON document) and return a 2-tuple of the Python
+        representation and the index in ``s`` where the document ended.
+    
+        This can be used to decode a JSON document from a string that may
+        have extraneous data at the end.
+    
+        """
+        try:
+            obj, end = self.scan_once(s, idx)
+        except StopIteration as err:
+>           raise JSONDecodeError("Expecting value", s, err.value) from None
+E           json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:363: JSONDecodeError
+_ test_failed_accounting_retains_identity_trace_duration_and_safe_type[completion] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002638E62CE20>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-224/test_failed_accounting_retains3')
+capsys = <_pytest.capture.CaptureFixture object at 0x000002638E51F5C0>
+phase = 'completion'
+
+    @pytest.mark.parametrize("phase", ["admission", "before_claim", "publication", "completion", "status"])
+    def test_failed_accounting_retains_identity_trace_duration_and_safe_type(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], phase: str,
+    ) -> None:
+        canary = "SYNTHETIC private driver payload"
+        source = tmp_path/"command.json"
+        source.write_text("{}", encoding="utf-8")
+        args = argparse.Namespace(command="portfolio-accounting-status" if phase == "status" else "portfolio-accounting",
+            command_file=str(source), run_id="known-run" if phase == "status" else None,
+            key="synthetic-key", max_attempts=3, elapsed_seconds=600, lease_seconds=30,
+            backoff_seconds=0, limit=1)
+        monkeypatch.setenv("TS_DB_PASSWORD", "synthetic-secret-canary")
+        engine, store = MagicMock(), MagicMock()
+        store.admit_operation.return_value = "known-run"
+        store.status.return_value = {"definition": DEFINITION}
+        if phase == "admission":
+            store.admit_operation.side_effect = RuntimeError(canary)
+        if phase == "status":
+            store.status.side_effect = RuntimeError(canary)
+        claim = Claim("known-run", "known-request", "known-attempt", "known-completion",
+            "portfolio.accounting", 0, datetime.now(UTC)+timedelta(seconds=30))
+        class FailedRuntime:
+            def __init__(self, value: object) -> None:
+                assert value is store
+                self.active_claim = claim if phase in {"publication", "completion"} else None
+            def tick(self, *args: Any) -> None:
+                raise RuntimeError(canary)
+        monkeypatch.setattr(accounting_cli, "load_settings", lambda: Settings(environment=DeploymentEnvironment.TEST))
+        monkeypatch.setattr(accounting_cli, "open_engine", lambda *_: engine)
+        monkeypatch.setattr(accounting_cli, "verify_database", lambda *_: None)
+        for name in ("LocalCAS", "MarketCapability", "build_plan_store", "ApprovalStore",
+            "ApprovalPolicyStore", "FillStore", "OpeningStore", "ExecutionPolicyStore", "PortfolioStore", "AccountingStore"):
+            monkeypatch.setattr(accounting_cli, name, lambda *_, **__: object())
+        monkeypatch.setattr(accounting_cli, "PostgresRuntime", lambda *_, **__: store)
+        monkeypatch.setattr(accounting_cli, "Runtime", FailedRuntime)
+        ticks = iter((10.0, 10.75, 20.0, 20.75))
+        monkeypatch.setattr(accounting_cli, "perf_counter", lambda: next(ticks), raising=False)
+        traces = []
+        for _ in range(2):
+            assert accounting_cli.accounting_command(args, argparse.ArgumentParser()) == 1
+            captured = capsys.readouterr()
+            assert canary not in captured.out+captured.err
+            assert "synthetic-secret-canary" not in captured.out+captured.err
+>           output, log = json.loads(captured.out), json.loads(captured.err)
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_accounting_cli.py:63: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\__init__.py:352: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:345: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <json.decoder.JSONDecoder object at 0x00000263891CC050>, s = '', idx = 0
+
+    def raw_decode(self, s, idx=0):
+        """Decode a JSON document from ``s`` (a ``str`` beginning with
+        a JSON document) and return a 2-tuple of the Python
+        representation and the index in ``s`` where the document ended.
+    
+        This can be used to decode a JSON document from a string that may
+        have extraneous data at the end.
+    
+        """
+        try:
+            obj, end = self.scan_once(s, idx)
+        except StopIteration as err:
+>           raise JSONDecodeError("Expecting value", s, err.value) from None
+E           json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:363: JSONDecodeError
+_ test_failed_accounting_retains_identity_trace_duration_and_safe_type[status] _
+
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x000002638E62D590>
+tmp_path = WindowsPath('C:/Users/tanghulu/AppData/Local/Temp/pytest-of-tanghulu/pytest-224/test_failed_accounting_retains4')
+capsys = <_pytest.capture.CaptureFixture object at 0x000002638E51FCE0>
+phase = 'status'
+
+    @pytest.mark.parametrize("phase", ["admission", "before_claim", "publication", "completion", "status"])
+    def test_failed_accounting_retains_identity_trace_duration_and_safe_type(
+        monkeypatch: pytest.MonkeyPatch, tmp_path: Path, capsys: pytest.CaptureFixture[str], phase: str,
+    ) -> None:
+        canary = "SYNTHETIC private driver payload"
+        source = tmp_path/"command.json"
+        source.write_text("{}", encoding="utf-8")
+        args = argparse.Namespace(command="portfolio-accounting-status" if phase == "status" else "portfolio-accounting",
+            command_file=str(source), run_id="known-run" if phase == "status" else None,
+            key="synthetic-key", max_attempts=3, elapsed_seconds=600, lease_seconds=30,
+            backoff_seconds=0, limit=1)
+        monkeypatch.setenv("TS_DB_PASSWORD", "synthetic-secret-canary")
+        engine, store = MagicMock(), MagicMock()
+        store.admit_operation.return_value = "known-run"
+        store.status.return_value = {"definition": DEFINITION}
+        if phase == "admission":
+            store.admit_operation.side_effect = RuntimeError(canary)
+        if phase == "status":
+            store.status.side_effect = RuntimeError(canary)
+        claim = Claim("known-run", "known-request", "known-attempt", "known-completion",
+            "portfolio.accounting", 0, datetime.now(UTC)+timedelta(seconds=30))
+        class FailedRuntime:
+            def __init__(self, value: object) -> None:
+                assert value is store
+                self.active_claim = claim if phase in {"publication", "completion"} else None
+            def tick(self, *args: Any) -> None:
+                raise RuntimeError(canary)
+        monkeypatch.setattr(accounting_cli, "load_settings", lambda: Settings(environment=DeploymentEnvironment.TEST))
+        monkeypatch.setattr(accounting_cli, "open_engine", lambda *_: engine)
+        monkeypatch.setattr(accounting_cli, "verify_database", lambda *_: None)
+        for name in ("LocalCAS", "MarketCapability", "build_plan_store", "ApprovalStore",
+            "ApprovalPolicyStore", "FillStore", "OpeningStore", "ExecutionPolicyStore", "PortfolioStore", "AccountingStore"):
+            monkeypatch.setattr(accounting_cli, name, lambda *_, **__: object())
+        monkeypatch.setattr(accounting_cli, "PostgresRuntime", lambda *_, **__: store)
+        monkeypatch.setattr(accounting_cli, "Runtime", FailedRuntime)
+        ticks = iter((10.0, 10.75, 20.0, 20.75))
+        monkeypatch.setattr(accounting_cli, "perf_counter", lambda: next(ticks), raising=False)
+        traces = []
+        for _ in range(2):
+            assert accounting_cli.accounting_command(args, argparse.ArgumentParser()) == 1
+            captured = capsys.readouterr()
+            assert canary not in captured.out+captured.err
+            assert "synthetic-secret-canary" not in captured.out+captured.err
+>           output, log = json.loads(captured.out), json.loads(captured.err)
+                                                    ^^^^^^^^^^^^^^^^^^^^^^^^
+
+tests\test_accounting_cli.py:63: 
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\__init__.py:352: in loads
+    return _default_decoder.decode(s)
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:345: in decode
+    obj, end = self.raw_decode(s, idx=_w(s, 0).end())
+               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+_ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _
+
+self = <json.decoder.JSONDecoder object at 0x00000263891CC050>, s = '', idx = 0
+
+    def raw_decode(self, s, idx=0):
+        """Decode a JSON document from ``s`` (a ``str`` beginning with
+        a JSON document) and return a 2-tuple of the Python
+        representation and the index in ``s`` where the document ended.
+    
+        This can be used to decode a JSON document from a string that may
+        have extraneous data at the end.
+    
+        """
+        try:
+            obj, end = self.scan_once(s, idx)
+        except StopIteration as err:
+>           raise JSONDecodeError("Expecting value", s, err.value) from None
+E           json.decoder.JSONDecodeError: Expecting value: line 1 column 1 (char 0)
+
+C:\Users\tanghulu\AppData\Roaming\uv\python\cpython-3.14.7-windows-x86_64-none\Lib\json\decoder.py:363: JSONDecodeError
+=========================== short test summary info ===========================
+FAILED tests/test_accounting_cli.py::test_failed_accounting_retains_identity_trace_duration_and_safe_type[admission]
+FAILED tests/test_accounting_cli.py::test_failed_accounting_retains_identity_trace_duration_and_safe_type[before_claim]
+FAILED tests/test_accounting_cli.py::test_failed_accounting_retains_identity_trace_duration_and_safe_type[publication]
+FAILED tests/test_accounting_cli.py::test_failed_accounting_retains_identity_trace_duration_and_safe_type[completion]
+FAILED tests/test_accounting_cli.py::test_failed_accounting_retains_identity_trace_duration_and_safe_type[status]
+5 failed in 1.29s

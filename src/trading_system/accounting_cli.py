@@ -5,6 +5,8 @@ import json
 import sys
 from pathlib import Path
 from threading import Event
+from time import perf_counter
+from uuid import uuid4
 
 from sqlalchemy import text
 
@@ -18,7 +20,7 @@ from trading_system.platform.cas import LocalCAS
 from trading_system.platform.clock import SystemClock
 from trading_system.platform.config import load_settings
 from trading_system.platform.database import open_engine, verify_database
-from trading_system.platform.observability import StructuredLogger
+from trading_system.platform.observability import StructuredLogger, TraceContext
 from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
 from trading_system.portfolio.accounting_contracts import DEFINITION, OPERATION
 from trading_system.portfolio.infrastructure import PortfolioStore
@@ -47,19 +49,23 @@ def accounting_command(args: argparse.Namespace, parser: argparse.ArgumentParser
     if not readonly and (args.limit is None or args.limit < 1):
         parser.error("Explicit positive limit required")
     engine = None
+    started, trace_id = perf_counter(), str(uuid4())
+    run = args.run_id
+    runtime: Runtime | None = None
+    clock, secrets = SystemClock(), EnvironmentSecrets()
+    logger = StructuredLogger(sys.stderr, clock, SecretRedactor())
     try:
-        settings, secrets, clock = load_settings(), EnvironmentSecrets(), SystemClock()
+        settings = load_settings()
         if settings.environment.value != "TEST":
             raise ValueError("SYNTHETIC TEST only")
         redactor = SecretRedactor((secrets.get("TS_DB_PASSWORD"),))
+        logger = StructuredLogger(sys.stderr, clock, redactor)
         engine = open_engine(settings, secrets)
         with engine.connect() as c:
             verify_database(c, settings)
         cas = LocalCAS(settings.storage_path / "objects")
         market = MarketCapability(cas, "TEST")
-        plans = build_plan_store(
-            engine, cas, clock, StructuredLogger(sys.stderr, clock, redactor), redactor
-        )
+        plans = build_plan_store(engine, cas, clock, logger, redactor)
         approvals = ApprovalStore(
             engine,
             cas,
@@ -83,7 +89,6 @@ def accounting_command(args: argparse.Namespace, parser: argparse.ArgumentParser
         store = PostgresRuntime(
             engine, "TEST", definitions=frozenset({DEFINITION}), capabilities={OPERATION: cap}
         )
-        run = args.run_id
         if submitting:
             run = store.admit_operation(
                 args.key,
@@ -101,8 +106,9 @@ def accounting_command(args: argparse.Namespace, parser: argparse.ArgumentParser
         if run is None or store.status(run)["definition"] != DEFINITION:
             raise ValueError("Exact accounting workflow required")
         if not readonly:
+            runtime = Runtime(store)
             for _ in range(args.limit):
-                if Runtime(store).tick(run, clock.now(), Event()) is None:
+                if runtime.tick(run, clock.now(), Event()) is None:
                     break
         status = store.status(run)
         with engine.begin() as c:
@@ -114,12 +120,28 @@ def accounting_command(args: argparse.Namespace, parser: argparse.ArgumentParser
         print(json.dumps({"workflow": status, "accounting": results}, default=str))
         return 0 if status["state"] == "SUCCEEDED" else 2
     except Exception as exc:
+        claim = runtime.active_claim if runtime is not None else None
+        context = TraceContext(
+            trace_id, run, claim.request_id if claim else None, claim.attempt_id if claim else None
+        )
+        logger.emit(
+            "portfolio",
+            args.command,
+            context,
+            failure_category="PORTFOLIO_ACCOUNTING_FAILED",
+            duration=perf_counter() - started,
+            details={"error_type": type(exc).__name__},
+        )
         print(
             json.dumps(
                 {
                     "ok": False,
                     "failure_category": "PORTFOLIO_ACCOUNTING_FAILED",
                     "error_type": type(exc).__name__,
+                    "trace_id": trace_id,
+                    "workflow_run_id": run,
+                    "request_id": context.request_id,
+                    "attempt_id": context.attempt_id,
                 }
             )
         )
