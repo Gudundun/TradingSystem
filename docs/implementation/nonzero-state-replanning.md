@@ -131,3 +131,23 @@ Portfolio Run fence 在跨 Owner Policy 读取前取得，不代表当前资格�
 各批为分别实际运行，不合并成一次全量通过。上述金融规则、锁顺序/模式、DTO/迁移/CLI 与集成测试改动归 Sol；DeepSeek 原两文件在接收后仍保持原字节，没有将 Sol 的并发返工转归分包。未启用真实市场数据、账户、资金、生产 AUTO、收费模型或 T17。当前尚未有最终固定候选独审/远端 CI/Premerge 结论，下一步仅按原授权完成这些门。
 
 T17 后续研究可复用的入口与未验收故障面见[操作说明末节](../development/nonzero-replanning.md#限制与研究接口)；该信息不构成启动授权。旧研究链任意跨数据库会话时区重算仍未声称修复；本阶段保证已发布 Ledger 历史重建与新版本规划入口，实际投资价值 UNKNOWN。模型后端构建、有效档位、token/费用/可靠总耗时仍 UNKNOWN。
+
+## R01 实现外完整两轴审核
+
+固定 base=`94cc8aa63b131d7880de3b375974eaeace06e6a2`，固定实现候选=`e5a5328878061e2c6aa79bff86e8af1d4bad8b70`，完整三点差异70文件、4提交。两位审核者均未参与实现，平台实际 codex/gpt-6.1-sol/reasoningEffort=medium/serviceTier=default；各自隔离目录首尾 clean，亲读全部相关源码/契约/测试/迁移/原始回执及直接任务，未以摘要代替源码。均复用已保存测试，未独立重跑 PG/单元；实际新跑的只读 Git 检查与证据边界见原报告。
+
+Standards：**PASS_WITH_LIMITS**，无尚未处置的源码硬规范发现、无 Fowler heuristic。保留 **S-H01/P2 历史授权范围偏差**：早期 r0–r2 默认 helper 在当时 clone+平台隔离范围之外创建本任务全新 TEST 目录；后续专用 runtime 授权与路径已纠正，不追溯授权、不擅自清理。原[报告](evidence/nonzero-r01-standards-report.md)及[简报](evidence/nonzero-r01-standards-brief.md)按平台原文保存，不改原发现/原路径。
+
+<t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3Ad42d24aa-9156-4667-b75a-1ba29b8de0cc%3Adelegate-task%3Anonzero-r01-standards-20261030-01>
+
+Spec：**PASS_WITH_LIMITS**，missing/partial、scope creep、错误实现三类检查未形成有源码反例支持的发现，无修复项。仅本阶段 SYNTHETIC/TEST/SHADOW，不代表 T17、真实投资、远端 CI/PR/Premerge。原[报告](evidence/nonzero-r01-spec-report.md)及[简报](evidence/nonzero-r01-spec-brief.md)按平台原文保存。
+
+<t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3Ad42d24aa-9156-4667-b75a-1ba29b8de0cc%3Adelegate-task%3Anonzero-r01-spec-20261030-01>
+
+主执行已分别通过 thread read 读取完整原报告，核对实际父子/隔离/输入SHA/首尾状态及完整覆盖，接受各轴原结论，不把聊天完成当验收。两轴分开：Standards 保留1项历史偏差，Spec 无阻断发现；不相互抵消、不将复用测试冒称独立实跑。
+
+本次审核后只新增四份原始简报/报告及本接续段，源码、测试、迁移、依赖、配置、工作流和入口均未修改；主执行用 Git 差异核对该文档增量不改变规格/授权/完成范围。R01 原报告仍绑定 e5a5328，不冒称与后续文档提交 SHA 相同。后续 PR HEAD 的审核适用性以这一确切文档增量及 Git 源码树一致性为依据记录，完整 CI 必须运行于实际交付 HEAD，不移用任何旧SHA。
+
+当前阶段继续：将该文档证据提交后按已授权范围 push/创建PR并立即link；等待实际新HEAD全CI，再只读核对 current main/HEAD/checks/review/mergeability 并完成 Premerge。未授权 Merge/清理/归档/T17。远端当前状态、最终 Premerge 与精确新SHA以本任务 PR 正文/最终回执为准；此段不预先宣布成功。
+
+模型表现与后续分配建议（仅研究）：DeepSeek 固定纯计算实现/独立性质测试有效，发现 Sol 冻结公式错误，仅自行修正格式/导入；两交付文件整合后原字节保持。Sol 契约公式、时间/精度 fixture、跨 Owner 并发锁与测试目录返工分别保留。后续固定内聚计算包可继续采用 High，Owner/PIT/并发/迁移及最终验收仍由 Sol 承担；不据本样本推定真实金融研究能力或费用节省。
