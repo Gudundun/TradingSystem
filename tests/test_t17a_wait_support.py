@@ -15,6 +15,7 @@ from tests.t17a_support import (
     RUNTIME_ROOT,
     SOURCE_ROOT,
     ClusterError,
+    _authorized_runtime_root,
     _load_environment,
     _runner_temp,
     _safe_process,
@@ -47,6 +48,32 @@ def test_runner_temp_must_be_the_single_authorized_root(tmp_path: Path) -> None:
         with pytest.raises(ClusterError, match="authorized"):
             with cluster():
                 pass
+
+
+def test_authorized_runtime_root_platform_branch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests import t17a_support
+
+    with pytest.raises(ClusterError, match="required"):
+        _authorized_runtime_root({}, "posix")
+    windows_root = tmp_path / "windows-runtime"
+    windows_root.mkdir()
+    monkeypatch.setattr(t17a_support, "RUNTIME_ROOT", windows_root)
+    assert _authorized_runtime_root({"RUNNER_TEMP": str(windows_root)}, "nt") == windows_root
+    other = tmp_path / "other-runtime"
+    other.mkdir()
+    with pytest.raises(ClusterError, match="authorized"):
+        _authorized_runtime_root({"RUNNER_TEMP": str(other)}, "nt")
+
+    authorized = tmp_path / "linux-runtime"
+    authorized.mkdir()
+    monkeypatch.setattr(t17a_support, "SOURCE_ROOT", tmp_path / "source")
+    assert _authorized_runtime_root({"RUNNER_TEMP": str(authorized)}, "posix") == authorized
+    with pytest.raises(ClusterError, match="separate"):
+        _authorized_runtime_root({"RUNNER_TEMP": str(tmp_path)}, "posix")
+    with pytest.raises(ClusterError, match="Unsupported"):
+        _authorized_runtime_root({"RUNNER_TEMP": str(authorized)}, "java")
 
 
 def test_cluster_creation_uses_new_unique_child_without_touching_existing(

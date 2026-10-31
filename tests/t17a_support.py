@@ -53,6 +53,21 @@ def _inside(path: Path, root: Path) -> bool:
     return path == root or root in path.parents
 
 
+def _authorized_runtime_root(environment: Mapping[str, str], platform: str | None = None) -> Path:
+    """Accept only the fixed Windows root or an explicit safe CI root on Linux."""
+    root = _runner_temp(environment)
+    current = os.name if platform is None else platform
+    if current == "nt":
+        authorized = RUNTIME_ROOT.resolve(strict=True)
+        if root != authorized:
+            raise ClusterError("RUNNER_TEMP must be the authorized T17-A runtime root")
+    elif current == "posix":
+        _check_source_separation(root)
+    else:
+        raise ClusterError("Unsupported platform for T17-A runtime root")
+    return root
+
+
 def _check_source_separation(root: Path) -> None:
     source = SOURCE_ROOT.resolve()
     if _inside(root, source) or _inside(source, root):
@@ -241,11 +256,7 @@ def _provision_test_cluster(
 def cluster(revision: str = "head") -> Iterator[dict[str, str]]:
     """Provision one dedicated TEST cluster, migrate it, and return its full env."""
     environment = _protected_environment()
-    parent = _runner_temp(environment)
-    if parent.resolve(strict=True) != RUNTIME_ROOT.resolve(strict=True):
-        raise ClusterError("RUNNER_TEMP must be the authorized T17-A runtime root")
-    if not parent.is_dir() or parent.is_symlink() or parent.is_junction():
-        raise ClusterError("Authorized runtime root must be a real directory")
+    parent = _authorized_runtime_root(environment)
     identity = uuid4()
     root = parent / ("cluster-" + str(identity))
     if root.exists():

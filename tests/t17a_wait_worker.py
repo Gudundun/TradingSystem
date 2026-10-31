@@ -11,11 +11,12 @@ import argparse
 import json
 import os
 import sys
+import time
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from threading import Event
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from sqlalchemy import Engine, event
 
@@ -37,12 +38,24 @@ from trading_system.workflow.infrastructure import PostgresRuntime
 
 MAX_PACKET_BYTES = 64 * 1024
 OPERATIONS = frozenset({"SUBMIT", "STATUS", "DISPOSE", "CANCEL", "RESUME"})
-FAULTS = frozenset({"NONE", "AFTER_ADMISSION", "BEFORE_PUBLICATION", "AFTER_PUBLICATION"})
+FAULTS = frozenset(
+    {
+        "NONE",
+        "AFTER_ADMISSION",
+        "HOLD_AFTER_CLOSE",
+        "BEFORE_PUBLICATION",
+        "AFTER_PUBLICATION",
+    }
+)
 PACKET_KEYS = frozenset({"operation", "payload", "now", "fault", "result_path"})
 
 
 class WorkerError(RuntimeError):
     """The packet or invocation is outside the finite test contract."""
+
+
+class _TestClockOwner(Protocol):
+    __dict__: dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -51,7 +64,7 @@ class Owned:
     waits: WaitStore
     approvals: ApprovalStore
     runtime: PostgresRuntime
-    clocks: tuple[object, ...]
+    clocks: tuple[_TestClockOwner, ...]
 
 
 def _root() -> Path:
@@ -114,6 +127,21 @@ def _write(path: Path, value: dict[str, Any]) -> None:
         os.fsync(stream.fileno())
 
 
+def _hold_after_close(packet: dict[str, Any]) -> None:
+    """Hold a real process after its committed closure for a competing process."""
+    result = Path(str(packet["result_path"]))
+    marker = result.with_name(result.name + ".hold")
+    release = result.with_name(result.name + ".release")
+    descriptor = os.open(marker, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    os.close(descriptor)
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        if release.is_file():
+            return
+        time.sleep(0.05)
+    raise WorkerError("Timed out holding a committed wait closure")
+
+
 def compose() -> Owned:
     settings = load_settings()
     if settings.environment.value != "TEST":
@@ -150,7 +178,7 @@ def compose() -> Owned:
         # a future-dated @2 Plan is rejected by the database wall clock. Market
         # is included because target-opening policy resolves its calendar there.
         clock_owners = tuple(
-            owner
+            cast(_TestClockOwner, owner)
             for owner in (
                 plans,
                 plans.planning,
@@ -175,43 +203,37 @@ def _admit(owned: Owned, wait_id: str, payload: dict[str, Any], now: datetime) -
             fixed_test_time=True,
             capabilities={OPERATION: adapter},
         )
-        return cast(
-            str,
-            store.admit_operation(
-                "approval-wait:" + wait_id,
-                DEFINITION,
-                OPERATION,
-                command,
-                ExecutionPolicy(
-                    payload["max_attempts"],
-                    payload["elapsed_seconds"],
-                    payload["lease_seconds"],
-                    payload["backoff_seconds"],
-                ),
-                now,
+        return store.admit_operation(
+            "approval-wait:" + wait_id,
+            DEFINITION,
+            OPERATION,
+            command,
+            ExecutionPolicy(
+                payload["max_attempts"],
+                payload["elapsed_seconds"],
+                payload["lease_seconds"],
+                payload["backoff_seconds"],
             ),
+            now,
         )
 
     waits = owned.waits
-    original = waits.authority._now
-
-    def fixed(_connection: object) -> datetime:
-        return now
-
-    waits.authority._now = fixed
+    original = waits.authority.__dict__.get("_now")
+    waits.authority.__dict__["_now"] = lambda _connection: now
     try:
-        return cast(
-            str,
-            waits.dispose(
-                {
-                    "wait_id": wait_id,
-                    "disposition": payload["disposition"],
-                },
-                callback,
-            )["workflow_run_id"],
+        result = waits.dispose(
+            {
+                "wait_id": wait_id,
+                "disposition": payload["disposition"],
+            },
+            callback,
         )
+        return cast(str, result["workflow_run_id"])
     finally:
-        waits.authority._now = original
+        if original is None:
+            waits.authority.__dict__.pop("_now", None)
+        else:
+            waits.authority.__dict__["_now"] = original
 
 
 def _resume(owned: Owned, payload: dict[str, Any], now: datetime, fault: str) -> dict[str, Any]:
@@ -247,7 +269,7 @@ def _resume(owned: Owned, payload: dict[str, Any], now: datetime, fault: str) ->
             "completed": False,
         }
     Runtime(owned.runtime).tick(run_id, now, Event())
-    return cast(dict[str, Any], owned.runtime.status(run_id))
+    return owned.runtime.status(run_id)
 
 
 def _execute_unclocked(owned: Owned, packet: dict[str, Any], now: datetime) -> dict[str, Any]:
@@ -255,21 +277,27 @@ def _execute_unclocked(owned: Owned, packet: dict[str, Any], now: datetime) -> d
     payload = packet["payload"]
     fault = packet["fault"]
     if operation == "SUBMIT":
-        result = cast(dict[str, Any], owned.waits.submit(payload))
+        result = owned.waits.submit(payload)
     elif operation == "STATUS":
-        result = cast(dict[str, Any], owned.waits.status(payload["wait_id"]))
+        result = owned.waits.status(payload["wait_id"])
     elif operation == "CANCEL":
-        result = cast(dict[str, Any], owned.waits.cancel(payload))
+        result = owned.waits.cancel(payload)
+        if fault == "HOLD_AFTER_CLOSE":
+            _hold_after_close(packet)
     elif operation == "DISPOSE":
         _admit(owned, payload["wait_id"], payload, now)
         if fault == "AFTER_ADMISSION":
             return {"wait_id": payload["wait_id"], "admission": "COMMITTED"}
-        result = cast(dict[str, Any], owned.waits.status(payload["wait_id"]))
+        if fault == "HOLD_AFTER_CLOSE":
+            _hold_after_close(packet)
+        result = owned.waits.status(payload["wait_id"])
     else:
         return _resume(owned, payload, now, fault)
     if fault == "AFTER_ADMISSION" and operation == "SUBMIT":
         return {"wait_id": result["wait_id"], "submission": "COMMITTED"}
-    if fault != "NONE":
+    if fault == "HOLD_AFTER_CLOSE" and operation not in {"DISPOSE", "CANCEL"}:
+        raise WorkerError("Fault is invalid for this operation")
+    if fault not in {"NONE", "HOLD_AFTER_CLOSE"}:
         raise WorkerError("Fault is invalid for this operation")
     return result
 
@@ -277,19 +305,18 @@ def _execute_unclocked(owned: Owned, packet: dict[str, Any], now: datetime) -> d
 def _execute(owned: Owned, packet: dict[str, Any], now: datetime) -> dict[str, Any]:
     # Every operation, including original publication and recovery, uses the
     # packet's explicit TEST instant. Production clock semantics stay untouched.
-    owners = (owned.waits.authority, *owned.clocks)
-    originals = tuple(owner._now for owner in owners)
-
-    def fixed(_connection: object) -> datetime:
-        return now
-
+    owners: tuple[_TestClockOwner, ...] = (owned.waits.authority, *owned.clocks)
+    originals = tuple(owner.__dict__.get("_now") for owner in owners)
     for owner in owners:
-        owner._now = fixed
+        owner.__dict__["_now"] = lambda _connection: now
     try:
         return _execute_unclocked(owned, packet, now)
     finally:
         for owner, original in zip(owners, originals, strict=True):
-            owner._now = original
+            if original is None:
+                owner.__dict__.pop("_now", None)
+            else:
+                owner.__dict__["_now"] = original
 
 
 def main(argv: list[str] | None = None) -> int:

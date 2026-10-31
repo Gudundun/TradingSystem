@@ -5,12 +5,14 @@ from __future__ import annotations
 import json
 import subprocess
 import sys
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from threading import Barrier
+from threading import Event
 from typing import Any, cast
+from unittest.mock import patch
 from uuid import uuid4
 
 import pytest
@@ -20,8 +22,10 @@ from tests.private_process import require_private_result
 from tests.t17a_support import SOURCE_ROOT, cluster
 from tests.test_nonzero_replanning_integration import Chain
 from tests.test_pcr_integration import Harness as PlanHarness
-from tests.test_research_integration import ACTOR, ResearchHarness
+from tests.test_research_integration import ACTOR, BUDGET, ResearchHarness
 from trading_system.approval.authorization.infrastructure import ApprovalStore
+from trading_system.approval.contracts import DEFINITION as APPROVAL_DEFINITION
+from trading_system.approval.contracts import OPERATION as APPROVAL_OPERATION
 from trading_system.approval.wait.infrastructure import WaitStore
 from trading_system.governance.approval.infrastructure import (
     ApprovalPolicyStore,
@@ -38,17 +42,19 @@ from trading_system.platform.config import load_settings
 from trading_system.platform.database import open_engine
 from trading_system.platform.local_operator import local_principal
 from trading_system.platform.secrets import EnvironmentSecrets
+from trading_system.workflow.application import Runtime
+from trading_system.workflow.infrastructure import PostgresRuntime
 
 pytestmark = pytest.mark.integration
 
 
-@pytest.fixture(scope="module")  # type: ignore[untyped-decorator]
+@pytest.fixture(scope="module")
 def wait_env() -> Iterator[dict[str, str]]:
     with cluster("head") as environment:
         yield environment
 
 
-@pytest.fixture  # type: ignore[untyped-decorator]
+@pytest.fixture
 def research(
     wait_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
 ) -> Iterator[ResearchHarness]:
@@ -76,13 +82,22 @@ class WaitCase:
     command: dict[str, Any]
 
 
+@dataclass(frozen=True)
+class StartedWorker:
+    process: subprocess.Popen[str]
+    directory: Path
+    result_path: Path
+    label: str
+    identity: str
+
+
 def _evidence_dir(environment: dict[str, str]) -> Path:
     path = Path(environment["TS_STORAGE_ROOT"]).parent / "evidence"
     path.mkdir(mode=0o700, exist_ok=True)
     return path
 
 
-def _worker(
+def _start_worker(
     environment: dict[str, str],
     operation: str,
     payload: dict[str, Any],
@@ -90,7 +105,7 @@ def _worker(
     *,
     fault: str = "NONE",
     label: str,
-) -> tuple[subprocess.CompletedProcess[str], dict[str, Any] | None]:
+) -> StartedWorker:
     directory = _evidence_dir(environment)
     identity = str(uuid4())
     packet_path = directory / f"packet-{label}-{identity}.json"
@@ -103,19 +118,63 @@ def _worker(
         "result_path": str(result_path),
     }
     packet_path.write_text(json.dumps(packet, sort_keys=True), encoding="utf-8")
-    process = subprocess.run(
+    process = subprocess.Popen(
         [sys.executable, "-m", "tests.t17a_wait_worker", "--packet", str(packet_path)],
         cwd=SOURCE_ROOT,
         env=environment,
-        capture_output=True,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
         text=True,
-        check=False,
-        timeout=180,
     )
-    (directory / f"stdout-{label}-{identity}.log").write_text(process.stdout, encoding="utf-8")
-    (directory / f"stderr-{label}-{identity}.log").write_text(process.stderr, encoding="utf-8")
-    receipt = json.loads(result_path.read_text(encoding="utf-8")) if result_path.is_file() else None
-    return process, receipt
+    return StartedWorker(process, directory, result_path, label, identity)
+
+
+def _finish_worker(
+    started: StartedWorker,
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Any] | None]:
+    stdout, stderr = started.process.communicate(timeout=180)
+    completed = subprocess.CompletedProcess(
+        started.process.args, started.process.returncode, stdout, stderr
+    )
+    (started.directory / f"stdout-{started.label}-{started.identity}.log").write_text(
+        stdout, encoding="utf-8"
+    )
+    (started.directory / f"stderr-{started.label}-{started.identity}.log").write_text(
+        stderr, encoding="utf-8"
+    )
+    receipt = (
+        json.loads(started.result_path.read_text(encoding="utf-8"))
+        if started.result_path.is_file()
+        else None
+    )
+    return completed, receipt
+
+
+def _worker(
+    environment: dict[str, str],
+    operation: str,
+    payload: dict[str, Any],
+    now: datetime,
+    *,
+    fault: str = "NONE",
+    label: str,
+) -> tuple[subprocess.CompletedProcess[str], dict[str, Any] | None]:
+    return _finish_worker(
+        _start_worker(environment, operation, payload, now, fault=fault, label=label)
+    )
+
+
+def _await_worker_hold(started: StartedWorker) -> Path:
+    hold = started.result_path.with_name(started.result_path.name + ".hold")
+    deadline = time.monotonic() + 120
+    while time.monotonic() < deadline:
+        if hold.is_file():
+            return started.result_path.with_name(started.result_path.name + ".release")
+        if started.process.poll() is not None:
+            process, _receipt = _finish_worker(started)
+            pytest.fail(process.stderr + process.stdout)
+        time.sleep(0.05)
+    pytest.fail("Timed out waiting for the committed-closure hold marker")
 
 
 def _cli(
@@ -182,6 +241,67 @@ def _counts(engine: Engine) -> dict[str, int]:
         }
 
 
+def _assert_no_decision_or_envelope(engine: Engine, identity: str) -> None:
+    with engine.connect() as connection:
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM approval.decisions WHERE id=:id"),
+                {"id": identity},
+            )
+            == 0
+        )
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM approval.envelopes WHERE decision_id=:id"),
+                {"id": identity},
+            )
+            == 0
+        )
+
+
+def _assert_dispose_refused(
+    case: WaitCase, environment: dict[str, str], now: datetime, *, label: str
+) -> None:
+    before = _counts(case.waits.engine)
+    process, receipt = _worker(
+        environment,
+        "DISPOSE",
+        _dispose(case, "APPROVE"),
+        now,
+        label=label,
+    )
+    assert process.returncode == 1, process.stderr + process.stdout
+    assert receipt is None
+    after = _counts(case.waits.engine)
+    for table in (
+        "approval.decisions",
+        "approval.envelopes",
+        "approval.publications",
+        "approval.outbox",
+        "approval.wait_closures",
+        "workflow.runs",
+        "workflow.attempts",
+    ):
+        assert after[table] == before[table], table
+    _assert_no_decision_or_envelope(case.waits.engine, case.command["wait_id"])
+
+
+def _identity(decision: dict[str, Any]) -> dict[str, Any]:
+    authorization = decision["authorization"]
+    return {
+        "decision_ref": decision["decision_ref"],
+        "authorization_ref": None if authorization is None else authorization["authorization_ref"],
+        "plan_ref": decision["plan_ref"],
+        "action_ref": decision["action_ref"],
+        "state_ref": decision["state_ref"],
+        "policy_snapshot_ref": decision["policy"]["policy_snapshot_ref"],
+        "request_id": decision["request_id"],
+        "attempt_id": decision["attempt_id"],
+        "completion_id": decision["completion_id"],
+        "issued_at": decision["issued_at"],
+    }
+
+
 def _approval_store(research: ResearchHarness, plans: PlanHarness) -> ApprovalStore:
     return ApprovalStore(
         research.engine,
@@ -199,7 +319,9 @@ def _v1_case(research: ResearchHarness) -> WaitCase:
     plan = plans.finish(plans.admit(plan_command))
     approvals = _approval_store(research, plans)
     policy_version = str(uuid4())
-    approvals.policies.register(
+    policy_store = approvals.policies
+    assert isinstance(policy_store, ApprovalPolicyStore)
+    policy_store.register(
         policy_version,
         ApprovalParameters.model_validate(
             {
@@ -212,10 +334,10 @@ def _v1_case(research: ResearchHarness) -> WaitCase:
         method=APPROVAL_METHOD,
         **ACTOR,
     )
-    approvals.policies.approve_test(policy_version, **ACTOR)
-    head = approvals.policies.head()
+    policy_store.approve_test(policy_version, **ACTOR)
+    head = policy_store.head()
     assert head is not None
-    policy_ref = approvals.policies.activate_test(
+    policy_ref = policy_store.activate_test(
         policy_version, expected_generation=head.generation, **ACTOR
     )
     display_ref = approvals.displays.display(plan["plan_ref"], lambda _value: None)["display_ref"]
@@ -620,9 +742,7 @@ def test_wrong_os_principal_cannot_inspect_or_dispose_wait(
 
     from trading_system.approval.wait import infrastructure
 
-    original = infrastructure.local_principal
-    infrastructure.local_principal = lambda: "posix-uid:999999"
-    try:
+    with patch.object(infrastructure, "local_principal", lambda: "posix-uid:999999"):
         with pytest.raises(ValueError, match="original HUMAN"):
             case.waits.status(case.command["wait_id"])
         with pytest.raises(ValueError, match="original HUMAN"):
@@ -641,15 +761,13 @@ def test_wrong_os_principal_cannot_inspect_or_dispose_wait(
                     "reason": "WRONG principal must not cancel",
                 }
             )
-    finally:
-        infrastructure.local_principal = original
 
     status = case.waits.status(case.command["wait_id"])
     assert status["state"] == "WAITING"
     assert status["closure"] is None
 
 
-@pytest.mark.parametrize(  # type: ignore[untyped-decorator]
+@pytest.mark.parametrize(
     ("choice", "authorization", "terminal"),
     [("APPROVE", True, "APPROVE"), ("REJECT", False, "REJECT")],
 )
@@ -718,6 +836,8 @@ def test_formal_approve_and_reject_restart_with_one_original_publication(
     assert ("decision" in status) is True
     assert status["decision"]["disposition"] == choice
     assert (status["decision"]["authorization"] is not None) is authorization
+    published = status["decision"]
+    original_identity = _identity(published)
     counts = _counts(research.engine)
     assert counts["approval.decisions"] == before["approval.decisions"] + 1
     assert counts["approval.envelopes"] == before["approval.envelopes"] + int(authorization)
@@ -736,6 +856,21 @@ def test_formal_approve_and_reject_restart_with_one_original_publication(
     )
     assert cancel_process.returncode == 1
     assert cancel_receipt is None
+    assert _counts(research.engine) == counts
+
+    # Reconciliation creates no replacement publication or changed provenance.
+    replay_process, replay_receipt = _worker(
+        wait_env,
+        "RESUME",
+        {"run_id": run_id},
+        restart_time + timedelta(seconds=3),
+        label=f"resume-reconcile-again-{choice}",
+    )
+    assert replay_process.returncode == 0, replay_process.stderr + replay_process.stdout
+    assert replay_receipt is not None and replay_receipt["result"]["state"] == "SUCCEEDED"
+    replay_status = case.waits.status(case.command["wait_id"])
+    assert replay_status["decision"] == published
+    assert _identity(replay_status["decision"]) == original_identity
     assert _counts(research.engine) == counts
 
 
@@ -758,6 +893,12 @@ def test_resume_before_publication_rolls_back_then_same_attempt_recovers(
     assert dispose.returncode == 0, dispose.stderr + dispose.stdout
     assert admission is not None and admission["result"]["state"] == "SUBMITTED"
     run_id = admission["result"]["workflow_run_id"]
+    with research.engine.connect() as connection:
+        original_completion = connection.scalar(
+            text("SELECT completion_id FROM workflow.requests WHERE run_id=:id"),
+            {"id": run_id},
+        )
+    assert isinstance(original_completion, str)
 
     crash, crash_receipt = _worker(
         wait_env,
@@ -812,6 +953,9 @@ def test_resume_before_publication_rolls_back_then_same_attempt_recovers(
     status = case.waits.status(case.command["wait_id"])
     assert status["state"] == "APPROVE"
     assert status["decision"]["authorization"] is not None
+    published = status["decision"]
+    original_identity = _identity(published)
+    counts = _counts(research.engine)
     with research.engine.connect() as connection:
         assert (
             connection.scalar(
@@ -828,51 +972,174 @@ def test_resume_before_publication_rolls_back_then_same_attempt_recovers(
             {"id": run_id},
         )
     assert attempts == 2
+    with research.engine.connect() as connection:
+        request = (
+            connection.execute(
+                text("SELECT completion_id FROM workflow.requests WHERE run_id=:id"),
+                {"id": run_id},
+            )
+            .mappings()
+            .one()
+        )
+    assert request["completion_id"] == original_completion
+    assert _identity(status["decision"]) == original_identity
+    assert _counts(research.engine) == counts
 
 
 def test_two_real_processes_cannot_close_same_wait_twice(
     research: ResearchHarness, wait_env: dict[str, str]
 ) -> None:
-    case = _v1_case(research)
-    submitted, receipt = _worker(wait_env, "SUBMIT", case.command, case.now, label="submit-race")
+    approve_case = _v1_case(research)
+    submitted, receipt = _worker(
+        wait_env, "SUBMIT", approve_case.command, approve_case.now, label="race-approve-submit"
+    )
     assert submitted.returncode == 0, submitted.stderr + submitted.stdout
     assert receipt is not None
-    cancellation = {
-        "wait_id": case.command["wait_id"],
-        "cancellation_id": str(uuid4()),
-        "reason": "Concurrent synthetic cancellation",
-    }
-    barrier = Barrier(2)
-
-    def call(operation: str, payload: dict[str, Any], label: str) -> Any:
-        barrier.wait(timeout=30)
-        return _worker(wait_env, operation, payload, case.now, label=label)
-
-    from concurrent.futures import ThreadPoolExecutor
-
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        dispose_future = pool.submit(call, "DISPOSE", _dispose(case, "APPROVE"), "race-dispose")
-        cancel_future = pool.submit(call, "CANCEL", cancellation, "race-cancel")
-        dispose_process, dispose_receipt = dispose_future.result(timeout=180)
-        cancel_process, cancel_receipt = cancel_future.result(timeout=180)
-
-    assert {dispose_process.returncode, cancel_process.returncode} <= {0, 1}
-    successful = int(dispose_process.returncode == 0) + int(cancel_process.returncode == 0)
-    assert successful == 1
-    if dispose_process.returncode == 0:
-        assert dispose_receipt is not None
-        assert dispose_receipt["result"]["state"] == "SUBMITTED"
-    if cancel_process.returncode == 0:
-        assert cancel_receipt is not None and cancel_receipt["result"]["state"] == "CANCELLED"
-    status = case.waits.status(case.command["wait_id"])
-    assert status["state"] in {"SUBMITTED", "CANCELLED"}
+    approve_dispose = _start_worker(
+        wait_env,
+        "DISPOSE",
+        _dispose(approve_case, "APPROVE"),
+        approve_case.now,
+        fault="HOLD_AFTER_CLOSE",
+        label="race-approve-dispose",
+    )
+    approve_release = _await_worker_hold(approve_dispose)
+    approve_cancel_process, approve_cancel_receipt = _worker(
+        wait_env,
+        "CANCEL",
+        {
+            "wait_id": approve_case.command["wait_id"],
+            "cancellation_id": str(uuid4()),
+            "reason": "Competing cancellation",
+        },
+        approve_case.now,
+        label="race-approve-cancel",
+    )
+    approve_release.touch()
+    approve_dispose_process, approve_dispose_receipt = _finish_worker(approve_dispose)
+    assert approve_dispose_process.returncode == 0, (
+        approve_dispose_process.stderr + approve_dispose_process.stdout
+    )
+    assert approve_dispose_receipt is not None
+    assert approve_dispose_receipt["result"]["state"] == "SUBMITTED"
+    run_id = approve_dispose_receipt["result"]["workflow_run_id"]
+    assert approve_cancel_process.returncode == 1, (
+        approve_cancel_process.stderr + approve_cancel_process.stdout
+    )
+    assert approve_cancel_receipt is None
+    resume_process, resumed = _worker(
+        wait_env,
+        "RESUME",
+        {"run_id": run_id},
+        approve_case.now + timedelta(seconds=1),
+        label="race-approve-resume",
+    )
+    assert resume_process.returncode == 0, resume_process.stderr + resume_process.stdout
+    assert resumed is not None and resumed["result"]["state"] == "SUCCEEDED"
+    approved_status = approve_case.waits.status(approve_case.command["wait_id"])
+    assert approved_status["state"] == "APPROVE"
+    assert approved_status["decision"]["authorization"] is not None
+    approved_identity = _identity(approved_status["decision"])
+    approved_counts = _counts(research.engine)
+    retry_process, retried = _worker(
+        wait_env,
+        "RESUME",
+        {"run_id": run_id},
+        approve_case.now + timedelta(seconds=2),
+        label="race-approve-resume-retry",
+    )
+    assert retry_process.returncode == 0, retry_process.stderr + retry_process.stdout
+    assert retried is not None and retried["result"]["state"] == "SUCCEEDED"
+    retried_status = approve_case.waits.status(approve_case.command["wait_id"])
+    assert _identity(retried_status["decision"]) == approved_identity
+    assert _counts(research.engine) == approved_counts
     with research.engine.connect() as connection:
         assert (
             connection.scalar(
-                text("SELECT count(*) FROM approval.wait_closures WHERE wait_id=:id"),
-                {"id": case.command["wait_id"]},
+                text("SELECT count(*) FROM approval.decisions WHERE run_id=:id"),
+                {"id": run_id},
             )
             == 1
+        )
+        assert (
+            connection.scalar(
+                text(
+                    "SELECT count(*) FROM approval.envelopes e "
+                    "JOIN approval.decisions d ON d.id=e.decision_id WHERE d.run_id=:id"
+                ),
+                {"id": run_id},
+            )
+            == 1
+        )
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM approval.wait_closures WHERE wait_id=:id"),
+                {"id": approve_case.command["wait_id"]},
+            )
+            == 1
+        )
+
+    cancel_case = _v1_case(research)
+    submitted, receipt = _worker(
+        wait_env, "SUBMIT", cancel_case.command, cancel_case.now, label="race-cancel-submit"
+    )
+    assert submitted.returncode == 0, submitted.stderr + submitted.stdout
+    assert receipt is not None
+    cancel = {
+        "wait_id": cancel_case.command["wait_id"],
+        "cancellation_id": str(uuid4()),
+        "reason": "Concurrent synthetic cancellation",
+    }
+    cancel_first = _start_worker(
+        wait_env,
+        "CANCEL",
+        cancel,
+        cancel_case.now,
+        fault="HOLD_AFTER_CLOSE",
+        label="race-cancel-first",
+    )
+    cancel_release = _await_worker_hold(cancel_first)
+    dispose_process, dispose_receipt = _worker(
+        wait_env,
+        "DISPOSE",
+        _dispose(cancel_case, "APPROVE"),
+        cancel_case.now,
+        label="race-cancel-dispose",
+    )
+    cancel_release.touch()
+    cancel_process, cancel_receipt = _finish_worker(cancel_first)
+    assert cancel_process.returncode == 0, cancel_process.stderr + cancel_process.stdout
+    assert cancel_receipt is not None and cancel_receipt["result"]["state"] == "CANCELLED"
+    assert dispose_process.returncode == 1, dispose_process.stderr + dispose_process.stdout
+    assert dispose_receipt is None
+    with research.engine.connect() as connection:
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM approval.decisions WHERE id=:id"),
+                {"id": cancel_case.command["wait_id"]},
+            )
+            == 0
+        )
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM approval.envelopes WHERE decision_id=:id"),
+                {"id": cancel_case.command["wait_id"]},
+            )
+            == 0
+        )
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM approval.wait_closures WHERE wait_id=:id"),
+                {"id": cancel_case.command["wait_id"]},
+            )
+            == 1
+        )
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM workflow.runs WHERE intake_key=:key"),
+                {"key": "approval-wait:" + cancel_case.command["wait_id"]},
+            )
+            == 0
         )
 
 
@@ -896,6 +1163,7 @@ def test_expiry_revocation_and_plan_supersession_invalidate_without_new_authorit
     assert status_receipt["result"]["state"] == "INVALIDATED"
     expiry_reason = status_receipt["result"]["closure"]["detail"]["reason"]
     assert "WAIT_DEADLINE_EXPIRED" in expiry_reason or "Expired candidate" in expiry_reason
+    _assert_dispose_refused(expired, wait_env, deadline, label="expiry-dispose-refused")
 
     revoked = _v1_case(research)
     process, receipt = _worker(
@@ -903,11 +1171,11 @@ def test_expiry_revocation_and_plan_supersession_invalidate_without_new_authorit
     )
     assert process.returncode == 0, process.stderr + process.stdout
     assert receipt is not None
-    head = revoked.approvals.policies.head()
+    policy_store = revoked.approvals.policies
+    assert isinstance(policy_store, ApprovalPolicyStore)
+    head = policy_store.head()
     assert head is not None
-    revoked.approvals.policies.revoke_test(
-        revoked.policy_version, expected_generation=head.generation, **ACTOR
-    )
+    policy_store.revoke_test(revoked.policy_version, expected_generation=head.generation, **ACTOR)
     status_process, status_receipt = _worker(
         wait_env,
         "STATUS",
@@ -919,6 +1187,7 @@ def test_expiry_revocation_and_plan_supersession_invalidate_without_new_authorit
     assert status_receipt is not None
     assert status_receipt["result"]["state"] == "INVALIDATED"
     assert "exact active ApprovalPolicy" in status_receipt["result"]["closure"]["detail"]["reason"]
+    _assert_dispose_refused(revoked, wait_env, revoked.now, label="revoke-dispose-refused")
 
     chain, superseded = _v2_case(research, monkeypatch)
     process, receipt = _worker(
@@ -940,14 +1209,10 @@ def test_expiry_revocation_and_plan_supersession_invalidate_without_new_authorit
     assert status_receipt is not None
     assert status_receipt["result"]["state"] == "INVALIDATED"
     assert "PlanSuperseded" in status_receipt["result"]["closure"]["detail"]["reason"]
-    with research.engine.connect() as connection:
-        assert (
-            connection.scalar(
-                text("SELECT count(*) FROM approval.decisions WHERE id=:id"),
-                {"id": superseded.command["wait_id"]},
-            )
-            == 0
-        )
+    _assert_dispose_refused(
+        superseded, wait_env, superseded.now, label="superseded-dispose-refused"
+    )
+    _assert_no_decision_or_envelope(research.engine, superseded.command["wait_id"])
 
 
 def test_state_advance_invalidates_original_wait(
@@ -960,31 +1225,80 @@ def test_state_advance_invalidates_original_wait(
     assert process.returncode == 0, process.stderr + process.stdout
     assert receipt is not None and receipt["result"]["state"] == "WAITING"
 
-    # The established Chain approve creates its own frozen @3 decision. Consume
-    # that through one Fill and append State V1; the pending wait remains bound
-    # to its original Plan/Policy inputs and must observe the State advance.
-    chain.approve()
+    # Approve the same exact Plan under the still-active original Policy. This
+    # avoids activating a replacement Policy before testing State protection.
+    policy_store = chain.approvals.policies
+    assert isinstance(policy_store, ApprovalPolicyStore)
+    active = policy_store.head()
+    assert active is not None and active.policy_snapshot_ref is not None
+    assert active.policy_snapshot_ref.object_id == case.policy_ref["object_id"]
+    decision_command = {
+        "contract_version": "approval.decide@2",
+        "applicability": "SYNTHETIC_TEST_ONLY",
+        "decision_id": str(uuid4()),
+        "path": "HUMAN",
+        "plan_ref": case.plan["plan_ref"],
+        "action_ref": case.plan["actions"][0]["action_ref"],
+        "state_ref": case.plan["state_ref"],
+        "policy_snapshot_ref": case.policy_ref,
+        "display_ref": case.command["display_ref"],
+        "disposition": "APPROVE",
+    }
+    approval_runtime = PostgresRuntime(
+        research.engine,
+        "TEST",
+        definitions=frozenset({APPROVAL_DEFINITION}),
+        capabilities={APPROVAL_OPERATION: chain.approvals},
+    )
+    approval_run = approval_runtime.admit_operation(
+        "approval-state-advance:" + case.command["wait_id"],
+        APPROVAL_DEFINITION,
+        APPROVAL_OPERATION,
+        decision_command,
+        BUDGET,
+        chain.now,
+    )
+    Runtime(approval_runtime).tick(approval_run, chain.now, Event())
+    assert approval_runtime.status(approval_run)["state"] == "SUCCEEDED"
+    approved = chain.approvals.result(decision_command["decision_id"])
+    assert approved["policy"]["policy_snapshot_ref"] == case.policy_ref
+    chain.decision, chain.auth = approved, approved["authorization"]
+    assert chain.auth is not None
+    chain.target = datetime.fromisoformat(chain.auth["valid_from"])
+    chain.cutoff = datetime.fromisoformat(chain.auth["expires_at"])
+
     fill = chain.buy()
     booked = chain.book(fill, 0)
     assert booked["state_ref"]["version"] == 1
+    with research.engine.connect() as connection:
+        advanced_version = connection.scalar(
+            text("SELECT version FROM portfolio.accounting_heads WHERE run_id=:id"),
+            {"id": booked["state_ref"]["object_id"]},
+        )
+    assert advanced_version == 1
+    current = policy_store.head()
+    assert current is not None and current.policy_snapshot_ref is not None
+    assert current.policy_snapshot_ref.object_id == case.policy_ref["object_id"]
+    frozen_expiry = datetime.fromisoformat(receipt["result"]["request"]["expires_at"])
+    assert frozen_expiry > chain.now
     status_process, status_receipt = _worker(
         wait_env, "STATUS", {"wait_id": case.command["wait_id"]}, chain.now, label="state-status"
     )
     assert status_process.returncode == 0, status_process.stderr + status_process.stdout
     assert status_receipt is not None
     assert status_receipt["result"]["state"] == "INVALIDATED"
-    assert (
-        "advanced" in status_receipt["result"]["closure"]["detail"]["reason"]
-        or "exact active ApprovalPolicy" in status_receipt["result"]["closure"]["detail"]["reason"]
-    )
-    with research.engine.connect() as connection:
-        assert (
-            connection.scalar(
-                text("SELECT count(*) FROM approval.decisions WHERE id=:id"),
-                {"id": case.command["wait_id"]},
-            )
-            == 0
+    reason = status_receipt["result"]["closure"]["detail"]["reason"]
+    assert any(
+        marker in reason
+        for marker in (
+            "advanced",
+            "Current PortfolioState advanced",
+            "Planning operational context advanced",
         )
+    )
+    assert "exact active ApprovalPolicy" not in reason
+    _assert_dispose_refused(case, wait_env, chain.now, label="state-dispose-refused")
+    _assert_no_decision_or_envelope(research.engine, case.command["wait_id"])
 
 
 def test_at2_plan_at3_authorization_wait(

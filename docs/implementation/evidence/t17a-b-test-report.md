@@ -97,3 +97,81 @@ $env:PYTEST_ADDOPTS=''
 - `docs/implementation/evidence/t17a-b-test-report.md`
 
 未 push、未建 PR、未 merge、未清理；最终本地 commit SHA 由主执行在提交后读取，不能从本文预先推断。
+
+## 修复续办（2026-10-31）
+
+本节只追加续办证据，不改写上方首轮交付、原 `12/1/10` 运行结果或任何历史红报。
+
+### 范围与输入
+
+- 同一隔离 worktree、同一输入 `32cc0c6ddc643984252f2b2832bc0e8d4589d9eb`，base `306e7d9e546de67af68db8415948202ea6895c80`，上一包提交 `4f658a6225049dd8037014175acac3dc9e10fed4`。
+- 主执行此后将测试包整合到 `cca86c96d629e9b174b40e1ca1ddc69575323731`；本 worktree 未擅自合并或改写该提交，最终由主执行集成并复跑。
+- 仍只修改五文件白名单：`tests/t17a_support.py`、`tests/t17a_wait_worker.py`、`tests/test_t17a_wait_integration.py`、`tests/test_t17a_wait_support.py`、本报告。未改源码、迁移、共享 helper/CI 或 `tests/test_approval_wait_migration.py`。
+
+### 主执行 fresh 标准 mypy 红报（保留）
+
+主执行在整合提交 `cca86c96d629e9b174b40e1ca1ddc69575323731` 上运行标准全项目命令 `uv run --locked mypy`，实际为 FAIL：`24 errors in 2 files / 242 files`。错误包括：
+
+- worker：178/250/258/260/262/267 redundant cast；201/214 method assign 与 signature；281/287/292 `object` 无 `_now`。
+- integration：45/51/652 unused pytest ignore；202/215/216/218/906/908 `ApprovalPolicyReader` 无 `register`/`approve_test`/`head`/`activate_test`/`revoke_test`；623/624/645 module 未导出 `local_principal`。
+
+该红报保持为真实历史证据，不追改为首轮 PASS。首轮报告所称 mypy PASS 的具体命令是：
+
+```powershell
+uv run --locked mypy --strict --explicit-package-bases --follow-imports=skip --ignore-missing-imports <四个 Python 文件>
+```
+
+它漏检的原因不是 mypy 偶发，而是 `--follow-imports=skip` 跳过了被导入模块的类型信息：pytest fixture/parametrize 因此成为未类型化装饰器，`ApprovalStore`/`ApprovalPolicyReader`/`local_principal` 等导入被视为 Any，冗余 cast、method assign、signature 与 `object` 属性访问都不可靠；同时它没有按 `pyproject.toml` 的 `files = ["src", "tests", "migrations", "scripts"]` 运行标准 242 文件检查。该限定 PASS 最多只能证明语法/局部类型契约，不足以证明全项目类型通过，首轮结论表述不充分。
+
+### 本次修复
+
+- `t17a_support.cluster` 的平台根校验拆为 `_authorized_runtime_root`：Windows 仍严格固定授权 D 根；Linux 接受 CI 已显式提供、绝对、存在、非 link、非源码根/子根的 `RUNNER_TEMP`；未提供显式根和未知平台继续拒绝。没有修改 CI workflow 或预算。
+- State 保护场景不再调用会激活新 Policy 的 `chain.approve()`；直接在原 Policy 快照下经原正式 `ApprovalStore`/`PostgresRuntime` 批准另一个 `decision_id`，再用原 Fill/Book 推进 State，核实 Policy 仍为原快照、Plan 未到期，并要求新进程 `STATUS` 的原因为 State/operational-context 变化，明确排除 Policy 原因。
+- expiry/revoke/Plan superseded/State 四种失效场景均实际启动 DISPOSE APPROVE 新进程；均须失败、相关表计数不增加、该 wait 无 Decision/Envelope，而不只是查询到 INVALIDATED。
+- 两个真实进程竞争改为稳定覆盖两条实际分支：
+  - APPROVE/DISPOSE 先提交 `SUBMITTED` closure 后由受控故障点短暂持留，真实 CANCEL 进程竞争并失败；随后原 runtime 发布、RESUME 成功，再 RESUME 重试只保留同一 Decision/Authorization/Request/Attempt/completion/hash，恰好一个授权。
+  - CANCEL 先提交 `CANCELLED` 后持留，真实 DISPOSE 进程竞争并失败；最终无 Decision/Envelope，也没有 Workflow Run。
+  持留只让真实进程在原子关闭提交后等待释放，不用 mock、直接写审批表或伪造关闭。
+- publication 恢复场景明确比较原 Decision/authorization/Request/Attempt/completion/hash/issued_at；后置 cancel 不抹除，新进程再次 RESUME 不重新签发。
+- 去掉无必要的 pytest `type: ignore[untyped-decorator]`，用真实 `ApprovalPolicyStore` 类型收窄和 `patch.object`，不再弱化标准 mypy 配置。
+
+### 本次定向复验
+
+所有 PG 命令均显式设置：
+
+```powershell
+$env:RUNNER_TEMP='D:\TradingSystem_Development\T17-A-runtime-20261031'
+$env:PYTEST_ADDOPTS=''
+```
+
+| 命令/范围 | 终态 |
+|---|---|
+| `uv run --locked mypy`（标准全项目） | PASS，`no issues found in 242 source files` |
+| `uv run --locked ruff check` 四个 Python 文件 | PASS |
+| `uv run --locked ruff format --check` 四个 Python 文件 | PASS |
+| `git diff --check` | PASS |
+| `pytest -q tests/test_t17a_wait_support.py` | PASS，`11 passed in 0.71s` |
+| 定向 `test_two_real_processes_cannot_close_same_wait_twice` | PASS，`1 passed in 43.78s` |
+| `pytest -q tests/test_t17a_wait_integration.py` | PASS，`12 passed in 254.25s` |
+| `pytest -q tests/test_approval_wait_migration.py` | PASS，`1 passed in 36.52s` |
+
+最新完整 PG cluster：`D:\TradingSystem_Development\T17-A-runtime-20261031\cluster-8da76a9e-ea82-4bbd-85df-7fc0c1d37a94`（233 个证据文件）。本次定向竞争 cluster：`cluster-4025f934-de73-4b8b-971b-8a0d87631fb4`。迁移 cluster：`cluster-d1864a5b-58dd-440e-b45d-063158572ecb`。
+
+四类实际 DISPOSE 拒绝原因分别为：
+
+- expiry：`ValueError: Expired candidate cannot publish a new Plan`
+- revoke：`ValueError: Admission requires exact active ApprovalPolicy`
+- state：`WorkflowConflict: Current PortfolioState advanced; downstream nonzero trading unsupported`
+- superseded：`PlanSuperseded: Approval requires current exact Plan version`
+
+State 场景的新进程 STATUS 原因已独立读为 `WorkflowConflict:Current PortfolioState advanced; downstream nonzero trading unsupported`，同时确认 Policy head 仍指向原 snapshot、冻结 Wait 截止仍晚于 TEST 时刻，故该拒绝不是 Policy 先失败。
+
+### 本次保留红报与未覆盖
+
+- 首轮 `12 passed`、迁移 `1 passed`、支持 `10 passed` 及原 cluster `cluster-b9e62f73-9a42-41e2-9b67-e3ed9b69810a` 保留。
+- 首次修复 focused-1：`2 failed, 4 passed in 102.34s`，cluster `cluster-cf16dd3d-364e-4ad4-84b8-77f45190569a`；DISPOSE 返回结构不含顶层 `requests`，且错误假定 `ApprovalStore.policies` 是 replanning 子类。focused-2：`1 failed, 1 passed in 47.65s`，Plan 外层无 `expires_at`，改读冻结 Wait request 截止时间。focused-3：`1 passed in 33.40s`，cluster `cluster-9901cec2-8445-4e3a-8d72-33ead67cc2da`。
+- 主执行 fresh 标准 mypy `24 errors in 2 files / 242 files` 保留为真实红报。
+- 未运行 Linux CI；本机无法用实际 Linux runner 证明平台分支，只有纯 support 单测覆盖分支逻辑，最终 CI 仍由主执行复跑。
+- 未做独立 Standards/Spec 验收、Premerge、Push、PR、Merge、清理或新任务。
+- 未测试真实交易所、真实数据源、真实账户、真实投资授权或部署。
+- 平台底层模型路由、thinking 开关与 token/费用无遥测，均为 `UNKNOWN`；配置目录仅确认 reasoning effort 为 `high`。
