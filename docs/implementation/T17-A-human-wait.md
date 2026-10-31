@@ -39,3 +39,13 @@ Sol 误运行 `test_approval_time_representation.py`（已有 PG 集成 fixture�
 Sol 补充原action锁后再次核wait deadline，防止锁等待越界后仍保存处置，回滚原action与Workflow admission；真实PG边界测试位于 `test_approval_wait_boundaries.py`。后续按实际结果追加，不预设PASS。
 
 该边界命令 `pytest tests/test_approval_wait_boundaries.py -q --basetemp <runtime>/pytest-sol-boundary-r01` fresh **1 PASS/17.85s**；日志 `<runtime>/sol-boundary-r01.log`。测试在真实原审批action INSERT后推进显式TEST时刻至原wait截止，亲核原Action/Decision/Envelope/Workflow Run全部回滚、只追加INVALIDATED，无新授权。不是修改生产时钟或等待TTL。
+
+## 整合候选与新增 A 证据
+
+B修复提交 `a43ca16b8d7c816fe7012d6c5359aba7a8a7b66e` 精确五白名单已核并整合为 `d8dae39`。标准全项目mypy现为243源文件PASS；Ruff/format及pre-commit四hook通过。原执行者补齐独立State拒权、四种失效后实际DISPOSE拒绝、两种关闭先后顺序与原publication恢复身份/哈希不变。主执行只补两处接收问题：支持单测残留的Windows绝对路径断言；单独增加同时启动两个真实进程竞争同一未决请求的场景，竞争后原runtime发布并核最多一个Envelope。原B包其余合格实现没有重写。
+
+整合工作树fresh命令（RUNNER_TEMP固定获准根）：`uv run --locked pytest tests/test_t17a_wait_integration.py tests/test_t17a_wait_support.py tests/test_approval_wait_migration.py tests/test_approval_wait_boundaries.py tests/test_architecture.py -q --basetemp <runtime>/pytest-sol-integrated-r01`，**59 PASS / 342.56s / exit 0**；原始日志 `<runtime>/sol-integrated-r01.log`，专用cluster和packet/receipt保留。该树随后只追加本证据及审查原简报，代码/测试不变；候选完整SHA以Git和PR派单回执固定，不自引用文件内未知SHA。
+
+新增可用能力是：实际展示后可以提交尚未选择的HUMAN请求，退出后新进程读取同一WAITING、零审批授权；明确合法处置接续原审批，取消与提交原子互斥，expiry/revoke/Plan/State变化无新权，合法已发布审批故障恢复不重新签发。上述证据均为SYNTHETIC TEST SHADOW，不证明真人阅读、真实投资权限、生产部署或投资价值。
+
+授权远端动作仍为独立PR与Premerge，不Merge。完整base→候选Standards/Spec独审和精确候选LinuxCI另以PR/调度回执记录；此提交时尚未完成，不将本地59PASS写成独审或Premerge PASS。独审基准见 [原简报](evidence/t17a-review-brief.md)。后续不为写入当前SHA而循环提交文档；最终精确HEAD、CI、独审适用性及Premerge记录在原PR和总调度回复，遵循GitWorkflow§6.1。

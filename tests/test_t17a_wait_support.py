@@ -33,21 +33,23 @@ def test_runner_temp_is_absolute_existing_and_not_script_guessed(tmp_path: Path)
 
 
 def test_authorized_runtime_root_exists_real_and_empty() -> None:
-    assert RUNTIME_ROOT.is_absolute()
-    assert RUNTIME_ROOT.is_dir()
-    assert not RUNTIME_ROOT.is_symlink() and not RUNTIME_ROOT.is_junction()
-    assert RUNTIME_ROOT.resolve() == Path(r"D:\TradingSystem_Development\T17-A-runtime-20261031")
+    root = _authorized_runtime_root(os.environ)
+    assert root.is_absolute() and root.is_dir()
+    assert not root.is_symlink() and not root.is_junction()
+    if os.name == "nt":
+        assert root == RUNTIME_ROOT.resolve()
     assert SOURCE_ROOT == Path(__file__).resolve().parents[1]
 
 
 def test_runner_temp_must_be_the_single_authorized_root(tmp_path: Path) -> None:
-    from tests.t17a_support import cluster
-
     with pytest.MonkeyPatch.context() as patch:
-        patch.setenv("RUNNER_TEMP", str(tmp_path))
+        from tests import t17a_support
+
+        authorized = tmp_path / "authorized"
+        authorized.mkdir()
+        patch.setattr(t17a_support, "RUNTIME_ROOT", authorized)
         with pytest.raises(ClusterError, match="authorized"):
-            with cluster():
-                pass
+            _authorized_runtime_root({"RUNNER_TEMP": str(tmp_path)}, "nt")
 
 
 def test_authorized_runtime_root_platform_branch(
