@@ -1,10 +1,12 @@
 """T17 new evidence: real Owner BUYs, hard exits, fresh process recovery.
 
-No provisioning fixture: use only the explicitly injected task TEST database.
+The Owner chain gets a dedicated TEST-only cluster beneath explicit RUNNER_TEMP.
+T03's shared database contains a different PDF for the same immutable identity.
 """
 
 import json
 import os
+import socket
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -17,6 +19,7 @@ import pytest
 from sqlalchemy import text
 
 from tests.t17_process_support import OPERATIONS, stable_digest
+from tests.test_market_integration import migrate, private
 from tests.test_nonzero_replanning_integration import Chain
 from tests.test_portfolio_ledger_integration import command as accounting_command
 from tests.test_research_integration import BUDGET, ResearchHarness
@@ -31,8 +34,53 @@ from trading_system.workflow.infrastructure import PostgresRuntime
 pytestmark = pytest.mark.integration
 
 
+@pytest.fixture(scope="module")
+def owner_env() -> Iterator[dict[str, str]]:
+    assert os.environ.get("RUNNER_TEMP"), "Explicit task runtime required"
+    parent = Path(os.environ["RUNNER_TEMP"]).resolve(strict=True)
+    # Retain each run; never clear a database or overwrite an earlier source.
+    root = parent / ("t17-owner-" + str(uuid4()))
+    default = (
+        Path.home() / ".local/share/tradingsystem-t01/binaries/pgsql/bin"
+        if os.name == "nt"
+        else Path("/usr/lib/postgresql/18/bin")
+    )
+    bin_dir = Path(os.environ.get("TS_T05_PG_BIN", str(default)))
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    private(
+        [
+            sys.executable,
+            "scripts/provision_postgres.py",
+            "--bin-dir",
+            str(bin_dir),
+            "--root",
+            str(root),
+            "--port",
+            str(port),
+            "--test-only",
+        ],
+        dict(os.environ),
+    )
+    injected = dict(line.split("=", 1) for line in (root / ".test.env").read_text().splitlines())
+    env = {**os.environ, **injected}
+    try:
+        migrate(env)
+        yield env
+    finally:
+        executable = "pg_ctl.exe" if os.name == "nt" else "pg_ctl"
+        private(
+            [str(bin_dir / executable), "-D", str(root / "cluster"), "-m", "fast", "-w", "stop"],
+            env,
+        )
+
+
 @pytest.fixture
-def owner() -> Iterator[ResearchHarness]:
+def owner(owner_env: dict[str, str], monkeypatch: pytest.MonkeyPatch) -> Iterator[ResearchHarness]:
+    for key, value in owner_env.items():
+        if key.startswith("TS_"):
+            monkeypatch.setenv(key, value)
     settings = load_settings()
     assert settings.environment.value == "TEST"
     assert os.environ.get("RUNNER_TEMP"), "Explicit task runtime required"
@@ -255,7 +303,12 @@ def test_restart_invalid_authority_cannot_create_effect_but_history_reconciles(
         h.approvals.revoke(h.ac["decision_id"], str(uuid4()), "SYNTHETIC T17 crash interval")
         restarted_at = h.now + timedelta(seconds=31)
     else:
-        restarted_at = h.cutoff + timedelta(seconds=1)
+        # Authorization excludes its cutoff; price freshness includes age=300s.
+        # Both independent startup ticks use this explicit TEST instant. Existing
+        # BUDGET has zero backoff, so retry_at <= now permits the second tick.
+        restarted_at = h.cutoff
+        assert h.now < h.cutoff == restarted_at
+        assert restarted_at - h.target == timedelta(seconds=300)
     resumed = process("FILL", "RESUME", run, restarted_at)
     assert frozen(owner, run) == original
     assert economic(resumed) == economic(after_exit)
@@ -265,7 +318,8 @@ def test_restart_invalid_authority_cannot_create_effect_but_history_reconciles(
         assert h.fills.result(cmd["execution_id"])["fill_count"] == 1
     else:
         if resumed["status"]["blocked_reason"] is None:
-            resumed = process("FILL", "RESUME", run, restarted_at + timedelta(seconds=1))
+            assert resumed["status"]["requests"][0]["state"] == "RETRYABLE_FAILURE"
+            resumed = process("FILL", "RESUME", run, restarted_at)
         assert resumed["status"]["state"] == "SUCCEEDED"
         refusal = h.fills.result(cmd["execution_id"])
         # Workflow completion may correctly publish a refusal. It must never
@@ -274,6 +328,10 @@ def test_restart_invalid_authority_cannot_create_effect_but_history_reconciles(
         assert refusal["execution_success"] is False
         assert refusal["authorization_consumed"] is False
         assert refusal["fill_count"] == 0 and refusal["fill"] is None
+        expected_reasons = ["AUTHORIZATION_CURRENT_CHECK_REJECTED"]
+        if invalidation == "EXPIRED":
+            expected_reasons.append("AUTHORIZATION_OUTSIDE_EXCLUSIVE_WINDOW")
+        assert refusal["reasons"] == expected_reasons
         for table, summary in economic(before).items():
             if table not in {"execution.fill_results", "execution.fill_outbox"}:
                 assert economic(resumed)[table] == summary

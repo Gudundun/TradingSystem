@@ -1,6 +1,6 @@
 # T17 Crash-safe Action Loop：限定交付与未闭合验收
 
-本票仍执行中；不是整票 PASS、Premerge 或 Merge。范围与开工契约见 [T17-crash-safe.md](T17-crash-safe.md)。直接用户任务，无关联 Issue。
+本票为 PARTIAL/BLOCKED；不是整票 PASS、Premerge 或 Merge。范围与开工契约见 [T17-crash-safe.md](T17-crash-safe.md)。直接用户任务，无关联 Issue。以下原交付保留历史；2026-10-31 限定修复接续见末节。
 
 ## 已实现的新增能力
 
@@ -43,8 +43,28 @@ A/C 缺口已上报总调度并经其只读核对确认。当前没有新增两�
 
 ## 独审、远端与停止条件
 
-完整 base `0f47bc67b60e7bff466b3e5c69a58ea8d6104a5e` → 固定候选 Standards/Spec 独审、exact-SHA 完整 CI、PR：待执行。当前无 PR、未 push、未 Premerge、未 Merge。独审不能将 A/C 改记通过；其余范围可分别判断质量。
+原开 PR 前快照：完整 base `0f47bc67b60e7bff466b3e5c69a58ea8d6104a5e` → 固定候选 Standards/Spec 独审、exact-SHA 完整 CI、PR 当时待执行；当时无 PR、未 push、未 Premerge、未 Merge。该历史句不代表当前远端状态。独审不能将 A/C 改记通过；其余范围可分别判断质量。
 
 T18 仅研究依赖：本票局部进程/事务恢复不证明 DB+CAS backup、clean-environment restore、Release Manifest、生产隔离及 Migration Maintenance Gate；上述仍须 T18 对应直接授权与实际验证，不在本票启动。
 
 模型反馈：DeepSeek High 完成局部驱动与快照包及自修；真实跨模块集成由 Sol 完成，修正遗漏的 TEST 时钟并补关键表快照。主执行测试断言两类语义误判均保留红绿。路由设置经平台核实，实际后端/Token/费用 UNKNOWN；提交自动 Co-Authored 标记不当作后端证明。独审与开发分离，尚未完成。
+
+## 2026-10-31：原失败与限定修复接续
+
+用户直接授权仅修复共享 TEST Evidence 建链失败及 F3/P2 到期验证，允许必要定向真实进程复验、新 SHA 完整 Linux CI、独立 Standards/Spec 复核、commit/push 原 [Draft PR #40](https://github.com/Gudundun/TradingSystem/pull/40)。不 Ready、不 Merge、不启动 T18、不新建 Ticket/改依赖/清理资源。A/C 只读研究，不编码、不默认采用。
+
+原候选 `6987980b53965d75e31ef56765940e6ffa6c32eb` 的证据不变：本地组合 87 PASS/3 SKIP；[push CI 41070207706](https://github.com/Gudundun/TradingSystem/actions/runs/41070207706) 和 [PR CI 41070218455](https://github.com/Gudundun/TradingSystem/actions/runs/41070218455) 均 COMPLETED/FAILURE、7 failed/1483 passed。七个新增场景在 Evidence 建链阶段遇到 `Document/source content conflict`，未到故障点。R01 Standards FAIL（F3 验证缺陷）、Spec FAIL（A/C 两项缺失，scope creep 0，验证错误 1）保留；修复不能追改旧 SHA 结论。
+
+本轮独立复现采用同一最小顺序：在新 TEST 隔离子目录先经正式 Evidence Owner 发布 T03 信封 PDF，再构造原 Owner Chain。两者文档身份均为 `FIXTURE:002594.SZ:2026Q1:2026-019`，前者 SHA-256 `1038ca8c933f9a034efc60007cd4db864cb51804c4e3baf545042b6722bb2edc`，后者 `e8207c90ed004546ea1303e5a0254d01bdc4c9c30c8fcc2f9e696657880aebc2`；确实在故障点前触发原 WorkflowConflict。完整红日志和对照在 runtime `t17-evidence-repro-red.log`、`t17-evidence-repro-result.json`。这证明同身份不同内容的冲突机制；未取得 CI 实际旧/新字节，不把本地复现字节当作 CI 实物，也不宣称排除了所有 CI 环境差异。
+
+最小修复仅涉及测试：T17 module 使用显式 RUNNER_TEMP 内独占 UUID 子目录的 TEST-only cluster，由既有 provisioner `--test-only` 创建、原迁移入口升级；每个父/子进程继承相同环境、数据库和 CAS。仅停止本 fixture 新建的进程，保留数据/回执，不清空共享库、不覆盖旧材料。CAS、哈希、完整性和固定文档身份语义均未改变，无生产 Owner/金融/权限/迁移改动。本地唯一 runtime 根仍为 `D:\TradingSystem_Development\T17-runtime-20261030`；旧主 cluster 本轮首查未运行，未接管其他历史实例。
+
+F3 保持冻结审批窗口 09:30 至 exclusive 09:35 和原价格最大年龄 300 秒。在故障后精确 09:35:00 恢复，授权已到期而 opening age 恰为允许的 300 秒。两个独立恢复进程使用同一显式 TEST 时刻；原 BUDGET backoff=0，原 Runtime 允许 retry_at<=now，首次保存 RETRYABLE_FAILURE，第二次恢复才发布。PRECOMMIT 到期拒绝必须精确包含且仅包含 `AUTHORIZATION_CURRENT_CHECK_REJECTED` 与 `AUTHORIZATION_OUTSIDE_EXCLUSIVE_WINDOW`；撤销分支仅为前一个原因。继续核无 Fill/授权消费、冻结 Request 不变、经济表不重复；COMMITTED 合法历史仍只补 completion。不改变审批、价格或生产时钟语义。
+
+本轮首修复复验原红 `t17-repair-r1.log` 为 4 failed/79 passed/3 skipped：主执行曾尝试用 TEST 参数将 cutoff 改为 09:34，现有冻结 Literal 契约正确拒绝。该方案已撤回，未修改或放宽契约，原 Chain helper 最终无差异；失败与主执行责任保留。此前通过的三项真实 B/D/State 场景已越过原 Evidence 冲突，仍不替代修正后完整定向结果。
+
+本轮新增价值是使七个故障场景摆脱共享 RAW 身份污染，并使到期证据能区别于价格过旧拒绝；不新增投资或账务业务能力。实际定向终态、候选 SHA、CI 与独审回执在原 PR/runtime 追加，未完成项保持 UNKNOWN，不将上一 SHA 绿色结果套用新 SHA。
+
+最终修复工作树组合 `pytest tests/test_t17_crash_integration.py tests/test_t17_process_support.py --basetemp <runtime>/pytest-t17-repair-r2 -q`：83 PASS/3 SKIP、215.38 秒、退出 0；包括七个真实 Owner 独立进程场景全部 PASS，三个 SKIP 为 Windows symlink 权限。该组合比旧 87/3 记录选择的文件范围不同，不用计数差推导退化或新增覆盖。日志 `t17-repair-r2.log` 与每次独立进程 packet/receipt 均保留。Ruff check/format、mypy、architecture 与 pre-commit 已通过；完整 Linux CI 和独立复核仍待新候选终态，不能仅凭本地绿色宣称最终关闭或可合并。
+
+A/C 只读研究建议见 [最小方案研究](T17-ac-options.md)。研究不改变 A/C 未完成、T17 PARTIAL/BLOCKED 或 T18←T17 正式依赖。Sol 主导 Evidence 集成与权限到期修复；未为比例重派已合格驱动包。实际 Token/费用 UNKNOWN。
