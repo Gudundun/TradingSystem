@@ -49,3 +49,20 @@ B修复提交 `a43ca16b8d7c816fe7012d6c5359aba7a8a7b66e` 精确五白名单已�
 新增可用能力是：实际展示后可以提交尚未选择的HUMAN请求，退出后新进程读取同一WAITING、零审批授权；明确合法处置接续原审批，取消与提交原子互斥，expiry/revoke/Plan/State变化无新权，合法已发布审批故障恢复不重新签发。上述证据均为SYNTHETIC TEST SHADOW，不证明真人阅读、真实投资权限、生产部署或投资价值。
 
 授权远端动作仍为独立PR与Premerge，不Merge。完整base→候选Standards/Spec独审和精确候选LinuxCI另以PR/调度回执记录；此提交时尚未完成，不将本地59PASS写成独审或Premerge PASS。独审基准见 [原简报](evidence/t17a-review-brief.md)。后续不为写入当前SHA而循环提交文档；最终精确HEAD、CI、独审适用性及Premerge记录在原PR和总调度回复，遵循GitWorkflow§6.1。
+
+## 2026-11-01：40db142 原 CI 失败与最小迁移测试修复
+
+原候选 `40db1420b69c2770440f34a6086d55b6fab49488` 的两轴实现外 R01 均 PASS_WITH_LIMITS：Standards P1/P2/P3=0；Spec missing/partial=0、scope creep=0、implementation errors=0，P1/P2/P3=0。完整base→候选23文件/5提交，fresh合同/源码/调用链/证据检查，59PASS为亲读复用而非独审重跑。原始回执在专用runtime的 `t17a-r01-standards-40db142.md` 与 `t17a-r01-spec-40db142.md`，PR41正文已同步；不伪称GitHub原生APPROVED。
+
+该SHA完整LinuxCI实际终态为 FAIL，不能沿用本地绿色或独审覆盖：
+
+- [push 41216081812](https://github.com/Gudundun/TradingSystem/actions/runs/41216081812)：completed/failure，1 failed / 1515 passed / 1585.85s。
+- [PR 41216088103](https://github.com/Gudundun/TradingSystem/actions/runs/41216088103)：completed/failure，1 failed / 1515 passed / 1563.07s。
+
+两条唯一失败均为 `test_nonzero_planning_migration.py::test_complete_t16_schema_state_fill_rowhash_reentry`。原CI日志显示旧109项指纹完全相同，左侧仅多新增 `approval.wait_requests/wait_closures`；旧测试只排除此前的planning_snapshots，Sol同步其他迁移盾时漏改此测试。原日志完整保留于专用runtime `ci-41216081812-40db142-failed.log`、`ci-41216088103-40db142-failed.log`。旧源码/权限/真实等待和BDE相关测试在两条CI均通过；这只证明该SHA相应范围，工作流本身仍FAIL，DEV health/precommit后续步骤SKIPPED。
+
+最小修复仅该历史测试：明确枚举planning_snapshots和两张wait新增表，不纳入旧109表指纹比较；同时严格断言实际新增集合等于枚举、总表数112、两张wait表为空。旧表columns/constraints/indexes/triggers/rowhash、原0021单一版本约束变化、历史Fill/State读取、两次迁移重入和health断言保持，生产源码/迁移/权限/CI预算/依赖均无变化。
+
+原测试已在新专用TEST-only cluster定向红绿验证：runtime runner `run-nonzero-migration-test-only.py` 用 `t17a_support.cluster(0020)` 注入该新cluster替代旧默认provision，并由外层既有生命周期正常停止；不创建DEV、不接管任何旧实例。命令为显式RUNNER_TEMP/PYTHONPATH/T17A_REPRO_LABEL后 `uv run --locked python <runtime>/run-nonzero-migration-test-only.py`。修前 **1 FAIL/15.70s**（`nonzero-migration-red-r01.log`），修后 **1 PASS/16.56s**（`nonzero-migration-green-r01.log`），环境/数据库/证据保留。Ruff/format与标准全项目mypy（243文件）通过。无需对未变Owner重新跑本地完整59项；修复后精确新SHA仍须完整LinuxCI和独立影响复核，原R01与旧CI不追改。
+
+当前未Premerge、未Merge。用户追加的“任务成功达到原终点后单次正常关机”仅记录在runtime，不移动受审源代码；CI仍失败/待修复门未齐时不关机，不等Merge，不C/T18。新候选SHA、影响复核、CI终态及最终Premerge按PR/总调度记录继续。

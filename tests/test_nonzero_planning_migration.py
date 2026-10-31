@@ -1,4 +1,4 @@
-"""0020 exact historical 109-table authority survives the one declared schema delta."""
+"""0020 historical authority survives explicitly enumerated later additions."""
 
 import hashlib
 import json
@@ -17,6 +17,11 @@ from trading_system.platform.health import check_health
 from trading_system.platform.secrets import EnvironmentSecrets
 
 pytestmark = pytest.mark.integration
+ADDITIONS = {
+    ("portfolio", "planning_snapshots"),
+    ("approval", "wait_requests"),
+    ("approval", "wait_closures"),
+}
 
 
 def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
@@ -27,7 +32,7 @@ def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
         {"schemas": list(SCHEMAS)},
     ).all()
     for schema, name in tables:
-        if (schema, name) == ("portfolio", "planning_snapshots"):
+        if (schema, name) in ADDITIONS:
             continue
         ref = schema + "." + name
         columns = c.execute(
@@ -101,6 +106,15 @@ def test_complete_t16_schema_state_fill_rowhash_reentry(monkeypatch: pytest.Monk
             with engine.begin() as c:
                 c.exec_driver_sql("SET LOCAL TIME ZONE 'UTC'")
                 assert fingerprint(c) == before
+                tables = set(
+                    c.execute(
+                        text("""SELECT table_schema,table_name FROM information_schema.tables
+                        WHERE table_schema=ANY(:schemas)"""),
+                        {"schemas": list(SCHEMAS)},
+                    ).all()
+                )
+                assert tables - set(before) == ADDITIONS
+                assert len(tables) == 112
                 assert (
                     c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
                 )
@@ -113,6 +127,8 @@ def test_complete_t16_schema_state_fill_rowhash_reentry(monkeypatch: pytest.Monk
                 assert "base_state_version >= 0" in changed
                 assert "pcr.plan@2" in changed and "state_ref" in changed
                 assert c.scalar(text("SELECT count(*) FROM portfolio.planning_snapshots")) == 0
+                assert c.scalar(text("SELECT count(*) FROM approval.wait_requests")) == 0
+                assert c.scalar(text("SELECT count(*) FROM approval.wait_closures")) == 0
             assert h.cap.result(cmd["command_id"]) == historical
             assert h.execution.fills.result(fill["execution_ref"]["object_id"]) == fill
             assert check_health(settings, EnvironmentSecrets())["ok"]
