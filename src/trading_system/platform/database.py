@@ -20,7 +20,7 @@ SCHEMAS = (
     "model",
     "platform",
 )
-BOOTSTRAP_REVISION = "0021_nonzero_planning"
+BOOTSTRAP_REVISION = "0022_approval_human_wait"
 
 
 def verify_database(connection: Connection, settings: Settings) -> None:
