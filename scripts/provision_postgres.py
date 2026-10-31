@@ -32,7 +32,7 @@ def startup_diagnostics(root: Path, passwords: tuple[str, ...], detail: str = ""
             print(redactor.redact(tail))
 
 
-def provision(bin_dir: Path, root: Path, port: int) -> None:
+def provision(bin_dir: Path, root: Path, port: int, *, test_only: bool = False) -> None:
     root = root.resolve()
     checkout = Path(__file__).resolve().parents[1]
     if root == checkout or checkout in root.parents:
@@ -48,7 +48,8 @@ def provision(bin_dir: Path, root: Path, port: int) -> None:
         )
     executable = ".exe" if os.name == "nt" else ""
     admin_password = secrets.token_urlsafe(36)
-    credentials = {env: secrets.token_urlsafe(36) for env in ("dev", "test")}
+    environments = ("test",) if test_only else ("dev", "test")
+    credentials = {env: secrets.token_urlsafe(36) for env in environments}
     admin_file = root / ".admin-password"
     admin_file.write_text(admin_password, encoding="utf-8")
     admin_file.chmod(0o600)
@@ -158,6 +159,26 @@ def provision(bin_dir: Path, root: Path, port: int) -> None:
                     sql.Identifier(database),
                 )
             )
+    if test_only:
+        # Do not create DEV and then remove it: this mode never provisions it.
+        with psycopg.connect(
+            host="127.0.0.1",
+            port=port,
+            user="ts_bootstrap_admin",
+            password=admin_password,
+            dbname="postgres",
+            autocommit=True,
+        ) as connection:
+            no_dev_db = connection.execute(
+                "SELECT count(*) FROM pg_database WHERE datname='ai_investment_dev'"
+            ).fetchone() == (0,)
+            no_dev_role = connection.execute(
+                "SELECT count(*) FROM pg_roles WHERE rolname='ts_dev'"
+            ).fetchone() == (0,)
+            if not no_dev_db or not no_dev_role:
+                raise ValueError("TEST-only isolation verification failed")
+        print("PostgreSQL TEST provisioned; DEV database and role absent")
+        return
     for env, password in credentials.items():
         other = "test" if env == "dev" else "dev"
         try:
@@ -183,9 +204,10 @@ def main() -> None:
     parser.add_argument("--bin-dir", type=Path, required=True)
     parser.add_argument("--root", type=Path, required=True)
     parser.add_argument("--port", type=int, default=55432)
+    parser.add_argument("--test-only", action="store_true")
     args = parser.parse_args()
     try:
-        provision(args.bin_dir.resolve(), args.root, args.port)
+        provision(args.bin_dir.resolve(), args.root, args.port, test_only=args.test_only)
     except Exception as exc:
         # Never echo driver exceptions/SQL containing generated credentials.
         raise SystemExit(f"Provisioning failed: {type(exc).__name__}; runtime preserved") from None
