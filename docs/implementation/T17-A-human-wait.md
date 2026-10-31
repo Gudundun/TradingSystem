@@ -27,3 +27,15 @@
 Sol 初稿架构检查 FAIL：Approval 根文件错误引入 SQLAlchemy 与 Workflow 具体存储；已将持久代码移入 wait/infrastructure，并将 Workflow 装配移回 CLI，通过回调复用原审批原子受理，不放宽架构 guard。首轮 mypy PASS；Ruff 初红为长行，随后格式修复。
 
 Sol 误运行 `test_approval_time_representation.py`（已有 PG 集成 fixture），未先设置 RUNNER_TEMP，旧 helper 在 `C:\Users\tanghulu\.local\share\tradingsystem-t05\integration-965ea65f-907d-4be1-a19e-655c05ade64d` 新建了临时 DEV/TEST cluster，超出本轮指定运行安排。fixture 已自行停止本次新建进程，保留原目录与数据；未接管旧实例或更改历史目录。本次结果 1 architecture FAIL/34 PASS 不是 A 验收。责任为主执行命令选择错误。后续先实核并创建授权新 runtime 根，所有 PG 命令固定 RUNNER_TEMP，新增 helper 强制显式根与 --test-only，不使用旧 helper 默认。该失误不追改为授权内运行。
+
+## B 包接收与主线核验
+
+原执行包输入 `32cc0c6ddc643984252f2b2832bc0e8d4589d9eb`，隔离提交 `4f658a6225049dd8037014175acac3dc9e10fed4`，主线整合 `cca86c96d629e9b174b40e1ca1ddc69575323731`；五文件白名单未修改源码/迁移。其原12集成/1迁移/10支持结果按原范围保留，见 [B原报告](evidence/t17a-b-test-report.md)，不充当独审。
+
+主执行接收 fresh 检查发现：Linux cluster 无条件比较 Windows 硬编码根，完整LinuxCI将失败；State 场景因另行激活 Policy 提前拒绝，未单独证明 State 保护；原类型检查采用 `--follow-imports=skip --ignore-missing-imports`，标准全项目 `uv run --locked mypy` 实为 24 errors/2 files，不接受泛称静态 PASS。原执行者继续在相同白名单修复实现与测试，未由 Sol 重写包；要求独立 State 原因、实际拒绝 APPROVE、竞争后原发布最多一个授权、恢复身份/哈希不变，以及标准全项目静态检查。原失败与旧证据均保留。
+
+主线专用runtime fresh命令 `pytest tests/test_approval_wait_migration.py tests/test_architecture.py -q --basetemp <runtime>/pytest-sol-migration-r01`：34 PASS/24.71s；日志 `<runtime>/sol-migration-r01.log`。真实 0021→0022 迁移保持旧110表完整 columns/constraints/indexes/triggers/rowhash（含既有审批历史），仅新增2表，总112；重入两次、历史Owner读取及health通过。此结果对应整合树和随后仅增加的action锁后deadline再验，不冒充候选完整CI。
+
+Sol 补充原action锁后再次核wait deadline，防止锁等待越界后仍保存处置，回滚原action与Workflow admission；真实PG边界测试位于 `test_approval_wait_boundaries.py`。后续按实际结果追加，不预设PASS。
+
+该边界命令 `pytest tests/test_approval_wait_boundaries.py -q --basetemp <runtime>/pytest-sol-boundary-r01` fresh **1 PASS/17.85s**；日志 `<runtime>/sol-boundary-r01.log`。测试在真实原审批action INSERT后推进显式TEST时刻至原wait截止，亲核原Action/Decision/Envelope/Workflow Run全部回滚、只追加INVALIDATED，无新授权。不是修改生产时钟或等待TTL。

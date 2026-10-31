@@ -306,5 +306,10 @@ class _WaitAdmission(ApprovalStore):
         if self._now(c) >= datetime.fromisoformat(body["expires_at"]):
             raise ValueError("WAIT_DEADLINE_EXPIRED")
         frozen = super().freeze(c, inputs)
+        # The original action lock may itself have waited. An action accepted
+        # after the wait deadline must roll back with its closure, even though
+        # the later original Authorization publication also checks eligibility.
+        if self._now(c) >= datetime.fromisoformat(body["expires_at"]):
+            raise ValueError("WAIT_DEADLINE_EXPIRED")
         self.waits._close(c, self.identity, "SUBMITTED", {"command": inputs})
         return frozen
