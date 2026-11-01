@@ -103,7 +103,7 @@ class Case:
         return identity(self.event_id)
 
     @property
-    def run_id(self) -> str:
+    def fill_id(self) -> str:
         return str(self.fill["execution_ref"]["object_id"])
 
 
@@ -466,7 +466,7 @@ def test_outbox_precommit_crash_rolls_back_and_restart_publishes_once(
     ):
         assert after_crash[table] == before[table], table
     assert _accounting_events(research.engine, case.chain.identity) == 0
-    assert _receipt(research.engine, case.chain.identity, case.run_id) == 0
+    assert _receipt(research.engine, case.chain.identity, case.fill_id) == 0
     assert _delta(before, after_crash, "workflow.runs") == 1
 
     final: dict[str, Any] | None = None
@@ -550,7 +550,7 @@ def test_publish_commit_with_lost_completion_and_ack_recovers_original_request(
     ):
         assert _delta(before, after_crash, table) == 1, table
     assert after_crash["platform.fill_delivery_acks"] == before["platform.fill_delivery_acks"]
-    assert _receipt(research.engine, case.chain.identity, case.run_id) == 1
+    assert _receipt(research.engine, case.chain.identity, case.fill_id) == 1
 
     pending_process, pending_receipt = _worker(
         delivery_env,
@@ -818,7 +818,7 @@ def test_two_real_processes_compete_for_one_economic_effect(
     assert _delta(before, after, "portfolio.accounting_receipts") == 1
     assert _delta(before, after, "platform.fill_delivery_acks") == 1
     assert _accounting_events(research.engine, case.chain.identity) == 1
-    assert _receipt(research.engine, case.chain.identity, case.run_id) == 1
+    assert _receipt(research.engine, case.chain.identity, case.fill_id) == 1
     with research.engine.connect() as connection:
         publications = [
             row["event_id"]
@@ -1271,7 +1271,7 @@ def test_legal_fill_first_booked_after_authorization_expiry(
     )
     assert admitted.returncode == 0, admitted.stderr + admitted.stdout
     before = _counts(research.engine)
-    assert _receipt(research.engine, case.chain.identity, case.run_id) == 0
+    assert _receipt(research.engine, case.chain.identity, case.fill_id) == 0
     assert _accounting_events(research.engine, case.chain.identity) == 0
 
     expired_at = case.chain.cutoff + timedelta(hours=1)
@@ -1298,7 +1298,7 @@ def test_legal_fill_first_booked_after_authorization_expiry(
     assert _delta(before, after, "portfolio.accounting_receipts") == 1
     assert _delta(before, after, "platform.fill_delivery_acks") == 1
     assert _accounting_events(research.engine, case.chain.identity) == 1
-    assert _receipt(research.engine, case.chain.identity, case.run_id) == 1
+    assert _receipt(research.engine, case.chain.identity, case.fill_id) == 1
 
     # A later repeat is still the same single effect, not a second one.
     repeat_process, repeat_receipt = _worker(

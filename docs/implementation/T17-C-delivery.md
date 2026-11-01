@@ -81,3 +81,17 @@ worker 采用闭集 packet v1：`schema_version,operation,mode,event_id,delivery
 本地 pre-commit r0 的 PYTEST_ADDOPTS Windows 反斜杠被 pytest/shlex 解析，产生一个源码内临时目录；亲核精确绝对路径后，完整移至 runtime/pytest-sol-precommit-r0-relocated，未删除原件。改为正斜杠的 r1/r2 均通过，源码工作区恢复 clean；原命令与复验日志保留。
 
 下一步固定 base `a98ea66e237d898174c5f2a00e0fb4ee713a4208` 到完整候选 HEAD，独立 Standards/Spec 各自只读审核；创建 Draft PR、推送并运行 exact-HEAD Linux CI。独审/CI 未完成前不标 Ready，Premerge 不预设 PASS。此处不声明整票 T17 完成。
+
+## R01 独审与首轮 Linux CI 红（保留）
+
+候选 `d61e39293af84e2a06a2a7885f42e03689cf4ba1` 已推送并建立 [Draft PR42](https://github.com/Gudundun/TradingSystem/pull/42)。主执行 fresh 定向 PG 复验 `2 passed, 12 deselected in 66.64s`（`sol-r1-impact.txt`）。R01 独立 Standards/Spec 分别由非实现者 GPT-6.1 Sol/Medium 在平台隔离 worktree 对完整 `a98ea66…→d61e392…` 审查，均 PASS_WITH_LIMITS：Standards 无硬违规、1项P3测试命名；Spec 发现0。fresh只读身份/图/源/断言/实时PR，reused为上述PG/静态；审查者未重跑测试。原回执保存在 runtime/standards-r01-receipt.md、spec-r01-receipt.md，并已同步PR正文，未冒充GitHub人工APPROVED。此结论不覆盖后续修复提交。
+
+精确 HEAD 的 push [41289346230](https://github.com/Gudundun/TradingSystem/actions/runs/41289346230) 与 PR [41289380489](https://github.com/Gudundun/TradingSystem/actions/runs/41289380489) 均为 cancelled，GitHub annotation 明确 `The job has exceeded the maximum execution time of 30m0s`。不是用户主动取消，也不是成功。完整原日志保存在 runtime/ci-push-41289346230.log、ci-pr-41289380489.log。取消前两条日志已出现 governance/model_gateway/portfolio_governance fixture ERROR，且 T17-C 14项、A12项和旧T17 7项各自已跑过；这些局部绿不代替完整CI终态。
+
+主执行漏同步了嵌在 `tests/test_governance.py` 与 `tests/test_model_gateway.py` 字符串脚本里的历史指纹查询；它们将新增 Platform 两表纳入“旧表”比较，触发 setup 失败并连带 portfolio_governance。R01两轴也没有识别该遗漏。明确这是本票迁移测试兼容遗漏，不能写成仅CI时限问题或旧无关故障。
+
+最小反馈环：源码外 `reproduce-historical-shields.py` 只将上述两个旧 fixture 的 provision/stop 适配为本任务新建 TEST-only cluster（其余测试原封不动），`-x -q tests/test_governance.py` 12.62s 复现 `test_governance.py:114` 原 before==after 断言红。脚本/原红日志 `ci-governance-red.txt` 保留。修复仅在两段原指纹脚本的表/列查询中精确排除 `platform.fill_deliveries` 与 `platform.fill_delivery_acks`；旧表结构/行仍逐一比较，新表精确集合/空表/114总数由已有五盾和0023全112表盾负责。不放宽为忽略platform全部。
+
+同批修复将CI job上限从30调为有界45分钟（新增真实进程链使旧30分钟无法跑完），保留完整测试选择并加 `--maxfail=1`，遇首错立即输出原异常，避免再次因超时丢掉错误摘要；成功仍须跑完整套件。原R01 P3 `Case.run_id` 已由Sol按建议改为 `fill_id` 并更新五调用，无行为变化。生产源码/契约/经济Owner未改。修后定向PG/标准检查、固定新HEAD影响复核及新完整CI终态另记，Premerge仍不成立。
+
+修后 fresh 同一源码外反馈环运行 governance/model_gateway/portfolio_governance 完整39项：`39 passed in 79.62s`（`ci-shields-green.txt`）；源码未改的Owner链/新表全盾沿用有效证据。标准全项目mypy/Ruff/format、pre-commit四项fresh通过（`sol-ci-fix-precommit.txt`）。结果证实漏排除新增表是本次历史指纹失败原因；没有通过删除旧行、放宽旧表比较或清理数据求绿。精确新HEAD Linux完整CI仍必须另跑，旧两条cancelled永久保留。
