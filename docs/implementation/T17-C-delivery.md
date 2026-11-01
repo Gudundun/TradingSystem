@@ -1,0 +1,60 @@
+# T17-C：成功 Fill → Portfolio BOOK_FILL
+
+## 授权与初始基线
+
+直接用户授权（2026-11-01）：采用显式 SYNTHETIC/TEST/SHADOW、单次有界的业务接续；Platform/Workflow 保存技术 delivery/ack；Execution 保持 Fill 发布权威，Portfolio 保持唯一经济账务写入权威。人工先合法入账时，完全核实原 Fill/Run/经济事件/全局 receipt 后允许补 ack，不重复 Posting。
+
+允许契约冻结、限定实现、真实 PG/跨进程测试、独立 Standards/Spec、Commit/Push/PR/Premerge。不授权 Merge、T18、依赖调整、真实交易、收费服务、Replay、SELL 或资源清理。Accounting Outbox 无必要消费者时不增加空消费者。
+
+协调核验：新 clone `D:\TradingSystem_Development\T17-C-fill-delivery-20261101`，origin 为 Gudundun/TradingSystem，独立 `.git`、无 alternates；初始 main/HEAD/live main 均为 `a98ea66e237d898174c5f2a00e0fb4ee713a4208`，clean。现任务分支 `codex/t17-c-fill-book-delivery`。新平台 project 为 `mcp:101c6d60-d38e-43ee-ae07-667c50a65a5c`；注册接口返回 repositoryIdentity=null，实际 origin 已另由 Git 核实，不推断平台身份已填充。
+
+PR41 已合并；其 main CI `41280491038` 启动核验仍 IN_PROGRESS，不将候选1516绿色替代合并CI。运行前须继续核验其终态。任务专用 runtime 拟为 `D:\TradingSystem_Development\T17-C-runtime-20261101`，创建前已核不存在；尚未创建。所有新 PG 应固定 RUNNER_TEMP 和 --test-only，不用旧 helper 默认，不在源码树内放 DB/CAS/凭据。
+
+## 已亲读源码的契约结论
+
+1. `execution.fill_outbox` 的 id 为 completion，关联 `fill_results`，包含拒绝结果的可能性。必须由 Execution Owner 公开的精确事件读口核验 event/result/completion/Workflow 引用，并复用 `read_fill` 的 FILLED、one Fill、费用事实和历史完整性核验；消费者不能自行 SQL 跨 Owner 取事实。
+2. `AccountingCommand@1` 已有固定 command_id、Run、approval_path、accounting_policy、settlement_policy、expected_version 和 FillRef。Run/path 来自合法 Fill 与 Portfolio 正式登记；政策来自该 Run 的不可变绑定。expected State 来自 Fill 的精确 StateRef/Plan 因果链，不能读取当前 head 代填。缺正式登记或旧共享 Genesis 歧义拒绝，不迁入旧 Fill。
+3. Portfolio `_resolve` 已核 Run/path/政策，@3 还要求 Fill base State 等于 expected_version；`publish` 持 Run/head/Fill 锁，先查全局 receipt，没有既有经济事实时才执行 CAS 和新增事件。消费者复用该机制，不另建经济去重。
+4. `result_in`/历史状态读取核账本及正式 publication。需要最小 Portfolio Owner 公开对账端口核实 Fill receipt、Run、原经济事件、费用/账本及 State/发布来源；不能假定普通 command 成功等于经济成功。
+5. T02 `deliver` 当前硬编码 platform.t02_outbox/test_operation，并非现成业务消费者。复用 durable intake/claim/retry/publication 恢复，新增受限业务适配，不扩通用消息平台。
+
+## 待主实施者冻结的最小接口
+
+- Platform delivery 首次受理冻结源 event、consumer 版本、固定 BOOK_FILL 命令与 intake 身份及哈希；完全重复返回原 delivery，异绑定冲突。重启不刷新 State、命令或政策。
+- Execution 事件读口负责精确来源，Portfolio 入账/对账端口负责经济事实；Platform 不写 Ledger/State，不取得交易授权。
+- ack 与入账独立提交：必须核 Portfolio 已提交的 receipt/event，才能持久 ack；丢 ack 重投只恢复原事实。人工先入账允许引用原命令产生的经济事件，不要求与消费者命令 ID 相同。
+- 未入账 State 冲突阻断；已合法入账历史可对账。授权后来过期/撤销不抹除合法 Fill、不允许再次执行。来源损坏、错 Run/path/政策、拒绝结果不经济 ack。
+- 采用追加、精确唯一绑定的最小技术记录，迁移/锁序/公开接口须由 Sol 核定后才实施。此文不宣称具体 DDL/API 已完成。
+
+## 验收和派单边界
+
+真实 PG/独立进程覆盖：受理前后退出；入账提交前全回滚；提交后 completion/ack 丢失；重复 delivery/ack；人工入账竞争；错 Run/path/Policy/expected State、未知源和拒绝 Fill；历史恢复与未入账冲突；最终 Ledger rebuild 等于在线 State，HUMAN/AUTO 和旧历史不退化。
+
+冻结接口/CLI/拒绝判据后，把环境、PG、CLI、跨进程测试、运行和常规自修作为完整包交 Claude Code + Magpie + DeepSeek V4.1 Flash。平台目录已确认 magpie 的 driverKind=claudeAgent，auto/deepseek-v4.1-flash[1m] 可请求 effort=high/thinking=true；实际派单仍须核原生 Agent/模型回执，配置不证明底层权重或费用。不切主 Agent，不重复开发 T17-A，不按不可比 Token/耗时排名。
+
+## 当前进展与平台约束
+
+仅建立隔离 clone/分支、亲读接口和本开工记录；未编写业务源码/DDL、未建 runtime、未测试、未委派成功、未 PR。
+
+将主实施子任务定向新 project 时，平台两次返回同一创建前错误：`A local task runs in this thread's project. Omit target.projectId, or pass target.environmentId to run it in that environment's project.` 原请求未创建子会话。当前总调度 project 是受保护旧 E 仓库，不能去掉 projectId 后在那里创建 worktree。已向用户请求允许新建绑定新 clone 的可见主执行会话；这是平台入口授权问题，不是金融契约裁决。其余非依赖只读契约工作继续。
+
+T17 整票状态不因本开工而改变；C 未验收，T18 不启动。
+
+## 主实施亲核与冻结 v1（2026-11-01）
+
+本可见主执行会话已获用户授权；实际 cwd/root、branch、HEAD/gitdir/origin 与上文预期一致，仅本文件未跟踪，无 alternates。平台 worktree_status 明确 projectWorkspaceRoot 为本 D clone、attached=false（未附加额外 worktree），不能从空 branch/path 推断其他绑定。project_read 现已返回 github.com/gudundun/tradingsystem 的 repositoryIdentity，与初始 null 分别保留。live main 仍为 a98ea66e237d898174c5f2a00e0fb4ee713a4208；41280491038 查询仍 in_progress，不代用候选绿。
+
+采用最小结构（直接授权任务、Issue 不适用）：
+
+- Execution `FillStore.read_event(transaction, event_id)` 精确读取 `execution.fill_outbox` 并通过 `read_fill` 全链核验，返回 `{event_id, execution_ref, fill_result}`，拒绝未知/拒绝结果。
+- Portfolio `AccountingStore.delivery_command(transaction, fill_ref, command_id)` 从正式 Fill StateRef 和不可变 Run/path/Policy 生成 AccountingCommand@1，验证历史 State，不读取最新 head 代填。`reconcile_fill(transaction, command)` 返回 null（尚无 receipt）或完整核实的 `{command_ref,state_ref,event_id,state,workflow_run_id,completion_id}` 原经济回执。核原经济 command 的 expected_version/Run/path/政策、Fill/费用/calendar/event、全局 receipt 和 State publication；人工 command_id 可不同。均为 Owner 正式端口，Platform 不跨 Owner SQL。
+- Workflow `FillDeliveryStore(engine, environment, fills, accounting, runtime)`：`intake(event_id, policy, now)->delivery_id`；`status(delivery_id)->dict`；`advance(delivery_id, now)->dict`。仅 TEST/SHADOW/SYNTHETIC，consumer=`portfolio.book-fill@1`，delivery_id/command_id/intake key 由 event+consumer 确定生成。首次记录冻结 event、consumer、原 event/result、AccountingCommand、技术 ExecutionPolicy、intake key 及 hash。重复 intake 先取原记录，对技术预算异绑定拒绝，不刷新源/head/Policy。advance 先核 receipt，缺失才以原 command/key/budget 受理并 tick 一次现有 accounting Runtime，再核实 receipt 才 ack；Runtime 的 SUCCEEDED 不充当 ack。status 只读并核实已有 ack。
+- migration `0023_fill_delivery` 仅新增 `platform.fill_deliveries(id,event_id,consumer,content,content_hash,created_at)`（event+consumer 唯一）及 `platform.fill_delivery_acks(delivery_id,content,content_hash,recorded_at)`；均 append-only，原 outbox 不改，原经济去重复用。最新总表数 114；全部旧迁移盾显式白名单同步，旧 schema+rowhash、精确新增集合/空表/reentry/health 必验。
+- 锁序：delivery 技术身份（seed 27）→ Portfolio Run（23）→ Owner 来源/Policy；ack 同序，Owner 对账再按原 head→Fill（24）。账务 admission/publish 沿原 workflow intake/run→Portfolio Run→head/Fill；没有持 Owner 锁后取得 delivery 锁的路径。delivery/intake、accounting admission、经济提交、ack 独立事务；commit 后丢 completion/ack 先 reconcile，不创建新经济命令。
+- CLI 冻结 `system fill-delivery-submit --event-id UUID --max-attempts N --elapsed-seconds N --lease-seconds N --backoff-seconds N`、`fill-delivery-status --delivery-id UUID`、`fill-delivery-resume --delivery-id UUID --limit N`；submit 仅持久 intake，resume 有界推进，返回 JSON status，ACKED=0、PENDING=2、拒绝=1，错误仅类型/类别不泄秘密。
+
+Sol 主写入范围：Execution/Portfolio Owner 端口、`workflow/fill_delivery.py`、0023、bootstrap/历史迁移盾与总表数、主交付记录及必要集成修正。局部 TEST 包完整白名单：`src/trading_system/fill_delivery_cli.py`、`src/trading_system/cli.py`（仅三入口注册与参数/分发）、`tests/t17c_support.py`、`tests/t17c_delivery_worker.py`、`tests/test_t17c_delivery_support.py`、`tests/test_t17c_delivery_integration.py`、`docs/development/fill-delivery.md`、`docs/implementation/evidence/t17c-test-report.md`。包负责真实 TEST 环境/PG/CLI/跨进程实现、运行、定位、自修和原始证据，禁止改 Owner/DDL/共享 fixture/CI/主交付。Owner 问题报告 Sol，不绕过来源或降验收。
+
+worker 采用闭集 packet v1：`schema_version,operation,mode,event_id,delivery_id,now,receipt_path`，operation=INTAKE/ADVANCE/STATUS/MANUAL_BOOK，mode=NORMAL/BEFORE_INTAKE/AFTER_INTAKE/PRECOMMIT/COMMITTED/ACK；now 显式时区 TEST 时钟，路径限制 RUNNER_TEMP 源码外。PRECOMMIT 在真实 accounting_outbox INSERT 后、事务 commit 前 os._exit(17)；COMMITTED 在 Runtime publish 返回后、complete/ack 前退出；ACK 在技术 ack commit 后退出。MANUAL_BOOK 走原 Owner Runtime，使用另一 command_id 和原 fill 绑定，禁止直接写账本。模式不适用的组合拒绝。进程及 CLI 结果均保存源码外，秘密不打印。
+
+本轮不重做 A，不为 accounting outbox 造消费者；拒绝 Fill/源损坏、错 Run/path/Policy/expectedState、未入账 State 冲突无 ack。历史合法 Fill 后续 auth 失效仍可核账，不得获得新执行资格。至少覆盖用户列明的真实退出/重复/人工竞争/隔离/V0/rebuild 场景。T17 整票仍待范围汇总，未 preset PASS。
