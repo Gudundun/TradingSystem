@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, text
 
-from tests.test_market_integration import migrate, provision, stop
+from tests.t17c_support import cluster, migrate
 from tests.test_research_integration import ResearchHarness
 from tests.test_target_opening_fill_integration import Harness
 from trading_system.platform.cas import LocalCAS
@@ -72,9 +72,7 @@ def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
 def test_old_owner_fill_history_schema_rows_health_and_reentry(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    root, binary, env = provision()
-    try:
-        migrate(env, "0018_target_opening_fill")
+    with cluster("0018_target_opening_fill") as env:
         for key, value in env.items():
             if key.startswith("TS_"):
                 monkeypatch.setenv(key, value)
@@ -113,5 +111,3 @@ def test_old_owner_fill_history_schema_rows_health_and_reentry(
             assert check_health(settings, EnvironmentSecrets())["ok"]
         finally:
             engine.dispose()
-    finally:
-        stop(root, binary, env)

@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, text
 
-from tests.test_market_integration import migrate, provision, stop
+from tests.t17c_support import cluster, migrate
 from tests.test_research_integration import ResearchHarness
 from tests.test_target_opening_fill_integration import Harness
 from trading_system.platform.cas import LocalCAS
@@ -83,9 +83,7 @@ def snapshot(c: Connection) -> dict[tuple[str, str], Any]:
 def test_t15_complete_schema_rowhash_positive_fill_reentry_health(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    root, binary, env = provision()
-    try:
-        migrate(env, "0019_reevaluation")
+    with cluster("0019_reevaluation") as env:
         for key, value in env.items():
             if key.startswith("TS_"):
                 monkeypatch.setenv(key, value)
@@ -129,5 +127,3 @@ def test_t15_complete_schema_rowhash_positive_fill_reentry_health(
             assert check_health(settings, EnvironmentSecrets())["ok"]
         finally:
             engine.dispose()
-    finally:
-        stop(root, binary, env)

@@ -22,7 +22,9 @@ ADDITIONS = {("approval", "wait_requests"), ("approval", "wait_closures")}
 ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
 
 
-def snapshot(c: Connection) -> dict[tuple[str, str], Any]:
+def snapshot(
+    c: Connection, *, additions: set[tuple[str, str]] | None = None
+) -> dict[tuple[str, str], Any]:
     result = {}
     tables = c.execute(
         text("""SELECT table_schema,table_name FROM information_schema.tables
@@ -30,7 +32,7 @@ def snapshot(c: Connection) -> dict[tuple[str, str], Any]:
         {"schemas": list(SCHEMAS)},
     ).all()
     for schema, name in tables:
-        if (schema, name) in ADDITIONS:
+        if (schema, name) in (ADDITIONS if additions is None else additions):
             continue
         ref = schema + "." + name
         columns = c.execute(
@@ -67,7 +69,7 @@ def snapshot(c: Connection) -> dict[tuple[str, str], Any]:
 
 def test_110_table_schema_rows_history_reentry_health(monkeypatch: pytest.MonkeyPatch) -> None:
     # Dedicated --test-only cluster, including the migration's previous revision.
-    from tests.t17a_support import cluster
+    from tests.t17c_support import cluster
 
     with cluster("0021_nonzero_planning") as env:
         for key, value in env.items():

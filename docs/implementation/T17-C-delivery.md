@@ -32,7 +32,7 @@ PR41 已合并；其 main CI `41280491038` 启动核验仍 IN_PROGRESS，不将�
 
 冻结接口/CLI/拒绝判据后，把环境、PG、CLI、跨进程测试、运行和常规自修作为完整包交 Claude Code + Magpie + DeepSeek V4.1 Flash。平台目录已确认 magpie 的 driverKind=claudeAgent，auto/deepseek-v4.1-flash[1m] 可请求 effort=high/thinking=true；实际派单仍须核原生 Agent/模型回执，配置不证明底层权重或费用。不切主 Agent，不重复开发 T17-A，不按不可比 Token/耗时排名。
 
-## 当前进展与平台约束
+## 初始进展与当时平台约束（历史，保留原件）
 
 仅建立隔离 clone/分支、亲读接口和本开工记录；未编写业务源码/DDL、未建 runtime、未测试、未委派成功、未 PR。
 
@@ -58,3 +58,16 @@ Sol 主写入范围：Execution/Portfolio Owner 端口、`workflow/fill_delivery
 worker 采用闭集 packet v1：`schema_version,operation,mode,event_id,delivery_id,now,receipt_path`，operation=INTAKE/ADVANCE/STATUS/MANUAL_BOOK，mode=NORMAL/BEFORE_INTAKE/AFTER_INTAKE/PRECOMMIT/COMMITTED/ACK；now 显式时区 TEST 时钟，路径限制 RUNNER_TEMP 源码外。PRECOMMIT 在真实 accounting_outbox INSERT 后、事务 commit 前 os._exit(17)；COMMITTED 在 Runtime publish 返回后、complete/ack 前退出；ACK 在技术 ack commit 后退出。MANUAL_BOOK 走原 Owner Runtime，使用另一 command_id 和原 fill 绑定，禁止直接写账本。模式不适用的组合拒绝。进程及 CLI 结果均保存源码外，秘密不打印。
 
 本轮不重做 A，不为 accounting outbox 造消费者；拒绝 Fill/源损坏、错 Run/path/Policy/expectedState、未入账 State 冲突无 ack。历史合法 Fill 后续 auth 失效仍可核账，不得获得新执行资格。至少覆盖用户列明的真实退出/重复/人工竞争/隔离/V0/rebuild 场景。T17 整票仍待范围汇总，未 preset PASS。
+
+## 2026-11-01 主执行整合进展（未验收）
+
+- 冻结提交 `4cdc3db`，主链首版 `120b1a2`；全项目 Ruff/format/mypy、架构 33 项通过。初次静态错误（长行、协议 identity 比较）已修，未记成首轮全绿。task runtime 经再次确认不存在后创建，所有本地新实例必须固定该根、`--test-only`。本 clone 缺 git identity，核 origin 与 gh Gudundun/id102340675 后仅设置 clone-local name/noreply email，未改全局。
+- 首次完整 TEST 包：平台隔离分支 `t3/t17c-fill-delivery-test`，基线 `120b1a2`，原提交 `87ea44344f046b5bda541e1693590d8465880983`，主线整合 `b9c0e7b`（8 文件，原内容未接管重写）。详见[原报告](evidence/t17c-test-report.md)。原作者命令结果是 reused：60 passed/1 skipped 纯支持、10 passed 真实 PG/CLI/跨进程、标准 mypy 251 文件；原始日志在专用 runtime/final-evidence，首交 7 类自修及全部红报保留。此结果不含独立审查或 CI，主执行没有把原作者完成当作验收。
+- 实际平台请求 `magpie`、driverKind=`claudeAgent`、model=`auto/deepseek-v4.1-flash[1m]`、effort=high/thinking=true，子会话存在原生 `provider:claudeAgent:native-item` 工具／消息项，属于可见原生 Claude 执行证据。Claude 本地环境标识由原作者报告；下游实际权重／档位／Token／缓存／费用 UNKNOWN，不由 catalog、作者或标签推断。原请求到完成的平台时刻为 06:34:10.533Z→08:03:42.302Z；这只是可观测任务经过时间，非有效推理时间或成本，不按 A/C 范围差异作速度排名。
+- main 合并 CI [41280491038](https://github.com/Gudundun/TradingSystem/actions/runs/41280491038) 已亲查 completed/success，head=`a98ea66e237d898174c5f2a00e0fb4ee713a4208`。此前 in_progress 和候选1516不替代这一终态。
+- 主核发现首版恢复缺口：经济提交后丢 completion 时可补 ack，却提前返回让原 Workflow 留 RUNNING；原测试未断言 Request/Attempt 收尾。Sol 在 `2be4ce9` 修复：同 intake 已有 Workflow 时，按原预算与命令核一致，只恢复这一 Run、补原 completion，然后正式经济对账/ack；不扫描其他 Run。不以“经济唯一测试通过”声称完整恢复。
+- 原作者仍承担自身 TEST 包返修：补原 completion 身份/终态、不相干 Run 隔离、真实未入账 State 冲突、未登记旧 Genesis 来源拒绝、ACK 硬退出、过期后首次合法入账与竞争调度口径，并修 Linux 纯测试固定 Windows 路径缺口。Owner 主链修复由 Sol 承担，无权由测试包绕行。
+- Sol 新增精确 0022→0023 112 旧表 schema/rowhash/经济结果盾，以及精确两新增空表/114总数/重入/health/技术历史不可变检查；既有 0018/0019/0020/0021→head 盾白名单保留，并改用本任务显式 TEST-only cluster，避免旧 helper 默认创建 DEV。主执行 fresh 运行五条盾全部通过：`5 passed in 104.00s`，日志 `D:\TradingSystem_Development\T17-C-runtime-20261101\sol-migration-r0.txt`。所有临时数据、CAS、凭据和日志留在 runtime，各新 cluster 文件完整保留。
+- 主执行 fresh 运行支持+架构：`93 passed, 1 skipped`（Windows 不允许符号链接创建）；日志 `sol-pure-r0.txt`。标准全项目 mypy 252 文件通过、Ruff/format 通过，`pre-commit run --all-files` 四项全过（`sol-precommit-r0.txt`）。此处只声明当前树的对应检查，不替代待补 R1、独审或 exact-HEAD Linux CI。
+
+经济唯一的判据是原 Fill 全局 receipt 与 Ledger 经济事件／Posting 唯一；不同合法技术 command/completion 可有不同 accounting publication/outbox 行，但均须指向同一原事件。没有真实下游，未创建 accounting outbox 空消费者。T17 原整票 FAIL、局部阶段证据与旧 CI 红不被本票改写。C 范围最终验收、独立双轴、exact-HEAD Linux CI 和 Premerge 均待完成；不 Merge、不启动 T18。
