@@ -4,14 +4,12 @@ import hashlib
 import json
 from dataclasses import asdict
 from datetime import datetime
-from threading import Event
 from typing import Any, Protocol, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from sqlalchemy import Connection, Engine, text
 
 from trading_system.platform.cas import IntegrityError
-from trading_system.workflow.application import Runtime
 from trading_system.workflow.contracts import ExecutionPolicy, WorkflowConflict
 from trading_system.workflow.infrastructure import PostgresRuntime
 
@@ -212,11 +210,18 @@ class FillDeliveryStore:
     def advance(self, delivery_id: str, now: datetime) -> dict[str, Any]:
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("Explicit timezone-aware recovery time required")
-        if self._ack(delivery_id, now):
-            return self.status(delivery_id)
         # No delivery/Owner lock crosses the workflow transaction boundary.
         with self.engine.begin() as c:
             value = self._load(c, delivery_id)
+            existing = c.scalar(
+                text("SELECT id FROM workflow.runs WHERE intake_key=:key"),
+                {"key": value["intake_key"]},
+            )
+        if existing is None and self._ack(delivery_id, now):
+            return self.status(delivery_id)
+        # Re-admission is an exact content check, including on recovery. An
+        # existing workflow must finish its original completion even when its
+        # economic commit survived and the ack could already be reconstructed.
         run = self.runtime.admit_operation(
             value["intake_key"],
             DEFINITION,
@@ -225,6 +230,10 @@ class FillDeliveryStore:
             ExecutionPolicy(**value["policy"]),
             now,
         )
-        Runtime(self.runtime).tick(run, now, Event())
+        self.runtime.recover(now, run_id=run)
+        claim = self.runtime.claim(run, now)
+        if claim is not None:
+            self.runtime.publish(claim, now)
+            self.runtime.complete(claim, now)
         self._ack(delivery_id, now)
         return self.status(delivery_id)
