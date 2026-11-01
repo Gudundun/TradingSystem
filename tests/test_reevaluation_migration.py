@@ -43,6 +43,7 @@ ADDITIONS |= {
 }
 
 ADDITIONS.add(("portfolio", "planning_snapshots"))
+ADDITIONS |= {("approval", "wait_requests"), ("approval", "wait_closures")}
 
 
 def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
@@ -100,7 +101,7 @@ def test_old_owner_fill_history_schema_rows_health_and_reentry(
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 110
+                assert len(tables) == 112
                 assert (
                     c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
                 )

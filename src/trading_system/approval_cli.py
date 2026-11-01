@@ -6,10 +6,12 @@ import json
 import sys
 from pathlib import Path
 from threading import Event
+from typing import Any
 
 from trading_system.approval.authorization.infrastructure import ApprovalStore
 from trading_system.approval.contracts import DEFINITION, OPERATION
 from trading_system.approval.infrastructure import DisplayStore
+from trading_system.approval.wait.infrastructure import WaitStore
 from trading_system.de.market.infrastructure import MarketCapability
 from trading_system.governance.approval.infrastructure import (
     ApprovalPolicyStore,
@@ -61,7 +63,52 @@ def approval_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
             engine, cas, "TEST", plans, policies, redactor, calendars=MarketCapability(cas, "TEST")
         )
         value = {} if runtime_command else json.loads(Path(args.command_file).read_bytes())
-        if args.command == "approval-display":
+        if args.command.startswith("approval-wait-"):
+            waits = WaitStore(authority)
+            if args.command == "approval-wait-submit":
+                result = waits.submit(value)
+            elif args.command == "approval-wait-cancel":
+                result = waits.cancel(value)
+            elif args.command == "approval-wait-status":
+                if set(value) != {"wait_id"}:
+                    raise ValueError("Exact wait identity required")
+                result = waits.status(value["wait_id"])
+            else:
+                if any(
+                    x is None
+                    for x in (
+                        args.max_attempts,
+                        args.elapsed_seconds,
+                        args.lease_seconds,
+                        args.backoff_seconds,
+                    )
+                ):
+                    raise ValueError("Explicit original Workflow execution budgets required")
+
+                def admit_wait(adapter: ApprovalStore, command: dict[str, Any]) -> str:
+                    store = PostgresRuntime(
+                        waits.engine,
+                        "TEST",
+                        definitions=frozenset({DEFINITION}),
+                        capabilities={OPERATION: adapter},
+                    )
+                    return store.admit_operation(
+                        "approval-wait:" + value["wait_id"],
+                        DEFINITION,
+                        OPERATION,
+                        command,
+                        ExecutionPolicy(
+                            args.max_attempts,
+                            args.elapsed_seconds,
+                            args.lease_seconds,
+                            args.backoff_seconds,
+                        ),
+                        clock.now(),
+                    )
+
+                result = waits.dispose(value, admit_wait)
+            print(json.dumps(result, default=str))
+        elif args.command == "approval-display":
             if set(value) != {"plan_ref"}:
                 raise ValueError("Only exact Plan ref accepted")
 

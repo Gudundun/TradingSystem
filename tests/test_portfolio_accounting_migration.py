@@ -23,6 +23,7 @@ ADDITIONS = {
     for n in ("inputs", "runs", "events", "states", "heads", "publications", "outbox", "receipts")
 }
 ADDITIONS.add(("portfolio", "planning_snapshots"))
+ADDITIONS |= {("approval", "wait_requests"), ("approval", "wait_closures")}
 
 
 def snapshot(c: Connection) -> dict[tuple[str, str], Any]:
@@ -114,7 +115,7 @@ def test_t15_complete_schema_rowhash_positive_fill_reentry_health(
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 110
+                assert len(tables) == 112
                 assert (
                     c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
                 )
