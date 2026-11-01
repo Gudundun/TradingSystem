@@ -24,7 +24,7 @@ uv run --locked system fill-delivery-resume --delivery-id <delivery UUID> --limi
 
 - `fill-delivery-submit` 只持久受理：冻结 event、consumer、原 event/result、AccountingCommand、技术执行预算与 intake 身份及哈希。不推进工作流、不产生账务、不写 ACK。重复提交相同事件返回原 delivery；同一事件换预算返回冲突。
 - `fill-delivery-status` 只读：核实冻结身份/哈希、当前 Execution 来源与 Portfolio 命令绑定，并在已 ACK 时重新核实经济 receipt 仍精确存在。
-- `fill-delivery-resume` 有界推进：先核实是否已有经济 receipt；缺失时才以**原始** command、intake key 与预算受理并 tick 一次现有 accounting Runtime，随后再核实 receipt 才写 ACK。`--limit` 必须是显式正整数。
+- `fill-delivery-resume` 有界推进：已有 accounting Workflow 时沿原 command、intake key 与预算恢复该 Run、补原 completion；未受理 Workflow 时先核经济 receipt，人工已入账则直接对账，否则受理原命令并推进一次。随后核实 receipt 才写 ACK。`--limit` 必须是显式正整数。
 
 ## 退出码与输出
 
@@ -42,14 +42,14 @@ uv run --locked system fill-delivery-resume --delivery-id <delivery UUID> --limi
 
 ## 不会被确认的情况
 
-以下情形既不入账也不写 ACK，命令返回失败：
+以下情形不产生新的账务或 ACK；错误返回失败，已受理但被阻断的恢复也可保持 `PENDING`：
 
 - 未知的 `--event-id`，或该 outbox 事件对应的结果不是 `FILLED`（例如零成交拒绝结果）。
 - Fill 与 Run 不匹配、Run 未以 TEST SHADOW 登记，或 State/政策/路径与冻结命令不一致。
 - expected State 不是 Fill 的因果版本，或历史 State 已损坏、与 Ledger 重建不一致。
 - 交付记录的内容哈希、consumer、intake key 或 command_id 与确定性身份不一致。
 
-授权后来过期或撤销不会抹除合法的历史 Fill 与 receipt，历史状态仍可读取和对账；但它不再赋予新的执行资格，也不会因此获得一个新的 ACK。
+授权后来过期或撤销不会抹除合法的历史 Fill 与 receipt，历史状态仍可读取和对账。已经合法发布的 Fill 仍可首次入账或补 ACK；这不赋予新的交易执行资格。未入账 State 冲突持续阻断，恢复不会刷新原 expected_version。
 
 ## 已验证与未验证
 

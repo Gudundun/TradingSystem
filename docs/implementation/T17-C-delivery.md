@@ -71,3 +71,13 @@ worker 采用闭集 packet v1：`schema_version,operation,mode,event_id,delivery
 - 主执行 fresh 运行支持+架构：`93 passed, 1 skipped`（Windows 不允许符号链接创建）；日志 `sol-pure-r0.txt`。标准全项目 mypy 252 文件通过、Ruff/format 通过，`pre-commit run --all-files` 四项全过（`sol-precommit-r0.txt`）。此处只声明当前树的对应检查，不替代待补 R1、独审或 exact-HEAD Linux CI。
 
 经济唯一的判据是原 Fill 全局 receipt 与 Ledger 经济事件／Posting 唯一；不同合法技术 command/completion 可有不同 accounting publication/outbox 行，但均须指向同一原事件。没有真实下游，未创建 accounting outbox 空消费者。T17 原整票 FAIL、局部阶段证据与旧 CI 红不被本票改写。C 范围最终验收、独立双轴、exact-HEAD Linux CI 和 Premerge 均待完成；不 Merge、不启动 T18。
+
+## R1 整合与候选准备
+
+原作者 R1 提交 `0b045dc0cfb0074fda989db9a87f469c502215f5` 整合为 `950b2d7`，仅三个原白名单文件；原始首交与 R1 报告均保留。已亲核其实际日志与差异，复用 14 项真实 PG/独立进程（475.42s）、61 passed/1 skipped 支持测试。R1 实测：commit 后恢复同一 Request/Attempt/completion 为 SUCCEEDED、attempt_count=1；合法 Fill A/B 原 State 0，先 book B 后 A 三次恢复均无 receipt/ack、原 expected 恒0（首次 CAS WorkflowConflict，随后可 PENDING，未把 PENDING 说成成功）；未登记旧 Genesis Fill 拒绝；ACK 硬退出后不增经济 effect；过期后首次合法 Fill 入账可 ack。竞争允许符合真实调度的技术 publication 集合，不把技术行数当 Posting 次数。首交漏验由原作者明确纠正，Sol 源码修复与原作者 TEST 自修归属分开。
+
+整合树主执行 fresh `pre-commit run --all-files` 四项通过（`sol-precommit-r2.txt`）；该标准入口包含全项目 mypy、Ruff、format 与架构。五条迁移盾沿用前述 fresh 证据，R1 未改其输入或生产代码。主执行另复跑两条关键恢复/冲突场景，终态另记；其余有效 PG 证据复用，不重复跑整包。
+
+本地 pre-commit r0 的 PYTEST_ADDOPTS Windows 反斜杠被 pytest/shlex 解析，产生一个源码内临时目录；亲核精确绝对路径后，完整移至 runtime/pytest-sol-precommit-r0-relocated，未删除原件。改为正斜杠的 r1/r2 均通过，源码工作区恢复 clean；原命令与复验日志保留。
+
+下一步固定 base `a98ea66e237d898174c5f2a00e0fb4ee713a4208` 到完整候选 HEAD，独立 Standards/Spec 各自只读审核；创建 Draft PR、推送并运行 exact-HEAD Linux CI。独审/CI 未完成前不标 Ready，Premerge 不预设 PASS。此处不声明整票 T17 完成。
