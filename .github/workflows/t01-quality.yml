@@ -5,7 +5,7 @@ permissions:
 jobs:
   quality:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -28,7 +28,7 @@ jobs:
       - name: Full tests including real PostgreSQL migration
         env:
           TS_EXPECT_EMPTY_DB: "1"
-        run: uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment TEST -- uv run --locked pytest
+        run: uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment TEST -- uv run --locked pytest --maxfail=1
       - name: DEV health
         run: uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment DEV -- uv run --locked system health
       - run: uv run --locked pre-commit run --all-files

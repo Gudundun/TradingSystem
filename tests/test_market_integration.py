@@ -322,7 +322,7 @@ def test_empty_migration_and_reentrant() -> None:
                             "table_schema NOT IN ('public','pg_catalog','information_schema')"
                         )
                     )
-                    == 112  # prior 110 plus Approval wait request/closure.
+                    == 114  # prior 112 plus Fill delivery/ack.
                 )
             engine.dispose()
     finally:

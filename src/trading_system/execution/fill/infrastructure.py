@@ -406,6 +406,20 @@ class FillStore:
             raise ValueError("Only the first durable stale Action fact may trigger reevaluation")
         return {"execution": result, "authorization": frozen["authorization"]}
 
+    def read_event(self, transaction: object, event_id: str) -> dict[str, Any]:
+        """Authenticate one immutable successful Fill publication, never an inferred result."""
+        c = cast(Connection, transaction)
+        identity = c.scalar(
+            text("SELECT result_id FROM execution.fill_outbox WHERE id=:id"), {"id": event_id}
+        )
+        if identity is None:
+            raise ValueError("Unknown exact Execution Fill event")
+        ref = {"object_id": str(identity), "version": "1"}
+        result = self.read_fill(c, ref)
+        if result["completion_id"] != event_id:
+            raise IntegrityError("Fill event/publication identity mismatch")
+        return {"event_id": event_id, "execution_ref": ref, "fill_result": result}
+
     def operational(self, transaction: object, identity: str) -> dict[str, Any]:
         """Synchronous TEST effect inventory; never infer no exposure from an error.
 

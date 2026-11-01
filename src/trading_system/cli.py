@@ -52,6 +52,9 @@ def main() -> int:
             "portfolio-status",
             "portfolio-resume",
             "portfolio-rebuild",
+            "fill-delivery-submit",
+            "fill-delivery-status",
+            "fill-delivery-resume",
             "pcr-submit",
             "pcr-status",
             "pcr-resume",
@@ -93,6 +96,8 @@ def main() -> int:
     parser.add_argument("--key")
     parser.add_argument("--value", type=int)
     parser.add_argument("--run-id")
+    parser.add_argument("--event-id")
+    parser.add_argument("--delivery-id")
     parser.add_argument("--max-attempts", type=int)
     parser.add_argument("--elapsed-seconds", type=float)
     parser.add_argument("--lease-seconds", type=float)
@@ -124,6 +129,10 @@ def main() -> int:
         from trading_system.accounting_cli import accounting_command
 
         return accounting_command(args, parser)
+    if args.command.startswith("fill-delivery-"):
+        from trading_system.fill_delivery_cli import fill_delivery_command
+
+        return fill_delivery_command(args, parser)
     if args.command.startswith("portfolio-"):
         from trading_system.portfolio_cli import portfolio_command
 

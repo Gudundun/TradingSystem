@@ -88,6 +88,8 @@ e=open_engine(load_settings(),EnvironmentSecrets())
 with e.connect() as c:
  tables=c.execute(text("SELECT table_schema,table_name FROM information_schema.tables "
  "WHERE table_schema IN ('workflow','de','platform','model') "
+ "AND NOT (table_schema='platform' AND table_name IN "
+ "('fill_deliveries','fill_delivery_acks')) "
  "AND NOT (table_schema='de' AND table_name IN "
  "('opening_observations','opening_outbox')) "
  "AND NOT (table_schema='workflow' AND table_name IN "
@@ -95,6 +97,8 @@ with e.connect() as c:
  "'reevaluation_routes')) ORDER BY 1,2")).all()
  print(c.execute(text("SELECT table_schema,table_name,column_name,data_type FROM "
  "information_schema.columns WHERE table_schema IN ('workflow','de','platform','model') "
+ "AND NOT (table_schema='platform' AND table_name IN "
+ "('fill_deliveries','fill_delivery_acks')) "
  "AND NOT (table_schema='de' AND table_name IN "
  "('opening_observations','opening_outbox')) "
  "AND NOT (table_schema='workflow' AND table_name IN "

@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, text
 
-from tests.test_market_integration import migrate, provision, stop
+from tests.t17c_support import cluster, migrate
 from tests.test_portfolio_ledger_integration import LedgerHarness, command
 from tests.test_research_integration import ResearchHarness
 from trading_system.platform.cas import LocalCAS
@@ -22,6 +22,8 @@ ADDITIONS = {
     ("approval", "wait_requests"),
     ("approval", "wait_closures"),
 }
+
+ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
 
 
 def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
@@ -75,9 +77,7 @@ def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
 
 
 def test_complete_t16_schema_state_fill_rowhash_reentry(monkeypatch: pytest.MonkeyPatch) -> None:
-    root, binary, env = provision()
-    try:
-        migrate(env, "0020_portfolio_accounting")
+    with cluster("0020_portfolio_accounting") as env:
         for key, value in env.items():
             if key.startswith("TS_"):
                 monkeypatch.setenv(key, value)
@@ -114,7 +114,9 @@ def test_complete_t16_schema_state_fill_rowhash_reentry(monkeypatch: pytest.Monk
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 112
+                assert len(tables) == 114
+                for schema, name in ADDITIONS:
+                    assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (
                     c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
                 )
@@ -134,5 +136,3 @@ def test_complete_t16_schema_state_fill_rowhash_reentry(monkeypatch: pytest.Monk
             assert check_health(settings, EnvironmentSecrets())["ok"]
         finally:
             engine.dispose()
-    finally:
-        stop(root, binary, env)

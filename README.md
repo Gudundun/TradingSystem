@@ -1,5 +1,7 @@
 # TradingSystem｜证据驱动投资研究系统
 
+T17-C 限定 SYNTHETIC/TEST/SHADOW 成功 Fill → Portfolio BOOK_FILL 的单次有界接续入口见[操作说明](docs/development/fill-delivery.md)，契约、原始红绿、独审及精确 SHA/CI/Premerge 状态见[交付记录](docs/implementation/T17-C-delivery.md)。仅在核实原经济 receipt/event 后持久 ack；不声明 T17 整票完成，不启动 T18。
+
 T17-A 独立限定阶段的持久 HUMAN 等待入口见 [操作说明](docs/development/approval-human-wait.md)，契约、原始失败及实际验收状态见 [阶段交付](docs/implementation/T17-A-human-wait.md)。本入口不声明 A 或 T17 整票已通过，不启动 C/T18；最终以独审、精确候选 CI 和 Premerge 回执分别判断。
 
 2026-10-30 独立非零 PortfolioState 再规划兼容阶段：显式新版本的 Portfolio PlanningSnapshot、含费增量 BUY、新批准与第二次 TEST Fill→V2 入口见[操作说明](docs/development/nonzero-replanning.md)及[阶段交付与原始验证](docs/implementation/nonzero-state-replanning.md)。这是独立 SYNTHETIC/TEST/SHADOW 阶段，不代表 T17 完成或启动；当前独审、PR/CI 与 Premerge 状态以交付记录及实时回执分别核实。

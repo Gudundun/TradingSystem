@@ -664,3 +664,114 @@ class AccountingStore:
     def result(self, identity: str) -> dict[str, Any]:
         with self.engine.begin() as c:
             return self.result_in(c, identity)
+
+    def delivery_command(
+        self, transaction: object, fill_ref: dict[str, Any], command_id: str
+    ) -> dict[str, Any]:
+        """Freeze the causal State and enrolled Run policies; never select current head."""
+        c = cast(Connection, transaction)
+        # Fill's Owner acquires its causal Run fence before Policy reads. The
+        # subsequent _resolve uses that same Run, never an inferred legacy Run.
+        result = self.fills.read_fill(c, fill_ref)
+        fill = result["fill"]
+        state_ref = PortfolioStateRef.model_validate(fill["state_ref"])
+        c.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:id,23))"),
+            {"id": state_ref.object_id},
+        )
+        run = _run(c, state_ref.object_id)
+        if run["environment"] != "TEST" or run["portfolio_mode"] != "SHADOW":
+            raise ValueError("Only an enrolled TEST SHADOW PortfolioRun is bookable")
+        read_state(c, state_ref.model_dump())
+        command = AccountingCommand.model_validate(
+            {
+                "contract_version": DEFINITION,
+                "applicability": "SYNTHETIC_TEST_ONLY",
+                "command_id": command_id,
+                "kind": "BOOK_FILL",
+                "portfolio_run_id": state_ref.object_id,
+                "approval_path": run["approval_path"],
+                "accounting_policy": run["accounting_policy"],
+                "settlement_policy": run["settlement_policy"],
+                "expected_version": state_ref.version,
+                "fill_ref": fill_ref,
+                "target_event_id": None,
+                "reason": "Explicit SYNTHETIC TEST Fill delivery portfolio.book-fill@1",
+            }
+        )
+        self._resolve(c, command)
+        return command.model_dump(mode="json")
+
+    def reconcile_fill(self, transaction: object, command: dict[str, Any]) -> dict[str, Any] | None:
+        """Return verified economic authority, including a matching manual original command.
+
+        This grants no new execution right. A missing receipt means pending;
+        malformed or mismatched history is an error, never absence or an ack.
+        """
+        c = cast(Connection, transaction)
+        cmd = AccountingCommand.model_validate(command)
+        if cmd.kind != "BOOK_FILL" or cmd.fill_ref is None:
+            raise ValueError("Only exact BOOK_FILL reconciliation is supported")
+        frozen = self._resolve(c, cmd)
+        fill = frozen["fill_result"]["fill"]
+        if fill["state_ref"] != {
+            "object_id": cmd.portfolio_run_id,
+            "version": cmd.expected_version,
+        }:
+            raise ValueError("Exact causal Fill State binding required")
+        # Match publication's Run -> head -> Fill lock order; no technical
+        # delivery/workflow lock is acquired from this Owner method.
+        head = c.scalar(
+            text("SELECT version FROM portfolio.accounting_heads WHERE run_id=:id FOR UPDATE"),
+            {"id": cmd.portfolio_run_id},
+        )
+        c.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:id,24))"),
+            {"id": cmd.fill_ref.object_id},
+        )
+        receipt = (
+            c.execute(
+                text("SELECT * FROM portfolio.accounting_receipts WHERE fill_id=:id"),
+                {"id": cmd.fill_ref.object_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if receipt is None:
+            return None
+        if (
+            receipt["run_id"] != cmd.portfolio_run_id
+            or receipt["fill_version"] != cmd.fill_ref.version
+        ):
+            raise IntegrityError("Global Fill receipt Run/version mismatch")
+        events = _events(c, cmd.portfolio_run_id)
+        event = next((e for e in events if e["id"] == receipt["event_id"]), None)
+        if event is None or (
+            event["kind"] != "FILL"
+            or event["fill_ref"] != cmd.fill_ref.model_dump()
+            or event["fill"] != fill
+            or event["calendar"] != frozen["calendar"]
+            or event["sequence"] != cmd.expected_version + 1
+        ):
+            raise IntegrityError("Original economic Fill event mismatch")
+        original = self._load(
+            c,
+            {"accounting_ref": {"object_id": event["command_id"], "version": "1"}},
+            published=True,
+        )["command"]
+        for field in (
+            "kind",
+            "portfolio_run_id",
+            "approval_path",
+            "accounting_policy",
+            "settlement_policy",
+            "expected_version",
+            "fill_ref",
+            "target_event_id",
+        ):
+            if original[field] != command[field]:
+                raise IntegrityError("Original economic command binding mismatch")
+        if head != len(events) - 1:
+            raise IntegrityError("Portfolio head differs from immutable Ledger")
+        read_state(c, {"object_id": cmd.portfolio_run_id, "version": head})
+        return self.result_in(c, event["command_id"])

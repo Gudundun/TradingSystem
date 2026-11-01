@@ -8,7 +8,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, text
 
-from tests.test_market_integration import migrate, provision, stop
+from tests.t17c_support import cluster, migrate
 from tests.test_research_integration import ResearchHarness
 from tests.test_target_opening_fill_integration import Harness
 from trading_system.platform.cas import LocalCAS
@@ -24,6 +24,8 @@ ADDITIONS = {
 }
 ADDITIONS.add(("portfolio", "planning_snapshots"))
 ADDITIONS |= {("approval", "wait_requests"), ("approval", "wait_closures")}
+
+ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
 
 
 def snapshot(c: Connection) -> dict[tuple[str, str], Any]:
@@ -81,9 +83,7 @@ def snapshot(c: Connection) -> dict[tuple[str, str], Any]:
 def test_t15_complete_schema_rowhash_positive_fill_reentry_health(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    root, binary, env = provision()
-    try:
-        migrate(env, "0019_reevaluation")
+    with cluster("0019_reevaluation") as env:
         for key, value in env.items():
             if key.startswith("TS_"):
                 monkeypatch.setenv(key, value)
@@ -115,7 +115,9 @@ def test_t15_complete_schema_rowhash_positive_fill_reentry_health(
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 112
+                assert len(tables) == 114
+                for schema, name in ADDITIONS:
+                    assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (
                     c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
                 )
@@ -125,5 +127,3 @@ def test_t15_complete_schema_rowhash_positive_fill_reentry_health(
             assert check_health(settings, EnvironmentSecrets())["ok"]
         finally:
             engine.dispose()
-    finally:
-        stop(root, binary, env)

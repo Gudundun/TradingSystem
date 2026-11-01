@@ -323,14 +323,16 @@ class PostgresRuntime:
             )
             _history(c, str(run["id"]), state, "COMPLETION_CONTRACT", now)
 
-    def recover(self, now: datetime) -> list[str]:
+    def recover(self, now: datetime, *, run_id: str | None = None) -> list[str]:
         blocked: list[str] = []
         with self.engine.begin() as c:
             runs = (
                 c.execute(
                     text("""SELECT * FROM workflow.runs
                 WHERE state NOT IN ('SUCCEEDED','TERMINAL_FAILURE','CANCELLED','OBSOLETE')
-                ORDER BY id FOR UPDATE SKIP LOCKED""")
+                AND (CAST(:run AS text) IS NULL OR id=:run)
+                ORDER BY id FOR UPDATE SKIP LOCKED"""),
+                    {"run": run_id},
                 )
                 .mappings()
                 .all()
