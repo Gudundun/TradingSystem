@@ -1,6 +1,8 @@
-# T17 Crash-safe Action Loop：限定交付与未闭合验收
+# T17 Crash-safe Action Loop：交付与正式限定验收
 
-本票为 PARTIAL/BLOCKED；不是整票 PASS、Premerge 或 Merge。范围与开工契约见 [T17-crash-safe.md](T17-crash-safe.md)。直接用户任务，无关联 Issue。以下原交付保留历史；2026-10-31 限定修复接续见末节。
+**当前整票质量结论：PASS_WITH_LIMITS（正式限定验收，已获用户采纳）。** 精确验收代码基线为 `e45aea3e45f7896e3ba4d2d9f5f491d36a68fcd1`；范围、两轴独审、CI、用户确认和 T18 前置条件见文末“2026-11-01：整票正式限定验收收口”。这不是无条件 PASS 或生产就绪声明。
+
+范围与开工契约见 [T17-crash-safe.md](T17-crash-safe.md)。直接用户任务，无关联 Issue。下文原 `PARTIAL/BLOCKED`、A/C 缺失、FAIL 及修复记录保留其发生时点，不代表当前整票结论；2026-10-31 为 BDE 限定修复，后续 A/C 阶段与本次整票验收另行记录。
 
 ## 已实现的新增能力
 
@@ -68,3 +70,46 @@ F3 保持冻结审批窗口 09:30 至 exclusive 09:35 和原价格最大年龄 3
 最终修复工作树组合 `pytest tests/test_t17_crash_integration.py tests/test_t17_process_support.py --basetemp <runtime>/pytest-t17-repair-r2 -q`：83 PASS/3 SKIP、215.38 秒、退出 0；包括七个真实 Owner 独立进程场景全部 PASS，三个 SKIP 为 Windows symlink 权限。该组合比旧 87/3 记录选择的文件范围不同，不用计数差推导退化或新增覆盖。日志 `t17-repair-r2.log` 与每次独立进程 packet/receipt 均保留。Ruff check/format、mypy、architecture 与 pre-commit 已通过；完整 Linux CI 和独立复核仍待新候选终态，不能仅凭本地绿色宣称最终关闭或可合并。
 
 A/C 只读研究建议见 [最小方案研究](T17-ac-options.md)。研究不改变 A/C 未完成、T17 PARTIAL/BLOCKED 或 T18←T17 正式依赖。Sol 主导 Evidence 集成与权限到期修复；未为比例重派已合格驱动包。实际 Token/费用 UNKNOWN。
+
+## 2026-11-01：整票正式限定验收收口
+
+用户已在总调度会话中明确采纳 T17 正式限定验收：**Standards = PASS_WITH_LIMITS；Spec = PASS_WITH_LIMITS；未关闭必要阻塞 = 0**。随后以《T17 正式留痕收口授权》批准本文件的最小更新及文档 PR；文档 Merge 仍须单独授权。采纳决定与授权来源为[总调度会话](<t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/a7290a3a-550a-475c-ad9d-31ada48df87a>)中的用户原消息；本记录不补造原消息 ID，也不充当人的投资签名。
+
+### 版本与正式证据
+
+- **被验收代码版本：** main `e45aea3e45f7896e3ba4d2d9f5f491d36a68fcd1`，tree `4bce263ef5cb2e84a9a0c00f73742553b4f7ab24`。后续文档提交只负责留痕，不是新的代码验收版本。
+- **阶段合并：** BDE [PR #40](https://github.com/Gudundun/TradingSystem/pull/40)，候选 `9675f4776734d49cd2d0661c004cb6df1d67369f`；A [PR #41](https://github.com/Gudundun/TradingSystem/pull/41)，候选 `d87732404219ea3c7d9e2bcdb382487215854d9f`；C [PR #42](https://github.com/Gudundun/TradingSystem/pull/42)，候选 `d36a7ea5f54f0c68b0ab80afe0989f76e0cfd9cd`。C 候选与上述 main 完整 tree 相同，SHA 不同。
+- **main CI：** [41300035044](https://github.com/Gudundun/TradingSystem/actions/runs/41300035044)，绑定上述 main，run_number 171、run_attempt 1，completed/success，2026-11-01 11:34:32 UTC 更新成功终态。原日志全量 **1593 passed / 1930.09s**，含 BDE 7、A 12、C 14 项集成测试；代码规范、格式、类型、DEV 迁移、测试后 health、pre-commit 均成功。不是沿用候选 CI 冒充 main 终态。
+- **本次整票独立 Standards：** [审核会话](<t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:provider:codex:native-thread:01a196f2-251b-7831-869f-fff177d0bd78>)，Codex 原生 Agent / `gpt-6.1-sol`，PASS_WITH_LIMITS，新增硬违规 0、需修复启发式发现 0。
+- **本次整票独立 Spec：** [审核会话](<t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:provider:codex:native-thread:01a196f2-7e15-74c1-84a2-ab4cb29b2dbc>)，Codex 原生 Agent / `gpt-6.1-sol`，PASS_WITH_LIMITS，必要范围 missing/partial 0、scope creep 0、implementation/validation error 0。
+
+两轴均亲核累计 `0f47bc67b60e7bff466b3e5c69a58ea8d6104a5e..d36a7ea5f54f0c68b0ab80afe0989f76e0cfd9cd` 的提交图与完整 50 文件范围（20 提交、+9187/-33），通过 GitHub 核对 main/candidate tree 一致，并按影响复用阶段审核。fresh 为身份、范围、原规格、跨阶段差异、关键断言及 main CI 原日志；reused 为 BDE R03、A R02、C R02 与既有 PG/进程运行证据；本次独审未运行测试或逐行重审全部新增代码。A/C R02 均包含 R01 未变部分复用及修复增量复核，不写成新一轮全量源码审核；项目独审不冒充 GitHub 原生 APPROVED Review。
+
+原始阶段回执位置保留：`D:\TradingSystem_Development\T17-runtime-20261030\t17-r03-bde-stage-independent-review.md`；`D:\TradingSystem_Development\T17-A-runtime-20261031\t17a-r02-standards-d877324.md`、`t17a-r02-spec-d877324.md`；`D:\TradingSystem_Development\T17-C-runtime-20261101\standards-r02-receipt.md`、`spec-r02-receipt.md`。这些是本机证据位置，不声明它们已进入仓库；仓库阶段入口见 [BDE](T17-crash-safe.md)、[A](T17-A-human-wait.md)、[C](T17-C-delivery.md)。
+
+### 原契约覆盖与历史关系
+
+验收依据为 [IP-6E 原始 T17 条款](sources/ip-6e-ticket-breakdown-user-20261022.md)、[任务依赖图 T17](ticket-dependency-graph-v1.md#t17--crash-safe-action-loop)，及 [IP-6D §5.7–5.10](sources/ip-6d-final-spec-user-20261021.md)相关语义。完整 V1 测试清单不全部归入本票。
+
+| 原契约切面 | 直接验证证据与本次结论 |
+|---|---|
+| Approval wait 持久化、处置与恢复 | [A 集成测试](../../tests/test_t17a_wait_integration.py)：真实退出后新进程仍 WAITING，未提前产生授权；处置/取消竞争、原审批恢复、到期/撤销/Plan/State 失效拒绝新授权。后续 A 实现闭合原 BDE 的 A 缺口。 |
+| Execution 提交前失败、提交后结果未知 | [BDE 集成测试](../../tests/test_t17_crash_integration.py)：Owner 提交前硬退出回滚、提交后丢 completion 先对账 publication；保留原身份，不重复 Fill/消费。只证明进程/调用方结果未知，不证明真实券商网络超时。 |
+| Fill Outbox → Portfolio BOOK_FILL delivery/ack | [C 集成测试](../../tests/test_t17c_delivery_integration.py)：真实经济消费者、重复投递、人工竞争、提交前后退出及丢 completion/ack 恢复；先核原经济 receipt/event，再 ack。恢复收尾原 Run/Request/Attempt，身份不变、经济事实不增。后续 C 闭合原业务投递缺口。 |
+| Fill/Ledger/State 事务与重建、资格变化 | BDE 两轮 BUY 与 C 提交边界覆盖整体回滚、条件更新及原 Ledger 重建；到期/撤销/State 变化无新非法效果，合法历史仍可对账。F3 精确到期拒绝与 C completion 修复均有后续断言。 |
+
+上述是代表性故障点的直接验证；三阶段共同适用另由跨阶段差异核对和同一 main 的多套件 CI 间接支持。**没有单条场景贯穿“持久 wait → 两轮 BUY → 自动 delivery”，不得把分阶段合计通过写成该完整端到端单场景已测。**
+
+时间关系明确如下：原 BDE 整票 FAIL/PARTIAL 源于当时 A/C 缺失与原验证问题；F3/Evidence 修复后 BDE R03 仅阶段通过；后续 PR #41/#42 实现 A/C 并经过阶段审核与 CI；本次整票独审及用户采纳才形成新的限定通过结论。旧 `6987980…` 的双 CI 7 failed/1483 passed、A `40db142…` 迁移盾 1 failed/1515 passed、C `d61e392…` 超时取消前已出现迁移 fixture ERROR，以及原独审漏检和全部自修/接管记录均保留，不因最终绿色追改。
+
+### 通过限制、T18 前置与授权
+
+本结论只适用于 **SYNTHETIC/TEST/SHADOW、单标的 BUY、已验证代表性故障恢复范围**。必要阻塞为 0 不表示以下未验证项已经完成：
+
+- **Fill Outbox delivery/ack 已覆盖；Accounting Outbox 仅验证原子发布，delivery/ack 未实现、未验收。** 未发现原 T17 要求为每张 Outbox 创建消费者的依据，不造空消费者求通过。
+- 未验证上述跨阶段单场景、完整 Offline Replay、Strict PIT、完整 SELL、生产身份/生产 AUTO、真实交易或投资价值、真实券商网络超时、主机掉电/操作系统或 PostgreSQL 崩溃、全部并发交错。Recovery 和局部 Ledger 重建不等于完整 Replay。
+- BDE TEST 端口探测到实际绑定的抢占窗口，以及 provision 中途失败可能遗留本次专用实例的风险仍为非阻塞限制；是否实际遗留实例为 UNKNOWN，不宣称已修复或已清理。
+
+用户已确认：**T18 所依赖的 T17 前置质量条件在上述限定范围内已满足。** 保留 T18 → T17 的结构性依赖关系；没有对应 T17/T18 Issue 或原生依赖边，不新增 Issue/Project/状态字段或第二套依赖体系。
+
+**T18 尚未获得实施授权。** 本结论不代表 T18 backup/clean restore、Release Manifest、环境隔离、Maintenance Gate、Production Safety Conditions 已实现或通过，不授予 PROD 操作、真实服务、费用、交易、资源清理或下一票开工权限。文档合并后才按本次授权向 PR #42 追加最终验收回执；本文件或其 PR 均不自动授权 Merge。
