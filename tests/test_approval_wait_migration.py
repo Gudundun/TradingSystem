@@ -19,6 +19,8 @@ from trading_system.platform.secrets import EnvironmentSecrets
 pytestmark = pytest.mark.integration
 ADDITIONS = {("approval", "wait_requests"), ("approval", "wait_closures")}
 
+ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
+
 
 def snapshot(c: Connection) -> dict[tuple[str, str], Any]:
     result = {}
@@ -93,7 +95,9 @@ def test_110_table_schema_rows_history_reentry_health(monkeypatch: pytest.Monkey
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 112
+                assert len(tables) == 114
+                for schema, name in ADDITIONS:
+                    assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (
                     c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
                 )

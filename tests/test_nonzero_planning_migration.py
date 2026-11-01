@@ -23,6 +23,8 @@ ADDITIONS = {
     ("approval", "wait_closures"),
 }
 
+ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
+
 
 def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
     result = {}
@@ -114,7 +116,9 @@ def test_complete_t16_schema_state_fill_rowhash_reentry(monkeypatch: pytest.Monk
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 112
+                assert len(tables) == 114
+                for schema, name in ADDITIONS:
+                    assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (
                     c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
                 )

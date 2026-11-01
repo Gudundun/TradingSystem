@@ -68,7 +68,7 @@ def test_migration_from_empty_and_reentrant(settings: Settings) -> None:
                 ),
                 {"schemas": list(SCHEMAS)},
             )
-            assert business_tables == 112  # prior 110 + Approval wait request/closure
+            assert business_tables == 114  # prior 112 + Fill delivery/ack
     finally:
         engine.dispose()
 

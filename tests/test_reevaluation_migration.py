@@ -45,6 +45,8 @@ ADDITIONS |= {
 ADDITIONS.add(("portfolio", "planning_snapshots"))
 ADDITIONS |= {("approval", "wait_requests"), ("approval", "wait_closures")}
 
+ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
+
 
 def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
     tables = c.execute(
@@ -101,7 +103,9 @@ def test_old_owner_fill_history_schema_rows_health_and_reentry(
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 112
+                assert len(tables) == 114
+                for schema, name in ADDITIONS:
+                    assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (
                     c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
                 )
