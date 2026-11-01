@@ -31,7 +31,10 @@ from tests.t17c_support import cluster
 from tests.test_execution_rejection_integration import Harness as RejectionHarness
 from tests.test_execution_rejection_integration import assert_refusal
 from tests.test_nonzero_replanning_integration import Chain
+from tests.test_portfolio_ledger_integration import LedgerHarness
+from tests.test_portfolio_ledger_integration import command as ledger_command
 from tests.test_research_integration import ResearchHarness
+from tests.test_target_opening_fill_integration import Harness as FillHarness
 from trading_system.de.application import TradingCalendar
 from trading_system.execution.opening import next_opening_day
 from trading_system.platform.cas import IntegrityError, LocalCAS
@@ -40,6 +43,8 @@ from trading_system.platform.database import open_engine
 from trading_system.platform.secrets import EnvironmentSecrets
 from trading_system.portfolio.accounting_contracts import DEFINITION as ACCOUNTING_DEFINITION
 from trading_system.portfolio.accounting_contracts import OPERATION as ACCOUNTING_OPERATION
+from trading_system.portfolio.infrastructure import PortfolioStore
+from trading_system.portfolio.ledger.infrastructure import AccountingStore
 from trading_system.workflow.application import Runtime
 from trading_system.workflow.contracts import ExecutionPolicy, WorkflowConflict
 from trading_system.workflow.fill_delivery.infrastructure import FillDeliveryStore, identity
@@ -57,6 +62,7 @@ COUNTED_TABLES = (
     "execution.fills",
     "execution.fill_outbox",
     "portfolio.ledger",
+    "portfolio.accounting_runs",
     "portfolio.accounting_events",
     "portfolio.accounting_receipts",
     "portfolio.accounting_states",
@@ -153,6 +159,17 @@ def delivery_store(research: ResearchHarness, chain: Chain) -> FillDeliveryStore
         capabilities={ACCOUNTING_OPERATION: chain.accounting},
     )
     return FillDeliveryStore(research.engine, "TEST", chain.fills, chain.accounting, runtime)
+
+
+def ledger_delivery_store(research: ResearchHarness, ledger: LedgerHarness) -> FillDeliveryStore:
+    runtime = PostgresRuntime(
+        research.engine,
+        "TEST",
+        definitions=frozenset({ACCOUNTING_DEFINITION}),
+        fixed_test_time=True,
+        capabilities={ACCOUNTING_OPERATION: ledger.cap},
+    )
+    return FillDeliveryStore(research.engine, "TEST", ledger.execution.fills, ledger.cap, runtime)
 
 
 def _evidence(environment: dict[str, str]) -> Path:
@@ -274,6 +291,27 @@ def _accounting_events(engine: Engine, run_id: str) -> int:
             )
             or 0
         )
+
+
+def _workflow_identity(connection: Any, run_id: str) -> dict[str, Any]:
+    """Exact Workflow/Run/Request/Attempt identity and terminal states."""
+    row = (
+        connection.execute(
+            text(
+                """SELECT r.state AS run_state, q.id AS request_id, q.state AS request_state,
+                q.completion_id AS completion_id, a.id AS attempt_id, a.state AS attempt_state,
+                (SELECT count(*) FROM workflow.attempts x WHERE x.request_id=q.id) AS attempt_count
+                FROM workflow.runs r
+                JOIN workflow.requests q ON q.run_id=r.id
+                JOIN workflow.attempts a ON a.request_id=q.id
+                WHERE r.id=:run ORDER BY a.ordinal DESC LIMIT 1"""
+            ),
+            {"run": run_id},
+        )
+        .mappings()
+        .one()
+    )
+    return {str(key): value for key, value in row.items()}
 
 
 def _receipt(engine: Engine, run_id: str, fill_id: str) -> int:
@@ -528,6 +566,21 @@ def test_publish_commit_with_lost_completion_and_ack_recovers_original_request(
     assert pending["state"] == "PENDING"
     assert pending["binding"] == original_binding
 
+    # The lost completion must be reconciled: this is the exact gap the first
+    # delivery package missed (it acked before the original Workflow finished).
+    with research.engine.connect() as connection:
+        before_recovery = _workflow_identity(connection, committed_run)
+        unrelated = connection.scalars(
+            text("""SELECT id FROM workflow.runs
+            WHERE id<>:run AND state NOT IN
+            ('SUCCEEDED','TERMINAL_FAILURE','CANCELLED','OBSOLETE')"""),
+            {"run": committed_run},
+        ).all()
+        unrelated_before = {run: _workflow_identity(connection, run) for run in unrelated}
+    assert before_recovery["run_state"] == "RUNNING"
+    assert before_recovery["request_state"] == "RUNNING"
+    assert before_recovery["attempt_state"] == "RUNNING"
+
     recovered_process, recovered_receipt = _worker(
         delivery_env,
         operation="ADVANCE",
@@ -544,6 +597,21 @@ def test_publish_commit_with_lost_completion_and_ack_recovers_original_request(
     assert recovered["receipt"] is not None
     assert recovered["receipt"]["workflow_run_id"] == committed_run
     assert recovered["receipt"]["command_ref"]["object_id"] == case.delivery_id
+
+    with research.engine.connect() as connection:
+        after_recovery = _workflow_identity(connection, committed_run)
+        unrelated_after = {run: _workflow_identity(connection, run) for run in unrelated}
+    # The original Workflow, Request and Attempt all reach SUCCEEDED, reusing the
+    # very same identities: recovery completes the existing attempt rather than
+    # opening a replacement one.
+    assert after_recovery["run_state"] == "SUCCEEDED"
+    assert after_recovery["request_state"] == "SUCCEEDED"
+    assert after_recovery["attempt_state"] == "SUCCEEDED"
+    for key in ("request_id", "attempt_id", "completion_id", "attempt_count"):
+        assert after_recovery[key] == before_recovery[key], key
+    assert after_recovery["attempt_count"] == 1
+    # Recovery was scoped to this run: no other unfinished Run changed state.
+    assert unrelated_after == unrelated_before
 
     final = _counts(research.engine)
     # Reconciliation acknowledged the committed fact without a second economic command.
@@ -775,10 +843,18 @@ def test_two_real_processes_compete_for_one_economic_effect(
                 {"id": case.chain.identity},
             ).mappings()
         ]
-    # Each distinct technical command keeps its own publication/outbox record,
-    # but every one of them points at the identical single economic event.
+    # Both processes are real and genuinely race: whoever commits first creates
+    # the single economic effect, and the loser's Owner path reuses it. Which
+    # technical commands end up with a publication row is scheduling dependent:
+    # once the manual booking committed, the consumer may satisfy `_ack` from
+    # the existing receipt without ever admitting its own accounting command.
+    # The invariant is therefore: every FILL publication points at the identical
+    # single economic event, the manual publication always exists, and the global
+    # Fill receipt is unique. Requiring both commands would over-specify timing.
     assert set(publications) == {manual_effect["event_id"]}
-    assert set(outbox) == {case.delivery_id, manual_command_id}
+    assert manual_command_id in outbox
+    assert set(outbox) <= {case.delivery_id, manual_command_id}
+    assert len(publications) == len(outbox)
     # Rebuild of the online Ledger equals the online State: no duplicate posting.
     _, rebuilt = _cli(
         delivery_env,
@@ -902,6 +978,219 @@ def test_unknown_rejected_and_forged_sources_never_receive_ack(
     assert status["state"] == "PENDING"
 
 
+# ------------------------------------------------------------------ unbooked State conflict
+
+
+def _same_run_second_fill(
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, ledger: LedgerHarness
+) -> tuple[FillHarness, dict[str, Any]]:
+    """Produce a second legal Fill on the same Run and State 0, through the Owners.
+
+    A second Plan on an already-planned Run is refused by PC&R's plan-head CAS
+    (`Stale ExpectedBaseVersion Plan head`), so the second chain is built while
+    temporarily wrapping the harness's own ``PlanHarness.command``: the wrapper
+    re-points the *formally constructed* command at the same Run and expected
+    plan_version=1, then publishes it through the real Plan/Approval/Execution
+    Runtime. No Owner result is mocked and no SQL is bypassed; the Owner still
+    decides whether that base version is acceptable.
+    """
+    from tests.test_pcr_integration import Harness as PlanHarness
+
+    run_ref = ledger.v0["state_ref"]
+    original = PlanHarness.command
+    accepted: list[str] = []
+
+    def wrapped(self: Any, direction: str = "BUY") -> Any:
+        command, version = original(self, direction)
+        command["state_ref"] = run_ref
+        command["expected_base_version"] = {
+            "portfolio_state_version": 0,
+            "plan_version": 1,
+        }
+        accepted.append(command["plan_id"])
+        return command, version
+
+    monkeypatch.setattr(PlanHarness, "command", wrapped)
+    try:
+        second = FillHarness(research, monkeypatch, portfolio_ref=run_ref, path=ledger.path)
+    finally:
+        monkeypatch.setattr(PlanHarness, "command", original)
+    assert accepted, "the second formal Plan command must have been constructed"
+    second.clock(second.target + timedelta(seconds=3))
+    result = second.finish(second.command(second.publish_source()))
+    assert result["outcome"] == "FILLED" and result["fill_count"] == 1
+    assert result["fill"]["state_ref"] == run_ref
+    return second, result
+
+
+def test_unbooked_state_conflict_keeps_delivery_pending(
+    research: ResearchHarness, delivery_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A real unbooked State conflict must block, not be papered over by a new base."""
+    ledger = LedgerHarness(research, monkeypatch, "AUTO")
+    fill_a = ledger.fill()
+    _second, fill_b = _same_run_second_fill(research, monkeypatch, ledger)
+    assert fill_a["fill"]["state_ref"] == ledger.v0["state_ref"]
+    assert fill_b["fill"]["state_ref"] == ledger.v0["state_ref"]
+
+    event_a = str(fill_a["completion_id"])
+    delivery_a = identity(event_a)
+
+    admitted, _ = _worker(
+        delivery_env,
+        operation="INTAKE",
+        mode="NORMAL",
+        now=ledger.h.clock.now(),
+        event_id=event_a,
+        label="conflict-intake-a",
+    )
+    assert admitted.returncode == 0, admitted.stderr + admitted.stdout
+    before = _counts(research.engine)
+    frozen = ledger_delivery_store(research, ledger).status(delivery_a)
+    assert frozen["state"] == "PENDING"
+    expected_version = frozen["binding"]["command"]["expected_version"]
+    assert expected_version == 0
+
+    # A real, legal Owner booking of Fill B advances the Run to V1 first.
+    booked = ledger.finish(
+        ledger_command(
+            ledger.identity, "AUTO", fill=fill_b["execution_ref"], kind="BOOK_FILL", version=0
+        )
+    )
+    assert booked["state_ref"]["version"] == 1
+    after_book = _counts(research.engine)
+    fill_b_id = str(fill_b["execution_ref"]["object_id"])
+    fill_a_id = str(fill_a["execution_ref"]["object_id"])
+    assert _receipt(research.engine, ledger.identity, fill_b_id) == 1
+    assert _receipt(research.engine, ledger.identity, fill_a_id) == 0
+
+    # Delivery A keeps being refused on its original frozen expected version.
+    # The first attempt reaches Owner publication and fails the State CAS with
+    # `WorkflowConflict`; later attempts fail the same Owner validation during
+    # recovery, leave the Run blocked and return `PENDING`. Both are refusals:
+    # no acknowledgement, no receipt, no second economic event.
+    outcomes: list[str] = []
+    for attempt in range(3):
+        ran, ran_receipt = _worker(
+            delivery_env,
+            operation="ADVANCE",
+            mode="NORMAL",
+            now=ledger.h.clock.now() + timedelta(seconds=attempt + 1),
+            delivery_id=delivery_a,
+            label=f"conflict-advance-a-{attempt}",
+        )
+        if ran.returncode == 0:
+            assert ran_receipt is not None, ran.stdout
+            status_after = ran_receipt["result"]["status"]
+            assert status_after["state"] == "PENDING"
+            assert status_after["receipt"] is None
+            outcomes.append("PENDING")
+        else:
+            assert ran.returncode == 1, ran.stderr + ran.stdout
+            assert ran_receipt is None, ran.stdout
+            failure = json.loads(ran.stdout.strip().splitlines()[-1])
+            assert failure["failure_category"] == "T17C_WORKER_FAILED"
+            outcomes.append(str(failure["error_type"]))
+    # The Owner's State CAS rejection is observed at least once, and no attempt
+    # ever produced an acknowledgement.
+    assert "WorkflowConflict" in outcomes, outcomes
+    assert "ACKED" not in outcomes, outcomes
+
+    with research.engine.connect() as connection:
+        attempt_states = connection.scalars(
+            text(
+                "SELECT a.state FROM workflow.attempts a JOIN workflow.requests q "
+                "ON q.id=a.request_id JOIN workflow.runs r ON r.id=q.run_id "
+                "WHERE r.intake_key=:key ORDER BY a.ordinal"
+            ),
+            {"key": f"fill-delivery:{delivery_a}"},
+        ).all()
+        head = connection.scalar(
+            text("SELECT version FROM portfolio.accounting_heads WHERE run_id=:id"),
+            {"id": ledger.identity},
+        )
+        fill_a_events = connection.scalar(
+            text(
+                "SELECT count(*) FROM portfolio.accounting_events "
+                "WHERE run_id=:id AND content->'fill_ref'->>'object_id'=:fill"
+            ),
+            {"id": ledger.identity, "fill": fill_a_id},
+        )
+    # Repeated attempts may retry, but they never publish and never advance the
+    # head past the run that was legally booked first.
+    assert head == 1
+    assert fill_a_events == 0
+    assert all(state != "SUCCEEDED" for state in attempt_states)
+
+    final = _counts(research.engine)
+    # The frozen binding was never refreshed to the advanced head.
+    unchanged = ledger_delivery_store(research, ledger).status(delivery_a)
+    assert unchanged["state"] == "PENDING"
+    assert unchanged["binding"]["command"]["expected_version"] == expected_version == 0
+    assert unchanged["receipt"] is None
+    assert final["platform.fill_delivery_acks"] == before["platform.fill_delivery_acks"]
+    assert _receipt(research.engine, ledger.identity, fill_a_id) == 0
+    # No second economic event was created by the refused delivery.
+    assert final["portfolio.accounting_events"] == after_book["portfolio.accounting_events"]
+    assert _accounting_events(research.engine, ledger.identity) == 1
+
+
+def test_unregistered_shared_genesis_fill_intake_is_refused(
+    research: ResearchHarness, delivery_env: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A legal Fill whose Run was never enrolled for accounting stays out of delivery.
+
+    ``FillHarness`` publishes through the real Execution Owner but its Run only
+    exists as the legacy shared-Genesis ``portfolio.runs`` row; it is not a T16
+    enrolled Run. Delivery must refuse it at intake and never migrate it.
+    """
+    legacy = FillHarness(research, monkeypatch)
+    legacy.clock(legacy.target + timedelta(seconds=3))
+    legacy_fill = legacy.finish(legacy.command(legacy.publish_source()))
+    assert legacy_fill["outcome"] == "FILLED" and legacy_fill["fill_count"] == 1
+    legacy_run = legacy_fill["fill"]["state_ref"]["object_id"]
+    event = str(legacy_fill["completion_id"])
+    before = _counts(research.engine)
+
+    with research.engine.connect() as connection:
+        is_enrolled = connection.scalar(
+            text("SELECT id FROM portfolio.accounting_runs WHERE id=:id"), {"id": legacy_run}
+        )
+    assert is_enrolled is None, "the legacy Run must not be enrolled for accounting"
+
+    refused, receipt = _worker(
+        delivery_env,
+        operation="INTAKE",
+        mode="NORMAL",
+        now=datetime.now(UTC),
+        event_id=event,
+        label="legacy-intake",
+    )
+    assert refused.returncode == 1, refused.stderr + refused.stdout
+    assert receipt is None
+    after = _counts(research.engine)
+    assert after["platform.fill_deliveries"] == before["platform.fill_deliveries"]
+    assert after["portfolio.accounting_events"] == before["portfolio.accounting_events"]
+    assert after["portfolio.accounting_receipts"] == before["portfolio.accounting_receipts"]
+    assert after["portfolio.accounting_runs"] == before["portfolio.accounting_runs"]
+
+    # The exact refusal comes from the Owner's own enrollment rule.
+    with research.engine.connect() as connection:
+        source = legacy.fills.read_event(connection, event)
+    probe = AccountingStore(
+        research.engine,
+        "TEST",
+        legacy.fills,
+        legacy.pcr.market,
+        research.redactor,
+        PortfolioStore(research.engine, "TEST"),
+        legacy.pcr.cap,
+    )
+    with research.engine.begin() as connection:
+        with pytest.raises(NoResultFound):
+            probe.delivery_command(connection, source["execution_ref"], str(uuid4()))
+
+
 # --------------------------------------------------------------------------- history and rebuild
 
 
@@ -961,6 +1250,119 @@ def test_historical_ack_survives_expiry_and_rebuild_matches_online_state(
     assert rebuild["accounting"] == [acked["receipt"]]
     assert case.chain.accounting.result(case.delivery_id) == acked["receipt"]
     assert _counts(research.engine) == before
+
+
+def test_legal_fill_first_booked_after_authorization_expiry(
+    research: ResearchHarness, delivery_env: dict[str, str], case: Case
+) -> None:
+    """A legal, still unbooked Fill is booked and acked for the first time after expiry.
+
+    The frozen contract keeps legal history reconcilable while granting no new
+    execution right: Portfolio authenticates the already published Fill, not
+    today's Authorization eligibility.
+    """
+    admitted, _ = _worker(
+        delivery_env,
+        operation="INTAKE",
+        mode="NORMAL",
+        now=case.now,
+        event_id=case.event_id,
+        label="late-intake",
+    )
+    assert admitted.returncode == 0, admitted.stderr + admitted.stdout
+    before = _counts(research.engine)
+    assert _receipt(research.engine, case.chain.identity, case.run_id) == 0
+    assert _accounting_events(research.engine, case.chain.identity) == 0
+
+    expired_at = case.chain.cutoff + timedelta(hours=1)
+    assert expired_at > datetime.fromisoformat(case.chain.auth["expires_at"])
+
+    process, receipt = _worker(
+        delivery_env,
+        operation="ADVANCE",
+        mode="NORMAL",
+        now=expired_at,
+        delivery_id=case.delivery_id,
+        label="late-advance",
+    )
+    assert process.returncode == 0, process.stderr + process.stdout
+    assert receipt is not None
+    status = receipt["result"]["status"]
+    assert status["state"] == "ACKED"
+    assert status["receipt"] is not None
+    assert status["receipt"]["command_ref"]["object_id"] == case.delivery_id
+
+    after = _counts(research.engine)
+    # Exactly one first-time economic effect and one acknowledgement.
+    assert _delta(before, after, "portfolio.accounting_events") == 1
+    assert _delta(before, after, "portfolio.accounting_receipts") == 1
+    assert _delta(before, after, "platform.fill_delivery_acks") == 1
+    assert _accounting_events(research.engine, case.chain.identity) == 1
+    assert _receipt(research.engine, case.chain.identity, case.run_id) == 1
+
+    # A later repeat is still the same single effect, not a second one.
+    repeat_process, repeat_receipt = _worker(
+        delivery_env,
+        operation="ADVANCE",
+        mode="NORMAL",
+        now=expired_at + timedelta(hours=1),
+        delivery_id=case.delivery_id,
+        label="late-advance-repeat",
+    )
+    assert repeat_process.returncode == 0, repeat_process.stderr + repeat_process.stdout
+    assert repeat_receipt is not None
+    assert repeat_receipt["result"]["status"] == status
+    assert _counts(research.engine) == after
+
+
+def test_ack_crash_after_commit_is_idempotent_on_restart(
+    research: ResearchHarness, delivery_env: dict[str, str], case: Case
+) -> None:
+    """A hard exit right after the technical ack commit must not duplicate anything."""
+    admitted, _ = _worker(
+        delivery_env,
+        operation="INTAKE",
+        mode="NORMAL",
+        now=case.now,
+        event_id=case.event_id,
+        label="ack-intake",
+    )
+    assert admitted.returncode == 0, admitted.stderr + admitted.stdout
+    before = _counts(research.engine)
+
+    crashed, crash_receipt = _worker(
+        delivery_env,
+        operation="ADVANCE",
+        mode="ACK",
+        now=case.now + timedelta(seconds=1),
+        delivery_id=case.delivery_id,
+        label="ack-crash",
+    )
+    assert crashed.returncode == 17, crashed.stderr + crashed.stdout
+    assert crash_receipt is not None
+    assert crash_receipt["boundary"] == "ack_returned"
+    assert crash_receipt["result"]["status"]["state"] == "ACKED"
+    acked = crash_receipt["result"]["status"]
+    after_crash = _counts(research.engine)
+    assert _delta(before, after_crash, "platform.fill_delivery_acks") == 1
+    assert _delta(before, after_crash, "portfolio.accounting_events") == 1
+
+    for seconds in (2, 3):
+        restarted, restarted_receipt = _worker(
+            delivery_env,
+            operation="ADVANCE",
+            mode="NORMAL",
+            now=case.now + timedelta(seconds=seconds),
+            delivery_id=case.delivery_id,
+            label=f"ack-restart-{seconds}",
+        )
+        assert restarted.returncode == 0, restarted.stderr + restarted.stdout
+        assert restarted_receipt is not None
+        status = restarted_receipt["result"]["status"]
+        assert status["state"] == "ACKED"
+        assert status["receipt"] == acked["receipt"]
+    # The committed ack and its single economic effect were never re-created.
+    assert _counts(research.engine) == after_crash
 
 
 def test_human_auto_shadow_isolation_and_v0_basis(

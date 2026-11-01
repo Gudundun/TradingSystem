@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 from typing import Any
 from unittest.mock import MagicMock
@@ -49,6 +50,11 @@ def _packet(root: Path, **changes: Any) -> Path:
 
 
 def test_runner_temp_must_be_the_authorized_t17c_root(tmp_path: Path) -> None:
+    """Windows branch logic only, exercised against a temporary root.
+
+    The real fixed root is platform-specific and is checked separately, so this
+    test never touches a Windows-style path that does not exist on Linux CI.
+    """
     with pytest.MonkeyPatch.context() as patch:
         from tests import t17c_support
 
@@ -58,7 +64,22 @@ def test_runner_temp_must_be_the_authorized_t17c_root(tmp_path: Path) -> None:
         assert _authorized_runtime_root({"RUNNER_TEMP": str(authorized)}, "nt") == authorized
         with pytest.raises(ClusterError, match="authorized"):
             _authorized_runtime_root({"RUNNER_TEMP": str(tmp_path)}, "nt")
-    assert _authorized_runtime_root({"RUNNER_TEMP": str(RUNTIME_ROOT)}, "nt") == RUNTIME_ROOT
+
+
+def test_authorized_runtime_root_uses_the_current_platform_rule() -> None:
+    """The live root is resolved with its own platform rule, never cross-platform."""
+    if os.name == "nt":
+        assert _authorized_runtime_root({"RUNNER_TEMP": str(RUNTIME_ROOT)}, "nt") == RUNTIME_ROOT
+        return
+    raw = os.environ.get("RUNNER_TEMP")
+    if raw is None or not raw.strip():
+        pytest.skip("This runner does not export an explicit RUNNER_TEMP")
+    try:
+        declared = Path(raw)
+        root = declared.resolve(strict=True)
+    except OSError:
+        pytest.skip("This runner's RUNNER_TEMP does not exist")
+    assert _authorized_runtime_root({"RUNNER_TEMP": str(root)}, os.name) == root
 
 
 def test_linux_runtime_root_must_be_source_external(tmp_path: Path) -> None:

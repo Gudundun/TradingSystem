@@ -169,3 +169,98 @@
 - `docs/implementation/evidence/t17c-test-report.md`
 
 未 push、未建 PR、未合并、未清理工作区。最终本地 commit SHA 由父执行在提交后读取，不能从本文预先推断。
+
+## 十、R1 补验（2026-11-01，原作者自修/补验，非独立 review）
+
+本节只追加 R1 证据，不改写上方首交正文、首交 `10 passed` / `60 passed` 结果、第 5 节红报或任何历史结论。首交正文中“Owner 端口零返工”一句**只说明本包未修改 Owner 代码**，**不能**推出“实现无缺陷”；父执行此后发现并修复了主链真实缺口（见 10.2），该推断在 R1 明确纠正。
+
+### 10.1 输入与基线
+
+- 工作区、branch `t3/t17c-fill-delivery-test`、runtime 根 `D:\TradingSystem_Development\T17-C-runtime-20261101` 均与首交一致，`RUNNER_TEMP` 固定该根，cluster 一律 `--test-only`，所有原件不清理。
+- R1 起点 HEAD：`87ea44344f046b5bda541e1693590d8465880983`（本包首交本地 commit）。
+- cherry-pick 父指定修复 `2be4ce9bcbdc3b50d5f7a6e570da1c4db6c8023a`（父将其整合为 `b9c0e7b`；该修复与本包文件不重叠，故只 pick 此单独提交，未 pick `b9c0e7b`），得到本地提交 `651f929a761029e4cd3356c10891a374ad186d73`。
+- 父已亲核 main CI `41280491038` success；本包不重复声明该结果的所有权。
+
+### 10.2 父发现的真实缺口（已由 Sol 修复，本包复验）
+
+旧 `FillDeliveryStore.advance` 在入口先尝试 `_ack`；若经济 receipt 已存在（publish 提交后丢失 completion/ack 的情形），它会直接返回 ACKED 而**不再完成原 Workflow**。结果是原 Run/Request/Attempt 可能永久停在 `RUNNING`，虽然账已入、ack 也写了。
+
+`2be4ce9` 改为：先查 `workflow.runs` 是否存在该 `intake_key`；不存在时才走快速 `_ack`；存在则重新 `admit_operation`（精确内容校验）、`recover(now, run_id=run)`、`claim` → `publish` → `complete`，最后才 `_ack`。同时 `PostgresRuntime.recover` 新增可选 `run_id`，只恢复目标 Run。
+
+**这直接说明首交测试的漏验范围**：首交 `test_publish_commit_with_lost_completion_and_ack_recovers_original_request` 只断言了“重启后能 ACKED、经济表不增、receipt 指向原 run”，**从未断言原 Workflow/Request/Attempt 达到 SUCCEEDED**，因此没能发现该缺口。R1 第 10.3 项 1 已补上。
+
+### 10.3 逐项补验（红 → 绿）
+
+**项 1：commit 后丢 completion 必须真正完成原 Workflow。**
+
+- 新增断言（改 `test_publish_commit_with_lost_completion_and_ack_recovers_original_request`）：恢复前读取精确身份，断言 `run_state/request_state/attempt_state` 全为 `RUNNING`；恢复后断言三者全为 `SUCCEEDED`、`request_id/attempt_id/completion_id` 逐一不变、`attempt_count == 1`（不新开 Attempt）。
+- 另断言“别的 Run 不被恢复”：恢复前后对所有其他未终结 `workflow.runs` 逐 Run 取同一份身份快照并比较，必须完全相等（证明 `recover(run_id=...)` 确实只作用于目标）。
+- 结果：**绿**。证据 receipt：`cluster-d542681f-03fc-4ac5-aa87-a0b84991271d/evidence/receipt-committed-*`（`publish_returned` 崩溃 + `completed` ACKED 两次 STATUS/ADVANCE）。
+- 归因：断言由本包作者新增；使断言成立的行为来自 Sol 的 `2be4ce9`，不是本包实现。
+
+**项 2：真实未入账 State 冲突持续阻断（不伪造 expected、不手改 head）。**
+
+- 新增 `test_unbooked_state_conflict_keeps_delivery_pending`：用正式 `LedgerHarness` 建 T16 登记 Run（V0）；`ledger.fill()` 产生 Fill A **不 book**（state 0）。
+- 同 Run 再用 `_same_run_second_fill` 产生 Fill B：直接新建第二条正式链会被 PC&R 的 plan-head CAS 拒绝（实测 `WorkflowConflict: Stale ExpectedBaseVersion Plan head`），因此在构造第二个 `FillHarness` 期间**临时包装测试侧的 `PlanHarness.command`**，把其**正式生成**的命令 `state_ref` 指向同一 Run、`expected_base_version.plan_version=1`。包装只改构造入参，Plan/Approval/Execution 仍由真实 Runtime 受理发布，Owner 仍自行决定是否接受；未 mock 任何 Owner 结果。实测两个 Fill 的 `fill.state_ref` 都是 `{同Run, version 0}`。
+- 先以正式会计命令手工 book B 推进到 V1（`accounting_receipts` 对 B 唯一、对 A 为 0）。
+- 再对 delivery A 连续推进 3 次（新进程）：实测第 1 次到 publish 处 State CAS 拒绝（worker exit 1 / `WorkflowConflict`），后两次在 `recover` 的 Owner 校验处被拒、`claim` 为空而返回 `PENDING`。两种形态都不写 ack、不写 A 的 receipt。
+- 断言：`expected_version` 恒为 0 未被刷新；`fill_delivery_acks` 零增量；A 的 receipt 为 0；`accounting_heads.version == 1`（未被推到 2）；A 的 FILL 事件为 0；所有 attempt 均非 `SUCCEEDED`。
+- 结果：**绿**。证据：`receipt-conflict-*`（两次 `ADVANCE PENDING receipt=None expected=0`，acks 与 events 计数前后一致）。
+- 说明：本项阻断的实际形态是“CAS 拒绝一次 + 之后 Owner 校验阻断”，与派单设想“持续 CAS 拒绝”不完全相同，按实测记录，未改规则。
+
+**项 3：未登记 / 旧共享 Genesis 的成功 Fill 拒绝 intake，不迁入。**
+
+- 新增 `test_unregistered_shared_genesis_fill_intake_is_refused`：用正式 `FillHarness` 产生合法 `FILLED`，其 `state_ref.object_id` 只在 `portfolio.runs`（旧共享 Genesis），`portfolio.accounting_runs` 中查无此行（先断言之）。
+- 以该真实 event 真实子进程 INTAKE：exit 1、无 receipt；`platform.fill_deliveries`、`portfolio.accounting_events/receipts/runs` 零增量。
+- 并核对精确拒绝来源：直接调用正式 `AccountingStore.delivery_command`，得到 `NoResultFound`（`_run` 查不到 T16 登记行），不是自造错误。
+- 结果：**绿**。证据：`receipt` 缺失 + `_counts` 快照。
+
+**项 4：人工竞争的技术 publication 集合改为合法集合。**
+
+- 原断言 `set(outbox) == {delivery_id, 人工id}` 与 `publish 行数 == 2` 是**过强**：若人工先提交，`_ack` 在 `status/advance` 早期即命中既有 receipt，consumer 可能根本不 admission，也就没有自己的 publication/outbox 行。
+- 修改为：FILL 类 publication 全部指向**同一** `event_id`；`manual_command_id` 必在 outbox 中；outbox ⊆ `{delivery_id, manual_command_id}`；`len(publications) == len(outbox)`；全局 Fill receipt 唯一（`_receipt(...) == 1`）；并保留重建=在线 State 的断言。未引入屏障，理由是真实双进程已并发启动，且改后断言对两种合法调度顺序都成立。
+- 结果：**绿**（`receipt-race-*`：`MANUAL_BOOK` 与 `ADVANCE` 均 completed，ACKED，单一 event）。
+
+**项 5：ACK 硬退出后重复恢复 + 过期后首次 book/ack。**
+
+- 新增 `test_ack_crash_after_commit_is_idempotent_on_restart`：`mode=ACK` 在 ack commit 后 `os._exit(17)`，receipt `boundary=ack_returned`、`state=ACKED`；随后两次新进程 `ADVANCE` 均 exit 0 / `ACKED` 且 receipt 与崩溃时相同；`fill_delivery_acks` 与 `accounting_events` 相对崩溃前各恰 +1，恢复后表计数不变。
+- 新增 `test_legal_fill_first_booked_after_authorization_expiry`：INTAKE 后不推进；在 `expires_at + 1h`（先断言该时刻晚于 `expires_at`）**首次** ADVANCE 即 ACKED，经济事件/receipt/ack 各恰 +1（此前均为 0）；再推进一次结果完全相同、表计数不变。这覆盖“尚未 ack 的合法 Fill 过期后首次 book/ack”，不只是查询已有 ack。
+- 结果：**绿**。证据：`receipt-ack-*`、`receipt-late-*`。
+- 未加任何 TEST 时间生产后门：上述过期时刻只是传给既有 Owner 端口的 `now`/worker 的显式 TEST 时刻（生产 CLI 仍读真实时钟）。
+
+**附带修复：Linux CI 静态问题（父指出）。**
+
+- 原 `test_runner_temp_must_be_the_authorized_t17c_root` 末行无条件把 Windows 常量 `RUNTIME_ROOT`（`D:\...`）传 `nt` 分支并 `resolve(strict=True)`；Linux runner 上该路径不存在会 FAIL。
+- 现拆为：`test_runner_temp_must_be_the_authorized_t17c_root` 只 patch 临时目录核 `nt` 分支逻辑（不触碰真实常量）；新增 `test_authorized_runtime_root_uses_the_current_platform_rule` 按 `os.name` 分支，posix 只用当前显式 `RUNNER_TEMP`，缺失则 `skip`，绝不在 Linux 构造 D 盘风格路径。
+
+### 10.4 R1 实际运行结果
+
+原始输出在 `D:\TradingSystem_Development\T17-C-runtime-20261101\final-evidence-r1\`：
+
+| 命令 | 终态 | exit | 日志 |
+|---|---|---|---|
+| `pytest -q tests/test_t17c_delivery_integration.py` | **14 passed in 475.42s** | 0 | `pytest-integration-r1.txt` |
+| `pytest -q tests/test_t17c_delivery_support.py` | **61 passed, 1 skipped** | 0 | `pytest-support-r1.txt` |
+| `ruff check`（6 个白名单 py） | All checks passed | 0 | `ruff-check.txt` |
+| `ruff format --check` | 6 files already formatted | 0 | `ruff-format.txt` |
+| `mypy`（标准全项目） | no issues in 251 files | 0 | `mypy.txt` |
+| `git diff --check` | 无内容问题 | 0 | `git-diff-check.txt` |
+
+R1 完整 PG cluster：`D:\TradingSystem_Development\T17-C-runtime-20261101\cluster-d542681f-03fc-4ac5-aa87-a0b84991271d`（200 个 packet/receipt/stdout/stderr/CLI 证据文件）。集成测试由 10 项增至 14 项，新增 4 项 + 强化 2 项已有断言。
+
+### 10.5 R1 自修轮次与保留红报
+
+1. Linux 静态问题按父指出的方式拆分（见上），无红。
+2. 新测试首次 `KeyError: 'portfolio.accounting_runs'`：`COUNTED_TABLES` 未含该表 → 加入（不是弱化断言）。现场 `pytest-t17c-r1-new2`。
+3. 冲突场景最初断言“ADVANCE 必 exit 1”，实测第 1 次 exit 1 / `WorkflowConflict`、后两次 exit 0 / `PENDING`；先误改为一律 PENDING（`pytest-t17c-r1-conflict2/4` 红），再在生产端与子进程端两次实测确认序列后，改为“至少观察到一次 Owner CAS 拒绝、从不 ACKED、head 不前进、A 无 receipt/事件、无 attempt SUCCEEDED”的实测断言。
+4. 项 3 最初误用 legacy `ApprovalHarness`（它没有 Fill 端口，mypy 报 4 处 `Harness has no attribute fills/approval`）→ 改用正式 `FillHarness` 产生真实 Fill 并核对 `accounting_runs` 无该行。
+5. 项 4 过强断言按上文改写；未引入屏障。
+6. 项 1 首次补断言时用了 `_workflow_identity` 新辅助函数，同步补 `Engine`/`Any` 导入与格式，无功能红。
+
+所有失败现场（basetemp 与 cluster）保留，未清理。
+
+### 10.6 R1 归属与仍然存在的限制
+
+- 归属：`2be4ce9` 的源码行为属 Sol；R1 的全部测试、文档、Linux 修复与断言口径属本包作者。首交“Owner 端口零返工”**不等于**“Owner 实现无缺陷”，父发现的 completion 恢复缺口正是首交漏验的证据。
+- 仍未覆盖：Linux CI 实跑（仅静态分支逻辑 + posix 纯单测覆盖，实际 Ubuntu runner 由父执行）、`0023` 迁移盾（父执行）、独立 Standards/Spec 审查、Premerge、Push、PR、Merge、T18、真实交易所/数据源/账户/部署。
+- 模型与费用回执同首交第 8 节：仅本地 Claude Code 会话标识与本地工具回执可见；下游模型权重、推理档位、Token、缓存、耗时与费用均为 `UNKNOWN`。
