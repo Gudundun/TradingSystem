@@ -123,3 +123,9 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 - runtime `D:\TradingSystem_Development\T18-A-runtime-20261102` 实测 3,815,560,061 bytes（约 3.82 GB），低于累计 10 GiB；单轮集合 DB 约 288 KiB、CAS 约 322 KiB，远低于 512 MiB。
 - 共 19 个 run；所有测试/冒烟集群已停止，63181/63182 无监听；数据、失败集合、目标与日志保留，未清理。
 - 未 push、未创建/更新 PR、未 Ready、未 Merge、未独立审查；未启动 T18-B/C/D/T19。生产 RPO/RTO、真实数据、Secrets、费用与 Linux CI 均未验证，标 UNKNOWN/待后续。
+
+### 本地提交与提交态复跑
+
+- 本地实现提交：`cf24e23947877e241834fb38ce103881ad88861e`（11 路径，5011 insertions；未改写历史、未强推）。
+- 在该提交上复跑三条 T18 测试：**25 passed, 1 skipped（208.06s）**；新生成的 RecoverySet manifest `code_sha` 均为 `cf24e23`，不是先前的契约提交 `b8204c8`。原始日志 `evidence/t18a-committed-cf24e23.log`。
+- 本段更新以 docs-only 提交保存；最终 HEAD 与该 docs-only 提交另在交接回报中列明。未 push、未创建 PR、未 Ready、未正式独审、未 Merge。
