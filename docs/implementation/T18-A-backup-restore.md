@@ -63,3 +63,63 @@ runtime唯一授权根 `D:\TradingSystem_Development\T18-A-runtime-20261102`，�
 ## 当前状态
 
 IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力核验和本契约记录，尚无备份或恢复运行证据。后续原作者在本文件追加实际读取、身份、实现/红绿/自修/资源/最终SHA与审核CI状态，保留失败；使用时间和真实费用缺数据UNKNOWN，代码贡献与工作时间不作无据占比。
+
+## 2026-11-02/03 本地实现与验证记录（未推送、未 Ready）
+
+### 输入与身份
+
+- 契约提交 `b8204c8f7eec5d3fb3b31c826ba4a280698aae17`（完整冻结 v1）；原始 base/main `87040a758a8f35bef52bb86c9bec94eb1dddba97`。
+- 实际 native cwd、git root 均为 `D:\TradingSystem_Development\T18-A-backup-restore-20261102`；branch `codex/task-t18-a-backup-restore`；HEAD `b8204c8`；开工及收尾 `git status` 仅本票 11 路径，无暂存、无脏文件。
+- 已读 AGENTS.md、README.md、invariants.md、ADR-005/006、Git Issue 与直接任务流程 V1、项目总调度协作 V1、IP-6E T18 条目、IP-6D §4.35–4.41/§5.10、prebuild 02 §6/§12 与当前能力策略；T18 契约全文 65 行。
+- 平台请求配置：provider `magpie`、model `auto/deepseek-v4.1-flash[1m]`、options `effort=high`、`thinking=true`（launch 回执）；实际底层档位、usage、缓存与费用无可靠遥测，UNKNOWN。
+
+### 实现范围（仅授权 11 路径）
+
+1. `src/trading_system/platform/recovery_contracts.py`：RecoverySet v1 DTO、路径/环境/端口/预算校验、CAS 引用列与嵌套成员闭表、原子 JSON、manifest/completion/receipt 绑定。
+2. `src/trading_system/platform/recovery.py`：源身份核对、NOLOGIN+会话排空、Windows ACL/POSIX 写位隔离与真实探针、`pg_dump`、CAS 全量复制、结构/内容/序列/权限/闭包、Owner State 重建、`pg_restore` 单事务、目标核验、硬退出边界。
+3. `src/trading_system/recovery_cli.py`、`src/trading_system/cli.py`：仅注册 `recovery-backup`、`recovery-restore`、`recovery-verify`、`recovery-status` 四条有界 TEST 入口。
+4. `tests/t18a_support.py`、`tests/t18a_worker.py`：新 TEST 集群/固定端口、真实 Owner 数据生成、独立进程 packet 闭集。
+5. `tests/test_t18a_contracts.py`、`tests/test_t18a_backup_restore.py`、`tests/test_t18a_process_recovery.py`：契约、真实备份恢复、真实硬退出/拒绝。
+6. `docs/development/backup-restore-test.md`：操作入口、布局、安全边界、退出码与测试范围。
+
+未改业务 Owner、Portfolio Owner、PROD guard、迁移、依赖图、模型配置、CI workflow、依赖锁；未在 runtime 放实现脚本；未启动 T18-B/C/D/T19 或生产服务。
+
+### 本地验证（实际命令与结果）
+
+| 检查 | 结果 |
+|---|---|
+| `ruff check` / `ruff format --check`（全部改动路径） | 通过 |
+| `mypy`（全项目） | `Success: no issues found in 260 source files` |
+| `pytest tests/test_architecture.py -q` | 33 passed |
+| `pytest tests/test_t18a_contracts.py -q` | 8 passed, 1 skipped（POSIX CAS 分支跳过） |
+| `pytest tests/test_t18a_backup_restore.py -q` | 10 passed（64.04s） |
+| `pytest tests/test_t18a_process_recovery.py -q` | 7 passed（89.60s） |
+| 三条 T18 测试合并最终复跑 | **25 passed, 1 skipped（189.56s）** |
+| `pre-commit run --all-files` | Ruff lint、Ruff format、mypy、architecture 全部 Passed |
+
+原始日志保留在 runtime `evidence/t18a-final-targeted.log`、`t18a-precommit.log`；早期失败集合、目标、阶段日志与边界标记均保留。共享 DEV/TEST 环境下的全库 pytest 未在本地以 CI 等价方式运行（本轮不 push，无 exact-HEAD CI）；未把裸 `pytest` 的缺环境结果当作通过或失败证据。
+
+### 红绿与自修（实现错误，非契约变更）
+
+首轮真实端到端运行依次暴露并修正：read-only role 缺 `CONNECT`；`public.alembic_version` 被误判为未知对象；`ORDER BY 1 COLLATE "C"` 绑定整数序号而非行文本；漏登记 `model.runs.snapshot_ref` 与嵌套 `snapshot_ref`；数据库 ACL 比较包含每侧不同的恢复角色；restore 误把已 provision 的目标目录当作“已存在”；restore 用 `manifest.set_id` 而非请求集合路径定位 dump；verify 在错误目录查找验证角色凭据；测试把只读角色拒绝误期望为权限错误；复制集合未重新绑定集合身份。均在白名单内自修，未降低校验；旧失败现场保留。
+
+### A1–A10 覆盖
+
+| ID | 本地证据 | 判定 |
+|---|---|---|
+| A1 | 环境/路径/端口/PROD 负例；目标与源 system_identifier、data_directory、port 均不同；错误端口/PROD 恢复拒绝；不触碰真实历史资源 | 直接；跨集群/共享历史未用真实资源做负例 |
+| A2 | `ts_test` NOLOGIN；不明客户端会话拒绝；应用登录失败；`t18a_backup` 只读；Windows ACL 创建/追加拒绝+读取探针；隔离探针失败回滚并恢复写权限 | 直接；POSIX 写位分支本地跳过 |
+| A3 | 完整集合（DB/CAS/版本/manifest/6 证据文件）；AFTER_DUMP、AFTER_CAS_COPY、BEFORE_COMPLETION 硬退出均无 completion | 直接 |
+| A4 | 全新空目标恢复成功；已迁移/非空目标恢复拒绝且无 receipt | 直接 |
+| A5 | 每对象 SHA-256/大小/闭包；坏 dump、坏 CAS、坏 closure、嵌套未知成员拒绝 | 直接；未注册文本列检测为代码路径，未单独注入真实 DB |
+| A6 | 目标 schema/内容/序列/权限与集合一致；坏 archive 工具失败；不支持版本拒绝；目标内容篡改被只读 verify 检出 | 直接 |
+| A7 | 全部 `portfolio.accounting_states` 经原 Owner `read_state` 重建，源/目标摘要一致；目标内容篡改拒绝 | 直接；未单独破坏 Ledger 行（append-only 触发器） |
+| A8 | WAITING、RUNNING Attempt、2 delivery（1 ack/1 pending）、2 Fill、3 State 数量与全表内容保持；未调用业务 recover/resume/deliver/ack | 直接 |
+| A9 | 六个真实独立进程边界（AFTER_DUMP、AFTER_CAS_COPY、BEFORE_COMPLETION、AFTER_RESTORE_DB、DURING_VERIFY、BEFORE_RECEIPT）exit 17、边界标记、无 completion/receipt、旧失败保留 | 直接 |
+| A10 | manifest/receipt 版本、operation id、code SHA、源/目标身份、阶段起止/exit/错误类别/证据哈希；集合与 evidence 扫描无源/管理/恢复角色口令 | 直接；Git 秘密扫描待提交后复核 |
+
+### 资源与状态
+
+- runtime `D:\TradingSystem_Development\T18-A-runtime-20261102` 实测 3,815,560,061 bytes（约 3.82 GB），低于累计 10 GiB；单轮集合 DB 约 288 KiB、CAS 约 322 KiB，远低于 512 MiB。
+- 共 19 个 run；所有测试/冒烟集群已停止，63181/63182 无监听；数据、失败集合、目标与日志保留，未清理。
+- 未 push、未创建/更新 PR、未 Ready、未 Merge、未独立审查；未启动 T18-B/C/D/T19。生产 RPO/RTO、真实数据、Secrets、费用与 Linux CI 均未验证，标 UNKNOWN/待后续。

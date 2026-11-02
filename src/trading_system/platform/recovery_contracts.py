@@ -1,0 +1,800 @@
+"""T18-A RecoverySet contract v1 (SYNTHETIC/TEST only, no production writes).
+
+The contract is deliberately closed: paths, environment keys, CAS reference
+columns and JSON reference keys come from this module, never from a packet or
+caller-supplied document.  Unknown structure is rejected instead of guessed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import socket
+import stat
+import tempfile
+from collections.abc import Mapping
+from datetime import datetime
+from pathlib import Path
+from typing import Any, Literal, cast
+
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+RECOVERY_SET_VERSION: Literal["t18a.recovery-set@1"] = "t18a.recovery-set@1"
+RESTORE_RECEIPT_VERSION: Literal["t18a.restore-receipt@1"] = "t18a.restore-receipt@1"
+SCHEMA_REVISION = "0023_fill_delivery"
+AUTHORIZED_WINDOWS_ROOT = Path(r"D:\TradingSystem_Development\T18-A-runtime-20261102")
+SOURCE_PORT = 63181
+TARGET_PORT = 63182
+MAX_ROUND_BYTES = 512 * 1024 * 1024
+MAX_RUNTIME_BYTES = 10 * 1024 * 1024 * 1024
+MAX_DOCUMENT_BYTES = 64 * 1024 * 1024
+SOURCE_ROOT = Path(__file__).resolve().parents[3]
+
+EXPECTED_DATABASE = "ai_investment_test"
+EXPECTED_ROLE = "ts_test"
+ADMIN_ROLE = "ts_bootstrap_admin"
+BACKUP_ROLE = "t18a_backup"
+VERIFY_ROLE = "t18a_verify"
+ENVIRONMENT_KEYS = frozenset(
+    {"TS_ENVIRONMENT", "TS_DB_HOST", "TS_DB_PORT", "TS_DB_PASSWORD", "TS_STORAGE_ROOT"}
+)
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+SYSTEM_SCHEMAS = frozenset({"pg_catalog", "information_schema", "public"})
+ALLOWED_EXTRA_SCHEMA = "public"
+# 14 domain namespaces from prebuild 02; any other user schema is unknown.
+DOMAIN_SCHEMAS = frozenset(
+    {
+        "de",
+        "research",
+        "thesis",
+        "decision",
+        "pcr",
+        "approval",
+        "execution",
+        "portfolio",
+        "monitoring",
+        "workflow",
+        "governance",
+        "learning",
+        "model",
+        "platform",
+    }
+)
+
+CAS_KEY = re.compile(r"sha256/[0-9a-f]{2}/[0-9a-f]{64}\Z")
+UUID_TEXT = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
+GIT_SHA = re.compile(r"[0-9a-f]{40}\Z")
+
+# Explicit DB columns whose values are CAS storage keys.  The list is frozen
+# from migrations 0003-0023; a CAS-like value in any other text column is an
+# unknown reference structure and is rejected.
+CAS_REFERENCE_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("de", "raw_artifacts", "storage_key"),
+    ("de", "lineage", "usage_basis_key"),
+    ("de", "market_versions", "record_key"),
+    ("de", "opening_observations", "record_key"),
+    ("governance", "versions", "parameter_key"),
+    ("governance", "snapshots", "content_key"),
+    ("model", "runs", "snapshot_ref"),
+    ("governance", "contexts", "content_key"),
+    ("research", "snapshots", "content_key"),
+    ("thesis", "snapshots", "content_key"),
+    ("thesis", "valuation_inputs", "content_key"),
+    ("decision", "snapshots", "content_key"),
+    ("pcr", "snapshots", "content_key"),
+    ("approval", "displays", "content_key"),
+)
+# Explicit nested JSON member names that may carry a CAS key.  A CAS-shaped
+# string in any other nested member (or a bare list element) is unknown.
+NESTED_CAS_KEYS = frozenset(
+    {
+        "storage_key",
+        "usage_basis_key",
+        "basis_key",
+        "availability_basis_key",
+        "published_date_timezone_basis_key",
+        "record_key",
+        "raw_key",
+        "snapshot_ref",
+        "content_key",
+        "parameter_key",
+    }
+)
+# Companion hashes that must equal the CAS object's own SHA-256.
+CAS_COMPANION_HASH: dict[tuple[str, str, str], str] = {
+    ("de", "raw_artifacts", "storage_key"): "sha256",
+    ("de", "opening_observations", "record_key"): "content_hash",
+    ("governance", "versions", "parameter_key"): "parameter_hash",
+    ("governance", "snapshots", "content_key"): "content_hash",
+    ("model", "runs", "snapshot_ref"): "snapshot_hash",
+    ("governance", "contexts", "content_key"): "content_hash",
+    ("research", "snapshots", "content_key"): "content_hash",
+    ("thesis", "snapshots", "content_key"): "content_hash",
+    ("thesis", "valuation_inputs", "content_key"): "content_hash",
+    ("decision", "snapshots", "content_key"): "content_hash",
+    ("pcr", "snapshots", "content_key"): "content_hash",
+    ("approval", "displays", "content_key"): "content_hash",
+}
+
+STAGE_NAMES = (
+    "IDENTITY",
+    "STOP_WRITE",
+    "CAS_ISOLATION",
+    "DB_DUMP",
+    "CAS_COPY",
+    "CLOSURE",
+    "STABILITY",
+    "PUBLISH",
+)
+RESTORE_STAGE_NAMES = (
+    "SET_VALIDATION",
+    "TARGET_VALIDATION",
+    "DB_RESTORE",
+    "CAS_RESTORE",
+    "ROLE_LOCK",
+    "VERIFY_SCHEMA",
+    "VERIFY_CONTENT",
+    "VERIFY_SEQUENCES",
+    "VERIFY_PERMISSIONS",
+    "VERIFY_CAS_CLOSURE",
+    "OWNER_REBUILD",
+    "PUBLISH",
+)
+BOUNDARIES = frozenset(
+    {
+        "AFTER_DUMP",
+        "AFTER_CAS_COPY",
+        "BEFORE_COMPLETION",
+        "AFTER_RESTORE_DB",
+        "DURING_VERIFY",
+        "BEFORE_RECEIPT",
+    }
+)
+
+
+class RecoveryError(RuntimeError):
+    """A bounded recovery operation refused or failed without widening scope."""
+
+    category = "RECOVERY_FAILED"
+
+    def __init__(self, detail: str = "") -> None:
+        self.detail = detail
+        super().__init__(self.category if not detail else f"{self.category}: {detail}")
+
+
+class ContractError(RecoveryError):
+    category = "RECOVERY_CONTRACT_REJECTED"
+
+
+class PathError(ContractError):
+    category = "RECOVERY_PATH_REJECTED"
+
+
+class EnvironmentError(ContractError):
+    category = "RECOVERY_ENVIRONMENT_REJECTED"
+
+
+class IncompleteSetError(ContractError):
+    category = "RECOVERY_SET_INCOMPLETE"
+
+
+class IntegrityFailure(RecoveryError):
+    category = "RECOVERY_INTEGRITY_FAILED"
+
+
+class IsolationFailure(RecoveryError):
+    category = "RECOVERY_CAS_ISOLATION_FAILED"
+
+
+class SessionFailure(RecoveryError):
+    category = "RECOVERY_UNKNOWN_SESSION"
+
+
+class ToolFailure(RecoveryError):
+    category = "RECOVERY_TOOL_FAILED"
+
+
+class VerificationFailure(RecoveryError):
+    category = "RECOVERY_VERIFICATION_FAILED"
+
+
+class FrozenModel(BaseModel):
+    model_config = ConfigDict(frozen=True, extra="forbid", strict=True)
+
+
+class CASObject(FrozenModel):
+    key: str
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(ge=0)
+
+    def validate_key(self) -> None:
+        if CAS_KEY.fullmatch(self.key) is None:
+            raise ContractError("CAS key shape")
+        if self.key.rsplit("/", 1)[-1] != self.sha256:
+            raise ContractError("CAS key digest mismatch")
+
+
+class StageRecord(FrozenModel):
+    name: str
+    started_at: datetime
+    ended_at: datetime
+    exit_code: int
+    error_category: str | None
+    evidence_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    summary: dict[str, Any]
+
+
+class SourceIdentity(FrozenModel):
+    environment: Literal["TEST"]
+    database: str
+    db_user: str
+    server_version_num: int
+    system_identifier: str
+    data_directory: str
+    port: int
+    revision: str
+    code_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+
+
+class DatabaseArtifact(FrozenModel):
+    file: str
+    format: Literal["custom"]
+    sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    size: int = Field(ge=0)
+
+
+class CASInventory(FrozenModel):
+    object_count: int = Field(ge=0)
+    total_bytes: int = Field(ge=0)
+    inventory_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    objects: list[CASObject]
+
+
+class ReferenceClosure(FrozenModel):
+    references: list[dict[str, str]]
+    nested_references: list[dict[str, str]]
+    closure_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class RecoveryManifest(FrozenModel):
+    recovery_set_version: Literal["t18a.recovery-set@1"]
+    set_id: str
+    run_id: str
+    operation_id: str
+    created_at: datetime
+    code_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    source: SourceIdentity
+    database: DatabaseArtifact
+    cas: CASInventory
+    artifacts: dict[str, str]
+    schema_sha256: str
+    content_sha256: str
+    sequences_sha256: str
+    permissions_sha256: str
+    closure_sha256: str
+    owner_rebuild_sha256: str
+    reference_count: int = Field(ge=0)
+    table_count: int = Field(ge=0)
+    stages: list[StageRecord]
+    manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class CompletionMarker(FrozenModel):
+    recovery_set_version: Literal["t18a.recovery-set@1"]
+    set_id: str
+    operation_id: str
+    manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    completed_at: datetime
+    publish_stage: StageRecord
+
+
+class RestoreReceipt(FrozenModel):
+    receipt_version: Literal["t18a.restore-receipt@1"]
+    set_id: str
+    case_id: str
+    run_id: str
+    restored_at: datetime
+    manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    target: SourceIdentity
+    verification_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    cas_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    owner_rebuild_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    stages: list[StageRecord]
+    receipt_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+def canonical_bytes(value: Any) -> bytes:
+    return json.dumps(
+        value,
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+        default=_json_default,
+    ).encode("utf-8")
+
+
+def _json_default(value: Any) -> Any:
+    if isinstance(value, datetime):
+        return value.isoformat()
+    raise TypeError(f"Unsupported JSON value: {type(value).__name__}")
+
+
+def document_digest(model: BaseModel, *, exclude: str) -> str:
+    value = model.model_dump(mode="json")
+    value.pop(exclude, None)
+    return hashlib.sha256(canonical_bytes(value)).hexdigest()
+
+
+def canonical_digest(value: Any) -> str:
+    return hashlib.sha256(canonical_bytes(value)).hexdigest()
+
+
+def _inside(path: Path, root: Path) -> bool:
+    return path == root or root in path.parents
+
+
+def _reject_links(path: Path) -> None:
+    for component in (path, *path.parents):
+        if component.is_symlink() or component.is_junction():
+            raise PathError("links are forbidden in runtime paths")
+
+
+def authorized_runtime_root(
+    environ: Mapping[str, str] | None = None, platform: str | None = None
+) -> Path:
+    """Return the only authorized T18-A runtime root for this platform."""
+    values = os.environ if environ is None else environ
+    current = os.name if platform is None else platform
+    if current == "nt":
+        root = AUTHORIZED_WINDOWS_ROOT
+    elif current == "posix":
+        raw = values.get("RUNNER_TEMP")
+        if raw is None or not raw.strip():
+            raise PathError("RUNNER_TEMP is required")
+        candidate = Path(raw)
+        if not candidate.is_absolute():
+            raise PathError("RUNNER_TEMP must be absolute")
+        root = candidate / "t18a"
+    else:
+        raise PathError("unsupported platform")
+    _reject_links(root)
+    try:
+        resolved = root.resolve(strict=True)
+    except OSError as exc:
+        raise PathError("authorized runtime root must exist") from exc
+    if not resolved.is_dir():
+        raise PathError("authorized runtime root must be a directory")
+    if resolved == SOURCE_ROOT.resolve() or _inside(SOURCE_ROOT.resolve(), resolved):
+        raise PathError("runtime root cannot contain the source checkout")
+    return resolved
+
+
+def ensure_runtime_root(environ: Mapping[str, str] | None = None) -> Path:
+    """Create the fixed authorized root once, with owner-only permissions."""
+    values = os.environ if environ is None else environ
+    if os.name == "nt":
+        root = AUTHORIZED_WINDOWS_ROOT
+        if root.exists():
+            return authorized_runtime_root(values)
+        root.mkdir(parents=True, mode=0o700)
+        return authorized_runtime_root(values)
+    raw = values.get("RUNNER_TEMP")
+    if raw is None or not raw.strip():
+        raise PathError("RUNNER_TEMP is required")
+    temp = Path(raw)
+    if not temp.is_absolute() or not temp.is_dir():
+        raise PathError("RUNNER_TEMP must be an absolute directory")
+    root = temp / "t18a"
+    root.mkdir(mode=0o700, exist_ok=True)
+    return authorized_runtime_root(values)
+
+
+def validate_run_dir(run_dir: Path, root: Path) -> Path:
+    if not run_dir.is_absolute():
+        raise PathError("run directory must be absolute")
+    _reject_links(run_dir)
+    try:
+        resolved = run_dir.resolve(strict=True)
+    except OSError as exc:
+        raise PathError("run directory must exist") from exc
+    expected_parent = root / "runs"
+    if resolved.parent != expected_parent or UUID_TEXT.fullmatch(resolved.name) is None:
+        raise PathError("run directory is outside the authorized layout")
+    if not resolved.is_dir():
+        raise PathError("run directory must be a directory")
+    return resolved
+
+
+def new_run_dir(root: Path, run_id: str) -> Path:
+    if UUID_TEXT.fullmatch(run_id) is None:
+        raise PathError("run id must be a UUID")
+    parent = root / "runs"
+    parent.mkdir(mode=0o700, exist_ok=True)
+    path = parent / run_id
+    try:
+        path.mkdir(mode=0o700)
+    except FileExistsError as exc:
+        raise PathError("run directory must be new") from exc
+    return validate_run_dir(path, root)
+
+
+def owner_dir(run_dir: Path, name: str) -> Path:
+    if name not in {"source", "targets"}:
+        raise PathError("unknown runtime owner")
+    path = run_dir / name
+    if name == "targets":
+        path.mkdir(mode=0o700, exist_ok=True)
+    return path
+
+
+def source_dir(run_dir: Path) -> Path:
+    return run_dir / "source"
+
+
+def target_dir(run_dir: Path, case_id: str) -> Path:
+    if UUID_TEXT.fullmatch(case_id) is None:
+        raise PathError("case id must be a UUID")
+    return run_dir / "targets" / case_id
+
+
+def set_dir(run_dir: Path, set_id: str) -> Path:
+    if UUID_TEXT.fullmatch(set_id) is None:
+        raise PathError("set id must be a UUID")
+    return run_dir / "sets" / set_id
+
+
+def evidence_dir(run_dir: Path, identity: str) -> Path:
+    if UUID_TEXT.fullmatch(identity) is None:
+        raise PathError("evidence identity must be a UUID")
+    return run_dir / "evidence" / identity
+
+
+def control_dir(run_dir: Path) -> Path:
+    return run_dir / "control"
+
+
+def directory_usage(root: Path) -> int:
+    total = 0
+    for directory, names, files in os.walk(root, followlinks=False):
+        base = Path(directory)
+        for name in names:
+            candidate = base / name
+            if candidate.is_symlink() or candidate.is_junction():
+                raise PathError("links are forbidden in runtime data")
+        for name in files:
+            candidate = base / name
+            if candidate.is_symlink() or candidate.is_junction():
+                raise PathError("links are forbidden in runtime data")
+            total += candidate.stat().st_size
+    return total
+
+
+def check_runtime_budget(root: Path, additional: int = 0) -> None:
+    if directory_usage(root) + additional > MAX_RUNTIME_BYTES:
+        raise ContractError("runtime budget exceeded")
+
+
+def check_round_budget(size: int) -> None:
+    if size > MAX_ROUND_BYTES:
+        raise ContractError("per-round DB/CAS budget exceeded")
+
+
+def environment_file(directory: Path) -> Path:
+    _reject_links(directory)
+    if not directory.is_dir():
+        raise EnvironmentError("environment directory must exist")
+    for name in ("test.env", ".test.env"):
+        candidate = directory / name
+        if candidate.is_file() and not candidate.is_symlink():
+            return candidate
+    raise EnvironmentError("TEST environment file is missing")
+
+
+def read_environment_file(
+    path: Path,
+) -> dict[str, str]:
+    if not path.is_absolute():
+        raise EnvironmentError("environment file must be absolute")
+    _reject_links(path)
+    if not path.is_file():
+        raise EnvironmentError("environment file must be a regular file")
+    if path.stat().st_size > 8192:
+        raise EnvironmentError("environment file is too large")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise EnvironmentError("environment file is unreadable") from exc
+    values: dict[str, str] = {}
+    for line in text.splitlines():
+        if not line.strip():
+            continue
+        key, separator, value = line.partition("=")
+        if separator != "=" or not key or not value:
+            raise EnvironmentError("environment line is malformed")
+        if key in values:
+            raise EnvironmentError("environment key is duplicated")
+        values[key] = value
+    if set(values) != ENVIRONMENT_KEYS:
+        raise EnvironmentError("environment keys are not exactly the TEST contract")
+    if values["TS_ENVIRONMENT"] != "TEST":
+        raise EnvironmentError("only TEST is permitted")
+    if values["TS_DB_HOST"] not in LOOPBACK_HOSTS:
+        raise EnvironmentError("database must be loopback-only")
+    try:
+        port = int(values["TS_DB_PORT"])
+    except ValueError as exc:
+        raise EnvironmentError("database port is invalid") from exc
+    if not 1 <= port <= 65535:
+        raise EnvironmentError("database port is out of range")
+    storage = Path(values["TS_STORAGE_ROOT"])
+    if not storage.is_absolute():
+        raise EnvironmentError("storage root must be absolute")
+    return values
+
+
+def validate_owner_environment(
+    directory: Path, *, fixed_port: int | None, expected_storage_parent: Path
+) -> tuple[dict[str, str], Path]:
+    path = environment_file(directory)
+    values = read_environment_file(path)
+    if fixed_port is not None and int(values["TS_DB_PORT"]) != fixed_port:
+        raise EnvironmentError("authorized fixed port required")
+    storage = Path(values["TS_STORAGE_ROOT"])
+    _reject_links(storage)
+    try:
+        resolved = storage.resolve()
+    except OSError as exc:
+        raise EnvironmentError("storage root cannot be resolved") from exc
+    expected = (expected_storage_parent / "storage").resolve()
+    if resolved != expected:
+        raise EnvironmentError("storage root is outside its runtime owner")
+    checkout = SOURCE_ROOT.resolve()
+    if resolved == checkout or _inside(checkout, resolved):
+        raise EnvironmentError("storage root cannot be inside the source checkout")
+    return values, resolved
+
+
+def fixed_ports_for_platform(platform: str | None = None) -> tuple[int | None, int | None]:
+    current = os.name if platform is None else platform
+    if current == "nt":
+        return SOURCE_PORT, TARGET_PORT
+    return None, None
+
+
+def free_fixed_port(port: int) -> None:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+        probe.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            probe.bind(("127.0.0.1", port))
+        except OSError as exc:
+            raise PathError(f"authorized port {port} is already in use") from exc
+
+
+def cas_object_path(root: Path, key: str) -> Path:
+    if CAS_KEY.fullmatch(key) is None:
+        raise ContractError("invalid CAS key")
+    path = root / key
+    _reject_links(root)
+    for component in (root, root / "sha256", path.parent, path):
+        if component.exists() and (component.is_symlink() or component.is_junction()):
+            raise PathError("CAS links are forbidden")
+    if not _inside(path, root):
+        raise PathError("CAS path escapes root")
+    return path
+
+
+def cas_root(storage_root: Path) -> Path:
+    return storage_root / "test" / "objects"
+
+
+def file_sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def write_json_new(path: Path, value: BaseModel | Mapping[str, Any]) -> str:
+    """Write a canonical document exactly once, with fsync and no overwrite."""
+    if path.is_symlink() or path.exists():
+        raise ContractError("document path must be new")
+    parent = path.parent
+    _reject_links(parent)
+    if not parent.is_dir():
+        raise ContractError("document parent must be a real directory")
+    document = value.model_dump(mode="json") if isinstance(value, BaseModel) else dict(value)
+    data = canonical_bytes(document) + b"\n"
+    descriptor, temporary_name = tempfile.mkstemp(prefix=path.name + ".", suffix=".tmp", dir=parent)
+    temporary = Path(temporary_name)
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, path)
+        return hashlib.sha256(data).hexdigest()
+    except FileExistsError as exc:
+        raise ContractError("document path already exists") from exc
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def _json_document_bytes(path: Path) -> tuple[bytes, dict[str, Any]]:
+    if path.is_symlink() or not path.is_file():
+        raise ContractError("document must be a regular file")
+    if path.stat().st_size > MAX_DOCUMENT_BYTES:
+        raise ContractError("document is too large")
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ContractError("document contains duplicate keys")
+            result[key] = value
+        return result
+
+    try:
+        raw = path.read_bytes()
+        value: Any = json.loads(raw, object_pairs_hook=unique)
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ContractError("document is not valid UTF-8 JSON") from exc
+    if not isinstance(value, dict):
+        raise ContractError("document must be a JSON object")
+    return raw, cast(dict[str, Any], value)
+
+
+def read_json_document(path: Path) -> dict[str, Any]:
+    return _json_document_bytes(path)[1]
+
+
+def load_manifest(path: Path) -> RecoveryManifest:
+    raw, _ = _json_document_bytes(path)
+    try:
+        manifest = RecoveryManifest.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError("manifest does not match the v1 contract") from exc
+    if manifest.manifest_sha256 != document_digest(manifest, exclude="manifest_sha256"):
+        raise IntegrityFailure("manifest digest mismatch")
+    if manifest.recovery_set_version != RECOVERY_SET_VERSION:
+        raise ContractError("unsupported RecoverySet version")
+    for artifact, digest in manifest.artifacts.items():
+        if re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            raise ContractError("artifact digest is invalid")
+        if artifact.startswith("/") or ".." in Path(artifact).parts:
+            raise ContractError("artifact path is invalid")
+    return manifest
+
+
+def load_completion(path: Path, manifest: RecoveryManifest) -> CompletionMarker:
+    raw, _ = _json_document_bytes(path)
+    try:
+        marker = CompletionMarker.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError("completion marker does not match v1") from exc
+    if (
+        marker.recovery_set_version != RECOVERY_SET_VERSION
+        or marker.set_id != manifest.set_id
+        or marker.operation_id != manifest.operation_id
+        or marker.manifest_sha256 != manifest.manifest_sha256
+    ):
+        raise IntegrityFailure("completion marker does not bind the manifest")
+    return marker
+
+
+def load_restore_receipt(path: Path, manifest: RecoveryManifest, case_id: str) -> RestoreReceipt:
+    raw, _ = _json_document_bytes(path)
+    try:
+        receipt = RestoreReceipt.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError("restore receipt does not match v1") from exc
+    if receipt.receipt_sha256 != document_digest(receipt, exclude="receipt_sha256"):
+        raise IntegrityFailure("restore receipt digest mismatch")
+    if (
+        receipt.set_id != manifest.set_id
+        or receipt.run_id != manifest.run_id
+        or receipt.manifest_sha256 != manifest.manifest_sha256
+        or receipt.case_id != case_id
+    ):
+        raise IntegrityFailure("restore receipt does not bind the set and case")
+    return receipt
+
+
+def ensure_no_symlink(path: Path, label: str) -> Path:
+    _reject_links(path)
+    try:
+        return path.resolve(strict=True)
+    except OSError as exc:
+        raise PathError(f"{label} must exist") from exc
+
+
+def is_regular_file(path: Path) -> bool:
+    try:
+        mode = path.stat(follow_symlinks=False).st_mode
+    except OSError:
+        return False
+    return stat.S_ISREG(mode)
+
+
+__all__ = [
+    "ADMIN_ROLE",
+    "ALLOWED_EXTRA_SCHEMA",
+    "AUTHORIZED_WINDOWS_ROOT",
+    "BACKUP_ROLE",
+    "BOUNDARIES",
+    "CAS_COMPANION_HASH",
+    "CAS_KEY",
+    "CAS_REFERENCE_COLUMNS",
+    "CompletionMarker",
+    "ContractError",
+    "DOMAIN_SCHEMAS",
+    "DatabaseArtifact",
+    "ENVIRONMENT_KEYS",
+    "EXPECTED_DATABASE",
+    "EXPECTED_ROLE",
+    "EnvironmentError",
+    "FrozenModel",
+    "GIT_SHA",
+    "IncompleteSetError",
+    "IntegrityFailure",
+    "IsolationFailure",
+    "MAX_ROUND_BYTES",
+    "MAX_RUNTIME_BYTES",
+    "NESTED_CAS_KEYS",
+    "PathError",
+    "RECOVERY_SET_VERSION",
+    "RESTORE_RECEIPT_VERSION",
+    "RESTORE_STAGE_NAMES",
+    "RecoveryError",
+    "RecoveryManifest",
+    "ReferenceClosure",
+    "RestoreReceipt",
+    "SCHEMA_REVISION",
+    "SOURCE_PORT",
+    "SOURCE_ROOT",
+    "STAGE_NAMES",
+    "SessionFailure",
+    "SourceIdentity",
+    "StageRecord",
+    "TARGET_PORT",
+    "ToolFailure",
+    "UUID_TEXT",
+    "VERIFY_ROLE",
+    "VerificationFailure",
+    "CASInventory",
+    "CASObject",
+    "authorized_runtime_root",
+    "canonical_bytes",
+    "canonical_digest",
+    "cas_object_path",
+    "cas_root",
+    "check_round_budget",
+    "check_runtime_budget",
+    "control_dir",
+    "directory_usage",
+    "document_digest",
+    "ensure_no_symlink",
+    "ensure_runtime_root",
+    "environment_file",
+    "evidence_dir",
+    "file_sha256",
+    "fixed_ports_for_platform",
+    "free_fixed_port",
+    "is_regular_file",
+    "load_completion",
+    "load_manifest",
+    "load_restore_receipt",
+    "new_run_dir",
+    "owner_dir",
+    "read_environment_file",
+    "read_json_document",
+    "set_dir",
+    "source_dir",
+    "target_dir",
+    "validate_owner_environment",
+    "validate_run_dir",
+    "write_json_new",
+]

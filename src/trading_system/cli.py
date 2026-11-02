@@ -91,6 +91,10 @@ def main() -> int:
             "workflow-status",
             "workflow-recover",
             "workflow-deliver",
+            "recovery-backup",
+            "recovery-restore",
+            "recovery-verify",
+            "recovery-status",
         ],
     )
     parser.add_argument("--key")
@@ -108,6 +112,9 @@ def main() -> int:
     parser.add_argument("--usage-basis")
     parser.add_argument("--command-file")
     parser.add_argument("--availability-basis")
+    parser.add_argument("--run-dir")
+    parser.add_argument("--set-id")
+    parser.add_argument("--case-id")
     args = parser.parse_args()
     if args.command.startswith("reevaluation-"):
         from trading_system.reevaluation_cli import reevaluation_command
@@ -159,6 +166,10 @@ def main() -> int:
         return financial_command(args, parser)
     if args.command.startswith("evidence-"):
         return evidence_command(args, parser)
+    if args.command.startswith("recovery-"):
+        from trading_system.recovery_cli import recovery_command
+
+        return recovery_command(args, parser)
     if args.command != "health":
         from trading_system.workflow.entrypoint import workflow_command
 

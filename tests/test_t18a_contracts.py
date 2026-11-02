@@ -1,0 +1,302 @@
+"""T18-A RecoverySet v1 contract, path, digest and OS-isolation unit evidence."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from datetime import UTC, datetime
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from trading_system.platform.recovery import isolate_cas, restore_cas_isolation
+from trading_system.platform.recovery_contracts import (
+    RECOVERY_SET_VERSION,
+    RESTORE_RECEIPT_VERSION,
+    CASInventory,
+    CASObject,
+    CompletionMarker,
+    ContractError,
+    DatabaseArtifact,
+    EnvironmentError,
+    IntegrityFailure,
+    IsolationFailure,
+    PathError,
+    RecoveryManifest,
+    RestoreReceipt,
+    SourceIdentity,
+    StageRecord,
+    authorized_runtime_root,
+    canonical_digest,
+    cas_object_path,
+    document_digest,
+    load_completion,
+    load_manifest,
+    load_restore_receipt,
+    read_environment_file,
+    validate_owner_environment,
+    validate_run_dir,
+    write_json_new,
+)
+
+KEY = "sha256/ab/" + "ab" * 32
+
+
+def _env_file(directory: Path, **overrides: str) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    storage = directory / "storage"
+    storage.mkdir(exist_ok=True)
+    values = {
+        "TS_ENVIRONMENT": "TEST",
+        "TS_DB_HOST": "127.0.0.1",
+        "TS_DB_PORT": "63181",
+        "TS_DB_PASSWORD": "synthetic-password",
+        "TS_STORAGE_ROOT": str(storage),
+    }
+    values.update(overrides)
+    path = directory / "test.env"
+    path.write_text(
+        "\n".join(f"{key}={value}" for key, value in values.items()) + "\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_authorized_root_requires_explicit_layout(tmp_path: Path) -> None:
+    root = tmp_path / "t18a"
+    root.mkdir()
+    assert authorized_runtime_root({"RUNNER_TEMP": str(tmp_path)}, platform="posix") == root
+    with pytest.raises(PathError):
+        authorized_runtime_root({"RUNNER_TEMP": str(tmp_path / "missing")}, platform="posix")
+    run = root / "runs" / str(uuid4())
+    run.mkdir(parents=True)
+    assert validate_run_dir(run, root) == run.resolve()
+    with pytest.raises(PathError):
+        validate_run_dir(root / "runs" / "not-a-uuid", root)
+    with pytest.raises(PathError):
+        validate_run_dir(root / "other" / str(uuid4()), root)
+
+
+def test_environment_contract(tmp_path: Path) -> None:
+    owner = tmp_path / "source"
+    path = _env_file(owner)
+    values = read_environment_file(path)
+    assert values["TS_ENVIRONMENT"] == "TEST"
+    resolved, storage = validate_owner_environment(
+        owner, fixed_port=None, expected_storage_parent=owner
+    )
+    assert resolved["TS_DB_PORT"] == "63181" and storage == owner / "storage"
+    cases = [
+        {"TS_ENVIRONMENT": "PROD"},
+        {"TS_DB_HOST": "10.0.0.1"},
+        {"TS_DB_PORT": "70000"},
+        {"TS_STORAGE_ROOT": "relative"},
+        {"TS_UNKNOWN": "x"},
+    ]
+    for overrides in cases:
+        bad = _env_file(owner, **overrides)
+        with pytest.raises(EnvironmentError):
+            read_environment_file(bad)
+    with pytest.raises(EnvironmentError):
+        validate_owner_environment(owner, fixed_port=63182, expected_storage_parent=owner)
+    duplicate = owner / "duplicate.env"
+    duplicate.write_text(path.read_text(encoding="utf-8") + "TS_DB_PORT=1\n", encoding="utf-8")
+    with pytest.raises(EnvironmentError):
+        read_environment_file(duplicate)
+
+
+def test_cas_key_and_path_containment(tmp_path: Path) -> None:
+    root = tmp_path / "cas"
+    root.mkdir()
+    path = cas_object_path(root, KEY)
+    assert path == root / KEY
+    for bad in ("../../escape", "sha256/ab/" + "0" * 63, "sha256/zz/" + "a" * 64):
+        with pytest.raises(ContractError):
+            cas_object_path(root, bad)
+
+
+def test_document_write_is_exclusive_and_digest_is_canonical(tmp_path: Path) -> None:
+    path = tmp_path / "document.json"
+    first = write_json_new(path, {"b": 2, "a": 1})
+    assert first == hashlib.sha256(path.read_bytes()).hexdigest()
+    with pytest.raises(ContractError):
+        write_json_new(path, {"a": 1})
+    assert canonical_digest({"a": 1, "b": 2}) == canonical_digest({"b": 2, "a": 1})
+
+
+def _manifest(tmp_path: Path) -> RecoveryManifest:
+    dump = tmp_path / "db.dump"
+    dump.write_bytes(b"synthetic dump bytes")
+    schema = tmp_path / "schema.json"
+    write_json_new(schema, {"schemas": ["de"]})
+    now = datetime.now(UTC)
+    stage = StageRecord(
+        name="IDENTITY",
+        started_at=now,
+        ended_at=now,
+        exit_code=0,
+        error_category=None,
+        evidence_sha256="a" * 64,
+        summary={"ok": True},
+    )
+    manifest = RecoveryManifest(
+        recovery_set_version=RECOVERY_SET_VERSION,
+        set_id=str(uuid4()),
+        run_id=str(uuid4()),
+        operation_id=str(uuid4()),
+        created_at=now,
+        code_sha="b" * 40,
+        source=SourceIdentity(
+            environment="TEST",
+            database="ai_investment_test",
+            db_user="ts_bootstrap_admin",
+            server_version_num=180006,
+            system_identifier="12345",
+            data_directory=str(tmp_path / "cluster"),
+            port=63181,
+            revision="0023_fill_delivery",
+            code_sha="b" * 40,
+        ),
+        database=DatabaseArtifact(
+            file="db.dump",
+            format="custom",
+            sha256=hashlib.sha256(dump.read_bytes()).hexdigest(),
+            size=dump.stat().st_size,
+        ),
+        cas=CASInventory(
+            object_count=0,
+            total_bytes=0,
+            inventory_sha256=canonical_digest([]),
+            objects=[],
+        ),
+        artifacts={"schema.json": hashlib.sha256(schema.read_bytes()).hexdigest()},
+        schema_sha256="c" * 64,
+        content_sha256="d" * 64,
+        sequences_sha256="e" * 64,
+        permissions_sha256="f" * 64,
+        closure_sha256="1" * 64,
+        owner_rebuild_sha256="2" * 64,
+        reference_count=0,
+        table_count=0,
+        stages=[stage],
+        manifest_sha256="0" * 64,
+    )
+    digest = document_digest(manifest, exclude="manifest_sha256")
+    return manifest.model_copy(update={"manifest_sha256": digest})
+
+
+def test_manifest_completion_and_receipt_bind_exactly(tmp_path: Path) -> None:
+    manifest = _manifest(tmp_path)
+    manifest_path = tmp_path / "manifest.json"
+    write_json_new(manifest_path, manifest)
+    loaded = load_manifest(manifest_path)
+    assert loaded.manifest_sha256 == manifest.manifest_sha256
+    completion = CompletionMarker(
+        recovery_set_version=RECOVERY_SET_VERSION,
+        set_id=manifest.set_id,
+        operation_id=manifest.operation_id,
+        manifest_sha256=manifest.manifest_sha256,
+        completed_at=datetime.now(UTC),
+        publish_stage=manifest.stages[0],
+    )
+    completion_path = tmp_path / "completion.json"
+    write_json_new(completion_path, completion)
+    assert load_completion(completion_path, loaded).manifest_sha256 == manifest.manifest_sha256
+    receipt = RestoreReceipt(
+        receipt_version=RESTORE_RECEIPT_VERSION,
+        set_id=manifest.set_id,
+        case_id=str(uuid4()),
+        run_id=manifest.run_id,
+        restored_at=datetime.now(UTC),
+        manifest_sha256=manifest.manifest_sha256,
+        target=manifest.source,
+        verification_sha256="3" * 64,
+        cas_sha256="4" * 64,
+        owner_rebuild_sha256="5" * 64,
+        stages=manifest.stages,
+        receipt_sha256="0" * 64,
+    )
+    receipt = receipt.model_copy(
+        update={"receipt_sha256": document_digest(receipt, exclude="receipt_sha256")}
+    )
+    receipt_path = tmp_path / "receipt.json"
+    write_json_new(receipt_path, receipt)
+    assert load_restore_receipt(receipt_path, loaded, receipt.case_id).set_id == manifest.set_id
+    with pytest.raises(IntegrityFailure):
+        load_restore_receipt(receipt_path, loaded, str(uuid4()))
+    document = json.loads(manifest_path.read_text(encoding="utf-8"))
+    document["source"]["port"] = 1
+    manifest_path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(IntegrityFailure):
+        load_manifest(manifest_path)
+
+
+def test_unknown_nested_cas_reference_is_rejected() -> None:
+    from trading_system.platform.recovery import _walk_nested
+
+    with pytest.raises(ContractError):
+        _walk_nested(
+            {"unexpected_member": KEY},
+            schema="x",
+            table="y",
+            column="content",
+            key_path=(),
+            inventory={KEY: CASObject(key=KEY, sha256="ab" * 32, size=1)},
+            references=[],
+        )
+
+
+def test_isolation_failure_aborts_and_restores_write_access(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    root = tmp_path / "objects"
+    (root / KEY).parent.mkdir(parents=True)
+    (root / KEY).write_bytes(b"x")
+
+    def fail(_root: Path) -> dict[str, object]:
+        raise IsolationFailure("synthetic probe failure")
+
+    monkeypatch.setattr(recovery_module, "_isolation_probe", fail)
+    with pytest.raises(IsolationFailure):
+        recovery_module.isolate_cas(root)
+    (root / "after-failure").write_bytes(b"z")
+
+
+@pytest.mark.skipif(os.name == "nt" and not hasattr(os, "geteuid"), reason="POSIX-only marker")
+def test_cas_write_isolation_posix(tmp_path: Path) -> None:
+    root = tmp_path / "objects"
+    (root / KEY).parent.mkdir(parents=True)
+    (root / KEY).write_bytes(b"x")
+    evidence = isolate_cas(root)
+    try:
+        with pytest.raises(PermissionError):
+            (root / "new-object").write_bytes(b"y")
+        with pytest.raises(PermissionError):
+            with (root / KEY).open("ab"):
+                pass
+        assert (root / KEY).read_bytes() == b"x"
+    finally:
+        restore_cas_isolation(root, evidence)
+    (root / "after").write_bytes(b"z")
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACL evidence")
+def test_cas_write_isolation_windows(tmp_path: Path) -> None:
+    root = tmp_path / "objects"
+    (root / KEY).parent.mkdir(parents=True)
+    (root / KEY).write_bytes(b"x")
+    evidence = isolate_cas(root)
+    try:
+        with pytest.raises(PermissionError):
+            (root / "new-object").write_bytes(b"y")
+        with pytest.raises(PermissionError):
+            with (root / KEY).open("ab"):
+                pass
+        assert (root / KEY).read_bytes() == b"x"
+    finally:
+        restore_cas_isolation(root, evidence)
+    (root / "after").write_bytes(b"z")

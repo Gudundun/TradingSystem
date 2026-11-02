@@ -1,0 +1,67 @@
+"""Bounded T18-A TEST RecoverySet CLI; fixed JSON and category-only failures."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+from typing import Any
+
+from trading_system.platform.recovery import backup, restore, status, verify
+from trading_system.platform.recovery_contracts import RecoveryError
+
+
+def _required(parser: argparse.ArgumentParser, value: str | None, name: str) -> str:
+    if value is None or not value:
+        parser.error(f"{name} is required")
+    return value
+
+
+def recovery_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    run_dir = Path(_required(parser, getattr(args, "run_dir", None), "--run-dir"))
+    set_id = _required(parser, getattr(args, "set_id", None), "--set-id")
+    case_id = getattr(args, "case_id", None)
+    try:
+        value: dict[str, Any]
+        if args.command == "recovery-backup":
+            value = backup(run_dir, set_id)
+        elif args.command == "recovery-restore":
+            value = restore(run_dir, set_id, _required(parser, case_id, "--case-id"))
+        elif args.command == "recovery-verify":
+            value = verify(run_dir, set_id, _required(parser, case_id, "--case-id"))
+        elif args.command == "recovery-status":
+            value = status(run_dir, set_id, case_id)
+        else:
+            parser.error("unknown recovery command")
+    except RecoveryError as exc:
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "operation": args.command,
+                    "failure_category": exc.category,
+                    "error_type": type(exc).__name__,
+                },
+                sort_keys=True,
+            )
+        )
+        return 1
+    except Exception as exc:
+        # Never echo driver text, SQL, paths or credentials from an unexpected failure.
+        print(
+            json.dumps(
+                {
+                    "ok": False,
+                    "operation": args.command,
+                    "failure_category": "RECOVERY_UNEXPECTED",
+                    "error_type": type(exc).__name__,
+                },
+                sort_keys=True,
+            )
+        )
+        return 1
+    print(json.dumps(value, sort_keys=True, default=str))
+    return 0
+
+
+__all__ = ["recovery_command"]
