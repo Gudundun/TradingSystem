@@ -120,8 +120,8 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 
 ### 资源与状态
 
-- runtime `D:\TradingSystem_Development\T18-A-runtime-20261102` 实测 3,815,560,061 bytes（约 3.82 GB），低于累计 10 GiB；单轮集合 DB 约 288 KiB、CAS 约 322 KiB，远低于 512 MiB。
-- 共 19 个 run；所有测试/冒烟集群已停止，63181/63182 无监听；数据、失败集合、目标与日志保留，未清理。
+- runtime `D:\TradingSystem_Development\T18-A-runtime-20261102` 提交态复跑后实测 4,608,923,590 bytes（约 4.61 GB），低于累计 10 GiB；单轮集合 DB 约 288 KiB、CAS 约 322 KiB，远低于 512 MiB。
+- 共 23 个 run；所有测试/冒烟集群已停止，63181/63182 无监听；数据、失败集合、目标与日志保留，未清理。
 - 未 push、未创建/更新 PR、未 Ready、未 Merge、未独立审查；未启动 T18-B/C/D/T19。生产 RPO/RTO、真实数据、Secrets、费用与 Linux CI 均未验证，标 UNKNOWN/待后续。
 
 ### 本地提交与提交态复跑
