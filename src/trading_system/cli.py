@@ -91,6 +91,7 @@ def main() -> int:
             "workflow-status",
             "workflow-recover",
             "workflow-deliver",
+            "recovery-register",
             "recovery-backup",
             "recovery-restore",
             "recovery-verify",
@@ -115,6 +116,7 @@ def main() -> int:
     parser.add_argument("--run-dir")
     parser.add_argument("--set-id")
     parser.add_argument("--case-id")
+    parser.add_argument("--owner-kind", choices=["source", "target"])
     args = parser.parse_args()
     if args.command.startswith("reevaluation-"):
         from trading_system.reevaluation_cli import reevaluation_command

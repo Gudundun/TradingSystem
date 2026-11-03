@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
+import psycopg
 import pytest
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import URL
@@ -132,6 +133,9 @@ def provision(owner: Path, *, port: int | None, migrate: bool) -> dict[str, str]
     """Create exactly one new TEST cluster and optionally migrate it to head."""
     if owner.exists():
         raise SupportError("owner directory must be new")
+    from trading_system.platform.recovery_contracts import check_runtime_budget
+
+    check_runtime_budget(runtime_root(), 256 * 1024 * 1024)
     binary = pg_bin()
     chosen = free_port() if port is None else port
     if port is not None:
@@ -157,7 +161,19 @@ def provision(owner: Path, *, port: int | None, migrate: bool) -> dict[str, str]
     environment = _child_environment(values)
     if migrate:
         _run([sys.executable, "-m", "alembic", "upgrade", "head"], environment)
+    _record_creation(owner)
     return values
+
+
+def _record_creation(owner: Path) -> None:
+    from trading_system.platform.recovery import record_creation_receipt
+
+    if owner.name == "source":
+        record_creation_receipt(owner.parent, "source")
+    elif owner.parent.name == "targets":
+        record_creation_receipt(owner.parent.parent, "target", owner.name)
+    else:
+        raise SupportError("owner directory is outside the T18-A layout")
 
 
 def stop_cluster(owner: Path, values: Mapping[str, str]) -> None:
@@ -419,6 +435,14 @@ def cli_run(
     )
 
 
+def latest_verify_receipt(run: Path) -> Path | None:
+    files = sorted(
+        (run / "evidence").rglob("verify-receipt.json"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    return files[-1] if files else None
+
+
 def boundary_files(run: Path, *, operation_id: str | None = None) -> list[Path]:
     directory = run / "evidence"
     if not directory.is_dir():
@@ -454,6 +478,85 @@ def target_environment(run: Path, case_id: str) -> dict[str, str]:
 
 def admin_password(owner: Path) -> str:
     return (owner / ".admin-password").read_text(encoding="utf-8").strip()
+
+
+def make_junction(link: Path, target: Path) -> None:
+    if os.name == "nt":
+        result = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if result.returncode:
+            raise SupportError("junction could not be created")
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def process_name(pid: int) -> str | None:
+    if os.name == "nt":
+        result = subprocess.run(
+            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        if result.returncode or "No tasks" in result.stdout:
+            return None
+        first = result.stdout.splitlines()[0].split(",")[0].strip('"')
+        return first.lower()
+    try:
+        return Path(f"/proc/{pid}/comm").read_text(encoding="utf-8").strip().lower()
+    except OSError:
+        return None
+
+
+def terminate_child(pid: int, expected_name: str) -> bool:
+    actual = process_name(pid)
+    if actual is None:
+        return False
+    if expected_name.lower() not in actual:
+        return False
+    if os.name == "nt":
+        subprocess.run(
+            ["taskkill", "/PID", str(pid), "/T", "/F"],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=60,
+        )
+    else:
+        import signal
+
+        os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
+    return True
+
+
+def login_denied(values: Mapping[str, str]) -> bool:
+    try:
+        with psycopg.connect(
+            host=values["TS_DB_HOST"],
+            port=int(values["TS_DB_PORT"]),
+            user=EXPECTED_ROLE,
+            password=values["TS_DB_PASSWORD"],
+            dbname=EXPECTED_DATABASE,
+            connect_timeout=3,
+        ):
+            return False
+    except psycopg.OperationalError:
+        return True
+
+
+def relation_exists(values: Mapping[str, str], owner: Path, name: str) -> bool:
+    engine = admin_engine(values, owner)
+    try:
+        with engine.connect() as connection:
+            return connection.scalar(text("SELECT to_regclass(:name)"), {"name": name}) is not None
+    finally:
+        engine.dispose()
 
 
 def admin_engine(values: Mapping[str, str], owner: Path) -> Engine:

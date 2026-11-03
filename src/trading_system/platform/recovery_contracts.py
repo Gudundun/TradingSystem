@@ -118,6 +118,185 @@ CAS_COMPANION_HASH: dict[tuple[str, str, str], str] = {
     ("approval", "displays", "content_key"): "content_hash",
 }
 
+# Closed set of DB tables that can satisfy a typed {object_id, version} ref.
+# A version column of None means the object's only version is "1".
+REF_TABLE_REGISTRY: tuple[tuple[str, str, str | None], ...] = (
+    ("de.market_versions", "id", "version"),
+    ("de.market_snapshots", "id", None),
+    ("de.structured_evidence", "id", "version"),
+    ("de.research_contexts", "id", "version"),
+    ("de.evidence", "id", None),
+    ("research.snapshots", "id", None),
+    ("research.assessments", "id", None),
+    ("thesis.snapshots", "id", None),
+    ("thesis.versions", "id", None),
+    ("thesis.requirements", "id", None),
+    ("thesis.valuation_inputs", "id", None),
+    ("thesis.valuation_executions", "id", None),
+    ("thesis.valuation_results", "id", None),
+    ("thesis.valuation_branches", "id", None),
+    ("decision.snapshots", "id", None),
+    ("decision.results", "id", None),
+    ("decision.proposals", "id", None),
+    ("pcr.snapshots", "id", None),
+    ("pcr.plans", "id", "version"),
+    ("pcr.actions", "id", None),
+    ("pcr.targets", "id", None),
+    ("pcr.assessments", "id", None),
+    ("pcr.evaluations", "id", None),
+    ("portfolio.runs", "id", None),
+    ("portfolio.commands", "id", None),
+    ("portfolio.planning_snapshots", "id", None),
+    ("portfolio.accounting_runs", "id", None),
+    ("portfolio.accounting_inputs", "id", None),
+    ("portfolio.accounting_events", "id", None),
+    ("portfolio.accounting_states", "run_id", "version"),
+    ("portfolio.states", "portfolio_run_id", "version"),
+    ("execution.inputs", "id", None),
+    ("execution.assessments", "id", None),
+    ("execution.fill_inputs", "id", None),
+    ("execution.fill_results", "id", None),
+    ("execution.fills", "id", None),
+    ("approval.envelopes", "id", None),
+    ("approval.decisions", "id", None),
+    ("governance.snapshots", "id", None),
+    ("governance.contexts", "id", None),
+    ("governance.evaluations", "id", None),
+    ("workflow.runs", "id", None),
+    ("workflow.requests", "id", None),
+    ("model.runs", "id", None),
+    ("platform.fill_deliveries", "id", None),
+)
+# Logical refs that are not stored as rows but are defined by the owning DTO.
+LOGICAL_REF_PREFIXES = ("TEST:", "TEST-context:", "raw:")
+LOGICAL_REF_FAMILIES = frozenset(
+    {
+        "InvestmentScopePolicy",
+        "PortfolioConstraintPolicy",
+        "ApprovalPolicy",
+        "ExecutionPolicy",
+    }
+)
+SYMBOL_REF = re.compile(r"[0-9]{6}\.(SZ|SH|BJ)\Z")
+REF_SUFFIX = re.compile(
+    r":(claim|request|action|target|assessment|evaluation|proposal|plan|state|envelope)"
+    r"(:[0-9]+)?\Z"
+)
+
+# Referenced CAS objects must match the owning DTO's exact top-level shape.
+# kind: json requires the listed members; pdf/text are validated by original type.
+CAS_CONTENT_SCHEMAS: dict[tuple[str, str, str], dict[str, Any]] = {
+    ("approval", "displays", "content_key"): {
+        "kind": "json",
+        "required": ("contract_version", "display_hash", "plan_hash", "text"),
+        "contract": "approval.display@1",
+    },
+    ("de", "market_versions", "record_key"): {
+        "kind": "json",
+        "required": ("contract_version", "data", "identity", "provenance"),
+        "contract": "de.market-record@1",
+    },
+    ("de", "opening_observations", "record_key"): {
+        "kind": "json",
+        "required": (
+            "contract_version",
+            "identity",
+            "instrument_ref",
+            "rule_ref",
+            "calendar_ref",
+            "provenance",
+        ),
+        "contract": "de.opening-observation@1",
+    },
+    ("decision", "snapshots", "content_key"): {
+        "kind": "json",
+        "required": ("command", "policy", "thesis", "valuation"),
+    },
+    ("governance", "contexts", "content_key"): {
+        "kind": "json",
+        "required": ("as_of", "evaluation_type", "provenance", "subject_ref"),
+    },
+    ("governance", "snapshots", "content_key"): {
+        "kind": "json",
+        "required": (
+            "event_id",
+            "family",
+            "method",
+            "parameter_hash",
+            "parameter_key",
+            "policy_version",
+            "provenance",
+        ),
+    },
+    ("governance", "versions", "parameter_key"): {
+        "kind": "json",
+        "required": ("provenance",),
+    },
+    ("model", "runs", "snapshot_ref"): {
+        "kind": "json",
+        "required": (
+            "command",
+            "input_hash",
+            "input_json",
+            "rendered_prompt",
+            "resolved_route",
+            "routing",
+            "routing_hash",
+        ),
+    },
+    ("pcr", "snapshots", "content_key"): {
+        "kind": "json",
+        "required": ("candidate", "command", "market", "policy", "state"),
+    },
+    ("research", "snapshots", "content_key"): {
+        "kind": "json",
+        "required": ("method", "model"),
+    },
+    ("thesis", "snapshots", "content_key"): {
+        "kind": "json",
+        "required": ("command", "inspection"),
+    },
+    ("thesis", "valuation_inputs", "content_key"): {
+        "kind": "json",
+        "required": ("command",),
+    },
+    ("de", "raw_artifacts", "storage_key"): {"kind": "pdf"},
+    ("de", "lineage", "usage_basis_key"): {"kind": "text"},
+}
+
+GOVERNANCE_PARAMETER_REQUIRED: dict[str, frozenset[str]] = {
+    "ExecutionPolicy": frozenset(
+        {
+            "declaration",
+            "provenance",
+            "fee_rate",
+            "tax_rate",
+            "max_data_age_seconds",
+            "max_price_movement_fraction",
+            "execution_model",
+        }
+    ),
+    "ApprovalPolicy": frozenset(
+        {
+            "authorization_model",
+            "auto_allowlist",
+            "declaration",
+            "local_principal",
+            "provenance",
+        }
+    ),
+    "InvestmentScopePolicy": frozenset({"allowed", "denied", "provenance", "unlisted_behavior"}),
+    "PortfolioConstraintPolicy": frozenset(
+        {
+            "declaration",
+            "provenance",
+            "max_instrument_fraction",
+            "max_risk_asset_fraction",
+            "min_cash_fraction",
+        }
+    ),
+}
+
 STAGE_NAMES = (
     "IDENTITY",
     "STOP_WRITE",
@@ -144,9 +323,12 @@ RESTORE_STAGE_NAMES = (
 )
 BOUNDARIES = frozenset(
     {
+        "DURING_DUMP",
         "AFTER_DUMP",
+        "DURING_CAS_COPY",
         "AFTER_CAS_COPY",
         "BEFORE_COMPLETION",
+        "DURING_RESTORE_DB",
         "AFTER_RESTORE_DB",
         "DURING_VERIFY",
         "BEFORE_RECEIPT",
@@ -158,6 +340,7 @@ class RecoveryError(RuntimeError):
     """A bounded recovery operation refused or failed without widening scope."""
 
     category = "RECOVERY_FAILED"
+    operation_id: str | None = None
 
     def __init__(self, detail: str = "") -> None:
         self.detail = detail
@@ -281,6 +464,23 @@ class RecoveryManifest(FrozenModel):
     manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class CreationReceipt(FrozenModel):
+    receipt_version: Literal["t18a.creation@1"]
+    run_id: str
+    owner_kind: Literal["source", "target"]
+    owner: str
+    case_id: str | None
+    cluster: str
+    system_identifier: str
+    database: str
+    db_user: str
+    port: int
+    revision: str
+    created_at: datetime
+    code_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    receipt_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class CompletionMarker(FrozenModel):
     recovery_set_version: Literal["t18a.recovery-set@1"]
     set_id: str
@@ -292,6 +492,7 @@ class CompletionMarker(FrozenModel):
 
 class RestoreReceipt(FrozenModel):
     receipt_version: Literal["t18a.restore-receipt@1"]
+    operation_id: str
     set_id: str
     case_id: str
     run_id: str
@@ -302,6 +503,23 @@ class RestoreReceipt(FrozenModel):
     cas_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     owner_rebuild_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
     stages: list[StageRecord]
+    receipt_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class VerifyReceipt(FrozenModel):
+    receipt_version: Literal["t18a.verify-receipt@1"]
+    operation_id: str
+    set_id: str
+    case_id: str
+    run_id: str
+    started_at: datetime
+    ended_at: datetime
+    status: Literal["PASSED", "FAILED"]
+    failure_category: str | None
+    manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+    code_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    stages: list[StageRecord]
+    logs: dict[str, str]
     receipt_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
@@ -458,27 +676,29 @@ def control_dir(run_dir: Path) -> Path:
 
 def directory_usage(root: Path) -> int:
     total = 0
-    for directory, names, files in os.walk(root, followlinks=False):
-        base = Path(directory)
-        for name in names:
-            candidate = base / name
-            if candidate.is_symlink() or candidate.is_junction():
-                raise PathError("links are forbidden in runtime data")
-        for name in files:
-            candidate = base / name
-            if candidate.is_symlink() or candidate.is_junction():
-                raise PathError("links are forbidden in runtime data")
-            total += candidate.stat().st_size
+    stack = [root]
+    while stack:
+        directory = stack.pop()
+        with os.scandir(directory) as entries:
+            for entry in entries:
+                if entry.is_symlink() or entry.is_junction():
+                    raise PathError("links are forbidden in runtime data")
+                if entry.is_dir(follow_symlinks=False):
+                    stack.append(Path(entry.path))
+                else:
+                    total += entry.stat(follow_symlinks=False).st_size
     return total
 
 
-def check_runtime_budget(root: Path, additional: int = 0) -> None:
-    if directory_usage(root) + additional > MAX_RUNTIME_BYTES:
+def check_runtime_budget(
+    root: Path, additional: int = 0, *, budget: int = MAX_RUNTIME_BYTES
+) -> None:
+    if directory_usage(root) + additional > budget:
         raise ContractError("runtime budget exceeded")
 
 
-def check_round_budget(size: int) -> None:
-    if size > MAX_ROUND_BYTES:
+def check_round_budget(size: int, *, budget: int = MAX_ROUND_BYTES) -> None:
+    if size > budget:
         raise ContractError("per-round DB/CAS budget exceeded")
 
 
@@ -700,6 +920,34 @@ def load_restore_receipt(path: Path, manifest: RecoveryManifest, case_id: str) -
         or receipt.case_id != case_id
     ):
         raise IntegrityFailure("restore receipt does not bind the set and case")
+    return receipt
+
+
+def load_creation_receipt(path: Path) -> CreationReceipt:
+    raw, _ = _json_document_bytes(path)
+    try:
+        receipt = CreationReceipt.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError("creation receipt does not match v1") from exc
+    if receipt.receipt_sha256 != document_digest(receipt, exclude="receipt_sha256"):
+        raise IntegrityFailure("creation receipt digest mismatch")
+    if receipt.receipt_version != "t18a.creation@1":
+        raise ContractError("unsupported creation receipt version")
+    if not Path(receipt.cluster).is_absolute() or not Path(receipt.owner).is_absolute():
+        raise PathError("creation receipt paths must be absolute")
+    return receipt
+
+
+def load_verify_receipt(path: Path) -> VerifyReceipt:
+    raw, _ = _json_document_bytes(path)
+    try:
+        receipt = VerifyReceipt.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError("verify receipt does not match v1") from exc
+    if receipt.receipt_sha256 != document_digest(receipt, exclude="receipt_sha256"):
+        raise IntegrityFailure("verify receipt digest mismatch")
+    if receipt.receipt_version != "t18a.verify-receipt@1":
+        raise ContractError("unsupported verify receipt version")
     return receipt
 
 

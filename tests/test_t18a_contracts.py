@@ -206,6 +206,7 @@ def test_manifest_completion_and_receipt_bind_exactly(tmp_path: Path) -> None:
     assert load_completion(completion_path, loaded).manifest_sha256 == manifest.manifest_sha256
     receipt = RestoreReceipt(
         receipt_version=RESTORE_RECEIPT_VERSION,
+        operation_id=str(uuid4()),
         set_id=manifest.set_id,
         case_id=str(uuid4()),
         run_id=manifest.run_id,
@@ -231,6 +232,30 @@ def test_manifest_completion_and_receipt_bind_exactly(tmp_path: Path) -> None:
     manifest_path.write_text(json.dumps(document), encoding="utf-8")
     with pytest.raises(IntegrityFailure):
         load_manifest(manifest_path)
+
+
+def test_referenced_cas_content_missing_member_or_version_is_rejected(
+    tmp_path: Path,
+) -> None:
+    from trading_system.platform.recovery import validate_cas_contents
+
+    root = tmp_path / "objects"
+    key = "sha256/ab/" + "ab" * 32
+    path = root / key
+    path.parent.mkdir(parents=True)
+    path.write_bytes(b'{"method":"x","model":{"snapshot_ref":"missing"}}')
+    inventory = {key: CASObject(key=key, sha256="ab" * 32, size=path.stat().st_size)}
+    references = [
+        {
+            "schema": "research",
+            "table": "snapshots",
+            "column": "content_key",
+            "key": key,
+            "member": "",
+        }
+    ]
+    with pytest.raises(IntegrityFailure):
+        validate_cas_contents(None, root, inventory, references)
 
 
 def test_unknown_nested_cas_reference_is_rejected() -> None:
@@ -264,6 +289,17 @@ def test_isolation_failure_aborts_and_restores_write_access(
     with pytest.raises(IsolationFailure):
         recovery_module.isolate_cas(root)
     (root / "after-failure").write_bytes(b"z")
+
+
+def test_posix_modes_include_the_cas_root(tmp_path: Path) -> None:
+    from trading_system.platform.recovery import _posix_modes
+
+    root = tmp_path / "objects"
+    (root / KEY).parent.mkdir(parents=True)
+    (root / KEY).write_bytes(b"x")
+    modes = _posix_modes(root)
+    assert "." in modes
+    assert KEY in modes
 
 
 @pytest.mark.skipif(os.name == "nt" and not hasattr(os, "geteuid"), reason="POSIX-only marker")

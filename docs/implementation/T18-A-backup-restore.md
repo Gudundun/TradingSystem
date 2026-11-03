@@ -129,3 +129,72 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 - 本地实现提交：`cf24e23947877e241834fb38ce103881ad88861e`（11 路径，5011 insertions；未改写历史、未强推）。
 - 在该提交上复跑三条 T18 测试：**25 passed, 1 skipped（208.06s）**；新生成的 RecoverySet manifest `code_sha` 均为 `cf24e23`，不是先前的契约提交 `b8204c8`。原始日志 `evidence/t18a-committed-cf24e23.log`。
 - 本段更新以 docs-only 提交保存；最终 HEAD 与该 docs-only 提交另在交接回报中列明。未 push、未创建 PR、未 Ready、未正式独审、未 Merge。
+
+## 2026-11-03 R01 双轴返修记录（原 FAIL 永久保留）
+
+### 审核输入与异议响应
+
+- 原 Standards 回执 `evidence/t18a-r01-standards-aa618b7.md`：绑定 `aa618b7`，P1×2、P2×5，FAIL；原 Spec 回执 `evidence/t18a-r01-spec-aa618b7.md`：绑定 `aa618b7`，P1×3、P2×6，FAIL。两份原报告、原 25 passed/1 skipped 结果和原 SHA 均保留，不改写为通过。
+- **主调度对 StdF1 的具体异议已接受并记录**：源端静态 `cluster` junction 在原实现中会先经过 `backup` 开头的 `check_runtime_budget → directory_usage`，该遍历在 `STOP_WRITE` 前即拒绝 runtime 内链接；因此不能仅凭该静态源路径称旧库已被改写。此异议不否定 SpecF1（恢复端路径/创建证明不足），也不否定创建回执缺失；本轮仍把源/目标原始路径检查提前为显式 `_validate_cluster_path`，并用新隔离实例实测无写入。未据一处异议整体忽略身份修复。
+- 本轮不自行独审、不委派；修复后由总调度固定新 SHA 再发起新独立复核。
+
+### R1–R9 与原轴发现 ID 映射
+
+| 返修 | 原 Standards | 原 Spec | 实际修复 |
+|---|---|---|---|
+| R1 身份/链接/创建 proof | StdF1 | SpecF1 | 原始 cluster/owner 路径在 resolve 前拒绝 junction/symlink；新增版本化 `CreationReceipt`（run/owner/cluster/system_identifier/port/database/revision/code SHA/自身摘要），provision 后保存为 runtime 受保护文件；backup/restore 在任何 DB 写入前、`pg_restore` 前和角色创建前核对实际连接。新增缺回执、junction、错 system_identifier 实测。 |
+| R2 CAS 内容闭包 | StdF2 | SpecF2 | 新增 `validate_cas_contents`：扫描全部 CAS 对象，递归验证 CAS→CAS 依赖；对受解释快照按列 DTO 校验顶层成员、contract、self hash；按闭表解析 typed `{object_id,version}`（精确 id/已知后缀），校验对象/版本存在；PDF/文本按原类型。新增嵌套缺失对象、错误版本、缺成员单测/真实 DB 反例。 |
+| R3 恢复前门 | StdF4 | SpecF3、SpecF5 | `pg_restore` 前完成目标回执/身份、`ts_test NOLOGIN`、现有客户端/prepared transaction、全应用 schema/relation/function/type/extension/default ACL 空库和空 CAS 检查；失败窗口保持锁定。新增已有登录、非空 CAS、应用函数、AFTER_RESTORE_DB 登录拒绝实测。 |
+| R4 POSIX 根 | StdF3 | SpecF4 | `_posix_modes` 纳入 CAS 根自身并使用 POSIX 路径键；隔离/恢复同时处理根与成员，保留真实 OS 拒写探针。Windows 隔离保留；Linux 分支由正常 CI 补证。 |
+| R5 中途硬退出 | StdF7 | SpecF6 | 新增 `DURING_DUMP`、`DURING_CAS_COPY`、`DURING_RESTORE_DB`：真实 `Popen` 等待工具/文件/活动 backend 后由父进程硬退出，边界 JSON 记录 in-progress/child PID/copied；测试核查工具/事务/部分文件/NOLOGIN/无完成标记或回执。原阶段后边界保留。 |
+| R6 预算 | StdF5 | SpecF7 | provision、backup 预留/导出后/发布前、restore 前/恢复后均按实际 DB/CAS/archive 与预留核 10 GiB 和 512 MiB；目标实际 DB/CAS 复核。新增缩小预算正反例，不创建巨量文件、不清理旧证据。 |
+| R7 只读权限 | StdF6 | SpecF8 | 严格核对角色属性、成员闭集、有效表写/schema CREATE/数据库 CREATE+TEMP；已有额外权限拒绝；仅删除精确两侧 `t18a_*=c/ts_test` 数据库 CONNECT 差异。新增 `pg_write_all_data`、数据库 CREATE、关闭默认只读后真实拒写实测。 |
+| R8 审计 | — | SpecF9 | RestoreReceipt 增加本次 `operation_id`；独立 verify 生成 operation_id、SET_VALIDATION/TARGET_VALIDATION/VERIFY_STATE/OWNER_REBUILD 阶段、起止/exit/错误类别/证据哈希/日志引用和 `verify-receipt.json`；失败/拒绝在已验证 run evidence 下留 rejection，硬退出不伪造 END。 |
+| R9 标准与交付 | Fowler 提示 | — | 保留旧 25/1 与 R01 FAIL；按 A1–A10 重新标注直接/间接/未验；补 Git 秘密扫描结论；不做 2299 行强拆或白名单外重构。 |
+
+### 新增针对性证据（提交态最终结果见 runtime 日志）
+
+- `tests/test_t18a_contracts.py`：新增未知嵌套、缺成员/错版本、POSIX 根模式、隔离失败回滚等单测。
+- `tests/test_t18a_backup_restore.py`：verify receipt 阶段/日志/PASSED/FAILED 断言、restore operation_id、严格只读负例。
+- `tests/test_t18a_process_recovery.py`：R1 缺回执/junction/错回执；R2 CAS 嵌套缺失/错误版本；R3 已有登录/非空 CAS/应用函数/AFTER_RESTORE_DB 登录拒绝；R5 三个 in-progress 边界；R6 预算负例；R7 额外角色授权；均使用真实新 TEST 集群、独立进程和 runtime 证据。
+
+### R01 后 A1–A10 覆盖（保留直接/间接/未验区分）
+
+| ID | 本轮证据 | 判定 |
+|---|---|---|
+| A1 | 创建回执缺失/junction/错 system_identifier 均在写前拒绝；成功源/目标身份不同；错误端口/PROD 拒绝 | 直接；真实历史旧库未用作负例 |
+| A2 | NOLOGIN、已有会话拒绝、Windows ACL 真实探针、隔离失败回滚；POSIX 根修复与单测 | 直接；POSIX 端到端待 Linux CI |
+| A3 | 完整集合；DURING_DUMP/AFTER_DUMP/DURING_CAS_COPY/AFTER_CAS_COPY/BEFORE_COMPLETION 无完成标记 | 直接 |
+| A4 | 全新空目标成功；已迁移 DB、非空 CAS、应用函数目标在写前拒绝 | 直接 |
+| A5 | 字节哈希/大小/配对；CAS 内容 DTO、递归依赖、typed ref 版本；坏 dump/CAS/closure、嵌套缺失、错版本、缺成员拒绝 | 直接；未注册文本列注入仍为代码路径+间接 |
+| A6 | schema/内容/序列/权限一致；坏 archive/不支持版本拒绝；目标篡改被 verify 检出；角色权限闭集 | 直接 |
+| A7 | 全部 accounting_states 原 Owner `read_state` 重建；目标内容篡改拒绝 | 直接正向；Ledger 单行损坏未单独注入 |
+| A8 | WAITING/RUNNING Attempt/Fill/delivery/ack 保持；所有恢复失败窗口 `ts_test` 不可登录；未调用业务推进 | 直接 |
+| A9 | 六个阶段后边界 + DURING_DUMP/DURING_CAS_COPY/DURING_RESTORE_DB 真实 in-progress 边界；父进程核查 child/事务/部分文件/NOLOGIN/无完成/回执；旧失败保留 | 直接 |
+| A10 | manifest/receipt/verify 的 operation_id/阶段/起止/exit/错误类别/证据哈希/日志；拒绝 evidence；集合与 evidence 秘密扫描 | 直接；Git 精确秘密扫描见最终提交报告 |
+
+### 实际验证、预算与限制（提交前）
+
+| 检查/场景 | 实际结果 |
+|---|---|
+| `pytest tests/test_t18a_contracts.py -q` | 10 passed, 1 skipped（POSIX 端到端分支） |
+| 原集成/进程回归（17 项） | 17 passed（1129.57s，修复过程中复跑） |
+| happy manifest + verify receipt | 2 passed（208.57s） |
+| R1 缺回执/junction/错回执 | 1 passed（103.68s） |
+| R5 导出中/CAS 复制中硬退出 | 1 passed（124.46s） |
+| R5 恢复中硬退出 | 1 passed（168.55s） |
+| R3 已有登录/非空 CAS/应用函数（3 项） | 3 passed（415.57s；同组 AFTER_RESTORE_DB 断言经修正后单独 1 passed） |
+| R3 AFTER_RESTORE_DB + R7 额外授权 | 2 passed（279.89s） |
+| R6 缩小预算 backup/restore | 2 passed（310.26s） |
+| R2 CAS 嵌套缺失 | 1 passed（128.06s）；错误版本反例在同组通过 |
+| `pre-commit run --all-files` | Ruff lint、Ruff format、mypy 260 文件、architecture 33 项全部 Passed |
+
+- **预算停止（如实）**：返修后 runtime 实测 `10,401,548,858` bytes（约 9.69 GiB），剩余 `335,869,382` bytes（约 320 MiB）。完整三文件合并套件在 contracts 通过后因预计余量不足而停止，未得到完整合并 PASS；未清理任何旧证据、未新建 runtime 根、未提高 10 GiB 限额。若要完成完整合并套件，预计还需约 2 GiB 新集群/集合空间；该量未获授权，故只保留已完成的逐项/回归证据。
+- **Git 秘密扫描**：对改动/未跟踪实现路径做字面凭据模式扫描（`TS_DB_PASSWORD=` 长值、带凭据 PostgreSQL URL、长 password/secret/token 赋值），命中 0；未输出任何秘密值。该扫描不替代独立秘密审计。
+- 原 R01 FAIL 不因上述逐项通过而自动关闭；完整合并套件、Linux CI、独立复审仍未完成。
+
+### 未决与边界
+
+- POSIX CAS 隔离分支未在本地 Windows 实跑，需正常 Linux CI 证据；Windows ACL 与真实探针继续有效。
+- 未 push、未创建 PR、未 Ready、未正式独审、未 Merge；未启动 T18-B/C/D/T19。原 R01 FAIL 不因本轮自修或测试通过自动关闭。
+- R2 的 typed-ref 表/逻辑 ref 是封闭注册表，不声称穷尽 PostgreSQL 全部对象类别；未知结构继续拒绝。R8 早期路径拒绝若无法安全定位 runtime evidence 仍只返回可核类别，不写任意路径。

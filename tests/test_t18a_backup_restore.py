@@ -22,6 +22,7 @@ from trading_system.platform.recovery_contracts import (
     load_completion,
     load_manifest,
     load_restore_receipt,
+    load_verify_receipt,
 )
 
 pytestmark = pytest.mark.integration
@@ -128,6 +129,7 @@ def test_manifest_completion_and_receipt_are_complete(happy: Happy) -> None:
     assert completion.publish_stage.name == "PUBLISH"
     assert completion.publish_stage.exit_code == 0
     assert receipt.manifest_sha256 == manifest.manifest_sha256
+    assert receipt.operation_id
     assert [stage.name for stage in receipt.stages] == [
         "SET_VALIDATION",
         "TARGET_VALIDATION",
@@ -197,12 +199,12 @@ def test_pre_and_post_fingerprints_are_equal(happy: Happy) -> None:
         dbname=str(credentials["database"]),
         connect_timeout=5,
     ) as verifier:
-        with pytest.raises(
-            (psycopg.errors.InsufficientPrivilege, psycopg.errors.ReadOnlySqlTransaction)
-        ):
+        verifier.execute("SET default_transaction_read_only=off")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
             verifier.execute(
                 "INSERT INTO de.sources(id,role) VALUES ('SZSE','PRIMARY') ON CONFLICT DO NOTHING"
             )
+        verifier.rollback()
     rebuild = owner_rebuild(
         ConnectionSpec(
             host=str(credentials["host"]),
@@ -233,6 +235,16 @@ def test_verify_and_status_cli(happy: Happy) -> None:
     assert verify.returncode == 0, (verify.stdout, verify.stderr)
     value = json.loads(verify.stdout)
     assert value["ok"] and value["operation"] == "VERIFY"
+    assert value["operation_id"] and value["verify_receipt"]
+    verify_receipt = load_verify_receipt(Path(value["verify_receipt"]))
+    assert verify_receipt.status == "PASSED"
+    assert [stage.name for stage in verify_receipt.stages] == [
+        "SET_VALIDATION",
+        "TARGET_VALIDATION",
+        "VERIFY_STATE",
+        "OWNER_REBUILD",
+    ]
+    assert all(Path(path).is_file() for path in verify_receipt.logs.values())
     status = support.cli_run(
         "recovery-status",
         "--run-dir",
@@ -284,12 +296,12 @@ def test_source_nologin_backup_role_and_isolation_evidence(happy: Happy) -> None
         connect_timeout=5,
     ) as reader:
         assert reader.execute("SELECT count(*) FROM de.raw_artifacts").fetchone() is not None
-        with pytest.raises(
-            (psycopg.errors.InsufficientPrivilege, psycopg.errors.ReadOnlySqlTransaction)
-        ):
+        reader.execute("SET default_transaction_read_only=off")
+        with pytest.raises(psycopg.errors.InsufficientPrivilege):
             reader.execute(
                 "INSERT INTO de.sources(id,role) VALUES ('SZSE','PRIMARY') ON CONFLICT DO NOTHING"
             )
+        reader.rollback()
     manifest = load_manifest(happy.run / "sets" / happy.set_id / "manifest.json")
     isolation = next(stage for stage in manifest.stages if stage.name == "CAS_ISOLATION")
     probe = isolation.summary["probe"]
@@ -360,5 +372,8 @@ def test_target_corruption_is_detected_by_read_only_verify(happy: Happy) -> None
         )
         assert verify.returncode == 1, verify.stdout
         assert json.loads(verify.stdout)["failure_category"] == "RECOVERY_VERIFICATION_FAILED"
+        failed_receipt = support.latest_verify_receipt(happy.run)
+        assert failed_receipt is not None
+        assert load_verify_receipt(failed_receipt).status == "FAILED"
     finally:
         support.stop_cluster(fresh_owner, fresh_values)

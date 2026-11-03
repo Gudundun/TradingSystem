@@ -7,7 +7,13 @@ import json
 from pathlib import Path
 from typing import Any
 
-from trading_system.platform.recovery import backup, restore, status, verify
+from trading_system.platform.recovery import (
+    backup,
+    record_creation_receipt,
+    restore,
+    status,
+    verify,
+)
 from trading_system.platform.recovery_contracts import RecoveryError
 
 
@@ -23,7 +29,14 @@ def recovery_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
     case_id = getattr(args, "case_id", None)
     try:
         value: dict[str, Any]
-        if args.command == "recovery-backup":
+        if args.command == "recovery-register":
+            owner_kind = getattr(args, "owner_kind", None)
+            if owner_kind not in {"source", "target"}:
+                parser.error("--owner-kind source|target is required")
+            if owner_kind == "target" and not case_id:
+                parser.error("--case-id is required for a target")
+            value = record_creation_receipt(run_dir, owner_kind, case_id)
+        elif args.command == "recovery-backup":
             value = backup(run_dir, set_id)
         elif args.command == "recovery-restore":
             value = restore(run_dir, set_id, _required(parser, case_id, "--case-id"))
@@ -41,6 +54,7 @@ def recovery_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
                     "operation": args.command,
                     "failure_category": exc.category,
                     "error_type": type(exc).__name__,
+                    "operation_id": exc.operation_id,
                 },
                 sort_keys=True,
             )

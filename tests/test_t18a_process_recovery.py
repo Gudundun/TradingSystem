@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,14 +14,19 @@ from uuid import uuid4
 
 import psycopg
 import pytest
+from sqlalchemy import text
 
 from tests import t18a_support as support
 from trading_system.platform.cas import LocalCAS
+from trading_system.platform.recovery import backup, restore
 from trading_system.platform.recovery_contracts import (
     CompletionMarker,
+    ContractError,
     DatabaseArtifact,
+    directory_usage,
     document_digest,
     load_completion,
+    load_creation_receipt,
     load_manifest,
     write_json_new,
 )
@@ -58,9 +64,9 @@ def fault_source() -> Iterator[SetArtifact]:
     owner = run / "source"
     values = support.provision(owner, port=63181 if os.name == "nt" else None, migrate=True)
     try:
-        LocalCAS(Path(values["TS_STORAGE_ROOT"]) / "test" / "objects").put_bytes(
-            b"T18-A fault synthetic object"
-        )
+        cas = LocalCAS(Path(values["TS_STORAGE_ROOT"]) / "test" / "objects")
+        cas.put_bytes(b"T18-A fault synthetic object one")
+        cas.put_bytes(b"T18-A fault synthetic object two")
         yield SetArtifact(run, "", values)
     finally:
         support.stop_cluster(owner, values)
@@ -84,6 +90,18 @@ def session_source() -> Iterator[tuple[Path, dict[str, str], Any]]:
     finally:
         connection.close()
         support.stop_cluster(owner, values)
+
+
+def _boundary(run: Path, name: str) -> dict[str, Any] | None:
+    files = [
+        path
+        for path in support.boundary_files(run)
+        if json.loads(path.read_text(encoding="utf-8"))["boundary"] == name
+    ]
+    if not files:
+        return None
+    latest = max(files, key=lambda path: path.stat().st_mtime)
+    return dict(json.loads(latest.read_text(encoding="utf-8")))
 
 
 def _target(run: Path) -> tuple[str, Path, dict[str, str]]:
@@ -281,3 +299,375 @@ def test_unsupported_recovery_set_version_is_rejected(minimal_set: SetArtifact) 
     )
     assert result.returncode == 1
     assert '"ok": true' not in result.stdout
+
+
+def test_backup_in_progress_hard_exits(fault_source: SetArtifact) -> None:
+    for boundary in ("DURING_DUMP", "DURING_CAS_COPY"):
+        set_id = str(uuid4())
+        result = support.worker_run(
+            fault_source.run,
+            operation="BACKUP",
+            set_id=set_id,
+            fault=boundary,
+            label=f"in-progress-{boundary}",
+        )
+        assert result.returncode == 17, (boundary, result.returncode, result.stdout)
+        marker = _boundary(fault_source.run, boundary)
+        assert marker is not None
+        summary = marker["summary"]
+        assert summary["in_progress"] is True
+        assert not (fault_source.run / "sets" / set_id / "completion.json").exists()
+        if boundary == "DURING_DUMP":
+            pid = int(summary["child_pid"])
+            if support.process_name(pid) is not None:
+                support.terminate_child(pid, "pg_dump")
+            assert (fault_source.run / "sets" / set_id / "db.dump.tmp").exists()
+        else:
+            assert int(summary["copied"]) < int(summary["total"])
+            files = [
+                path
+                for path in (fault_source.run / "sets" / set_id / "cas").rglob("*")
+                if path.is_file()
+            ]
+            assert 0 < len(files) == int(summary["copied"])
+        support.clear_source_isolation(fault_source.run)
+
+
+def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
+    case_id, owner, values = _target(minimal_set.run)
+    try:
+        result = support.worker_run(
+            minimal_set.run,
+            operation="RESTORE",
+            set_id=minimal_set.set_id,
+            case_id=case_id,
+            fault="DURING_RESTORE_DB",
+            label="in-progress-restore",
+        )
+        assert result.returncode == 17, (result.returncode, result.stdout)
+        marker = _boundary(minimal_set.run, "DURING_RESTORE_DB")
+        assert marker is not None and marker["summary"]["in_progress"] is True
+        assert not (owner / "restore-receipt.json").exists()
+        assert support.login_denied(values)
+        assert not support.relation_exists(values, owner, "public.alembic_version")
+        pid = int(marker["summary"]["child_pid"])
+        if support.process_name(pid) is not None:
+            support.terminate_child(pid, "pg_restore")
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_restore_pre_gate_refuses_existing_login(minimal_set: SetArtifact) -> None:
+    case_id, owner, values = _target(minimal_set.run)
+    connection = psycopg.connect(
+        host=values["TS_DB_HOST"],
+        port=int(values["TS_DB_PORT"]),
+        user="ts_test",
+        password=values["TS_DB_PASSWORD"],
+        dbname="ai_investment_test",
+        autocommit=True,
+    )
+    try:
+        result = support.worker_run(
+            minimal_set.run,
+            operation="RESTORE",
+            set_id=minimal_set.set_id,
+            case_id=case_id,
+            label="existing-login",
+        )
+        assert result.returncode == 1
+        assert "RECOVERY_UNKNOWN_SESSION" in result.stdout
+        assert not (owner / "restore-receipt.json").exists()
+        assert not support.relation_exists(values, owner, "public.alembic_version")
+        assert connection.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        connection.close()
+        support.stop_cluster(owner, values)
+
+
+def test_restore_pre_gate_refuses_nonempty_cas(minimal_set: SetArtifact) -> None:
+    case_id, owner, values = _target(minimal_set.run)
+    try:
+        foreign = owner / "storage" / "test" / "objects"
+        foreign.mkdir(parents=True)
+        (foreign / "foreign-object").write_bytes(b"foreign")
+        result = support.worker_run(
+            minimal_set.run,
+            operation="RESTORE",
+            set_id=minimal_set.set_id,
+            case_id=case_id,
+            label="nonempty-cas",
+        )
+        assert result.returncode == 1
+        assert not (owner / "restore-receipt.json").exists()
+        assert not support.relation_exists(values, owner, "public.alembic_version")
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_restore_pre_gate_refuses_application_function(
+    minimal_set: SetArtifact,
+) -> None:
+    case_id, owner, values = _target(minimal_set.run)
+    try:
+        engine = support.admin_engine(values, owner)
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "CREATE FUNCTION public.t18a_probe() RETURNS int LANGUAGE sql AS 'SELECT 1'"
+                    )
+                )
+        finally:
+            engine.dispose()
+        result = support.worker_run(
+            minimal_set.run,
+            operation="RESTORE",
+            set_id=minimal_set.set_id,
+            case_id=case_id,
+            label="application-function",
+        )
+        assert result.returncode == 1
+        assert not (owner / "restore-receipt.json").exists()
+        assert not support.relation_exists(values, owner, "public.alembic_version")
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_restore_after_db_fault_keeps_login_denied(minimal_set: SetArtifact) -> None:
+    case_id, owner, values = _target(minimal_set.run)
+    try:
+        result = support.worker_run(
+            minimal_set.run,
+            operation="RESTORE",
+            set_id=minimal_set.set_id,
+            case_id=case_id,
+            fault="AFTER_RESTORE_DB",
+            label="after-db-nologin",
+        )
+        assert result.returncode == 17
+        assert support.login_denied(values)
+        assert not (owner / "restore-receipt.json").exists()
+        # This boundary is after the committed DB restore; the login lock and
+        # missing receipt are the required invariants, not an empty database.
+        assert support.relation_exists(values, owner, "public.alembic_version")
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_budget_refuses_backup_before_growth() -> None:
+    run = support.new_run()
+    owner = run / "source"
+    values = support.provision(owner, port=63181 if os.name == "nt" else None, migrate=True)
+    try:
+        LocalCAS(Path(values["TS_STORAGE_ROOT"]) / "test" / "objects").put_bytes(
+            b"T18-A budget object"
+        )
+        usage = directory_usage(support.runtime_root())
+        with pytest.raises(ContractError):
+            backup(run, str(uuid4()), runtime_budget=usage + 1)
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_budget_refuses_restore_before_growth(minimal_set: SetArtifact) -> None:
+    case_id, owner, values = _target(minimal_set.run)
+    try:
+        usage = directory_usage(support.runtime_root())
+        with pytest.raises(ContractError):
+            restore(
+                minimal_set.run,
+                minimal_set.set_id,
+                case_id,
+                runtime_budget=usage + 1,
+            )
+        assert not (owner / "restore-receipt.json").exists()
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_cas_nested_missing_object_blocks_backup() -> None:
+    run = support.new_run()
+    owner = run / "source"
+    values = support.provision(owner, port=63181 if os.name == "nt" else None, migrate=True)
+    try:
+        support.generate_source(values, run)
+        cas = LocalCAS(Path(values["TS_STORAGE_ROOT"]) / "test" / "objects")
+        cas.put_bytes(
+            json.dumps(
+                {"raw_key": "sha256/00/" + "0" * 64},
+                sort_keys=True,
+            ).encode("utf-8")
+        )
+        set_id = str(uuid4())
+        result = support.worker_run(run, operation="BACKUP", set_id=set_id, label="missing-nested")
+        assert result.returncode == 1
+        assert "RECOVERY_INTEGRITY_FAILED" in result.stdout
+        assert not (run / "sets" / set_id / "completion.json").exists()
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_cas_wrong_typed_version_blocks_backup() -> None:
+    run = support.new_run()
+    owner = run / "source"
+    values = support.provision(owner, port=63181 if os.name == "nt" else None, migrate=True)
+    try:
+        support.generate_source(values, run)
+        engine = support.engine_for(values)
+        try:
+            with engine.connect() as connection:
+                row = connection.execute(
+                    text("SELECT id, version FROM pcr.plans ORDER BY generated_at LIMIT 1")
+                ).one()
+        finally:
+            engine.dispose()
+        plan_id, version = str(row[0]), int(row[1])
+        cas = LocalCAS(Path(values["TS_STORAGE_ROOT"]) / "test" / "objects")
+        cas.put_bytes(
+            json.dumps(
+                {"ref": {"object_id": plan_id, "version": str(version + 1)}},
+                sort_keys=True,
+            ).encode("utf-8")
+        )
+        set_id = str(uuid4())
+        result = support.worker_run(run, operation="BACKUP", set_id=set_id, label="wrong-version")
+        assert result.returncode == 1
+        assert "RECOVERY_INTEGRITY_FAILED" in result.stdout
+        assert not (run / "sets" / set_id / "completion.json").exists()
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_verify_rejects_extra_role_grants(minimal_set: SetArtifact) -> None:
+    case_id, owner, values = _target(minimal_set.run)
+    try:
+        restore_result = support.worker_run(
+            minimal_set.run,
+            operation="RESTORE",
+            set_id=minimal_set.set_id,
+            case_id=case_id,
+            label="role-grants-restore",
+        )
+        assert restore_result.returncode == 0
+        engine = support.admin_engine(values, owner)
+        try:
+            with engine.begin() as connection:
+                connection.execute(text("GRANT pg_write_all_data TO t18a_verify"))
+            denied = support.worker_run(
+                minimal_set.run,
+                operation="VERIFY",
+                set_id=minimal_set.set_id,
+                case_id=case_id,
+                label="write-all-data-grant",
+            )
+            assert denied.returncode == 1
+            with engine.begin() as connection:
+                connection.execute(text("REVOKE pg_write_all_data FROM t18a_verify"))
+                connection.execute(
+                    text("GRANT CREATE ON DATABASE ai_investment_test TO t18a_verify")
+                )
+            create_denied = support.worker_run(
+                minimal_set.run,
+                operation="VERIFY",
+                set_id=minimal_set.set_id,
+                case_id=case_id,
+                label="database-create-grant",
+            )
+            assert create_denied.returncode == 1
+            with engine.begin() as connection:
+                connection.execute(
+                    text("REVOKE CREATE ON DATABASE ai_investment_test FROM t18a_verify")
+                )
+            allowed = support.worker_run(
+                minimal_set.run,
+                operation="VERIFY",
+                set_id=minimal_set.set_id,
+                case_id=case_id,
+                label="role-grants-clean",
+            )
+            assert allowed.returncode == 0, allowed.stdout
+        finally:
+            engine.dispose()
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_creation_receipt_and_raw_cluster_link_gate() -> None:
+    first = support.new_run()
+    first_owner = first / "source"
+    first_values = support.provision(
+        first_owner, port=63181 if os.name == "nt" else None, migrate=True
+    )
+    second = support.new_run()
+    second_owner = second / "source"
+    third = support.new_run()
+    third_owner = third / "source"
+    third_values: dict[str, str] | None = None
+    try:
+        # Missing creation receipt must fail before any source write.
+        (first_owner / "creation-receipt.json").unlink()
+        missing = support.worker_run(
+            first, operation="BACKUP", set_id=str(uuid4()), label="missing-receipt"
+        )
+        assert missing.returncode == 1
+        assert not support.login_denied(first_values)
+
+        # Recreate the receipt, then bind a junction to the live first cluster.
+        from trading_system.platform.recovery import record_creation_receipt
+
+        record_creation_receipt(first, "source")
+        second_owner.mkdir(parents=True)
+        shutil.copy2(first_owner / ".test.env", second_owner / ".test.env")
+        shutil.copy2(first_owner / ".admin-password", second_owner / ".admin-password")
+        (second_owner / "storage").mkdir()
+        environment_text = (second_owner / ".test.env").read_text(encoding="utf-8")
+        (second_owner / ".test.env").write_text(
+            "\n".join(
+                f"TS_STORAGE_ROOT={second_owner / 'storage'}"
+                if line.startswith("TS_STORAGE_ROOT=")
+                else line
+                for line in environment_text.splitlines()
+            )
+            + "\n",
+            encoding="utf-8",
+        )
+        support.make_junction(second_owner / "cluster", first_owner / "cluster")
+        linked = support.worker_run(
+            second, operation="BACKUP", set_id=str(uuid4()), label="cluster-junction"
+        )
+        assert linked.returncode == 1
+        assert "RECOVERY_PATH_REJECTED" in linked.stdout
+        assert not support.login_denied(first_values)
+        (second_owner / "cluster").unlink()
+        support.stop_cluster(first_owner, first_values)
+
+        # A receipt for a different new cluster must not authorize this one.
+        third_values = support.provision(
+            third_owner, port=63181 if os.name == "nt" else None, migrate=True
+        )
+        receipt = load_creation_receipt(third_owner / "creation-receipt.json")
+        first_receipt = load_creation_receipt(first_owner / "creation-receipt.json")
+        wrong = receipt.model_copy(
+            update={
+                "system_identifier": first_receipt.system_identifier,
+                "receipt_sha256": "0" * 64,
+            }
+        )
+        wrong = wrong.model_copy(
+            update={"receipt_sha256": document_digest(wrong, exclude="receipt_sha256")}
+        )
+        (third_owner / "creation-receipt.json").unlink()
+        write_json_new(third_owner / "creation-receipt.json", wrong)
+        mismatched = support.worker_run(
+            third, operation="BACKUP", set_id=str(uuid4()), label="wrong-receipt"
+        )
+        assert mismatched.returncode == 1
+        assert not support.login_denied(third_values)
+    finally:
+        link = second_owner / "cluster"
+        if link.is_junction() or link.is_symlink():
+            link.unlink()
+        support.stop_cluster(first_owner, first_values)
+        if third_values is not None:
+            support.stop_cluster(third_owner, third_values)
