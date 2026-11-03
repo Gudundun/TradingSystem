@@ -378,10 +378,7 @@ def test_target_corruption_is_detected_by_read_only_verify(happy: Happy) -> None
         assert failed_receipt is not None
         failed = load_verify_receipt(failed_receipt)
         assert failed.status == "FAILED"
-        assert any(
-            stage.name == "VERIFY_STATE" and stage.error_category
-            for stage in failed.stages
-        )
+        assert any(stage.name == "VERIFY_STATE" and stage.error_category for stage in failed.stages)
         assert Path(failed.logs["VERIFY_STATE"]).is_file()
     finally:
         support.stop_cluster(fresh_owner, fresh_values)

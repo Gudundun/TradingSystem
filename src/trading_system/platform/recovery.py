@@ -97,6 +97,12 @@ from trading_system.platform.recovery_contracts import (
 )
 from trading_system.portfolio.ledger.infrastructure import read_state
 
+RESTORE_GROWTH_FACTOR = 3
+RESTORE_CAS_FACTOR = 2
+RESTORE_FIXED_OVERHEAD = 256 * 1024 * 1024
+BACKUP_GROWTH_FACTOR = 2
+BACKUP_FIXED_OVERHEAD = 64 * 1024 * 1024
+
 RESTORE_STAGES = (
     "SET_VALIDATION",
     "TARGET_VALIDATION",
@@ -282,6 +288,22 @@ def _run_tool(
     return result.returncode
 
 
+def _await_test_lock(run_dir: Path, operation_id: str, boundary: str) -> None:
+    """Test-only handshake: parent holds the lock before the tool starts."""
+    directory = evidence_dir(run_dir, operation_id)
+    ready = directory / "sync-ready.json"
+    go = directory / "sync-go.json"
+    write_json_new(
+        ready,
+        {"boundary": boundary, "pid": os.getpid(), "at": _iso(_now())},
+    )
+    deadline = time.monotonic() + 120
+    while not go.is_file():
+        if time.monotonic() > deadline:
+            raise ToolFailure("test lock handshake timed out")
+        time.sleep(0.05)
+
+
 def _run_tool_in_progress(
     args: Sequence[str],
     *,
@@ -299,6 +321,8 @@ def _run_tool_in_progress(
     sync_label: str = "unknown",
     timeout: int = 600,
 ) -> int:
+    if fault == boundary:
+        _await_test_lock(run_dir, operation_id, boundary)
     process = subprocess.Popen(
         list(args),
         stdout=subprocess.PIPE,
@@ -430,14 +454,8 @@ def write_creation_intent(
     run_dir = validate_run_dir(Path(run_dir_value), root)
     if owner_kind not in {"source", "target"}:
         raise ContractError("owner kind must be source or target")
-    kind: Literal["source", "target"] = cast(
-        Literal["source", "target"], owner_kind
-    )
-    owner = (
-        source_dir(run_dir)
-        if kind == "source"
-        else target_dir(run_dir, case_id or "")
-    )
+    kind: Literal["source", "target"] = cast(Literal["source", "target"], owner_kind)
+    owner = source_dir(run_dir) if kind == "source" else target_dir(run_dir, case_id or "")
     if owner.exists() or owner.is_symlink():
         raise ContractError("creation intent requires a new owner path")
     active, consumed = _intent_names(kind, case_id)
@@ -462,9 +480,7 @@ def write_creation_intent(
     return intent.model_dump(mode="json")
 
 
-def _load_creation_intent(
-    run_dir: Path, owner_kind: str, case_id: str | None
-) -> CreationIntent:
+def _load_creation_intent(run_dir: Path, owner_kind: str, case_id: str | None) -> CreationIntent:
     active, consumed = _intent_names(owner_kind, case_id)
     directory = control_dir(run_dir) / "creation-intents"
     for name in (active, consumed):
@@ -472,6 +488,111 @@ def _load_creation_intent(
         if path.is_file() and not path.is_symlink():
             return load_creation_intent(path)
     raise ContractError("pre-provision creation intent is missing")
+
+
+def _provision_result_directory(run_dir: Path) -> Path:
+    directory = control_dir(run_dir) / "creation-results"
+    _restrict_directory(directory)
+    return directory
+
+
+def write_provision_result(
+    run_dir_value: str | Path,
+    owner_kind: str,
+    case_id: str | None,
+    intent: Mapping[str, Any],
+    *,
+    returncode: int,
+    started_at: datetime,
+    ended_at: datetime,
+    output: str,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    values = os.environ if environ is None else environ
+    root = authorized_runtime_root(values)
+    run_dir = validate_run_dir(Path(run_dir_value), root)
+    if owner_kind not in {"source", "target"}:
+        raise ContractError("owner kind must be source or target")
+    kind: Literal["source", "target"] = cast(Literal["source", "target"], owner_kind)
+    owner = source_dir(run_dir) if kind == "source" else target_dir(run_dir, case_id or "")
+    intent_sha = str(intent.get("intent_sha256", ""))
+    nonce = str(intent.get("nonce", ""))
+    if not intent_sha or not nonce:
+        raise ContractError("provision result requires an intent")
+    result = {
+        "result_version": "t18a.provision-result@1",
+        "run_id": run_dir.name,
+        "owner_kind": kind,
+        "case_id": case_id,
+        "owner": str(owner.resolve(strict=True)),
+        "intent_sha256": intent_sha,
+        "nonce": nonce,
+        "returncode": returncode,
+        "started_at": started_at.isoformat(),
+        "ended_at": ended_at.isoformat(),
+        "output_sha256": hashlib.sha256(output.encode("utf-8")).hexdigest(),
+        "code_sha": git_head(),
+    }
+    result["result_sha256"] = canonical_digest(result)
+    directory = _provision_result_directory(run_dir)
+    name = f"{kind}-{case_id or 'source'}.json"
+    path = directory / name
+    if path.exists() or path.is_symlink():
+        raise ContractError("provision result already exists")
+    write_json_new(path, result)
+    return result
+
+
+def _load_provision_result(run_dir: Path, owner_kind: str, case_id: str | None) -> dict[str, Any]:
+    directory = control_dir(run_dir) / "creation-results"
+    path = directory / f"{owner_kind}-{case_id or 'source'}.json"
+    raw = read_json_document(path)
+    if raw.get("result_version") != "t18a.provision-result@1":
+        raise ContractError("unsupported provision result version")
+    digest = raw.get("result_sha256")
+    if not isinstance(digest, str):
+        raise ContractError("provision result digest is missing")
+    value = dict(raw)
+    value.pop("result_sha256", None)
+    if digest != canonical_digest(value):
+        raise IntegrityFailure("provision result digest mismatch")
+    return raw
+
+
+def _nonce_path(cluster: Path) -> Path:
+    return cluster / ".t18a-provision-nonce"
+
+
+def _verify_provision_chain(
+    run_dir: Path,
+    owner_kind: str,
+    case_id: str | None,
+    intent: CreationIntent,
+    cluster: Path,
+    receipt: CreationReceipt,
+) -> None:
+    result = _load_provision_result(run_dir, owner_kind, case_id)
+    if (
+        result.get("intent_sha256") != intent.intent_sha256
+        or result.get("nonce") != intent.nonce
+        or result.get("returncode") != 0
+        or result.get("owner") != str(receipt.owner)
+        or result.get("case_id") != case_id
+        or result.get("owner_kind") != owner_kind
+    ):
+        raise IntegrityFailure("provision result does not bind this intent")
+    nonce_path = _nonce_path(cluster)
+    if not nonce_path.is_file() or nonce_path.is_symlink():
+        raise IntegrityFailure("provision nonce is missing")
+    nonce = nonce_path.read_text(encoding="utf-8").strip()
+    if nonce != intent.nonce:
+        raise IntegrityFailure("provision nonce mismatch")
+    evidence = receipt.provision_evidence
+    if (
+        evidence.get("provision_result_sha256") != result.get("result_sha256")
+        or evidence.get("nonce_sha256") != hashlib.sha256(nonce.encode("utf-8")).hexdigest()
+    ):
+        raise IntegrityFailure("creation receipt provision evidence mismatch")
 
 
 def _intent_matches(
@@ -520,14 +641,28 @@ def record_creation_receipt(
     version_file = cluster / "PG_VERSION"
     if not version_file.is_file() or version_file.is_symlink():
         raise IntegrityFailure("cluster creation evidence is missing")
-    version_ns = version_file.stat().st_mtime_ns
-    owner_ns = owner.stat().st_ctime_ns
-    intent_ns = int(intent.created_at.timestamp() * 1_000_000_000)
-    if max(version_ns, owner_ns) + 2_000_000_000 < intent_ns:
-        raise IntegrityFailure("cluster predates the pre-provision intent")
-    provisioned_at = datetime.fromtimestamp(
-        max(version_ns, owner_ns) / 1_000_000_000, UTC
-    )
+    result = _load_provision_result(run_dir, kind, case_id)
+    if (
+        result.get("intent_sha256") != intent.intent_sha256
+        or result.get("nonce") != intent.nonce
+        or result.get("returncode") != 0
+        or result.get("owner") != str(owner.resolve(strict=True))
+        or result.get("owner_kind") != kind
+        or result.get("case_id") != case_id
+    ):
+        raise IntegrityFailure("provision result does not bind this intent")
+    nonce_path = _nonce_path(cluster)
+    if not nonce_path.is_file() or nonce_path.is_symlink():
+        raise IntegrityFailure("provision nonce is missing")
+    nonce = nonce_path.read_text(encoding="utf-8").strip()
+    if nonce != intent.nonce:
+        raise IntegrityFailure("provision nonce mismatch")
+    try:
+        provisioned_at = datetime.fromisoformat(str(result["ended_at"]))
+    except (KeyError, ValueError) as exc:
+        raise IntegrityFailure("provision result time is invalid") from exc
+    if provisioned_at.tzinfo is None:
+        raise IntegrityFailure("provision result time lacks timezone")
     admin_db = ConnectionSpec(
         host=env_values["TS_DB_HOST"],
         port=port,
@@ -551,6 +686,7 @@ def record_creation_receipt(
                 or old.intent_sha256 != intent.intent_sha256
             ):
                 raise ContractError("creation receipt already binds different identity")
+            _verify_provision_chain(run_dir, kind, case_id, intent, cluster, old)
             return old.model_dump(mode="json")
         receipt = CreationReceipt(
             receipt_version="t18a.creation@1",
@@ -569,10 +705,9 @@ def record_creation_receipt(
             intent_sha256=intent.intent_sha256,
             provisioned_at=provisioned_at,
             provision_evidence={
-                "pg_version_mtime_ns": str(version_ns),
+                "provision_result_sha256": str(result["result_sha256"]),
+                "nonce_sha256": hashlib.sha256(nonce.encode("utf-8")).hexdigest(),
                 "pg_version_size": str(version_file.stat().st_size),
-                "owner_ctime_ns": str(owner_ns),
-                "intent_nonce": intent.nonce,
             },
             receipt_sha256="0" * 64,
         )
@@ -628,14 +763,11 @@ def _verify_creation(
     ):
         raise IntegrityFailure("creation receipt lacks a valid pre-provision intent")
     version_file = target.cluster_dir / "PG_VERSION"
-    if (
-        not version_file.is_file()
-        or str(version_file.stat().st_mtime_ns)
-        != receipt.provision_evidence.get("pg_version_mtime_ns")
-        or str(version_file.stat().st_size)
-        != receipt.provision_evidence.get("pg_version_size")
-    ):
+    if not version_file.is_file() or str(
+        version_file.stat().st_size
+    ) != receipt.provision_evidence.get("pg_version_size"):
         raise IntegrityFailure("creation receipt provision evidence changed")
+    _verify_provision_chain(run_dir, owner_kind, case_id, intent, target.cluster_dir, receipt)
     with _connect(target.admin_db) as connection:
         identity = _server_identity(connection, target.cluster_dir, ADMIN_ROLE)
         revision = _revision_or_empty(connection)
@@ -1279,10 +1411,16 @@ def schema_inventory(connection: Any) -> dict[str, Any]:
         connection,
         """
         SELECT n.nspname AS schema, t.typname AS name, t.typtype AS kind,
-               t.typcategory AS category, t.typrelid AS relation_oid,
-               t.typelem AS element_oid, pg_get_userbyid(t.typowner) AS owner,
-               t.typacl::text AS acl
+               t.typcategory AS category,
+               rn.nspname AS relation_schema, rc.relname AS relation_name,
+               rc.relkind AS relation_kind,
+               en.nspname AS element_schema, et.typname AS element_name,
+               pg_get_userbyid(t.typowner) AS owner, t.typacl::text AS acl
         FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
+        LEFT JOIN pg_class rc ON rc.oid=t.typrelid
+        LEFT JOIN pg_namespace rn ON rn.oid=rc.relnamespace
+        LEFT JOIN pg_type et ON et.oid=t.typelem
+        LEFT JOIN pg_namespace en ON en.oid=et.typnamespace
         WHERE n.nspname NOT IN ('pg_catalog','information_schema')
           AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'
           AND t.typelem=0 AND t.typtype IN ('b','c','d','e','r','m')
@@ -1622,9 +1760,7 @@ def _validate_snapshot_shape(column: tuple[str, str, str], content: Any) -> None
             "response",
         } <= set(model):
             raise IntegrityFailure("research snapshot model members are incomplete")
-        if not isinstance(model.get("input"), dict) or not isinstance(
-            model.get("response"), dict
-        ):
+        if not isinstance(model.get("input"), dict) or not isinstance(model.get("response"), dict):
             raise IntegrityFailure("research snapshot model input/response is invalid")
     if column == ("pcr", "snapshots", "content_key"):
         pcr_command = content.get("command")
@@ -1724,73 +1860,98 @@ def _validate_snapshot_row(
     if connection is None:
         return
     if column == ("model", "runs", "snapshot_ref"):
-        row = connection.execute(
+        rows = connection.execute(
             "SELECT snapshot_hash FROM model.runs WHERE snapshot_ref=%s", (key,)
-        ).fetchone()
-        if row is None or str(row[0]) != inventory[key].sha256:
+        ).fetchall()
+        if not rows or any(str(row[0]) != inventory[key].sha256 for row in rows):
             raise IntegrityFailure("model run snapshot binding mismatch")
     if column == ("research", "snapshots", "content_key"):
-        row = connection.execute(
-            "SELECT model_request_id FROM research.snapshots WHERE content_key=%s", (key,)
-        ).fetchone()
-        if row is None:
+        rows = connection.execute(
+            "SELECT model_request_id FROM research.snapshots WHERE content_key=%s",
+            (key,),
+        ).fetchall()
+        if not rows:
             raise IntegrityFailure("research snapshot row is missing")
         model = content["model"]
-        if model.get("model_request_id") != str(row[0]):
-            raise IntegrityFailure("research snapshot model request mismatch")
-        model_row = connection.execute(
-            "SELECT snapshot_ref, snapshot_hash FROM model.runs WHERE id=%s", (row[0],)
-        ).fetchone()
-        if (
-            model_row is None
-            or model.get("snapshot_ref") != str(model_row[0])
-            or model.get("snapshot_hash") != str(model_row[1])
-        ):
-            raise IntegrityFailure("research snapshot model content mismatch")
+        for row in rows:
+            if model.get("model_request_id") != str(row[0]):
+                raise IntegrityFailure("research snapshot model request mismatch")
+            model_row = connection.execute(
+                "SELECT snapshot_ref, snapshot_hash FROM model.runs WHERE id=%s",
+                (row[0],),
+            ).fetchone()
+            if (
+                model_row is None
+                or model.get("snapshot_ref") != str(model_row[0])
+                or model.get("snapshot_hash") != str(model_row[1])
+            ):
+                raise IntegrityFailure("research snapshot model content mismatch")
     if column == ("pcr", "snapshots", "content_key"):
-        row = connection.execute(
-            "SELECT plan_id FROM pcr.snapshots WHERE content_key=%s", (key,)
-        ).fetchone()
-        if row is None or content["command"].get("plan_id") != str(row[0]):
+        rows = connection.execute(
+            """
+            SELECT p.id, p.run_id, p.request_id, p.attempt_id,
+                   p.generated_at, p.content
+            FROM pcr.plans p JOIN pcr.snapshots s ON s.id=p.snapshot_id
+            WHERE s.content_key=%s
+            """,
+            (key,),
+        ).fetchall()
+        if not rows:
             raise IntegrityFailure("pcr snapshot plan binding mismatch")
+        from trading_system.pcr.infrastructure import PlanStore
+
+        for row in rows:
+            if content["command"].get("plan_id") != str(row[0]):
+                raise IntegrityFailure("pcr snapshot plan binding mismatch")
+            expected = PlanStore._content(  # noqa: SLF001
+                None,  # type: ignore[arg-type]  # _content does not use self
+                str(row[0]),
+                content,
+                str(row[1]),
+                str(row[2]),
+                str(row[3]),
+                row[4],
+            )
+            if row[5] != expected:
+                raise IntegrityFailure("pcr snapshot frozen combination mismatch")
     if column == ("decision", "snapshots", "content_key"):
-        row = connection.execute(
+        rows = connection.execute(
             "SELECT id FROM decision.snapshots WHERE content_key=%s", (key,)
-        ).fetchone()
-        if row is None or content["command"].get("decision_id") != str(row[0]):
+        ).fetchall()
+        if not rows or any(content["command"].get("decision_id") != str(row[0]) for row in rows):
             raise IntegrityFailure("decision snapshot identity mismatch")
     if column == ("thesis", "snapshots", "content_key"):
-        row = connection.execute(
+        rows = connection.execute(
             "SELECT thesis_id FROM thesis.snapshots WHERE content_key=%s", (key,)
-        ).fetchone()
-        if row is None or content["command"].get("thesis_id") != str(row[0]):
+        ).fetchall()
+        if not rows or any(content["command"].get("thesis_id") != str(row[0]) for row in rows):
             raise IntegrityFailure("thesis snapshot identity mismatch")
     if column == ("approval", "displays", "content_key"):
-        row = connection.execute(
+        rows = connection.execute(
             "SELECT display_hash, plan_hash FROM approval.displays WHERE content_key=%s",
             (key,),
-        ).fetchone()
-        if (
-            row is None
-            or str(row[0]) != content.get("display_hash")
-            or str(row[1]) != content.get("plan_hash")
+        ).fetchall()
+        if not rows or any(
+            str(row[0]) != content.get("display_hash") or str(row[1]) != content.get("plan_hash")
+            for row in rows
         ):
             raise IntegrityFailure("display row binding mismatch")
     if column == ("de", "market_versions", "record_key"):
-        row = connection.execute(
+        rows = connection.execute(
             "SELECT content FROM de.market_versions WHERE record_key=%s", (key,)
-        ).fetchone()
-        if row is None or row[0] != content:
+        ).fetchall()
+        if not rows or any(row[0] != content for row in rows):
             raise IntegrityFailure("market record row content mismatch")
     if column == ("governance", "versions", "parameter_key"):
-        row = connection.execute(
+        rows = connection.execute(
             "SELECT family FROM governance.versions WHERE parameter_key=%s", (key,)
-        ).fetchone()
-        if row is None:
+        ).fetchall()
+        if not rows:
             raise IntegrityFailure("governance parameter row is missing")
-        required = GOVERNANCE_PARAMETER_REQUIRED.get(str(row[0]))
-        if required is None or not required <= set(content):
-            raise IntegrityFailure("governance parameter members are incomplete")
+        for row in rows:
+            required = GOVERNANCE_PARAMETER_REQUIRED.get(str(row[0]))
+            if required is None or not required <= set(content):
+                raise IntegrityFailure("governance parameter members are incomplete")
     if column == ("governance", "snapshots", "content_key"):
         parameter_key = content.get("parameter_key")
         parameter_hash = content.get("parameter_hash")
@@ -1859,9 +2020,7 @@ def _collect_cas_json(
             )
 
 
-def _verify_member_ref(
-    connection: Any, object_id: str, base: str, version: str
-) -> None:
+def _verify_member_ref(connection: Any, object_id: str, base: str, version: str) -> None:
     claim = re.search(r":claim:(\d+)\Z", object_id)
     if claim is not None:
         row = connection.execute(
@@ -1919,7 +2078,7 @@ def validate_cas_contents(
         raw = _cas_bytes(cas_path, key)
         try:
             content: Any = json.loads(raw)
-        except (UnicodeDecodeError, json.JSONDecodeError):
+        except UnicodeDecodeError, json.JSONDecodeError:
             parsed[key] = (raw, None)
             return
         parsed[key] = (raw, content)
@@ -2131,6 +2290,67 @@ def owner_rebuild(spec: ConnectionSpec) -> list[dict[str, Any]]:
     finally:
         engine.dispose()
     return result
+
+
+def validate_research_owner(spec: ConnectionSpec, cas_path: Path) -> int:
+    """Reuse the Research Owner's historical `_load` for every snapshot."""
+    import io
+
+    from trading_system.de.verified.infrastructure import VerifiedCapability
+    from trading_system.governance.contracts import METHOD as GOV_METHOD
+    from trading_system.governance.evaluator import evaluate_scope
+    from trading_system.governance.infrastructure import GovernanceStore
+    from trading_system.model.infrastructure import GatewayCapability
+    from trading_system.platform.cas import LocalCAS
+    from trading_system.platform.clock import SystemClock
+    from trading_system.platform.observability import StructuredLogger
+    from trading_system.platform.secrets import SecretRedactor
+    from trading_system.research.infrastructure import ResearchStore
+
+    url = URL.create(
+        "postgresql+psycopg",
+        username=spec.user,
+        password=spec.password,
+        host=spec.host,
+        port=spec.port,
+        database=spec.database,
+    )
+    engine = create_engine(
+        url,
+        hide_parameters=True,
+        connect_args={"connect_timeout": 5, "options": "-c role=ts_test"},
+    )
+    try:
+        cas = LocalCAS(cas_path)
+        redactor = SecretRedactor()
+        clock = SystemClock()
+        de = VerifiedCapability(cas, "TEST")
+        gov = GovernanceStore(engine, cas, "TEST", {GOV_METHOD: evaluate_scope}, redactor)
+        gateway = GatewayCapability(
+            engine,
+            cas,
+            "TEST",
+            clock,
+            StructuredLogger(io.StringIO(), clock, redactor),
+            redactor,
+        )
+        research = ResearchStore(engine, cas, "TEST", de, gov, gateway, redactor)
+        with engine.connect() as connection:
+            ids = [
+                str(row[0])
+                for row in connection.execute(
+                    text("SELECT id FROM research.snapshots ORDER BY id")
+                ).all()
+            ]
+            for snapshot_id in ids:
+                research._load(  # noqa: SLF001 - Owner historical read-only load
+                    connection,
+                    {"input_snapshot_ref": {"object_id": snapshot_id, "version": "1"}},
+                    historical=True,
+                )
+        return len(ids)
+    finally:
+        engine.dispose()
 
 
 def _write_artifact(directory: Path, name: str, value: Any) -> str:
@@ -2403,7 +2623,10 @@ def _backup_impl(
             db_size = int(identity_stage.summary["database_bytes"])
             check_round_budget(db_size, budget=round_budget)
             check_round_budget(total, budget=round_budget)
-            if usage + db_size + total + 8 * 1024 * 1024 > runtime_budget:
+            if (
+                usage + db_size * BACKUP_GROWTH_FACTOR + total * 2 + BACKUP_FIXED_OVERHEAD
+                > runtime_budget
+            ):
                 raise ContractError("runtime budget cannot reserve the backup")
             _verify_creation_on(admin, source, receipt)
             with _connect(source.admin_db) as app_admin:
@@ -2466,9 +2689,9 @@ def _backup_impl(
         stages.append(dump_stage.record)
         _fault(fault, "AFTER_DUMP", run_dir, operation_id, dump_stage.summary, exit_fn)
         dump_size = int(dump_stage.summary["size"])
-        if usage + dump_size + total + 8 * 1024 * 1024 > runtime_budget:
+        if usage + dump_size + total * 2 + BACKUP_FIXED_OVERHEAD > runtime_budget:
             raise ContractError("runtime budget exceeded after dump")
-        if directory_usage(root) + total + 8 * 1024 * 1024 > runtime_budget:
+        if directory_usage(root) + total * 2 + BACKUP_FIXED_OVERHEAD > runtime_budget:
             raise ContractError("runtime budget cannot reserve CAS copy")
         cas_stage = _stage_log(
             run_dir,
@@ -2496,6 +2719,7 @@ def _backup_impl(
         closure_path = set_path / "closure.json"
         write_json_new(closure_path, closure)
         rebuild = owner_rebuild(backup_spec)
+        research_snapshots = validate_research_owner(source.admin_db, cas_source)
         rebuild_path = set_path / "owner-rebuild.json"
         write_json_new(rebuild_path, {"states": rebuild})
         closure_stage = _stage_log(
@@ -2506,6 +2730,7 @@ def _backup_impl(
                 "references": closure["referenced_count"],
                 "unreferenced": closure["unreferenced_count"],
                 "owner_states": len(rebuild),
+                "research_snapshots": research_snapshots,
                 "schema_sha256": canonical_digest(schema),
             },
             passwords=passwords,
@@ -2649,30 +2874,29 @@ def _dump_stage(
         source.spec.database,
     ]
     if fault == "DURING_DUMP":
-        with _connect(source.admin_db, autocommit=False) as lock_connection:
-            lock_connection.execute("BEGIN")
-            lock_connection.execute("LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE")
-            with _connect(source.admin_db, autocommit=True) as progress_connection:
-                code = _run_tool_in_progress(
-                    args,
-                    environment=os.environ,
-                    log_path=log_path,
-                    passwords=(backup_password,),
-                    read_only=True,
-                    application_name="t18a-pg-dump",
-                    fault=fault,
-                    boundary="DURING_DUMP",
-                    run_dir=run_dir,
-                    operation_id=operation_id,
-                    exit_fn=exit_fn,
-                    sync_label="lock_wait",
-                    progress=lambda: progress_connection.execute(
+        with _connect(source.admin_db, autocommit=True) as progress_connection:
+            code = _run_tool_in_progress(
+                args,
+                environment=os.environ,
+                log_path=log_path,
+                passwords=(backup_password,),
+                read_only=True,
+                application_name="t18a-pg-dump",
+                fault=fault,
+                boundary="DURING_DUMP",
+                run_dir=run_dir,
+                operation_id=operation_id,
+                exit_fn=exit_fn,
+                sync_label="lock_wait",
+                progress=lambda: (
+                    progress_connection.execute(
                         "SELECT 1 FROM pg_stat_activity "
                         "WHERE application_name='t18a-pg-dump' "
                         "AND state='active' AND wait_event_type='Lock'"
                     ).fetchone()
-                    is not None,
-                )
+                    is not None
+                ),
+            )
     else:
         code = _run_tool(
             args,
@@ -2846,7 +3070,35 @@ def _record_rejection(
         directory = evidence_dir(run_dir, operation_id)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         record = getattr(exc, "stage_record", None)
-        if stage is None and isinstance(record, StageRecord):
+        if not isinstance(record, StageRecord):
+            started = _now()
+            ended = _now()
+            category = getattr(exc, "category", type(exc).__name__)
+            log_path = directory / "REJECTION.log"
+            _write_log(
+                log_path,
+                [
+                    {"stage": "REJECTION", "event": "START", "at": _iso(started)},
+                    {
+                        "stage": "REJECTION",
+                        "event": "END",
+                        "at": _iso(ended),
+                        "exit_code": 1,
+                        "error_category": category,
+                        "summary": {"failure": category},
+                    },
+                ],
+            )
+            record = StageRecord(
+                name="REJECTION",
+                started_at=started,
+                ended_at=ended,
+                exit_code=1,
+                error_category=category,
+                evidence_sha256=file_sha256(log_path),
+                summary={"failure": category},
+            )
+        if stage is None:
             stage = record.name
         write_json_new(
             directory / "rejection.json",
@@ -2858,6 +3110,12 @@ def _record_rejection(
                 "set_id": set_id,
                 "case_id": case_id,
                 "stage": stage,
+                "stage_started_at": record.started_at.isoformat(),
+                "stage_ended_at": record.ended_at.isoformat(),
+                "stage_exit_code": record.exit_code,
+                "stage_error_category": record.error_category,
+                "stage_evidence_sha256": record.evidence_sha256,
+                "log_reference": f"{record.name}.log",
                 "code_sha": code_sha,
                 "at": _iso(_now()),
                 "category": getattr(exc, "category", type(exc).__name__),
@@ -2950,10 +3208,12 @@ def _restore_impl(
     check_round_budget(manifest.source.database_bytes, budget=round_budget)
     check_round_budget(manifest.cas.total_bytes, budget=round_budget)
     usage = directory_usage(root)
-    source_db_bytes = max(
-        manifest.source.database_bytes, manifest.database.size * 4
+    source_db_bytes = max(manifest.source.database_bytes, manifest.database.size * 4)
+    reserve = (
+        source_db_bytes * RESTORE_GROWTH_FACTOR
+        + manifest.cas.total_bytes * RESTORE_CAS_FACTOR
+        + RESTORE_FIXED_OVERHEAD
     )
-    reserve = source_db_bytes * 2 + manifest.cas.total_bytes * 2 + 128 * 1024 * 1024
     if usage + reserve > runtime_budget:
         raise ContractError("runtime budget cannot reserve the restore")
     target = target_dir(run_dir, case_id)
@@ -3006,9 +3266,7 @@ def _restore_impl(
             ).fetchone()
             if locked != (False,):
                 raise IntegrityFailure("target application role can still log in")
-            _require_no_other_sessions(
-                admin, {_backend_pid(admin), _backend_pid(admin_db)}
-            )
+            _require_no_other_sessions(admin, {_backend_pid(admin), _backend_pid(admin_db)})
             _require_empty_target(admin_db)
             _require_empty_target_cas(target_spec.storage_root)
         validation = _stage_log(
@@ -3195,11 +3453,17 @@ def _restore_impl(
         )
         stages.append(closure_stage.record)
     rebuild = owner_rebuild(verify_spec)
+    research_snapshots = validate_research_owner(
+        target_spec.admin_db, cas_root(target_spec.storage_root)
+    )
     rebuild_stage = _stage_log(
         run_dir,
         operation_id,
         "OWNER_REBUILD",
-        lambda: _compare_rebuild(rebuild, source_rebuild),
+        lambda: {
+            **_compare_rebuild(rebuild, source_rebuild),
+            "research_snapshots": research_snapshots,
+        },
         passwords=passwords,
     )
     stages.append(rebuild_stage.record)
@@ -3360,33 +3624,29 @@ def _restore_db_stage(
         str(set_path / manifest.database.file),
     ]
     if fault == "DURING_RESTORE_DB":
-        with _connect(target.admin_db, autocommit=False) as lock_connection:
-            lock_connection.execute("BEGIN")
-            lock_connection.execute(
-                "LOCK TABLE pg_catalog.pg_namespace, pg_catalog.pg_class "
-                "IN ACCESS EXCLUSIVE MODE"
-            )
-            with _connect(target.admin_db, autocommit=True) as progress_connection:
-                code = _run_tool_in_progress(
-                    args,
-                    environment=os.environ,
-                    log_path=log_path,
-                    passwords=(admin_password, target.spec.password),
-                    read_only=False,
-                    application_name="t18a-pg-restore",
-                    fault=fault,
-                    boundary="DURING_RESTORE_DB",
-                    run_dir=run_dir,
-                    operation_id=operation_id,
-                    exit_fn=exit_fn,
-                    sync_label="catalog_lock_wait",
-                    progress=lambda: progress_connection.execute(
+        with _connect(target.admin_db, autocommit=True) as progress_connection:
+            code = _run_tool_in_progress(
+                args,
+                environment=os.environ,
+                log_path=log_path,
+                passwords=(admin_password, target.spec.password),
+                read_only=False,
+                application_name="t18a-pg-restore",
+                fault=fault,
+                boundary="DURING_RESTORE_DB",
+                run_dir=run_dir,
+                operation_id=operation_id,
+                exit_fn=exit_fn,
+                sync_label="catalog_lock_wait",
+                progress=lambda: (
+                    progress_connection.execute(
                         "SELECT 1 FROM pg_stat_activity "
                         "WHERE application_name='t18a-pg-restore' "
                         "AND state='active' AND wait_event_type='Lock'"
                     ).fetchone()
-                    is not None,
-                )
+                    is not None
+                ),
+            )
     else:
         code = _run_tool(
             args,
@@ -3506,16 +3766,12 @@ class _VerifyAudit:
 
     def stage(self, name: str, action: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         try:
-            result = _stage_log(
-                self.run_dir, self.operation_id, name, action, passwords=()
-            )
+            result = _stage_log(self.run_dir, self.operation_id, name, action, passwords=())
         except Exception as exc:
             record = getattr(exc, "stage_record", None)
             if isinstance(record, StageRecord):
                 self.stages.append(record)
-                self.logs[name] = str(
-                    evidence_dir(self.run_dir, self.operation_id) / f"{name}.log"
-                )
+                self.logs[name] = str(evidence_dir(self.run_dir, self.operation_id) / f"{name}.log")
             raise
         self.stages.append(result.record)
         self.logs[name] = str(evidence_dir(self.run_dir, self.operation_id) / f"{name}.log")
@@ -3746,8 +4002,15 @@ def _verify_impl(run_dir: Path, set_id: str, case_id: str, audit: _VerifyAudit) 
     def verify_rebuild() -> dict[str, Any]:
         rebuild = owner_rebuild(verify_spec)
         _compare_rebuild(rebuild, read_json_document(set_path / "owner-rebuild.json")["states"])
+        research_snapshots = validate_research_owner(
+            target_spec.admin_db, cas_root(target_spec.storage_root)
+        )
         state["states"] = len(rebuild)
-        return {"states": len(rebuild), "equal": True}
+        return {
+            "states": len(rebuild),
+            "equal": True,
+            "research_snapshots": research_snapshots,
+        }
 
     audit.stage("OWNER_REBUILD", verify_rebuild)
     receipt_path = audit.finish("PASSED", None)

@@ -275,14 +275,14 @@ def test_referenced_cas_content_missing_member_or_version_is_rejected(
             "member": "",
         }
     ]
-    with pytest.raises(IntegrityFailure):
+    with pytest.raises(IntegrityFailure, match="missing required members"):
         validate_cas_contents(None, root, inventory, references)
 
 
 def test_unknown_nested_cas_reference_is_rejected() -> None:
     from trading_system.platform.recovery import _collect_cas_json
 
-    with pytest.raises(ContractError):
+    with pytest.raises(ContractError, match="unknown nested CAS reference member"):
         _collect_cas_json(
             {"unexpected_member": KEY},
             inventory={KEY: CASObject(key=KEY, sha256="ab" * 32, size=1)},

@@ -302,47 +302,63 @@ def test_unsupported_recovery_set_version_is_rejected(minimal_set: SetArtifact) 
 
 
 def test_backup_in_progress_hard_exits(fault_source: SetArtifact) -> None:
-    for boundary in ("DURING_DUMP", "DURING_CAS_COPY"):
-        set_id = str(uuid4())
-        result = support.worker_run(
-            fault_source.run,
-            operation="BACKUP",
-            set_id=set_id,
-            fault=boundary,
-            label=f"in-progress-{boundary}",
-        )
-        assert result.returncode == 17, (boundary, result.returncode, result.stdout)
-        marker = _boundary(fault_source.run, boundary)
+    set_id = str(uuid4())
+    started = support.start_worker(
+        fault_source.run,
+        operation="BACKUP",
+        set_id=set_id,
+        fault="DURING_DUMP",
+        label="in-progress-DURING_DUMP",
+    )
+    sync_directory = support.wait_sync_ready(fault_source.run, "DURING_DUMP")
+    with support.external_lock(
+        fault_source.source_values,
+        fault_source.run / "source",
+        ["LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE"],
+    ):
+        support.release_sync(sync_directory)
+        result = support.finish_worker(started)
+        assert result.returncode == 17, (result.returncode, result.stdout)
+        marker = _boundary(fault_source.run, "DURING_DUMP")
         assert marker is not None
         summary = marker["summary"]
         assert summary["in_progress"] is True
-        assert not (fault_source.run / "sets" / set_id / "completion.json").exists()
-        if boundary == "DURING_DUMP":
-            assert summary["sync_label"] == "lock_wait"
-            pid = int(summary["child_pid"])
-            try:
-                if support.process_name(pid) is not None:
-                    assert support.terminate_and_wait(pid, "pg_dump")
-            finally:
-                assert not (
-                    fault_source.run / "sets" / set_id / "completion.json"
-                ).exists()
+        assert summary["sync_label"] == "lock_wait"
+        pid = int(summary["child_pid"])
+        try:
+            if support.process_name(pid) is not None:
+                assert support.terminate_and_wait(pid, "pg_dump")
+        finally:
+            assert not (fault_source.run / "sets" / set_id / "completion.json").exists()
             assert (fault_source.run / "sets" / set_id / "db.dump.tmp").exists()
-        else:
-            assert int(summary["copied"]) < int(summary["total"])
-            files = [
-                path
-                for path in (fault_source.run / "sets" / set_id / "cas").rglob("*")
-                if path.is_file()
-            ]
-            assert 0 < len(files) == int(summary["copied"])
-        support.clear_source_isolation(fault_source.run)
+    support.clear_source_isolation(fault_source.run)
+
+    set_id = str(uuid4())
+    result = support.worker_run(
+        fault_source.run,
+        operation="BACKUP",
+        set_id=set_id,
+        fault="DURING_CAS_COPY",
+        label="in-progress-DURING_CAS_COPY",
+    )
+    assert result.returncode == 17, (result.returncode, result.stdout)
+    marker = _boundary(fault_source.run, "DURING_CAS_COPY")
+    assert marker is not None
+    summary = marker["summary"]
+    assert summary["in_progress"] is True
+    assert int(summary["copied"]) < int(summary["total"])
+    files = [
+        path for path in (fault_source.run / "sets" / set_id / "cas").rglob("*") if path.is_file()
+    ]
+    assert 0 < len(files) == int(summary["copied"])
+    assert not (fault_source.run / "sets" / set_id / "completion.json").exists()
+    support.clear_source_isolation(fault_source.run)
 
 
 def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
     case_id, owner, values = _target(minimal_set.run)
     try:
-        result = support.worker_run(
+        started = support.start_worker(
             minimal_set.run,
             operation="RESTORE",
             set_id=minimal_set.set_id,
@@ -350,20 +366,26 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
             fault="DURING_RESTORE_DB",
             label="in-progress-restore",
         )
-        assert result.returncode == 17, (result.returncode, result.stdout)
-        marker = _boundary(minimal_set.run, "DURING_RESTORE_DB")
-        assert marker is not None and marker["summary"]["in_progress"] is True
-        assert marker["summary"]["sync_label"] == "catalog_lock_wait"
-        pid = int(marker["summary"]["child_pid"])
-        try:
-            if support.process_name(pid) is not None:
-                assert support.terminate_and_wait(pid, "pg_restore")
-        finally:
-            assert not (owner / "restore-receipt.json").exists()
-            assert support.login_denied(values)
-            assert not support.relation_exists(
-                values, owner, "public.alembic_version"
-            )
+        sync_directory = support.wait_sync_ready(minimal_set.run, "DURING_RESTORE_DB")
+        with support.external_lock(
+            values,
+            owner,
+            ["LOCK TABLE pg_catalog.pg_namespace, pg_catalog.pg_class IN ACCESS EXCLUSIVE MODE"],
+        ):
+            support.release_sync(sync_directory)
+            result = support.finish_worker(started)
+            assert result.returncode == 17, (result.returncode, result.stdout)
+            marker = _boundary(minimal_set.run, "DURING_RESTORE_DB")
+            assert marker is not None and marker["summary"]["in_progress"] is True
+            assert marker["summary"]["sync_label"] == "catalog_lock_wait"
+            pid = int(marker["summary"]["child_pid"])
+            try:
+                if support.process_name(pid) is not None:
+                    assert support.terminate_and_wait(pid, "pg_restore")
+            finally:
+                assert not (owner / "restore-receipt.json").exists()
+                assert support.login_denied(values)
+                assert not support.relation_exists(values, owner, "public.alembic_version")
     finally:
         support.stop_cluster(owner, values)
 
@@ -388,6 +410,7 @@ def test_restore_pre_gate_refuses_existing_login(minimal_set: SetArtifact) -> No
         )
         assert result.returncode == 1
         assert "RECOVERY_UNKNOWN_SESSION" in result.stdout
+        assert support.login_denied(values)
         assert not (owner / "restore-receipt.json").exists()
         assert not support.relation_exists(values, owner, "public.alembic_version")
         assert connection.execute("SELECT 1").fetchone() == (1,)
@@ -410,6 +433,8 @@ def test_restore_pre_gate_refuses_nonempty_cas(minimal_set: SetArtifact) -> None
             label="nonempty-cas",
         )
         assert result.returncode == 1
+        assert "RECOVERY_CONTRACT_REJECTED" in result.stdout
+        assert support.login_denied(values)
         assert not (owner / "restore-receipt.json").exists()
         assert not support.relation_exists(values, owner, "public.alembic_version")
     finally:
@@ -439,6 +464,8 @@ def test_restore_pre_gate_refuses_application_function(
             label="application-function",
         )
         assert result.returncode == 1
+        assert "RECOVERY_CONTRACT_REJECTED" in result.stdout
+        assert support.login_denied(values)
         assert not (owner / "restore-receipt.json").exists()
         assert not support.relation_exists(values, owner, "public.alembic_version")
     finally:
@@ -622,6 +649,7 @@ def test_creation_receipt_and_raw_cluster_link_gate() -> None:
             first, operation="BACKUP", set_id=str(uuid4()), label="missing-receipt"
         )
         assert missing.returncode == 1
+        assert "RECOVERY_CONTRACT_REJECTED" in missing.stdout
         assert not support.login_denied(first_values)
 
         # Recreate the receipt, then bind a junction to the live first cluster.
@@ -679,6 +707,7 @@ def test_creation_receipt_and_raw_cluster_link_gate() -> None:
             third, operation="BACKUP", set_id=str(uuid4()), label="wrong-receipt"
         )
         assert mismatched.returncode == 1
+        assert "RECOVERY_INTEGRITY_FAILED" in mismatched.stdout
         assert not support.login_denied(third_values)
     finally:
         link = second_owner / "cluster"
@@ -697,9 +726,7 @@ def test_restore_pre_gate_refuses_independent_composite_type(
         engine = support.admin_engine(values, owner)
         try:
             with engine.begin() as connection:
-                connection.execute(
-                    text("CREATE TYPE public.t18a_pair AS (x integer)")
-                )
+                connection.execute(text("CREATE TYPE public.t18a_pair AS (x integer)"))
         finally:
             engine.dispose()
         result = support.worker_run(
@@ -710,8 +737,15 @@ def test_restore_pre_gate_refuses_independent_composite_type(
             label="composite-type",
         )
         assert result.returncode == 1
+        assert "RECOVERY_CONTRACT_REJECTED" in result.stdout
+        assert support.login_denied(values)
         assert not (owner / "restore-receipt.json").exists()
         assert not support.relation_exists(values, owner, "public.alembic_version")
+        rejection = support.latest_rejection(minimal_set.run)
+        assert rejection is not None
+        assert json.loads(rejection.read_text(encoding="utf-8"))["category"] == (
+            "RECOVERY_CONTRACT_REJECTED"
+        )
     finally:
         support.stop_cluster(owner, values)
 
@@ -738,9 +772,42 @@ def test_restore_pre_gate_refuses_unknown_admin_session(
         )
         assert result.returncode == 1
         assert "RECOVERY_UNKNOWN_SESSION" in result.stdout
+        assert support.login_denied(values)
         assert not (owner / "restore-receipt.json").exists()
         assert not support.relation_exists(values, owner, "public.alembic_version")
         assert extra.execute("SELECT 1").fetchone() == (1,)
     finally:
         extra.close()
         support.stop_cluster(owner, values)
+
+
+def test_post_hoc_register_without_provision_result_is_rejected() -> None:
+    from trading_system.platform.recovery import (
+        record_creation_receipt,
+        write_creation_intent,
+    )
+
+    run = support.new_run()
+    owner = run / "source"
+    port = 63181 if os.name == "nt" else 64000
+    write_creation_intent(run, "source", None, port)
+    owner.mkdir(parents=True)
+    (owner / "cluster").mkdir()
+    (owner / "cluster" / "PG_VERSION").write_text("18\n", encoding="utf-8")
+    (owner / "storage").mkdir()
+    (owner / ".admin-password").write_text("dummy", encoding="utf-8")
+    (owner / ".test.env").write_text(
+        "\n".join(
+            [
+                "TS_ENVIRONMENT=TEST",
+                "TS_DB_HOST=127.0.0.1",
+                f"TS_DB_PORT={port}",
+                "TS_DB_PASSWORD=dummy",
+                f"TS_STORAGE_ROOT={owner / 'storage'}",
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ContractError):
+        record_creation_receipt(run, "source")

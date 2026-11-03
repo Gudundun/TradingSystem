@@ -15,7 +15,8 @@ import sys
 import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
-from datetime import timedelta
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -141,8 +142,9 @@ def provision(owner: Path, *, port: int | None, migrate: bool) -> dict[str, str]
     chosen = free_port() if port is None else port
     if port is not None:
         port_free(port)
-    _write_creation_intent(owner, chosen)
-    _run(
+    intent = _write_creation_intent(owner, chosen)
+    started = datetime.now(UTC)
+    output = _run(
         [
             sys.executable,
             str(SOURCE_ROOT / "scripts" / "provision_postgres.py"),
@@ -156,6 +158,8 @@ def provision(owner: Path, *, port: int | None, migrate: bool) -> dict[str, str]
         ],
         _child_environment({}),
     )
+    ended = datetime.now(UTC)
+    _write_provision_result(owner, intent, started, ended, output)
     values = dict(
         line.split("=", 1)
         for line in (owner / ".test.env").read_text(encoding="utf-8").splitlines()
@@ -167,15 +171,46 @@ def provision(owner: Path, *, port: int | None, migrate: bool) -> dict[str, str]
     return values
 
 
-def _write_creation_intent(owner: Path, port: int) -> None:
+def _write_creation_intent(owner: Path, port: int) -> dict[str, Any]:
     from trading_system.platform.recovery import write_creation_intent
 
     if owner.name == "source":
-        write_creation_intent(owner.parent, "source", None, port)
+        return write_creation_intent(owner.parent, "source", None, port)
+    if owner.parent.name == "targets":
+        return write_creation_intent(owner.parent.parent, "target", owner.name, port)
+    raise SupportError("owner directory is outside the T18-A layout")
+
+
+def _write_provision_result(
+    owner: Path,
+    intent: dict[str, Any],
+    started: datetime,
+    ended: datetime,
+    output: str,
+) -> None:
+    from trading_system.platform.recovery import write_provision_result
+
+    if owner.name == "source":
+        run_dir, kind, case_id = owner.parent, "source", None
     elif owner.parent.name == "targets":
-        write_creation_intent(owner.parent.parent, "target", owner.name, port)
+        run_dir, kind, case_id = owner.parent.parent, "target", owner.name
     else:
         raise SupportError("owner directory is outside the T18-A layout")
+    write_provision_result(
+        run_dir,
+        kind,
+        case_id,
+        intent,
+        returncode=0,
+        started_at=started,
+        ended_at=ended,
+        output=output,
+    )
+    nonce_path = owner / "cluster" / ".t18a-provision-nonce"
+    if nonce_path.is_symlink() or nonce_path.exists():
+        raise SupportError("provision nonce path is not new")
+    nonce_path.write_text(str(intent["nonce"]), encoding="utf-8")
+    nonce_path.chmod(0o600)
 
 
 def _record_creation(owner: Path) -> None:
@@ -381,6 +416,87 @@ def generate_source(values: Mapping[str, str], run: Path) -> dict[str, Any]:
         engine.dispose()
 
 
+@dataclass(frozen=True)
+class StartedWorker:
+    process: subprocess.Popen[str]
+    directory: Path
+    result_path: Path
+
+
+def start_worker(
+    run: Path,
+    *,
+    operation: str,
+    set_id: str,
+    case_id: str | None = None,
+    fault: str = "NONE",
+    label: str,
+) -> StartedWorker:
+    directory = run / "evidence" / str(uuid4())
+    directory.mkdir(mode=0o700, parents=True)
+    packet = directory / f"packet-{label}.json"
+    receipt = directory / f"result-{label}.json"
+    packet.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "operation": operation,
+                "run_dir": str(run),
+                "set_id": set_id,
+                "case_id": case_id,
+                "fault": fault,
+                "receipt_path": str(receipt),
+            }
+        ),
+        encoding="utf-8",
+    )
+    process = subprocess.Popen(
+        [sys.executable, "-m", "tests.t18a_worker", "--packet", str(packet)],
+        cwd=SOURCE_ROOT,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+    )
+    return StartedWorker(process, directory, receipt)
+
+
+def finish_worker(started: StartedWorker) -> subprocess.CompletedProcess[str]:
+    stdout, stderr = started.process.communicate(timeout=1800)
+    result = subprocess.CompletedProcess(
+        started.process.args, started.process.returncode, stdout, stderr
+    )
+    (started.directory / "process.json").write_text(
+        json.dumps(
+            {
+                "exit": result.returncode,
+                "stdout": result.stdout,
+                "stderr": result.stderr,
+                "receipt": str(started.result_path),
+            }
+        ),
+        encoding="utf-8",
+    )
+    return result
+
+
+def wait_sync_ready(run: Path, boundary: str, timeout: float = 120.0) -> Path:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        for path in (run / "evidence").rglob("sync-ready.json"):
+            try:
+                value = json.loads(path.read_text(encoding="utf-8"))
+            except OSError, ValueError:
+                continue
+            if value.get("boundary") == boundary:
+                return path.parent
+        time.sleep(0.05)
+    raise SupportError("worker did not reach the test lock handshake")
+
+
+def release_sync(directory: Path) -> None:
+    (directory / "sync-go.json").write_text("{}", encoding="utf-8")
+
+
 def worker_run(
     run: Path,
     *,
@@ -448,6 +564,14 @@ def cli_run(
     )
 
 
+def latest_rejection(run: Path) -> Path | None:
+    files = sorted(
+        (run / "evidence").rglob("rejection.json"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    return files[-1] if files else None
+
+
 def latest_verify_receipt(run: Path) -> Path | None:
     files = sorted(
         (run / "evidence").rglob("verify-receipt.json"),
@@ -508,6 +632,32 @@ def make_junction(link: Path, target: Path) -> None:
         os.symlink(target, link, target_is_directory=True)
 
 
+@contextmanager
+def external_lock(
+    values: Mapping[str, str],
+    owner: Path,
+    statements: list[str],
+) -> Iterator[None]:
+    """Hold a real lock in the test parent across the worker lifetime."""
+    connection = psycopg.connect(
+        host=values["TS_DB_HOST"],
+        port=int(values["TS_DB_PORT"]),
+        user="ts_bootstrap_admin",
+        password=admin_password(owner),
+        dbname=EXPECTED_DATABASE,
+        autocommit=False,
+        application_name="t18a-test-lock",
+    )
+    try:
+        connection.execute("BEGIN")
+        for statement in statements:
+            connection.execute(statement)
+        yield
+    finally:
+        connection.rollback()
+        connection.close()
+
+
 def process_name(pid: int) -> str | None:
     if os.name == "nt":
         result = subprocess.run(
@@ -548,9 +698,7 @@ def terminate_child(pid: int, expected_name: str) -> bool:
     return True
 
 
-def terminate_and_wait(
-    pid: int, expected_name: str, timeout: float = 30.0
-) -> bool:
+def terminate_and_wait(pid: int, expected_name: str, timeout: float = 30.0) -> bool:
     """Terminate only a confirmed child, then prove it is gone."""
     if process_name(pid) is None:
         return False

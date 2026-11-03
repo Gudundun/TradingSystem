@@ -51,9 +51,7 @@ def recovery_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
                 _required(parser, case_id, "--case-id"),
             )
         elif args.command == "recovery-status":
-            value = status(
-                run_dir, _required(parser, set_id, "--set-id"), case_id
-            )
+            value = status(run_dir, _required(parser, set_id, "--set-id"), case_id)
         else:
             parser.error("unknown recovery command")
     except RecoveryError as exc:
