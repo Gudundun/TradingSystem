@@ -117,6 +117,23 @@ def test_cas_key_and_path_containment(tmp_path: Path) -> None:
             cas_object_path(root, bad)
 
 
+def test_budget_parameters_can_only_tighten_hard_limits(tmp_path: Path) -> None:
+    from trading_system.platform.recovery_contracts import (
+        MAX_ROUND_BYTES,
+        MAX_RUNTIME_BYTES,
+        check_round_budget,
+        check_runtime_budget,
+    )
+
+    with pytest.raises(ContractError):
+        check_runtime_budget(tmp_path, budget=MAX_RUNTIME_BYTES + 1)
+    with pytest.raises(ContractError):
+        check_round_budget(1, budget=MAX_ROUND_BYTES + 1)
+    check_round_budget(MAX_ROUND_BYTES)
+    with pytest.raises(ContractError):
+        check_round_budget(MAX_ROUND_BYTES + 1)
+
+
 def test_document_write_is_exclusive_and_digest_is_canonical(tmp_path: Path) -> None:
     path = tmp_path / "document.json"
     first = write_json_new(path, {"b": 2, "a": 1})
@@ -237,14 +254,18 @@ def test_manifest_completion_and_receipt_bind_exactly(tmp_path: Path) -> None:
 def test_referenced_cas_content_missing_member_or_version_is_rejected(
     tmp_path: Path,
 ) -> None:
+    import hashlib
+
     from trading_system.platform.recovery import validate_cas_contents
 
     root = tmp_path / "objects"
-    key = "sha256/ab/" + "ab" * 32
+    data = b'{"method":"x","model":{"snapshot_ref":"missing"}}'
+    digest = hashlib.sha256(data).hexdigest()
+    key = f"sha256/{digest[:2]}/{digest}"
     path = root / key
     path.parent.mkdir(parents=True)
-    path.write_bytes(b'{"method":"x","model":{"snapshot_ref":"missing"}}')
-    inventory = {key: CASObject(key=key, sha256="ab" * 32, size=path.stat().st_size)}
+    path.write_bytes(data)
+    inventory = {key: CASObject(key=key, sha256=digest, size=len(data))}
     references = [
         {
             "schema": "research",
@@ -259,17 +280,14 @@ def test_referenced_cas_content_missing_member_or_version_is_rejected(
 
 
 def test_unknown_nested_cas_reference_is_rejected() -> None:
-    from trading_system.platform.recovery import _walk_nested
+    from trading_system.platform.recovery import _collect_cas_json
 
     with pytest.raises(ContractError):
-        _walk_nested(
+        _collect_cas_json(
             {"unexpected_member": KEY},
-            schema="x",
-            table="y",
-            column="content",
-            key_path=(),
             inventory={KEY: CASObject(key=KEY, sha256="ab" * 32, size=1)},
-            references=[],
+            typed_refs=[],
+            nested_keys=[],
         )
 
 

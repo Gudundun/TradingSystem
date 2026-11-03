@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import subprocess
 import tempfile
@@ -55,6 +56,7 @@ from trading_system.platform.recovery_contracts import (
     CASInventory,
     CASObject,
     ContractError,
+    CreationIntent,
     CreationReceipt,
     DatabaseArtifact,
     EnvironmentError,
@@ -81,6 +83,7 @@ from trading_system.platform.recovery_contracts import (
     file_sha256,
     fixed_ports_for_platform,
     load_completion,
+    load_creation_intent,
     load_creation_receipt,
     load_manifest,
     load_restore_receipt,
@@ -293,6 +296,7 @@ def _run_tool_in_progress(
     operation_id: str,
     exit_fn: Callable[[int], Any],
     progress: Callable[[], bool],
+    sync_label: str = "unknown",
     timeout: int = 600,
 ) -> int:
     process = subprocess.Popen(
@@ -315,6 +319,8 @@ def _run_tool_in_progress(
             except Exception:
                 reached = False
             if reached:
+                if process.poll() is not None:
+                    raise ToolFailure("tool completed before the synchronization point")
                 _mark_boundary(
                     run_dir,
                     operation_id,
@@ -324,6 +330,7 @@ def _run_tool_in_progress(
                         "child_pid": process.pid,
                         "tool": Path(args[0]).name,
                         "application_name": application_name,
+                        "sync_label": sync_label,
                     },
                 )
                 exit_fn(17)
@@ -398,6 +405,92 @@ def _validate_cluster_path(owner: Path) -> Path:
     return resolved_cluster
 
 
+def _intent_directory(run_dir: Path) -> Path:
+    directory = control_dir(run_dir) / "creation-intents"
+    _restrict_directory(directory)
+    return directory
+
+
+def _intent_names(owner_kind: str, case_id: str | None) -> tuple[str, str]:
+    name = f"{owner_kind}-{case_id or 'source'}.json"
+    return name, name + ".consumed"
+
+
+def write_creation_intent(
+    run_dir_value: str | Path,
+    owner_kind: str,
+    case_id: str | None,
+    port: int,
+    *,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Write the pre-provision intent before the owner directory exists."""
+    values = os.environ if environ is None else environ
+    root = authorized_runtime_root(values)
+    run_dir = validate_run_dir(Path(run_dir_value), root)
+    if owner_kind not in {"source", "target"}:
+        raise ContractError("owner kind must be source or target")
+    kind: Literal["source", "target"] = cast(
+        Literal["source", "target"], owner_kind
+    )
+    owner = (
+        source_dir(run_dir)
+        if kind == "source"
+        else target_dir(run_dir, case_id or "")
+    )
+    if owner.exists() or owner.is_symlink():
+        raise ContractError("creation intent requires a new owner path")
+    active, consumed = _intent_names(kind, case_id)
+    directory = _intent_directory(run_dir)
+    if (directory / active).exists() or (directory / consumed).exists():
+        raise ContractError("creation intent already exists")
+    intent = CreationIntent(
+        intent_version="t18a.creation-intent@1",
+        run_id=run_dir.name,
+        owner_kind=kind,
+        owner=str(owner),
+        case_id=case_id,
+        port=port,
+        nonce=secrets.token_urlsafe(32),
+        created_at=_now(),
+        code_sha=git_head(),
+        intent_sha256="0" * 64,
+    )
+    digest = document_digest(intent, exclude="intent_sha256")
+    intent = intent.model_copy(update={"intent_sha256": digest})
+    write_json_new(directory / active, intent)
+    return intent.model_dump(mode="json")
+
+
+def _load_creation_intent(
+    run_dir: Path, owner_kind: str, case_id: str | None
+) -> CreationIntent:
+    active, consumed = _intent_names(owner_kind, case_id)
+    directory = control_dir(run_dir) / "creation-intents"
+    for name in (active, consumed):
+        path = directory / name
+        if path.is_file() and not path.is_symlink():
+            return load_creation_intent(path)
+    raise ContractError("pre-provision creation intent is missing")
+
+
+def _intent_matches(
+    intent: CreationIntent,
+    run_dir: Path,
+    owner_kind: str,
+    case_id: str | None,
+    owner: Path,
+    port: int,
+) -> bool:
+    return (
+        intent.run_id == run_dir.name
+        and intent.owner_kind == owner_kind
+        and intent.case_id == case_id
+        and intent.owner == str(owner)
+        and intent.port == port
+    )
+
+
 def record_creation_receipt(
     run_dir_value: str | Path,
     owner_kind: str,
@@ -419,10 +512,25 @@ def record_creation_receipt(
         owner, fixed_port=fixed_port, expected_storage_parent=owner
     )
     del storage
+    port = int(env_values["TS_DB_PORT"])
+    intent = _load_creation_intent(run_dir, kind, case_id)
+    if not _intent_matches(intent, run_dir, kind, case_id, owner, port):
+        raise IntegrityFailure("creation intent does not bind this owner and port")
     cluster = _validate_cluster_path(owner)
+    version_file = cluster / "PG_VERSION"
+    if not version_file.is_file() or version_file.is_symlink():
+        raise IntegrityFailure("cluster creation evidence is missing")
+    version_ns = version_file.stat().st_mtime_ns
+    owner_ns = owner.stat().st_ctime_ns
+    intent_ns = int(intent.created_at.timestamp() * 1_000_000_000)
+    if max(version_ns, owner_ns) + 2_000_000_000 < intent_ns:
+        raise IntegrityFailure("cluster predates the pre-provision intent")
+    provisioned_at = datetime.fromtimestamp(
+        max(version_ns, owner_ns) / 1_000_000_000, UTC
+    )
     admin_db = ConnectionSpec(
         host=env_values["TS_DB_HOST"],
-        port=int(env_values["TS_DB_PORT"]),
+        port=port,
         user=ADMIN_ROLE,
         password=_admin_password(owner),
         database=EXPECTED_DATABASE,
@@ -431,6 +539,19 @@ def record_creation_receipt(
     with _connect(admin_db) as connection:
         identity = _server_identity(connection, cluster, ADMIN_ROLE)
         revision = _revision_or_empty(connection)
+        if path.exists():
+            old = load_creation_receipt(path)
+            if (
+                old.run_id != run_dir.name
+                or old.owner_kind != kind
+                or old.case_id != case_id
+                or old.cluster != str(cluster)
+                or old.system_identifier != identity["system_identifier"]
+                or old.port != identity["port"]
+                or old.intent_sha256 != intent.intent_sha256
+            ):
+                raise ContractError("creation receipt already binds different identity")
+            return old.model_dump(mode="json")
         receipt = CreationReceipt(
             receipt_version="t18a.creation@1",
             run_id=run_dir.name,
@@ -445,17 +566,24 @@ def record_creation_receipt(
             revision=revision,
             created_at=_now(),
             code_sha=git_head(),
+            intent_sha256=intent.intent_sha256,
+            provisioned_at=provisioned_at,
+            provision_evidence={
+                "pg_version_mtime_ns": str(version_ns),
+                "pg_version_size": str(version_file.stat().st_size),
+                "owner_ctime_ns": str(owner_ns),
+                "intent_nonce": intent.nonce,
+            },
             receipt_sha256="0" * 64,
         )
         digest = document_digest(receipt, exclude="receipt_sha256")
         receipt = receipt.model_copy(update={"receipt_sha256": digest})
-        if path.exists():
-            old = load_creation_receipt(path)
-            if old != receipt:
-                raise ContractError("creation receipt already binds different identity")
-        else:
-            write_json_new(path, receipt)
-            os.chmod(path, 0o600)
+        write_json_new(path, receipt)
+        os.chmod(path, 0o600)
+    active, consumed = _intent_names(kind, case_id)
+    directory = control_dir(run_dir) / "creation-intents"
+    if (directory / active).is_file():
+        os.replace(directory / active, directory / consumed)
     return receipt.model_dump(mode="json")
 
 
@@ -485,8 +613,29 @@ def _verify_creation(
         or receipt.database != target.spec.database
         or receipt.port != target.spec.port
         or receipt.db_user != ADMIN_ROLE
+        or receipt.intent_sha256 == "0" * 64
+        or receipt.provisioned_at is None
+        or not receipt.provision_evidence
     ):
         raise IntegrityFailure("creation receipt does not bind this runtime owner")
+    intent = _load_creation_intent(run_dir, owner_kind, case_id)
+    if (
+        not _intent_matches(
+            intent, run_dir, owner_kind, case_id, target.owner_dir, target.spec.port
+        )
+        or intent.intent_sha256 != receipt.intent_sha256
+        or intent.created_at.timestamp() - 2 > receipt.provisioned_at.timestamp()
+    ):
+        raise IntegrityFailure("creation receipt lacks a valid pre-provision intent")
+    version_file = target.cluster_dir / "PG_VERSION"
+    if (
+        not version_file.is_file()
+        or str(version_file.stat().st_mtime_ns)
+        != receipt.provision_evidence.get("pg_version_mtime_ns")
+        or str(version_file.stat().st_size)
+        != receipt.provision_evidence.get("pg_version_size")
+    ):
+        raise IntegrityFailure("creation receipt provision evidence changed")
     with _connect(target.admin_db) as connection:
         identity = _server_identity(connection, target.cluster_dir, ADMIN_ROLE)
         revision = _revision_or_empty(connection)
@@ -604,6 +753,7 @@ def _identity_document(
     revision: str,
 ) -> SourceIdentity:
     identity = _server_identity(connection, target.cluster_dir, expected_user)
+    size = connection.execute("SELECT pg_database_size(current_database())").fetchone()
     return SourceIdentity(
         environment="TEST",
         database=identity["database"],
@@ -614,6 +764,7 @@ def _identity_document(
         port=identity["port"],
         revision=revision,
         code_sha=code_sha,
+        database_bytes=int(size[0]) if size is not None else 0,
     )
 
 
@@ -997,7 +1148,7 @@ def _check_known_schemas(connection: Any) -> None:
     public_objects = connection.execute(
         """
         SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S')
+        WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S','f','c')
         ORDER BY c.relname
         """
     ).fetchall()
@@ -1027,7 +1178,7 @@ def schema_inventory(connection: Any) -> dict[str, Any]:
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname NOT IN ('pg_catalog','information_schema')
           AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'
-          AND c.relkind IN ('r','p','v','m','S')
+          AND c.relkind IN ('r','p','v','m','S','f','c')
         ORDER BY n.nspname, c.relname
         """,
     )
@@ -1046,7 +1197,7 @@ def schema_inventory(connection: Any) -> dict[str, Any]:
         LEFT JOIN pg_attrdef d ON d.adrelid=a.attrelid AND d.adnum=a.attnum
         LEFT JOIN pg_collation co ON co.oid=a.attcollation
         WHERE a.attnum > 0 AND NOT a.attisdropped
-          AND c.relkind IN ('r','p','v','m')
+          AND c.relkind IN ('r','p','v','m','f','c')
           AND n.nspname NOT IN ('pg_catalog','information_schema')
           AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'
         ORDER BY n.nspname, c.relname, a.attnum
@@ -1124,6 +1275,21 @@ def schema_inventory(connection: Any) -> dict[str, Any]:
         ORDER BY n.nspname, c.relname
         """,
     )
+    types = _table_rows(
+        connection,
+        """
+        SELECT n.nspname AS schema, t.typname AS name, t.typtype AS kind,
+               t.typcategory AS category, t.typrelid AS relation_oid,
+               t.typelem AS element_oid, pg_get_userbyid(t.typowner) AS owner,
+               t.typacl::text AS acl
+        FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
+        WHERE n.nspname NOT IN ('pg_catalog','information_schema')
+          AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'
+          AND t.typelem=0 AND t.typtype IN ('b','c','d','e','r','m')
+          AND t.typname NOT LIKE '\\_%'
+        ORDER BY n.nspname, t.typname
+        """,
+    )
     return {
         "schemas": schemas,
         "relations": relations,
@@ -1133,6 +1299,7 @@ def schema_inventory(connection: Any) -> dict[str, Any]:
         "triggers": triggers,
         "routines": routines,
         "views": views,
+        "types": types,
     }
 
 
@@ -1371,15 +1538,24 @@ def _resolve_typed_refs(connection: Any, references: Sequence[tuple[str, str]]) 
     known = _known_versions(connection, sorted(candidates))
     for object_id, version in references:
         base = REF_SUFFIX.sub("", object_id)
-        versions = known.get(object_id, set())
-        if not versions and base != object_id:
-            versions = known.get(base, set())
-        if versions:
-            if version not in versions:
+        exact_versions = known.get(object_id, set())
+        if exact_versions:
+            if version not in exact_versions:
                 raise IntegrityFailure(
                     f"typed reference version does not exist: {object_id}@{version} "
-                    f"known={sorted(versions)}"
+                    f"known={sorted(exact_versions)}"
                 )
+            continue
+        if base != object_id:
+            base_versions = known.get(base, set())
+            if not base_versions:
+                raise IntegrityFailure("typed reference member parent does not exist")
+            if version not in base_versions:
+                raise IntegrityFailure(
+                    f"typed reference version does not exist: {base}@{version} "
+                    f"known={sorted(base_versions)}"
+                )
+            _verify_member_ref(connection, object_id, base, version)
             continue
         if (
             base.startswith(LOGICAL_REF_PREFIXES)
@@ -1399,24 +1575,8 @@ def _schema_for(
     return CAS_CONTENT_SCHEMAS.get(column)
 
 
-def _validate_typed_object(
-    connection: Any,
-    column: tuple[str, str, str],
-    content: Any,
-    raw: bytes,
-    key: str,
-    inventory: Mapping[str, CASObject],
-) -> None:
+def _validate_snapshot_shape(column: tuple[str, str, str], content: Any) -> None:
     schema = CAS_CONTENT_SCHEMAS[column]
-    kind = schema["kind"]
-    if kind == "pdf":
-        if not raw.startswith(b"%PDF-") or not raw.rstrip().endswith(b"%%EOF"):
-            raise IntegrityFailure("referenced PDF envelope is invalid")
-        return
-    if kind == "text":
-        if not raw.strip():
-            raise IntegrityFailure("referenced text object is empty")
-        return
     if not isinstance(content, dict):
         raise IntegrityFailure("referenced snapshot is not a JSON object")
     missing = set(schema["required"]) - set(content)
@@ -1451,7 +1611,9 @@ def _validate_typed_object(
             raise IntegrityFailure("display self hash mismatch")
     if column == ("research", "snapshots", "content_key"):
         model = content.get("model")
-        if not isinstance(model, dict) or not {
+        if not isinstance(content.get("method"), str) or not isinstance(model, dict):
+            raise IntegrityFailure("research snapshot method/model is incomplete")
+        if not {
             "snapshot_ref",
             "snapshot_hash",
             "model_request_id",
@@ -1460,13 +1622,166 @@ def _validate_typed_object(
             "response",
         } <= set(model):
             raise IntegrityFailure("research snapshot model members are incomplete")
+        if not isinstance(model.get("input"), dict) or not isinstance(
+            model.get("response"), dict
+        ):
+            raise IntegrityFailure("research snapshot model input/response is invalid")
+    if column == ("pcr", "snapshots", "content_key"):
+        pcr_command = content.get("command")
+        candidate = content.get("candidate")
+        market = content.get("market")
+        policy = content.get("policy")
+        state = content.get("state")
+        if not (
+            isinstance(pcr_command, dict)
+            and isinstance(candidate, dict)
+            and isinstance(market, dict)
+            and isinstance(policy, dict)
+            and isinstance(state, dict)
+        ):
+            raise IntegrityFailure("pcr snapshot members are incomplete")
+        if not {
+            "contract_version",
+            "candidate_ref",
+            "market_ref",
+            "state_ref",
+            "plan_id",
+            "method",
+            "expected_base_version",
+            "policy_snapshot_ref",
+            "as_of",
+        } <= set(pcr_command):
+            raise IntegrityFailure("pcr snapshot command is incomplete")
+        if not {"candidate_ref", "decision_ref"} <= set(candidate):
+            raise IntegrityFailure("pcr snapshot candidate is incomplete")
+        if not {"snapshot", "snapshot_ref"} <= set(market):
+            raise IntegrityFailure("pcr snapshot market is incomplete")
+        if not {"policy_snapshot_ref", "policy_version_ref"} <= set(policy):
+            raise IntegrityFailure("pcr snapshot policy is incomplete")
+        if not {"state_ref", "portfolio_run_id", "ledger_event_ids"} <= set(state):
+            raise IntegrityFailure("pcr snapshot state is incomplete")
+    if column == ("decision", "snapshots", "content_key"):
+        decision_command = content.get("command")
+        thesis = content.get("thesis")
+        policy = content.get("policy")
+        if not (
+            isinstance(decision_command, dict)
+            and isinstance(thesis, dict)
+            and isinstance(policy, dict)
+        ):
+            raise IntegrityFailure("decision snapshot members are incomplete")
+        if not {"candidate", "decision_id", "thesis_ref"} <= set(decision_command):
+            raise IntegrityFailure("decision snapshot command is incomplete")
+        if not {"assessment_ref", "contract_version", "hypothesis"} <= set(thesis):
+            raise IntegrityFailure("decision snapshot thesis is incomplete")
+        if not {"method", "policy_snapshot_ref", "policy_version"} <= set(policy):
+            raise IntegrityFailure("decision snapshot policy is incomplete")
+    if column == ("thesis", "snapshots", "content_key"):
+        thesis_command = content.get("command")
+        inspection = content.get("inspection")
+        if not (isinstance(thesis_command, dict) and isinstance(inspection, dict)):
+            raise IntegrityFailure("thesis snapshot members are incomplete")
+        if not {
+            "assessment_ref",
+            "basis_refs",
+            "hypothesis",
+            "thesis_id",
+        } <= set(thesis_command):
+            raise IntegrityFailure("thesis snapshot command is incomplete")
+        if not {"actual_consumption", "assessment_ref", "authority"} <= set(inspection):
+            raise IntegrityFailure("thesis snapshot inspection is incomplete")
+    if column == ("thesis", "valuation_inputs", "content_key"):
+        if not isinstance(content.get("command"), dict):
+            raise IntegrityFailure("valuation input command is incomplete")
+    if column == ("de", "market_versions", "record_key"):
+        if not isinstance(content.get("data"), dict) or not isinstance(
+            content.get("provenance"), dict
+        ):
+            raise IntegrityFailure("market record data/provenance is incomplete")
+    if column == ("de", "opening_observations", "record_key"):
+        for member in ("instrument_ref", "rule_ref", "calendar_ref"):
+            ref = content.get(member)
+            if not isinstance(ref, dict) or set(ref) != {"object_id", "version"}:
+                raise IntegrityFailure("opening observation typed ref is incomplete")
+    if column == ("governance", "contexts", "content_key"):
+        ref = content.get("subject_ref")
+        if not isinstance(ref, dict) or set(ref) != {"object_id", "version"}:
+            raise IntegrityFailure("governance context subject ref is incomplete")
     if column == ("governance", "snapshots", "content_key"):
         parameter_key = content.get("parameter_key")
         parameter_hash = content.get("parameter_hash")
-        if not isinstance(parameter_key, str) or parameter_key not in inventory:
-            raise IntegrityFailure("governance snapshot parameter object is missing")
-        if inventory[parameter_key].sha256 != parameter_hash:
-            raise IntegrityFailure("governance snapshot parameter hash mismatch")
+        if not isinstance(parameter_key, str) or not isinstance(parameter_hash, str):
+            raise IntegrityFailure("governance snapshot parameter fields are incomplete")
+
+
+def _validate_snapshot_row(
+    connection: Any,
+    column: tuple[str, str, str],
+    content: Any,
+    key: str,
+    inventory: Mapping[str, CASObject],
+) -> None:
+    if connection is None:
+        return
+    if column == ("model", "runs", "snapshot_ref"):
+        row = connection.execute(
+            "SELECT snapshot_hash FROM model.runs WHERE snapshot_ref=%s", (key,)
+        ).fetchone()
+        if row is None or str(row[0]) != inventory[key].sha256:
+            raise IntegrityFailure("model run snapshot binding mismatch")
+    if column == ("research", "snapshots", "content_key"):
+        row = connection.execute(
+            "SELECT model_request_id FROM research.snapshots WHERE content_key=%s", (key,)
+        ).fetchone()
+        if row is None:
+            raise IntegrityFailure("research snapshot row is missing")
+        model = content["model"]
+        if model.get("model_request_id") != str(row[0]):
+            raise IntegrityFailure("research snapshot model request mismatch")
+        model_row = connection.execute(
+            "SELECT snapshot_ref, snapshot_hash FROM model.runs WHERE id=%s", (row[0],)
+        ).fetchone()
+        if (
+            model_row is None
+            or model.get("snapshot_ref") != str(model_row[0])
+            or model.get("snapshot_hash") != str(model_row[1])
+        ):
+            raise IntegrityFailure("research snapshot model content mismatch")
+    if column == ("pcr", "snapshots", "content_key"):
+        row = connection.execute(
+            "SELECT plan_id FROM pcr.snapshots WHERE content_key=%s", (key,)
+        ).fetchone()
+        if row is None or content["command"].get("plan_id") != str(row[0]):
+            raise IntegrityFailure("pcr snapshot plan binding mismatch")
+    if column == ("decision", "snapshots", "content_key"):
+        row = connection.execute(
+            "SELECT id FROM decision.snapshots WHERE content_key=%s", (key,)
+        ).fetchone()
+        if row is None or content["command"].get("decision_id") != str(row[0]):
+            raise IntegrityFailure("decision snapshot identity mismatch")
+    if column == ("thesis", "snapshots", "content_key"):
+        row = connection.execute(
+            "SELECT thesis_id FROM thesis.snapshots WHERE content_key=%s", (key,)
+        ).fetchone()
+        if row is None or content["command"].get("thesis_id") != str(row[0]):
+            raise IntegrityFailure("thesis snapshot identity mismatch")
+    if column == ("approval", "displays", "content_key"):
+        row = connection.execute(
+            "SELECT display_hash, plan_hash FROM approval.displays WHERE content_key=%s",
+            (key,),
+        ).fetchone()
+        if (
+            row is None
+            or str(row[0]) != content.get("display_hash")
+            or str(row[1]) != content.get("plan_hash")
+        ):
+            raise IntegrityFailure("display row binding mismatch")
+    if column == ("de", "market_versions", "record_key"):
+        row = connection.execute(
+            "SELECT content FROM de.market_versions WHERE record_key=%s", (key,)
+        ).fetchone()
+        if row is None or row[0] != content:
+            raise IntegrityFailure("market record row content mismatch")
     if column == ("governance", "versions", "parameter_key"):
         row = connection.execute(
             "SELECT family FROM governance.versions WHERE parameter_key=%s", (key,)
@@ -1476,19 +1791,43 @@ def _validate_typed_object(
         required = GOVERNANCE_PARAMETER_REQUIRED.get(str(row[0]))
         if required is None or not required <= set(content):
             raise IntegrityFailure("governance parameter members are incomplete")
-    del raw, key
+    if column == ("governance", "snapshots", "content_key"):
+        parameter_key = content.get("parameter_key")
+        parameter_hash = content.get("parameter_hash")
+        if not isinstance(parameter_key, str) or parameter_key not in inventory:
+            raise IntegrityFailure("governance snapshot parameter object is missing")
+        if inventory[parameter_key].sha256 != parameter_hash:
+            raise IntegrityFailure("governance snapshot parameter hash mismatch")
 
 
-def _walk_cas_json(
+def _validate_typed_object(
+    connection: Any,
+    column: tuple[str, str, str],
+    content: Any,
+    raw: bytes,
+    key: str,
+    inventory: Mapping[str, CASObject],
+) -> None:
+    schema = CAS_CONTENT_SCHEMAS[column]
+    kind = schema["kind"]
+    if kind == "pdf":
+        if not raw.startswith(b"%PDF-") or not raw.rstrip().endswith(b"%%EOF"):
+            raise IntegrityFailure("referenced PDF envelope is invalid")
+        return
+    if kind == "text":
+        if not raw.strip():
+            raise IntegrityFailure("referenced text object is empty")
+        return
+    _validate_snapshot_shape(column, content)
+    _validate_snapshot_row(connection, column, content, key, inventory)
+
+
+def _collect_cas_json(
     value: Any,
     *,
-    key_path: tuple[str, ...],
     inventory: Mapping[str, CASObject],
-    connection: Any,
     typed_refs: list[tuple[str, str]],
-    visited: set[str],
-    cas_path: Path,
-    column: tuple[str, str, str] | None,
+    nested_keys: list[str],
 ) -> None:
     if isinstance(value, dict):
         if set(value) == {"object_id", "version"} and isinstance(value["object_id"], str):
@@ -1500,76 +1839,59 @@ def _walk_cas_json(
                     raise ContractError("unknown nested CAS reference member")
                 if item not in inventory:
                     raise IntegrityFailure("nested CAS reference is missing")
-                _walk_cas_object(
-                    item,
-                    column=None,
-                    inventory=inventory,
-                    connection=connection,
-                    typed_refs=typed_refs,
-                    visited=visited,
-                    cas_path=cas_path,
-                )
+                nested_keys.append(item)
             else:
-                _walk_cas_json(
+                _collect_cas_json(
                     item,
-                    key_path=(*key_path, member),
                     inventory=inventory,
-                    connection=connection,
                     typed_refs=typed_refs,
-                    visited=visited,
-                    cas_path=cas_path,
-                    column=column,
+                    nested_keys=nested_keys,
                 )
     elif isinstance(value, list):
         for item in value:
             if isinstance(item, str) and CAS_KEY.fullmatch(item) is not None:
                 raise ContractError("bare list CAS reference is unknown structure")
-            _walk_cas_json(
+            _collect_cas_json(
                 item,
-                key_path=key_path,
                 inventory=inventory,
-                connection=connection,
                 typed_refs=typed_refs,
-                visited=visited,
-                cas_path=cas_path,
-                column=column,
+                nested_keys=nested_keys,
             )
 
 
-def _walk_cas_object(
-    key: str,
-    *,
-    column: tuple[str, str, str] | None,
-    inventory: Mapping[str, CASObject],
-    connection: Any,
-    typed_refs: list[tuple[str, str]],
-    visited: set[str],
-    cas_path: Path,
+def _verify_member_ref(
+    connection: Any, object_id: str, base: str, version: str
 ) -> None:
-    if key in visited:
+    claim = re.search(r":claim:(\d+)\Z", object_id)
+    if claim is not None:
+        row = connection.execute(
+            "SELECT content FROM research.assessments WHERE id=%s", (base,)
+        ).fetchone()
+        if row is None or version != "1":
+            raise IntegrityFailure("claim member parent is missing")
+        claims = row[0].get("claims") if isinstance(row[0], dict) else None
+        if not isinstance(claims, list) or int(claim.group(1)) >= len(claims):
+            raise IntegrityFailure("claim member does not exist")
         return
-    visited.add(key)
-    if key not in inventory:
-        raise IntegrityFailure("referenced CAS object is missing")
-    raw = _cas_bytes(cas_path, key)
-    try:
-        content: Any = json.loads(raw)
-    except UnicodeDecodeError, json.JSONDecodeError:
-        if column is not None:
-            _validate_typed_object(connection, column, None, raw, key, inventory)
+    request = re.search(r":request:(\d+)\Z", object_id)
+    if request is not None:
+        row = connection.execute(
+            "SELECT content FROM research.assessments WHERE id=%s", (base,)
+        ).fetchone()
+        if row is None or version != "1":
+            raise IntegrityFailure("request member parent is missing")
+        requests = row[0].get("requests") if isinstance(row[0], dict) else None
+        if not isinstance(requests, list) or int(request.group(1)) >= len(requests):
+            raise IntegrityFailure("request member does not exist")
         return
-    if column is not None:
-        _validate_typed_object(connection, column, content, raw, key, inventory)
-    _walk_cas_json(
-        content,
-        key_path=(),
-        inventory=inventory,
-        connection=connection,
-        typed_refs=typed_refs,
-        visited=visited,
-        cas_path=cas_path,
-        column=column,
-    )
+    if object_id.endswith(":proposal"):
+        row = connection.execute(
+            "SELECT 1 FROM decision.proposals WHERE decision_id=%s", (base,)
+        ).fetchone()
+        if row is None or version != "1":
+            raise IntegrityFailure("proposal member does not exist")
+        return
+    raise ContractError("unknown typed reference suffix")
 
 
 def validate_cas_contents(
@@ -1578,26 +1900,45 @@ def validate_cas_contents(
     inventory: Mapping[str, CASObject],
     references: Sequence[Mapping[str, str]],
 ) -> dict[str, Any]:
-    columns: dict[str, tuple[str, str, str]] = {}
+    columns_by_key: dict[str, set[tuple[str, str, str]]] = {}
     for item in references:
         if item.get("member"):
             continue
         column = (item["schema"], item["table"], item["column"])
         if column not in CAS_CONTENT_SCHEMAS:
             raise ContractError("unknown referenced CAS structure")
-        columns[item["key"]] = column
+        columns_by_key.setdefault(item["key"], set()).add(column)
+    parsed: dict[str, tuple[bytes, Any]] = {}
     typed_refs: list[tuple[str, str]] = []
     visited: set[str] = set()
-    for key in sorted(inventory):
-        _walk_cas_object(
-            key,
-            column=columns.get(key),
+
+    def scan(key: str) -> None:
+        if key in visited:
+            return
+        visited.add(key)
+        raw = _cas_bytes(cas_path, key)
+        try:
+            content: Any = json.loads(raw)
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            parsed[key] = (raw, None)
+            return
+        parsed[key] = (raw, content)
+        nested: list[str] = []
+        _collect_cas_json(
+            content,
             inventory=inventory,
-            connection=connection,
             typed_refs=typed_refs,
-            visited=visited,
-            cas_path=cas_path,
+            nested_keys=nested,
         )
+        for child in nested:
+            scan(child)
+
+    for key in sorted(inventory):
+        scan(key)
+    for key, columns in columns_by_key.items():
+        raw, content = parsed[key]
+        for column in columns:
+            _validate_typed_object(connection, column, content, raw, key, inventory)
     typed_count = _resolve_typed_refs(connection, typed_refs)
     return {
         "objects": len(visited),
@@ -1606,7 +1947,11 @@ def validate_cas_contents(
         "content_sha256": canonical_digest(
             {
                 "objects": sorted(visited),
-                "columns": [{"key": key, "column": list(columns[key])} for key in sorted(columns)],
+                "columns": [
+                    {"key": key, "column": list(column)}
+                    for key, columns in sorted(columns_by_key.items())
+                    for column in sorted(columns)
+                ],
             }
         ),
     }
@@ -1818,6 +2163,8 @@ def _stage_log(
     except BaseException as exc:
         error_category = getattr(exc, "category", type(exc).__name__)
         exit_code = 1
+        ended = _now()
+        failure_summary = {"failure": error_category}
         _write_log(
             log_path,
             [
@@ -1825,13 +2172,28 @@ def _stage_log(
                 {
                     "stage": name,
                     "event": "END",
-                    "at": _iso(_now()),
+                    "at": _iso(ended),
                     "exit_code": exit_code,
                     "error_category": error_category,
-                    "summary": {"detail": _redact(str(exc), passwords)},
+                    "summary": {
+                        "detail": _redact(str(exc), passwords),
+                        **failure_summary,
+                    },
                 },
             ],
         )
+        try:
+            cast(Any, exc).stage_record = StageRecord(
+                name=name,
+                started_at=started,
+                ended_at=ended,
+                exit_code=exit_code,
+                error_category=error_category,
+                evidence_sha256=file_sha256(log_path),
+                summary=failure_summary,
+            )
+        except Exception:
+            pass
         raise
     finally:
         if error_category is None:
@@ -1934,7 +2296,13 @@ def backup(
     values = os.environ if environ is None else environ
     root = authorized_runtime_root(values)
     run_dir = validate_run_dir(Path(run_dir_value), root)
+    if runtime_budget > MAX_RUNTIME_BYTES or round_budget > MAX_ROUND_BYTES:
+        raise ContractError("budget cannot exceed the authorized hard limit")
     operation_id = str(uuid4())
+    try:
+        code_sha = git_head()
+    except Exception:
+        code_sha = "0" * 40
     try:
         return _backup_impl(
             run_dir,
@@ -1948,10 +2316,24 @@ def backup(
         )
     except RecoveryError as exc:
         exc.operation_id = operation_id
-        _record_rejection(run_dir, operation_id, "BACKUP", exc)
+        _record_rejection(
+            run_dir,
+            operation_id,
+            "BACKUP",
+            exc,
+            code_sha=code_sha,
+            set_id=set_id,
+        )
         raise
     except Exception as exc:
-        _record_rejection(run_dir, operation_id, "BACKUP", exc)
+        _record_rejection(
+            run_dir,
+            operation_id,
+            "BACKUP",
+            exc,
+            code_sha=code_sha,
+            set_id=set_id,
+        )
         raise
 
 
@@ -2019,11 +2401,13 @@ def _backup_impl(
             stages.append(isolation_stage.record)
             objects, total = _cas_inventory(cas_source)
             db_size = int(identity_stage.summary["database_bytes"])
-            check_round_budget(db_size + total, budget=round_budget)
+            check_round_budget(db_size, budget=round_budget)
+            check_round_budget(total, budget=round_budget)
             if usage + db_size + total + 8 * 1024 * 1024 > runtime_budget:
                 raise ContractError("runtime budget cannot reserve the backup")
             _verify_creation_on(admin, source, receipt)
             with _connect(source.admin_db) as app_admin:
+                _verify_creation_on(app_admin, source, receipt)
                 backup_password = _create_read_role(admin, app_admin, BACKUP_ROLE)
             _write_control(
                 run_dir,
@@ -2082,9 +2466,10 @@ def _backup_impl(
         stages.append(dump_stage.record)
         _fault(fault, "AFTER_DUMP", run_dir, operation_id, dump_stage.summary, exit_fn)
         dump_size = int(dump_stage.summary["size"])
-        check_round_budget(dump_size + total, budget=round_budget)
         if usage + dump_size + total + 8 * 1024 * 1024 > runtime_budget:
             raise ContractError("runtime budget exceeded after dump")
+        if directory_usage(root) + total + 8 * 1024 * 1024 > runtime_budget:
+            raise ContractError("runtime budget cannot reserve CAS copy")
         cas_stage = _stage_log(
             run_dir,
             operation_id,
@@ -2179,7 +2564,7 @@ def _backup_impl(
         )
         manifest_path = set_path / "manifest.json"
         write_json_new(manifest_path, manifest)
-        if usage + dump_size + total + 8 * 1024 * 1024 > runtime_budget:
+        if directory_usage(root) + 8 * 1024 * 1024 > runtime_budget:
             raise ContractError("runtime budget exceeded before publication")
         publish_stage = _stage_log(
             run_dir,
@@ -2264,20 +2649,30 @@ def _dump_stage(
         source.spec.database,
     ]
     if fault == "DURING_DUMP":
-        code = _run_tool_in_progress(
-            args,
-            environment=os.environ,
-            log_path=log_path,
-            passwords=(backup_password,),
-            read_only=True,
-            application_name="t18a-pg-dump",
-            fault=fault,
-            boundary="DURING_DUMP",
-            run_dir=run_dir,
-            operation_id=operation_id,
-            exit_fn=exit_fn,
-            progress=lambda: temporary.exists() and temporary.stat().st_size > 0,
-        )
+        with _connect(source.admin_db, autocommit=False) as lock_connection:
+            lock_connection.execute("BEGIN")
+            lock_connection.execute("LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE")
+            with _connect(source.admin_db, autocommit=True) as progress_connection:
+                code = _run_tool_in_progress(
+                    args,
+                    environment=os.environ,
+                    log_path=log_path,
+                    passwords=(backup_password,),
+                    read_only=True,
+                    application_name="t18a-pg-dump",
+                    fault=fault,
+                    boundary="DURING_DUMP",
+                    run_dir=run_dir,
+                    operation_id=operation_id,
+                    exit_fn=exit_fn,
+                    sync_label="lock_wait",
+                    progress=lambda: progress_connection.execute(
+                        "SELECT 1 FROM pg_stat_activity "
+                        "WHERE application_name='t18a-pg-dump' "
+                        "AND state='active' AND wait_event_type='Lock'"
+                    ).fetchone()
+                    is not None,
+                )
     else:
         code = _run_tool(
             args,
@@ -2296,7 +2691,6 @@ def _dump_stage(
         os.close(descriptor)
     digest = file_sha256(temporary)
     size = temporary.stat().st_size
-    check_round_budget(size, budget=round_budget)
     os.replace(temporary, final)
     return {"file": final.name, "sha256": digest, "size": size, "returncode": code}
 
@@ -2437,15 +2831,34 @@ def _write_completion(
     write_json_new(set_path / "completion.json", marker)
 
 
-def _record_rejection(run_dir: Path, operation_id: str, operation: str, exc: BaseException) -> None:
+def _record_rejection(
+    run_dir: Path,
+    operation_id: str,
+    operation: str,
+    exc: BaseException,
+    *,
+    code_sha: str,
+    set_id: str | None = None,
+    case_id: str | None = None,
+    stage: str | None = None,
+) -> None:
     try:
         directory = evidence_dir(run_dir, operation_id)
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        record = getattr(exc, "stage_record", None)
+        if stage is None and isinstance(record, StageRecord):
+            stage = record.name
         write_json_new(
             directory / "rejection.json",
             {
+                "rejection_version": "t18a.rejection@1",
                 "operation": operation,
                 "operation_id": operation_id,
+                "run_id": run_dir.name,
+                "set_id": set_id,
+                "case_id": case_id,
+                "stage": stage,
+                "code_sha": code_sha,
                 "at": _iso(_now()),
                 "category": getattr(exc, "category", type(exc).__name__),
                 "error_type": type(exc).__name__,
@@ -2470,7 +2883,13 @@ def restore(
     values = os.environ if environ is None else environ
     root = authorized_runtime_root(values)
     run_dir = validate_run_dir(Path(run_dir_value), root)
+    if runtime_budget > MAX_RUNTIME_BYTES or round_budget > MAX_ROUND_BYTES:
+        raise ContractError("budget cannot exceed the authorized hard limit")
     operation_id = str(uuid4())
+    try:
+        code_sha = git_head()
+    except Exception:
+        code_sha = "0" * 40
     try:
         return _restore_impl(
             run_dir,
@@ -2485,10 +2904,26 @@ def restore(
         )
     except RecoveryError as exc:
         exc.operation_id = operation_id
-        _record_rejection(run_dir, operation_id, "RESTORE", exc)
+        _record_rejection(
+            run_dir,
+            operation_id,
+            "RESTORE",
+            exc,
+            code_sha=code_sha,
+            set_id=set_id,
+            case_id=case_id,
+        )
         raise
     except Exception as exc:
-        _record_rejection(run_dir, operation_id, "RESTORE", exc)
+        _record_rejection(
+            run_dir,
+            operation_id,
+            "RESTORE",
+            exc,
+            code_sha=code_sha,
+            set_id=set_id,
+            case_id=case_id,
+        )
         raise
 
 
@@ -2512,9 +2947,14 @@ def _restore_impl(
         raise ContractError("RecoverySet identity does not match its directory")
     load_completion(set_path / "completion.json", manifest)
     _verify_set_members(set_path, manifest)
-    check_round_budget(manifest.database.size + manifest.cas.total_bytes, budget=round_budget)
+    check_round_budget(manifest.source.database_bytes, budget=round_budget)
+    check_round_budget(manifest.cas.total_bytes, budget=round_budget)
     usage = directory_usage(root)
-    if usage + manifest.database.size + manifest.cas.total_bytes + 8 * 1024 * 1024 > runtime_budget:
+    source_db_bytes = max(
+        manifest.source.database_bytes, manifest.database.size * 4
+    )
+    reserve = source_db_bytes * 2 + manifest.cas.total_bytes * 2 + 128 * 1024 * 1024
+    if usage + reserve > runtime_budget:
         raise ContractError("runtime budget cannot reserve the restore")
     target = target_dir(run_dir, case_id)
     if not target.is_dir():
@@ -2566,7 +3006,9 @@ def _restore_impl(
             ).fetchone()
             if locked != (False,):
                 raise IntegrityFailure("target application role can still log in")
-            _require_no_other_sessions(admin)
+            _require_no_other_sessions(
+                admin, {_backend_pid(admin), _backend_pid(admin_db)}
+            )
             _require_empty_target(admin_db)
             _require_empty_target_cas(target_spec.storage_root)
         validation = _stage_log(
@@ -2629,6 +3071,7 @@ def _restore_impl(
         stages.append(cas_stage.record)
         _verify_creation_on(admin, target_spec, receipt)
         with _connect(target_spec.admin_db) as app_admin:
+            _verify_creation_on(app_admin, target_spec, receipt)
             verify_password = _create_read_role(admin, app_admin, VERIFY_ROLE)
         _write_control(
             target,
@@ -2646,7 +3089,7 @@ def _restore_impl(
         ).fetchone()
         if locked != (False,):
             raise IntegrityFailure("restored application role can still log in")
-        _require_no_other_sessions(admin)
+        _require_no_other_sessions(admin, {_backend_pid(admin)})
         role_stage = _stage_log(
             run_dir,
             operation_id,
@@ -2667,8 +3110,9 @@ def _restore_impl(
                 admin_db.execute("SELECT pg_database_size(current_database())").fetchone()[0]
             )
             _, target_cas_total = _cas_inventory(cas_root(target_spec.storage_root))
-            check_round_budget(target_db_size + target_cas_total, budget=round_budget)
-            if usage + target_db_size + target_cas_total + 8 * 1024 * 1024 > runtime_budget:
+            check_round_budget(target_db_size, budget=round_budget)
+            check_round_budget(target_cas_total, budget=round_budget)
+            if directory_usage(root) > runtime_budget:
                 raise ContractError("runtime budget exceeded after restore")
     if restored_identity.revision != manifest.source.revision:
         raise IntegrityFailure("restored schema revision differs from the source")
@@ -2805,15 +3249,21 @@ def _restore_impl(
     }
 
 
-def _require_no_other_sessions(admin: Any) -> None:
+def _backend_pid(connection: Any) -> int:
+    row = connection.execute("SELECT pg_backend_pid()").fetchone()
+    if row is None:
+        raise IntegrityFailure("database backend identity is unavailable")
+    return int(row[0])
+
+
+def _require_no_other_sessions(admin: Any, allowed_pids: set[int]) -> None:
     rows = admin.execute(
         """
         SELECT pid, usename, state FROM pg_stat_activity
         WHERE backend_type='client backend'
-          AND pid <> pg_backend_pid()
-          AND usename <> %s
+          AND NOT (pid = ANY(%s))
         """,
-        (ADMIN_ROLE,),
+        (sorted(allowed_pids),),
     ).fetchall()
     if rows:
         raise SessionFailure("target has an existing client session")
@@ -2836,7 +3286,7 @@ def _require_empty_target(admin: Any) -> None:
         """
         SELECT c.relname FROM pg_class c
         JOIN pg_namespace n ON n.oid=c.relnamespace
-        WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S','f')
+        WHERE n.nspname='public' AND c.relkind IN ('r','p','v','m','S','f','c')
         """
     ).fetchall()
     if relations:
@@ -2853,8 +3303,8 @@ def _require_empty_target(admin: Any) -> None:
         """
         SELECT t.typname FROM pg_type t
         JOIN pg_namespace n ON n.oid=t.typnamespace
-        WHERE n.nspname='public' AND t.typrelid=0 AND t.typelem=0
-          AND t.typtype IN ('b','d','e','r','m')
+        WHERE n.nspname='public' AND t.typelem=0
+          AND t.typtype IN ('b','c','d','e','r','m')
         """
     ).fetchall()
     if types:
@@ -2910,26 +3360,33 @@ def _restore_db_stage(
         str(set_path / manifest.database.file),
     ]
     if fault == "DURING_RESTORE_DB":
-        with _connect(target.admin_db, autocommit=True) as progress_connection:
-            code = _run_tool_in_progress(
-                args,
-                environment=os.environ,
-                log_path=log_path,
-                passwords=(admin_password, target.spec.password),
-                read_only=False,
-                application_name="t18a-pg-restore",
-                fault=fault,
-                boundary="DURING_RESTORE_DB",
-                run_dir=run_dir,
-                operation_id=operation_id,
-                exit_fn=exit_fn,
-                progress=lambda: bool(
-                    progress_connection.execute(
-                        "SELECT count(*) FROM pg_stat_activity "
-                        "WHERE application_name='t18a-pg-restore' AND state='active'"
-                    ).fetchone()[0]
-                ),
+        with _connect(target.admin_db, autocommit=False) as lock_connection:
+            lock_connection.execute("BEGIN")
+            lock_connection.execute(
+                "LOCK TABLE pg_catalog.pg_namespace, pg_catalog.pg_class "
+                "IN ACCESS EXCLUSIVE MODE"
             )
+            with _connect(target.admin_db, autocommit=True) as progress_connection:
+                code = _run_tool_in_progress(
+                    args,
+                    environment=os.environ,
+                    log_path=log_path,
+                    passwords=(admin_password, target.spec.password),
+                    read_only=False,
+                    application_name="t18a-pg-restore",
+                    fault=fault,
+                    boundary="DURING_RESTORE_DB",
+                    run_dir=run_dir,
+                    operation_id=operation_id,
+                    exit_fn=exit_fn,
+                    sync_label="catalog_lock_wait",
+                    progress=lambda: progress_connection.execute(
+                        "SELECT 1 FROM pg_stat_activity "
+                        "WHERE application_name='t18a-pg-restore' "
+                        "AND state='active' AND wait_event_type='Lock'"
+                    ).fetchone()
+                    is not None,
+                )
     else:
         code = _run_tool(
             args,
@@ -3048,7 +3505,18 @@ class _VerifyAudit:
         self.finished = False
 
     def stage(self, name: str, action: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-        result = _stage_log(self.run_dir, self.operation_id, name, action, passwords=())
+        try:
+            result = _stage_log(
+                self.run_dir, self.operation_id, name, action, passwords=()
+            )
+        except Exception as exc:
+            record = getattr(exc, "stage_record", None)
+            if isinstance(record, StageRecord):
+                self.stages.append(record)
+                self.logs[name] = str(
+                    evidence_dir(self.run_dir, self.operation_id) / f"{name}.log"
+                )
+            raise
         self.stages.append(result.record)
         self.logs[name] = str(evidence_dir(self.run_dir, self.operation_id) / f"{name}.log")
         return result.summary
@@ -3104,7 +3572,15 @@ def verify(
             audit.finish("FAILED", exc.category)
         except Exception:
             pass
-        _record_rejection(run_dir, operation_id, "VERIFY", exc)
+        _record_rejection(
+            run_dir,
+            operation_id,
+            "VERIFY",
+            exc,
+            code_sha=audit.code_sha,
+            set_id=set_id,
+            case_id=case_id,
+        )
         raise
     except Exception as exc:
         category = getattr(exc, "category", "RECOVERY_UNEXPECTED")
@@ -3112,7 +3588,15 @@ def verify(
             audit.finish("FAILED", category)
         except Exception:
             pass
-        _record_rejection(run_dir, operation_id, "VERIFY", exc)
+        _record_rejection(
+            run_dir,
+            operation_id,
+            "VERIFY",
+            exc,
+            code_sha=audit.code_sha,
+            set_id=set_id,
+            case_id=case_id,
+        )
         raise
 
 

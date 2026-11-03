@@ -12,6 +12,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from datetime import timedelta
@@ -140,6 +141,7 @@ def provision(owner: Path, *, port: int | None, migrate: bool) -> dict[str, str]
     chosen = free_port() if port is None else port
     if port is not None:
         port_free(port)
+    _write_creation_intent(owner, chosen)
     _run(
         [
             sys.executable,
@@ -163,6 +165,17 @@ def provision(owner: Path, *, port: int | None, migrate: bool) -> dict[str, str]
         _run([sys.executable, "-m", "alembic", "upgrade", "head"], environment)
     _record_creation(owner)
     return values
+
+
+def _write_creation_intent(owner: Path, port: int) -> None:
+    from trading_system.platform.recovery import write_creation_intent
+
+    if owner.name == "source":
+        write_creation_intent(owner.parent, "source", None, port)
+    elif owner.parent.name == "targets":
+        write_creation_intent(owner.parent.parent, "target", owner.name, port)
+    else:
+        raise SupportError("owner directory is outside the T18-A layout")
 
 
 def _record_creation(owner: Path) -> None:
@@ -533,6 +546,22 @@ def terminate_child(pid: int, expected_name: str) -> bool:
 
         os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
     return True
+
+
+def terminate_and_wait(
+    pid: int, expected_name: str, timeout: float = 30.0
+) -> bool:
+    """Terminate only a confirmed child, then prove it is gone."""
+    if process_name(pid) is None:
+        return False
+    if not terminate_child(pid, expected_name):
+        return False
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if process_name(pid) is None:
+            return True
+        time.sleep(0.05)
+    raise SupportError("terminated child did not exit within the bounded wait")
 
 
 def login_denied(values: Mapping[str, str]) -> bool:

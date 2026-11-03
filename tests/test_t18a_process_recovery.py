@@ -318,9 +318,15 @@ def test_backup_in_progress_hard_exits(fault_source: SetArtifact) -> None:
         assert summary["in_progress"] is True
         assert not (fault_source.run / "sets" / set_id / "completion.json").exists()
         if boundary == "DURING_DUMP":
+            assert summary["sync_label"] == "lock_wait"
             pid = int(summary["child_pid"])
-            if support.process_name(pid) is not None:
-                support.terminate_child(pid, "pg_dump")
+            try:
+                if support.process_name(pid) is not None:
+                    assert support.terminate_and_wait(pid, "pg_dump")
+            finally:
+                assert not (
+                    fault_source.run / "sets" / set_id / "completion.json"
+                ).exists()
             assert (fault_source.run / "sets" / set_id / "db.dump.tmp").exists()
         else:
             assert int(summary["copied"]) < int(summary["total"])
@@ -347,12 +353,17 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
         assert result.returncode == 17, (result.returncode, result.stdout)
         marker = _boundary(minimal_set.run, "DURING_RESTORE_DB")
         assert marker is not None and marker["summary"]["in_progress"] is True
-        assert not (owner / "restore-receipt.json").exists()
-        assert support.login_denied(values)
-        assert not support.relation_exists(values, owner, "public.alembic_version")
+        assert marker["summary"]["sync_label"] == "catalog_lock_wait"
         pid = int(marker["summary"]["child_pid"])
-        if support.process_name(pid) is not None:
-            support.terminate_child(pid, "pg_restore")
+        try:
+            if support.process_name(pid) is not None:
+                assert support.terminate_and_wait(pid, "pg_restore")
+        finally:
+            assert not (owner / "restore-receipt.json").exists()
+            assert support.login_denied(values)
+            assert not support.relation_exists(
+                values, owner, "public.alembic_version"
+            )
     finally:
         support.stop_cluster(owner, values)
 
@@ -641,6 +652,11 @@ def test_creation_receipt_and_raw_cluster_link_gate() -> None:
         assert not support.login_denied(first_values)
         (second_owner / "cluster").unlink()
         support.stop_cluster(first_owner, first_values)
+        for intent_file in (first / "control" / "creation-intents").glob("*"):
+            intent_file.unlink()
+        (first_owner / "creation-receipt.json").unlink()
+        with pytest.raises(ContractError):
+            record_creation_receipt(first, "source")
 
         # A receipt for a different new cluster must not authorize this one.
         third_values = support.provision(
@@ -671,3 +687,60 @@ def test_creation_receipt_and_raw_cluster_link_gate() -> None:
         support.stop_cluster(first_owner, first_values)
         if third_values is not None:
             support.stop_cluster(third_owner, third_values)
+
+
+def test_restore_pre_gate_refuses_independent_composite_type(
+    minimal_set: SetArtifact,
+) -> None:
+    case_id, owner, values = _target(minimal_set.run)
+    try:
+        engine = support.admin_engine(values, owner)
+        try:
+            with engine.begin() as connection:
+                connection.execute(
+                    text("CREATE TYPE public.t18a_pair AS (x integer)")
+                )
+        finally:
+            engine.dispose()
+        result = support.worker_run(
+            minimal_set.run,
+            operation="RESTORE",
+            set_id=minimal_set.set_id,
+            case_id=case_id,
+            label="composite-type",
+        )
+        assert result.returncode == 1
+        assert not (owner / "restore-receipt.json").exists()
+        assert not support.relation_exists(values, owner, "public.alembic_version")
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_restore_pre_gate_refuses_unknown_admin_session(
+    minimal_set: SetArtifact,
+) -> None:
+    case_id, owner, values = _target(minimal_set.run)
+    extra = psycopg.connect(
+        host=values["TS_DB_HOST"],
+        port=int(values["TS_DB_PORT"]),
+        user="ts_bootstrap_admin",
+        password=support.admin_password(owner),
+        dbname="ai_investment_test",
+        autocommit=True,
+    )
+    try:
+        result = support.worker_run(
+            minimal_set.run,
+            operation="RESTORE",
+            set_id=minimal_set.set_id,
+            case_id=case_id,
+            label="unknown-admin-session",
+        )
+        assert result.returncode == 1
+        assert "RECOVERY_UNKNOWN_SESSION" in result.stdout
+        assert not (owner / "restore-receipt.json").exists()
+        assert not support.relation_exists(values, owner, "public.alembic_version")
+        assert extra.execute("SELECT 1").fetchone() == (1,)
+    finally:
+        extra.close()
+        support.stop_cluster(owner, values)

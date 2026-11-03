@@ -25,7 +25,7 @@ def _required(parser: argparse.ArgumentParser, value: str | None, name: str) -> 
 
 def recovery_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     run_dir = Path(_required(parser, getattr(args, "run_dir", None), "--run-dir"))
-    set_id = _required(parser, getattr(args, "set_id", None), "--set-id")
+    set_id = getattr(args, "set_id", None)
     case_id = getattr(args, "case_id", None)
     try:
         value: dict[str, Any]
@@ -37,13 +37,23 @@ def recovery_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
                 parser.error("--case-id is required for a target")
             value = record_creation_receipt(run_dir, owner_kind, case_id)
         elif args.command == "recovery-backup":
-            value = backup(run_dir, set_id)
+            value = backup(run_dir, _required(parser, set_id, "--set-id"))
         elif args.command == "recovery-restore":
-            value = restore(run_dir, set_id, _required(parser, case_id, "--case-id"))
+            value = restore(
+                run_dir,
+                _required(parser, set_id, "--set-id"),
+                _required(parser, case_id, "--case-id"),
+            )
         elif args.command == "recovery-verify":
-            value = verify(run_dir, set_id, _required(parser, case_id, "--case-id"))
+            value = verify(
+                run_dir,
+                _required(parser, set_id, "--set-id"),
+                _required(parser, case_id, "--case-id"),
+            )
         elif args.command == "recovery-status":
-            value = status(run_dir, set_id, case_id)
+            value = status(
+                run_dir, _required(parser, set_id, "--set-id"), case_id
+            )
         else:
             parser.error("unknown recovery command")
     except RecoveryError as exc:

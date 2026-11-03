@@ -190,7 +190,7 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 | `pre-commit run --all-files` | Ruff lint、Ruff format、mypy 260 文件、architecture 33 项全部 Passed |
 
 - **预算停止（如实）**：提交态正向 smoke 后 runtime 实测 `10,474,680,885` bytes（约 9.75 GiB），剩余 `262,737,355` bytes（约 250 MiB）。完整三文件合并套件在 contracts 通过后因预计余量不足而停止，未得到完整合并 PASS；未清理任何旧证据、未新建 runtime 根、未提高 10 GiB 限额。若要完成完整合并套件，预计还需约 2 GiB 新集群/集合空间；该量未获授权，故只保留已完成的逐项/回归证据。
-- **提交态 smoke**：在实现提交 `fa07f92714563bf07619683b39d0c9d73acde24d` 上创建新源集群、一个 CAS 对象并完成 backup；`BACKUP_OK`，manifest `code_sha=fa07f92`，run `65257eab-8b59-4a8c-8ad9-820b9e844062`、set `37b69c5c-4259-4605-91b1-919982aaa87e`。这证明提交态备份/创建回执/闭包路径可运行；此前的 restore/verify/故障逐项证据产生于提交前工作树，代码内容与提交相同但 manifest 记录 `aa618b7`，不冒称 exact-head CI 或完整提交态恢复。
+- **提交态 smoke**：在实现提交 `fa07f92714563bf07619683b39d0c9d73acde24d` 上创建新源集群、一个 CAS 对象并完成 backup；`BACKUP_OK`，manifest `code_sha=fa07f92`，run `65257eab-8b59-4a8c-8ad9-820b9e844062`、set `37b69c5c-4259-4605-91b1-919982aaa87e`。这证明提交态备份/创建回执/闭包路径可运行；此前的 restore/verify/故障逐项证据产生于提交前工作树，且部分文件在逐项运行后又被修改（路径键、`directory_usage`、格式化等），不能统一声称“代码内容与提交相同”。按具体测试时点/文件差异复用；不冒称 exact-head CI 或完整提交态恢复。
 - **Git 秘密扫描**：对改动/未跟踪实现路径做字面凭据模式扫描（`TS_DB_PASSWORD=` 长值、带凭据 PostgreSQL URL、长 password/secret/token 赋值），命中 0；未输出任何秘密值。该扫描不替代独立秘密审计。
 - 原 R01 FAIL 不因上述逐项通过而自动关闭；完整合并套件、Linux CI、独立复审仍未完成。
 
@@ -204,3 +204,40 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 - POSIX CAS 隔离分支未在本地 Windows 实跑，需正常 Linux CI 证据；Windows ACL 与真实探针继续有效。
 - 未 push、未创建 PR、未 Ready、未正式独审、未 Merge；未启动 T18-B/C/D/T19。原 R01 FAIL 不因本轮自修或测试通过自动关闭。
 - R2 的 typed-ref 表/逻辑 ref 是封闭注册表，不声称穷尽 PostgreSQL 全部对象类别；未知结构继续拒绝。R8 早期路径拒绝若无法安全定位 runtime evidence 仍只返回可核类别，不写任意路径。
+
+## 2026-11-03 R02 双轴返修记录（原 FAIL 永久保留）
+
+### 输入与裁定
+
+- 审核基线 `a68a52ed10d66c52cdcfb73a488837d8541cb9cc`；原 Standards R02 回执 `evidence/t18a-r02-standards-a68a52e.md`（P1×2/P2×5，FAIL）与 Spec R02 回执 `evidence/t18a-r02-spec-a68a52e.md`（P1×2/P2×7，FAIL）均保留，不改写、不重签。
+- 原 R01 StdF1 源静态 junction 反例已由两轴接受异议：旧 backup 的 `directory_usage` 在 STOP_WRITE 前拒绝 runtime 内链接，不能据该反例称源旧库可被改写。本记录追加此裁定，不机械返修已纠正反例；恢复端路径与创建来源不足仍按 Q1 处理。
+
+### Q1–Q10 映射与代码修复
+
+| 返修 | 原发现 | 代码/测试/文档处理 |
+|---|---|---|
+| Q1 创建来源 | StdS1、SpecS1 | 新增 `CreationIntent`：在 `provision_postgres.py` 运行前写入 run 受保护 control 目录，绑定 run/owner/cluster 路径/端口/nonce/时间；`record_creation_receipt` 必须找到 intent，并核对 cluster `PG_VERSION`/owner 创建时间不早于 intent；事后 register 已有集群因缺 intent 拒绝。receipt 记录 `intent_sha256`、`provisioned_at`、provision evidence；backup/restore 在停写、角色创建、`pg_restore` 前核对，`app_admin` 连接也调用 `_verify_creation_on`。support provision 先写 intent；CLI register 的 set-id 校验移入集合命令分支。 |
+| Q2 CAS 闭包 | StdS2、SpecS2 | 将字节访问去重与按用途类型校验分开：`columns_by_key` 保留同一 CAS 的所有登记用途，`scan` 只读一次，随后逐 `(key,column)` 验证 DTO。增加 Research 行 `model_request_id` 与 `model.runs` snapshot 绑定、PC&R plan_id、Decision decision_id、Thesis thesis_id、display/market 行绑定；嵌套成员/contract/self-hash 校验；typed ref 后缀 `:claim:N`/`:request:N`/`:proposal` 核实际成员，不只去后缀查父对象。缺成员单测改为真实字节哈希，确保进入 DTO 校验。 |
+| Q3 预算 | StdS3、SpecS5 | `runtime_budget`/`round_budget` 只允许 ≤ 硬常量，超限直接拒绝；DB 与 CAS 分别 ≤512 MiB，不再相加；backup 在 dump/CAS 复制/发布前按实际 DB/CAS/archive 与预留复核；restore 写前用源实际 DB 字节（manifest `source.database_bytes`）乘保守增长因子 2、CAS×2、128 MiB 预留，写后重读 runtime 实际总量；不清理旧证据/不提额。 |
+| Q4 空目标 | StdS4、SpecS3 | 空目标 relations 加入 `relkind='c','f'`；types 加入 `typtype='c'` 且不依赖 `typrelid=0`；schema inventory 增加 relations/columns 的 c/f 与独立 `types` 清单（composite/enum/domain 等）。 |
+| Q5 未知会话 | StdS4、SpecN2 | `_require_no_other_sessions(admin, allowed_pids)` 只豁免本操作明确持有的 backend PID（admin/admin_db），不再按 ADMIN_ROLE 豁免；其他客户端会话（含遗留管理员）一律拒绝，不批量 kill。 |
+| Q6 故障证明 | StdS5、SpecS4 | DURING_DUMP 在 pg_dump 启动前持有 `workflow.runs` ACCESS EXCLUSIVE 锁，pg_dump 实际阻塞于 Lock；DURING_RESTORE_DB 持有 `pg_catalog.pg_namespace/pg_class` 锁，使恢复 DDL 阻塞。progress 只认 `state='active' AND wait_event_type='Lock'`，标记含 `sync_label`；写标记前再次确认 child 未退出。测试用 `terminate_and_wait` 在 finally 中确认 child 终止/消失，再检查无完成/回执、NOLOGIN/空目标；不忽略终止返回。CAS 部分对象边界保留。 |
+| Q7 权限负例 | StdS6、SpecS6 | 测试连接改为 `autocommit=True`；`SET default_transaction_read_only=off` 后显式断言 `SHOW transaction_read_only='off'`，再要求真正 `InsufficientPrivilege`；不接受 `ReadOnlySqlTransaction` 作为通过。 |
+| Q8 审计 | SpecS7 | `_stage_log` 失败时生成带 error_category/证据哈希的 StageRecord 并附着异常；`_VerifyAudit` 将失败阶段加入 verify receipt 和日志引用。rejection 记录增加版本、code SHA、run/set/case、阶段、类别/时间；无法安全定位 run 路径时不写任意路径。硬退出仍只有 START，不伪造 END。 |
+| Q9 CLI | StdS7、SpecN1 | `recovery-register` 不再无条件要求 `--set-id`；set-id 只在 backup/restore/verify/status 分支要求。文档 register 入口与 Q1 的 pre-provision intent 协调，注明事后注册被拒绝。 |
+| Q10 证据纠正 | StdS6 | 保留两轮红色：第一轮路径分隔符已定位修复；第二轮原文 `.........s..F..F....`，两个 F 按顺序高度对应两个拒写测试但缺 traceback，Q7 事务时序为推断而非确证；预算停止只解释任务终止，不能解释 F。撤回“所有提交前代码同 fa07”及“完整返修通过”的笼统断言，按测试时点/文件差异复用。 |
+
+### 本轮未运行与最小补证计划
+
+- 本轮遵守资源门：**未新建/启动 PG、未运行任何测试或 pre-commit、未做备份/恢复/故障实验**；仅做代码/测试定义/文档修改与静态人工自查（Ruff/mypy 不连接 DB）。未清理旧证据、未换 runtime 根、未改端口/上限。
+- 最小补证（需另行授权资源后执行）：
+  1. 纯单元/契约：Q1 intent 缺失/链接/错身份、Q2 hash-correct 缺成员/多用途/成员后缀、Q3 预算收紧与 DB/CAS 分量、Q4 类型清单、Q8 失败阶段 receipt；不建 PG。
+  2. 专用 PG 正反例：Q1 真实 provision 生命周期/事后 register 拒绝/app_admin 写前核对；Q2 Research A/B 正文错配与真实 typed refs；Q4 composite type；Q5 遗留管理员会话；Q7 真实授权拒写。
+  3. 真实中途故障：Q6 dump lock-wait、restore catalog lock-wait；父进程终止并等待 child 消失/事务回滚；CAS 部分对象边界保留。
+  4. 提交态完整 restore+verify 与 Linux CI：固定新 SHA 后执行，不沿用旧 SHA 证据。
+- 保守新增 runtime 估算（仅测试时）：Q1 约 250 MiB、Q2 约 150 MiB、Q3 0（单元/复用）、Q4 约 100 MiB、Q5 约 100 MiB、Q6 约 300 MiB、Q7 约 100 MiB、Q8 约 100 MiB、最终 restore+verify 约 250 MiB；合计约 **1.3–1.5 GiB**。当前 runtime 约 10.47 GB（剩余约 250 MiB），无法在 10 GiB 硬上限内完成全部补证；需要至少约 **1.5 GiB** 的额外授权空间（清理旧证据或经批准的新资源），不得自行实施。
+
+### 当前边界
+
+- 本轮只完成代码/测试定义/文档返修与本地 commit，未验证、未关闭任何 R02 发现；不启动新一轮独审、不 push/PR/Ready/Merge、不启动 T18-B/C/D/T19。
+- 原 R01/R02 FAIL、旧 25/1 和两轮红色日志保留；Q10 的准确 not-run 与证据时点见上。

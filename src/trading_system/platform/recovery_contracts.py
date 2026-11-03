@@ -419,6 +419,7 @@ class SourceIdentity(FrozenModel):
     port: int
     revision: str
     code_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    database_bytes: int = Field(default=0, ge=0)
 
 
 class DatabaseArtifact(FrozenModel):
@@ -464,6 +465,19 @@ class RecoveryManifest(FrozenModel):
     manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class CreationIntent(FrozenModel):
+    intent_version: Literal["t18a.creation-intent@1"]
+    run_id: str
+    owner_kind: Literal["source", "target"]
+    owner: str
+    case_id: str | None
+    port: int
+    nonce: str
+    created_at: datetime
+    code_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    intent_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class CreationReceipt(FrozenModel):
     receipt_version: Literal["t18a.creation@1"]
     run_id: str
@@ -478,6 +492,9 @@ class CreationReceipt(FrozenModel):
     revision: str
     created_at: datetime
     code_sha: str = Field(pattern=r"^[0-9a-f]{40}$")
+    intent_sha256: str = "0" * 64
+    provisioned_at: datetime | None = None
+    provision_evidence: dict[str, str] = Field(default_factory=dict)
     receipt_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
@@ -693,13 +710,17 @@ def directory_usage(root: Path) -> int:
 def check_runtime_budget(
     root: Path, additional: int = 0, *, budget: int = MAX_RUNTIME_BYTES
 ) -> None:
+    if budget > MAX_RUNTIME_BYTES:
+        raise ContractError("runtime budget cannot exceed the authorized hard limit")
     if directory_usage(root) + additional > budget:
         raise ContractError("runtime budget exceeded")
 
 
 def check_round_budget(size: int, *, budget: int = MAX_ROUND_BYTES) -> None:
+    if budget > MAX_ROUND_BYTES:
+        raise ContractError("round budget cannot exceed the authorized hard limit")
     if size > budget:
-        raise ContractError("per-round DB/CAS budget exceeded")
+        raise ContractError("per-round DB/CAS component budget exceeded")
 
 
 def environment_file(directory: Path) -> Path:
@@ -921,6 +942,21 @@ def load_restore_receipt(path: Path, manifest: RecoveryManifest, case_id: str) -
     ):
         raise IntegrityFailure("restore receipt does not bind the set and case")
     return receipt
+
+
+def load_creation_intent(path: Path) -> CreationIntent:
+    raw, _ = _json_document_bytes(path)
+    try:
+        intent = CreationIntent.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError("creation intent does not match v1") from exc
+    if intent.intent_sha256 != document_digest(intent, exclude="intent_sha256"):
+        raise IntegrityFailure("creation intent digest mismatch")
+    if intent.intent_version != "t18a.creation-intent@1":
+        raise ContractError("unsupported creation intent version")
+    if not Path(intent.owner).is_absolute():
+        raise PathError("creation intent owner must be absolute")
+    return intent
 
 
 def load_creation_receipt(path: Path) -> CreationReceipt:

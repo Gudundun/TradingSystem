@@ -198,13 +198,14 @@ def test_pre_and_post_fingerprints_are_equal(happy: Happy) -> None:
         password=str(credentials["password"]),
         dbname=str(credentials["database"]),
         connect_timeout=5,
+        autocommit=True,
     ) as verifier:
         verifier.execute("SET default_transaction_read_only=off")
+        assert verifier.execute("SHOW transaction_read_only").fetchone() == ("off",)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             verifier.execute(
                 "INSERT INTO de.sources(id,role) VALUES ('SZSE','PRIMARY') ON CONFLICT DO NOTHING"
             )
-        verifier.rollback()
     rebuild = owner_rebuild(
         ConnectionSpec(
             host=str(credentials["host"]),
@@ -294,14 +295,15 @@ def test_source_nologin_backup_role_and_isolation_evidence(happy: Happy) -> None
         password=str(backup["password"]),
         dbname=str(backup["database"]),
         connect_timeout=5,
+        autocommit=True,
     ) as reader:
         assert reader.execute("SELECT count(*) FROM de.raw_artifacts").fetchone() is not None
         reader.execute("SET default_transaction_read_only=off")
+        assert reader.execute("SHOW transaction_read_only").fetchone() == ("off",)
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
             reader.execute(
                 "INSERT INTO de.sources(id,role) VALUES ('SZSE','PRIMARY') ON CONFLICT DO NOTHING"
             )
-        reader.rollback()
     manifest = load_manifest(happy.run / "sets" / happy.set_id / "manifest.json")
     isolation = next(stage for stage in manifest.stages if stage.name == "CAS_ISOLATION")
     probe = isolation.summary["probe"]
@@ -374,6 +376,12 @@ def test_target_corruption_is_detected_by_read_only_verify(happy: Happy) -> None
         assert json.loads(verify.stdout)["failure_category"] == "RECOVERY_VERIFICATION_FAILED"
         failed_receipt = support.latest_verify_receipt(happy.run)
         assert failed_receipt is not None
-        assert load_verify_receipt(failed_receipt).status == "FAILED"
+        failed = load_verify_receipt(failed_receipt)
+        assert failed.status == "FAILED"
+        assert any(
+            stage.name == "VERIFY_STATE" and stage.error_category
+            for stage in failed.stages
+        )
+        assert Path(failed.logs["VERIFY_STATE"]).is_file()
     finally:
         support.stop_cluster(fresh_owner, fresh_values)
