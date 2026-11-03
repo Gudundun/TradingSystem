@@ -223,7 +223,7 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 | Q5 未知会话 | StdS4、SpecN2 | `_require_no_other_sessions(admin, allowed_pids)` 只豁免本操作明确持有的 backend PID（admin/admin_db），不再按 ADMIN_ROLE 豁免；其他客户端会话（含遗留管理员）一律拒绝，不批量 kill。 |
 | Q6 故障证明 | StdS5、SpecS4 | DURING_DUMP 在 pg_dump 启动前持有 `workflow.runs` ACCESS EXCLUSIVE 锁，pg_dump 实际阻塞于 Lock；DURING_RESTORE_DB 持有 `pg_catalog.pg_namespace/pg_class` 锁，使恢复 DDL 阻塞。progress 只认 `state='active' AND wait_event_type='Lock'`，标记含 `sync_label`；写标记前再次确认 child 未退出。测试用 `terminate_and_wait` 在 finally 中确认 child 终止/消失，再检查无完成/回执、NOLOGIN/空目标；不忽略终止返回。CAS 部分对象边界保留。 |
 | Q7 权限负例 | StdS6、SpecS6 | 测试连接改为 `autocommit=True`；`SET default_transaction_read_only=off` 后显式断言 `SHOW transaction_read_only='off'`，再要求真正 `InsufficientPrivilege`；不接受 `ReadOnlySqlTransaction` 作为通过。 |
-| Q8 审计 | SpecS7 | `_stage_log` 失败时生成带 error_category/证据哈希的 StageRecord 并附着异常；`_VerifyAudit` 将失败阶段加入 verify receipt 和日志引用。rejection 记录增加版本、code SHA、run/set/case、阶段、类别/时间；无法安全定位 run 路径时不写任意路径。硬退出仍只有 START，不伪造 END。 |
+| Q8 审计 | SpecS7 | `_stage_log` 失败时生成带 error_category/证据哈希的 StageRecord 并附着异常；`_VerifyAudit` 将失败阶段加入 verify receipt 和日志引用。早期路径（尚无失败阶段记录）由 `_record_rejection` 生成 `REJECTION.log`（START/END、exit=1、类别、summary）与对应 `StageRecord`（起止时间、证据哈希），rejection JSON 记录版本、operation_id、run/set/case、阶段起止/exit/类别/证据哈希、日志引用、code SHA；无法安全定位 run 路径时不写任意路径。限制：`rejection.json` 的 `log_reference` 在回退路径指向 `REJECTION.log`，而 `_stage_log` 正常路径使用阶段日志；硬退出仍只有 START，不伪造 END，SpecS7 的“全部拒绝路径均有完整审计”仍属待验证，不宣称已关闭。 |
 | Q9 CLI | StdS7、SpecN1 | `recovery-register` 不再无条件要求 `--set-id`；set-id 只在 backup/restore/verify/status 分支要求。文档 register 入口与 Q1 的 pre-provision intent 协调，注明事后注册被拒绝。 |
 | Q10 证据纠正 | StdS6 | 保留两轮红色：第一轮路径分隔符已定位修复；第二轮原文 `.........s..F..F....`，两个 F 按顺序高度对应两个拒写测试但缺 traceback，Q7 事务时序为推断而非确证；预算停止只解释任务终止，不能解释 F。撤回“所有提交前代码同 fa07”及“完整返修通过”的笼统断言，按测试时点/文件差异复用。 |
 
@@ -235,12 +235,41 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
   2. 专用 PG 正反例：Q1 真实 provision 生命周期/事后 register 拒绝/app_admin 写前核对；Q2 Research A/B 正文错配与真实 typed refs；Q4 composite type；Q5 遗留管理员会话；Q7 真实授权拒写。
   3. 真实中途故障：Q6 dump lock-wait、restore catalog lock-wait；父进程终止并等待 child 消失/事务回滚；CAS 部分对象边界保留。
   4. 提交态完整 restore+verify 与 Linux CI：固定新 SHA 后执行，不沿用旧 SHA 证据。
-- 保守新增 runtime 估算（仅测试时）：Q1 约 250 MiB、Q2 约 150 MiB、Q3 0（单元/复用）、Q4 约 100 MiB、Q5 约 100 MiB、Q6 约 300 MiB、Q7 约 100 MiB、Q8 约 100 MiB、最终 restore+verify 约 250 MiB；合计约 **1.3–1.5 GiB**。当前 runtime 约 10.47 GB（剩余约 250 MiB），无法在 10 GiB 硬上限内完成全部补证；需要至少约 **1.5 GiB** 的额外授权空间（清理旧证据或经批准的新资源），不得自行实施。
+- 保守新增 runtime 估算（按实际 fixture/新集群次数，不是“纯单元 0 bytes”；单元测试也会留下 temp/log 约 10–50 MiB）：
+  | 组 | 新集群/资源 | 保守估算 |
+  |---|---|---|
+  | Q1 | 2 个新 source/target 集群 + intent/result/log | ~260 MiB |
+  | Q2 | 1 个全量合成 source + CAS/日志 | ~160 MiB |
+  | Q3 | 单元 temp/日志（复用现有集合） | ~20 MiB |
+  | Q4 | 1 个 target + 日志 | ~130 MiB |
+  | Q5 | 1 个 target + 日志 | ~130 MiB |
+  | Q6 | 1 source + 2 target + 故障 child/WAL/日志 | ~420 MiB |
+  | Q7 | 1 个 target + 日志 | ~130 MiB |
+  | Q8 | 复用/1 个 target + 日志 | ~130 MiB |
+  | 最终提交态 | source+target 完整 restore+verify + 日志 | ~260 MiB |
+  | 小计 | | **~1.64 GiB** |
+  | WAL/集群增长/重试/安全余量 | 200–400 MiB | |
+  | **合计申请** | | **约 1.8–2.0 GiB** |
+- 当前 runtime 约 10.47 GB（剩余约 250.5 MiB），且低于 provision 的 256 MiB 预留；无法在 10 GiB 硬上限内完成全部补证。需要至少约 **2.0 GiB** 的额外授权空间（经批准清理旧证据或新资源），不得自行实施。
+- **硬保证限制**：当前 reserve 是 `源 DB×3 + CAS×2 + 256 MiB` 的保守经验上界并配合写后实际总量复核，不是数学/系统级硬保证；无法在无 OS 磁盘配额或专用卷的情况下证明绝不越过 10 GiB。若要求冻结硬保证，最小方案是经批准的专用卷/配额；本轮不自行实现、不放宽契约。
 
 ### 本地提交
 
 - R02 实现提交：`956d6381a3c36da1d29bff39fe3a570b0155fb3e`（9 路径，896 insertions / 201 deletions；未改写历史、未强推）。
 - 本轮只运行静态 `ruff`/`mypy`（不连接 DB）并通过；**未运行 pytest、未运行 pre-commit、未启动 PG、未做备份/恢复/故障实验**。本段以 docs-only 提交保存，最终 HEAD 在向总调度回报时列明。
+
+### R02 收口补修（2026-11-03）
+
+- 实现提交：`65a34ab947a22a3c285af4fc50d35f4500fd56a1`（6 路径，683 insertions / 210 deletions）。相对审核基线 `a68a52ed10d66c52cdcfb73a488837d8541cb9cc` 的累计差异为 9 路径、1400 insertions / 227 deletions；未改写历史、未强推。
+- 本段在上一轮基础上补充的静态修复：
+  1. Q1：`record_creation_receipt` 不再使用 `PG_VERSION` mtime / owner ctime 推断创建时间，改为强制要求 pre-provision `CreationIntent`、provisioner 结束后写入的 provision result（绑定 intent 摘要、nonce、owner、case、返回码、起止时间、输出摘要）与 cluster 内 `.t18a-provision-nonce` 三方一致；旧集群复制无法自动满足该链。support 的 provision 流程在真实 provisioner 前后写入 intent/result/nonce。
+  2. Q2：CAS 校验按 `(key, column)` 多用途逐次验证，单列行改为 `fetchall` 全量核对；Research 快照新增 `validate_research_owner`，以 admin 连接 `options=-c role=ts_test` 构造真实 `ResearchStore` 并对每个快照调用 `_load(historical=True)`；PC&R 用 `PlanStore._content` 重建冻结组合并与数据库 `p.content` 比对。
+  3. Q4：`schema_inventory` 的 types 查询改用 relation/element 的 schema+名称而非 `typrelid`/`typelem` OID；空目标检查保留 composite/foreign-table relkind。
+  4. Q6：锁不再由会 `os._exit(17)` 的 worker 持有；worker 在启动 pg_dump/pg_restore 前写 `sync-ready.json` 并等待父进程 `sync-go.json`，父进程用 `external_lock` 持有真实表/系统目录锁，再放行子进程，避免硬退出释放锁的竞态。
+  5. Q8：早期拒绝在无失败阶段记录时生成 `REJECTION.log`（START/END、exit=1、类别）与对应 `StageRecord`（起止、证据哈希）；`rejection.json` 增加阶段起止/exit/类别/证据哈希/日志引用/版本/code SHA。仍不声称所有拒绝路径审计已完备。
+  6. Q3：backup 预留改为 `DB×2 + CAS×2 + 64 MiB`（dump 后为 `dump + CAS×2 + 64 MiB`），restore 改为 `源 DB×3 + CAS×2 + 256 MiB` 并在写后重读实际总量；仍是保守经验上界，不是硬保证。
+- 静态自查：`ruff check`、`ruff format --check`、`mypy`（4 个源文件）全部通过；`git diff --check` 通过。**未运行 pytest、未运行 pre-commit、未启动 PG、未做备份/恢复/故障实验、未做动态验证**；本 checkout 的 `.git/hooks` 只有 `.sample` 且未配置 `core.hooksPath`，提交不会自动执行 pre-commit。
+- 仍待动态验证/未决：intent/result/nonce 由测试 support 写入，能阻止“复制旧集群后补登记”的常规路径，但不能抵御同时可写 run 控制目录与 cluster 的本地伪造；Research/PC&R Owner 重建与真实数据的一致性、锁握手在 Windows 的真实阻塞、预算在真实峰值下不越 10 GiB，均需受控测试；POSIX 隔离与 Linux CI 仍待外部证据；`PlanStore._content` 以 `None` 作为未使用的 `self` 调用属静态兼容处理，若 Owner 实现改为使用实例状态需同步调整。
 
 ### 当前边界
 
