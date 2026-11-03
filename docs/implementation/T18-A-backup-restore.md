@@ -189,9 +189,15 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 | R2 CAS 嵌套缺失 | 1 passed（128.06s）；错误版本反例在同组通过 |
 | `pre-commit run --all-files` | Ruff lint、Ruff format、mypy 260 文件、architecture 33 项全部 Passed |
 
-- **预算停止（如实）**：返修后 runtime 实测 `10,401,548,858` bytes（约 9.69 GiB），剩余 `335,869,382` bytes（约 320 MiB）。完整三文件合并套件在 contracts 通过后因预计余量不足而停止，未得到完整合并 PASS；未清理任何旧证据、未新建 runtime 根、未提高 10 GiB 限额。若要完成完整合并套件，预计还需约 2 GiB 新集群/集合空间；该量未获授权，故只保留已完成的逐项/回归证据。
+- **预算停止（如实）**：提交态正向 smoke 后 runtime 实测 `10,474,680,885` bytes（约 9.75 GiB），剩余 `262,737,355` bytes（约 250 MiB）。完整三文件合并套件在 contracts 通过后因预计余量不足而停止，未得到完整合并 PASS；未清理任何旧证据、未新建 runtime 根、未提高 10 GiB 限额。若要完成完整合并套件，预计还需约 2 GiB 新集群/集合空间；该量未获授权，故只保留已完成的逐项/回归证据。
+- **提交态 smoke**：在实现提交 `fa07f92714563bf07619683b39d0c9d73acde24d` 上创建新源集群、一个 CAS 对象并完成 backup；`BACKUP_OK`，manifest `code_sha=fa07f92`，run `65257eab-8b59-4a8c-8ad9-820b9e844062`、set `37b69c5c-4259-4605-91b1-919982aaa87e`。这证明提交态备份/创建回执/闭包路径可运行；此前的 restore/verify/故障逐项证据产生于提交前工作树，代码内容与提交相同但 manifest 记录 `aa618b7`，不冒称 exact-head CI 或完整提交态恢复。
 - **Git 秘密扫描**：对改动/未跟踪实现路径做字面凭据模式扫描（`TS_DB_PASSWORD=` 长值、带凭据 PostgreSQL URL、长 password/secret/token 赋值），命中 0；未输出任何秘密值。该扫描不替代独立秘密审计。
 - 原 R01 FAIL 不因上述逐项通过而自动关闭；完整合并套件、Linux CI、独立复审仍未完成。
+
+### 本地提交
+
+- R01 实现提交：`fa07f92714563bf07619683b39d0c9d73acde24d`（10 路径，2,143 insertions / 226 deletions；未改写历史、未强推）。
+- 本段更新以 docs-only 提交保存；最终 HEAD 在向总调度回报时列明，不预设 PASS。
 
 ### 未决与边界
 
