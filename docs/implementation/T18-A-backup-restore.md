@@ -269,7 +269,7 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
   5. Q8：早期拒绝在无失败阶段记录时生成 `REJECTION.log`（START/END、exit=1、类别）与对应 `StageRecord`（起止、证据哈希）；`rejection.json` 增加阶段起止/exit/类别/证据哈希/日志引用/版本/code SHA。仍不声称所有拒绝路径审计已完备。
   6. Q3：backup 预留改为 `DB×2 + CAS×2 + 64 MiB`（dump 后为 `dump + CAS×2 + 64 MiB`），restore 改为 `源 DB×3 + CAS×2 + 256 MiB` 并在写后重读实际总量；仍是保守经验上界，不是硬保证。
 - 静态自查：`ruff check`、`ruff format --check`、`mypy`（4 个源文件）全部通过；`git diff --check` 通过。**未运行 pytest、未运行 pre-commit、未启动 PG、未做备份/恢复/故障实验、未做动态验证**；本 checkout 的 `.git/hooks` 只有 `.sample` 且未配置 `core.hooksPath`，提交不会自动执行 pre-commit。
-- 仍待动态验证/未决：intent/result/nonce 由测试 support 写入，能阻止“复制旧集群后补登记”的常规路径，但不能抵御同时可写 run 控制目录与 cluster 的本地伪造；Research/PC&R Owner 重建与真实数据的一致性、锁握手在 Windows 的真实阻塞、预算在真实峰值下不越 10 GiB，均需受控测试；POSIX 隔离与 Linux CI 仍待外部证据；`PlanStore._content` 以 `None` 作为未使用的 `self` 调用属静态兼容处理，若 Owner 实现改为使用实例状态需同步调整。
+- 仍待动态验证/未决：intent/result/nonce 当前由测试 support 的 provision helper 写入，`scripts/provision_postgres.py` 本身不写；直接走 CLI provision→register 的流程会因缺链被拒绝，需由同一受控流程补充（该脚本不在本轮 11 路径白名单，未修改）。该链能阻止“复制旧集群后补登记”的常规路径，但不能抵御同时可写 run 控制目录与 cluster 的本地伪造。Research/PC&R Owner 重建与真实数据的一致性、锁握手在 Windows 的真实阻塞、预算在真实峰值下不越 10 GiB，均需受控测试；POSIX 隔离与 Linux CI 仍待外部证据；`PlanStore._content` 以 `None` 作为未使用的 `self` 调用属静态兼容处理，若 Owner 实现改为使用实例状态需同步调整。
 
 ### 当前边界
 

@@ -15,7 +15,7 @@ uv run --locked system recovery-verify  --run-dir <runs/uuid> --set-id <uuid> --
 uv run --locked system recovery-status  --run-dir <runs/uuid> --set-id <uuid> [--case-id <uuid>]
 ```
 
-- `recovery-register`：只用于**本轮 provision 生命周期**。provision 前必须由任务 provision helper 在 `control/creation-intents/` 写入预创建 intent；register 核对该 intent、cluster `PG_VERSION`/owner 创建时间、run/owner/端口后保存回执。缺 intent 的事后注册（包括对既有集群）一律拒绝。backup/restore 在任何数据库写入前核对回执与实际连接；`--set-id` 仅 backup/restore/verify/status 需要。
+- `recovery-register`：只用于**本轮 provision 生命周期**。provision 前必须在 `control/creation-intents/` 写入预创建 intent；provision 结束后写入绑定该 intent 的 provision result 和 cluster 内 `.t18a-provision-nonce`；register 核对 intent、result、nonce、run/owner/端口后保存回执，不再使用文件 mtime/ctime 推断创建时间。缺 intent 或 result/nonce 的事后注册（包括对既有集群）一律拒绝。当前测试 support 的 provision helper 会写这三项；直接使用 `scripts/provision_postgres.py` 时须由同一受控流程补充，否则 register 会拒绝。backup/restore 在任何数据库写入前核对回执与实际连接；`--set-id` 仅 backup/restore/verify/status 需要。
 - `recovery-backup`：停止源应用写入、隔离源 CAS、生成 `db.dump`、复制全部 CAS、解码受解释的 CAS 快照并核 typed refs/版本/递归依赖、计算结构/内容/序列/权限/引用闭包与 Owner State 重建，最后才原子发布 `completion.json`。
 - `recovery-restore`：只恢复到本轮新建、空的另一个 TEST 集群。**首次 DB 写入前**完成目标路径/创建回执、应用角色 NOLOGIN、现有客户端会话与 prepared transaction 检查、全应用对象空库和空 CAS 检查；随后才单事务 `pg_restore`，再复制 CAS 并做只读核验。目标已有对象/函数/类型/schema、非空 CAS、与源相同集群或端口、已有登录会话均拒绝。
 - `recovery-verify`：不修改目标，重新核结构、内容、序列、权限、CAS 内容闭包、Owner State 重建，并确认 `ts_test` 不可登录、验证角色属性/成员关系/有效写权限只读。每次 verify 生成独立 operation_id、阶段日志、证据哈希和 `verify-receipt.json`。
@@ -43,7 +43,7 @@ Windows 授权根固定为 `D:\TradingSystem_Development\T18-A-runtime-20261102`
 
 ## 安全与拒绝条件
 
-- **创建证明**：cluster 原始路径及其祖先在 `resolve` 前拒绝 junction/symlink；provision 前写入受保护、版本化 creation intent，provision 后保存 `creation-receipt.json`，绑定 intent 哈希、provisioned_at 与 PG_VERSION/owner 创建证据。backup/restore 在停止写入、创建角色或 `pg_restore` 前核对回执与实际连接（含 `app_admin`），不以 env、同名数据库、同主版本或事后 register 充当创建证明。
+- **创建证明**：cluster 原始路径及其祖先在 `resolve` 前拒绝 junction/symlink；provision 前写入受保护、版本化 creation intent，provision 后写入 provision result 与 cluster nonce 并保存 `creation-receipt.json`，绑定 intent 哈希、provisioned_at、provision result 哈希、nonce 哈希与 PG_VERSION 大小。backup/restore 在停止写入、创建角色或 `pg_restore` 前核对 intent→result→nonce 链及回执与实际连接（含 `app_admin`），不以 env、同名数据库、同主版本或事后 register 充当创建证明。该链能拒绝复制旧集群后补登记，但不能抵御同时可写 run 控制目录与 cluster 的本地伪造。
 - **静默源**：先 `ALTER ROLE ts_test NOLOGIN`，再检查 `pg_stat_activity` 无其他客户端会话、`pg_prepared_xacts` 为空。发现不明会话/SQL 写事务/prepared transaction 即拒绝，不批量 kill。
 - **恢复前门**：`pg_restore` 前锁定 `ts_test`、拒绝除本操作明确 PID 外的所有客户端会话/prepared transaction，并检查目标库无非默认 schema、relation（含 composite relkind `c`/foreign table）、function、独立 type（含 composite/enum/domain）、extension、default ACL，CAS 根为空；任何一项不满足都在首次 DB 写入前拒绝。
 - **CAS 写入隔离**：Windows 用 `icacls` 对本轮源 CAS 根及子项拒绝写/追加/删除权限，并以真实创建/追加探针证明拒绝、读取仍可用；POSIX 记录并移除根及成员写位，保留同样真实探针。硬退出时隔离保持 fail-closed；正常完成才恢复源权限。没有真实写拒绝证据不发布集合。
@@ -51,7 +51,7 @@ Windows 授权根固定为 `D:\TradingSystem_Development\T18-A-runtime-20261102`
 - **引用闭包**：显式列注册表覆盖 `de`、`governance`、`model`、`research`、`thesis`、`decision`、`pcr`、`approval` 的 CAS 引用；嵌套 JSON 只接受已列成员名。对受解释快照解码并按 DTO 顶层/嵌套成员、contract、self-hash 及所属 DB 行（Research model_request_id、PC&R plan_id、Decision/Thesis identity、display/market 行）校验；同一 CAS 的每个登记用途分别验证，字节读取去重不跳过类型校验。递归扫描 CAS 内嵌套 CAS 引用，按闭表解析 `{object_id,version}` typed refs；`:claim:N`/`:request:N`/`:proposal` 必须核实际成员存在，不只去后缀查父对象。未注册文本列、未知嵌套成员、裸列表、缺失/损坏/配对哈希、版本或成员不符均拒绝；PDF/文本按原类型验证。
 - **恢复**：`pg_restore --single-transaction --exit-on-error`，不关闭触发器/约束、不忽略错误；不调用业务 recover/resume/deliver/ack。恢复前 `ts_test` 已 NOLOGIN，所有失败窗口保持锁定。
 - **核验**：schema/constraints/indexes/triggers/稳定内容/序列/权限、CAS 字节/大小/哈希/内容闭包全部比较；所有 `portfolio.accounting_states` 通过原 Owner `read_state` 重建并与源一致。行数或工具 exit 0 不被当作成功。独立 verify 生成 operation_id、阶段起止/exit/错误类别/证据哈希与日志引用；拒绝路径在已验证 run evidence 下留 rejection，不写未验证路径。
-- **预算**：provision、backup 的 dump/CAS 复制/发布前、restore 前及恢复后核 runtime 10 GiB；DB 与 CAS **分别** ≤512 MiB，不相加。传入预算只能收紧、不能高于硬常量；restore 写前按源实际 DB 字节×2、CAS×2、128 MiB 预留，写后重读实际 runtime；超限停止，不清理旧证据/换根/提额。
+- **预算**：provision、backup 的 dump/CAS 复制/发布前、restore 前及恢复后核 runtime 10 GiB；DB 与 CAS **分别** ≤512 MiB，不相加。传入预算只能收紧、不能高于硬常量；backup 预留按 DB×2 + CAS×2 + 64 MiB（dump 后按 dump + CAS×2 + 64 MiB），restore 写前按源实际 DB×3 + CAS×2 + 256 MiB 预留，写后重读实际 runtime；超限停止，不清理旧证据/换根/提额。该预留是保守经验上界，不是无 OS 配额时的硬保证。
 - **失败**：缺件、损坏、未知结构、预算超限、工具失败、版本不支持均停止对应操作并保留集合/目标/日志；不使用旧失败目标重试。成功、不完整、拒绝分别记录。真实进程故障覆盖导出中、CAS 复制中、完成标记前、恢复中、验证中、回执前；导出/恢复中故障用 lock-wait 同步点证明工具仍阻塞，父进程终止并在 finally 确认 child 消失/事务回滚，再核查 NOLOGIN/无完成标记或回执。verify 失败阶段也进入 receipt 并绑定日志哈希。
 
 ## 测试
