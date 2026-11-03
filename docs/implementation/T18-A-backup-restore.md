@@ -237,6 +237,11 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
   4. 提交态完整 restore+verify 与 Linux CI：固定新 SHA 后执行，不沿用旧 SHA 证据。
 - 保守新增 runtime 估算（仅测试时）：Q1 约 250 MiB、Q2 约 150 MiB、Q3 0（单元/复用）、Q4 约 100 MiB、Q5 约 100 MiB、Q6 约 300 MiB、Q7 约 100 MiB、Q8 约 100 MiB、最终 restore+verify 约 250 MiB；合计约 **1.3–1.5 GiB**。当前 runtime 约 10.47 GB（剩余约 250 MiB），无法在 10 GiB 硬上限内完成全部补证；需要至少约 **1.5 GiB** 的额外授权空间（清理旧证据或经批准的新资源），不得自行实施。
 
+### 本地提交
+
+- R02 实现提交：`956d6381a3c36da1d29bff39fe3a570b0155fb3e`（9 路径，896 insertions / 201 deletions；未改写历史、未强推）。
+- 本轮只运行静态 `ruff`/`mypy`（不连接 DB）并通过；**未运行 pytest、未运行 pre-commit、未启动 PG、未做备份/恢复/故障实验**。本段以 docs-only 提交保存，最终 HEAD 在向总调度回报时列明。
+
 ### 当前边界
 
 - 本轮只完成代码/测试定义/文档返修与本地 commit，未验证、未关闭任何 R02 发现；不启动新一轮独审、不 push/PR/Ready/Merge、不启动 T18-B/C/D/T19。
