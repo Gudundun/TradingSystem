@@ -497,7 +497,7 @@ def test_restore_owner_rebuild_failure_records_stage(minimal_set: SetArtifact) -
             label="owner-rebuild-failure",
         )
         assert result.returncode == 1
-        assert "RECOVERY_INTEGRITY_FAILED" in result.stdout
+        assert "RECOVERY_VERIFICATION_FAILED" in result.stdout
         assert not (owner / "restore-receipt.json").exists()
         rejection = support.latest_rejection(minimal_set.run)
         assert rejection is not None
