@@ -326,7 +326,7 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 | Q7 权限负例 | 2 新（role 测试 source+target） | ~256 MiB | 失败 target 保留 |
 | Q8 审计/拒绝 | 复用 minimal set | ~32 MiB | 无新集群 |
 | 最终提交态 restore+verify | 2 新（source+target） | ~256 MiB | 失败 target 保留 |
-| 小计 | **12 个新集群** | **~1.62 GiB** | |
+| 小计 | **12 个新集群** | **~1.58 GiB** | |
 | WAL/临时/日志/重试/安全余量 | | 0.3–0.4 GiB | 双集群+一个失败 target 峰值约 350 MiB |
 | **合计** | | **约 1.9–2.0 GiB** | |
 
