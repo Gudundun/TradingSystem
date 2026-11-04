@@ -310,6 +310,28 @@ def _await_test_lock(run_dir: Path, operation_id: str, boundary: str) -> None:
         time.sleep(0.05)
 
 
+def _write_tool_outcome(
+    log_path: Path,
+    args: Sequence[str],
+    returncode: int | None,
+    stdout: str,
+    stderr: str,
+    passwords: Sequence[str],
+) -> None:
+    output = _redact(stdout + stderr, passwords)
+    _write_log(
+        log_path,
+        [
+            {
+                "tool": Path(args[0]).name,
+                "argv": [Path(arg).name if i == 0 else arg for i, arg in enumerate(args)],
+                "returncode": returncode,
+                "output_tail": "\n".join(output.splitlines()[-200:]),
+            }
+        ],
+    )
+
+
 def _run_tool_in_progress(
     args: Sequence[str],
     *,
@@ -350,6 +372,10 @@ def _run_tool_in_progress(
                 reached = False
             if reached:
                 if process.poll() is not None:
+                    stdout, stderr = process.communicate(timeout=30)
+                    _write_tool_outcome(
+                        log_path, args, process.returncode, stdout, stderr, passwords
+                    )
                     raise ToolFailure("tool completed before the synchronization point")
                 _mark_boundary(
                     run_dir,
@@ -366,24 +392,17 @@ def _run_tool_in_progress(
                 exit_fn(17)
             if time.monotonic() > deadline:
                 process.kill()
-                process.communicate(timeout=30)
+                stdout, stderr = process.communicate(timeout=30)
+                _write_tool_outcome(log_path, args, process.returncode, stdout, stderr, passwords)
                 raise ToolFailure("in-progress boundary was not reached")
             time.sleep(0.05)
-        process.communicate(timeout=30)
-        raise ToolFailure("tool exited before the in-progress boundary")
+        stdout, stderr = process.communicate(timeout=30)
+        _write_tool_outcome(log_path, args, process.returncode, stdout, stderr, passwords)
+        raise ToolFailure(
+            f"tool exited before the in-progress boundary (exit {process.returncode})"
+        )
     stdout, stderr = process.communicate(timeout=timeout)
-    output = _redact(stdout + stderr, passwords)
-    _write_log(
-        log_path,
-        [
-            {
-                "tool": Path(args[0]).name,
-                "argv": [Path(arg).name if i == 0 else arg for i, arg in enumerate(args)],
-                "returncode": process.returncode,
-                "output_tail": "\n".join(output.splitlines()[-200:]),
-            }
-        ],
-    )
+    _write_tool_outcome(log_path, args, process.returncode, stdout, stderr, passwords)
     return int(process.returncode or 0)
 
 

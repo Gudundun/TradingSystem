@@ -620,14 +620,20 @@ def terminate_child(pid: int, expected_name: str) -> bool:
 
 
 def terminate_and_wait(pid: int, expected_name: str, timeout: float = 30.0) -> bool:
-    """Terminate only a confirmed child, then prove it is gone."""
-    if process_name(pid) is None:
+    """Terminate only a confirmed child, then prove it is gone.
+
+    A reused PID whose name no longer matches the owned child counts as gone;
+    an owned child that still matches after the bounded wait is a failure.
+    """
+    actual = process_name(pid)
+    if actual is None or expected_name.lower() not in actual:
         return False
     if not terminate_child(pid, expected_name):
         return False
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        if process_name(pid) is None:
+        current = process_name(pid)
+        if current is None or expected_name.lower() not in current:
             return True
         time.sleep(0.05)
     raise SupportError("terminated child did not exit within the bounded wait")
