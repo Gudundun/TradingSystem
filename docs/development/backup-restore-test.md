@@ -43,7 +43,7 @@ uv run --locked system recovery-status  --run-dir <runs/uuid> --set-id <uuid> [-
   control/                        # 本轮凭据，只在 runtime；绝不进入 RecoverySet/Git
 ```
 
-Windows 授权根固定为 `D:\TradingSystem_Development\T18-A-runtime-20261102`，源/目标端口固定 `63181`/`63182`。Linux CI 使用 `$RUNNER_TEMP/t18a/<uuid>` 新资源，动态端口并以实际集群身份核对。单轮 DB+CAS 预算 512 MiB；runtime 累计硬上限 14 GiB，本轮定向补证另设新增 ≤3 GiB，有效停止线 `min(14 GiB, 10,474,716,290 + 3 GiB) = 13,695,941,762 bytes`；超限在写前拒绝，不自动清理旧失败。
+Windows 授权根固定为 `D:\TradingSystem_Development\T18-A-runtime-20261102`，源/目标端口固定 `63181`/`63182`。Linux CI 使用 `$RUNNER_TEMP/t18a/<uuid>` 新资源，动态端口并以实际集群身份核对。单轮 DB+CAS 预算 512 MiB；runtime 累计硬上限 15 GiB、停止线 14.5 GiB，本轮 R04 新增 ≤1.8 GiB，有效停止线 `min(14.5 GiB, 13,184,438,336 + 1,932,735,283) = 15,117,173,619 bytes`；超限在写前拒绝，不自动清理旧失败。
 
 ## 安全与拒绝条件
 
@@ -55,7 +55,7 @@ Windows 授权根固定为 `D:\TradingSystem_Development\T18-A-runtime-20261102`
 - **引用闭包**：显式列注册表覆盖 `de`、`governance`、`model`、`research`、`thesis`、`decision`、`pcr`、`approval` 的 CAS 引用；嵌套 JSON 只接受已列成员名。对受解释快照解码并按 DTO 顶层/嵌套成员、contract、self-hash 及所属 DB 行（Research model_request_id、PC&R plan_id、Decision/Thesis identity、display/market 行）校验；同一 CAS 的每个登记用途分别验证，字节读取去重不跳过类型校验。递归扫描 CAS 内嵌套 CAS 引用，按闭表解析 `{object_id,version}` typed refs；`:claim:N`/`:request:N`/`:proposal` 必须核实际成员存在，不只去后缀查父对象。未注册文本列、未知嵌套成员、裸列表、缺失/损坏/配对哈希、版本或成员不符均拒绝；PDF/文本按原类型验证。CLOSURE 阶段使用正式 Owner 组合（`build_plan_store`）对全部 Research/Thesis/Decision/PC&R 快照执行只读 `_load(historical=True)`，重建权威成员并比较冻结字节；PC&R 输入快照在尚无 `pcr.plans` 行时仍合法，只有存在 Plan 时才核 `_content` 输出与 publication completion 绑定。
 - **恢复**：`pg_restore --single-transaction --exit-on-error`，不关闭触发器/约束、不忽略错误；不调用业务 recover/resume/deliver/ack。恢复前 `ts_test` 已 NOLOGIN，所有失败窗口保持锁定。
 - **核验**：schema/constraints/indexes/triggers/稳定内容/序列/权限、CAS 字节/大小/哈希/内容闭包全部比较；所有 `portfolio.accounting_states` 通过原 Owner `read_state` 重建并与源一致。行数或工具 exit 0 不被当作成功。独立 verify 生成 operation_id、阶段起止/exit/错误类别/证据哈希与日志引用；拒绝路径在已验证 run evidence 下留 rejection，不写未验证路径。
-- **预算**：provision、backup 的 dump/CAS 复制/发布前、restore 前及恢复后核累计 14 GiB 与本轮新增 ≤3 GiB 的较小停止线 `13,695,941,762 bytes`；DB 与 CAS **分别** ≤512 MiB，不相加。传入预算只能收紧、不能高于授权停止线；backup 预留按 DB×2 + CAS×2 + 64 MiB（dump 后按 dump + CAS×2 + 64 MiB），restore 写前按源实际 DB×3 + CAS×2 + 256 MiB 预留，写后重读实际 runtime；超限停止，不清理旧证据/换根/提额。该预留是保守经验上界，不是无 OS 配额时的硬保证。
+- **预算**：provision、backup 的 dump/CAS 复制/发布前、restore 前及恢复后核累计 15 GiB、停止线 14.5 GiB 与本轮新增 ≤1.8 GiB 的较小停止线 `15,117,173,619 bytes`；DB 与 CAS **分别** ≤512 MiB，不相加。传入预算只能收紧、不能高于授权停止线；backup 预留按 DB×2 + CAS×2 + 64 MiB（dump 后按 dump + CAS×2 + 64 MiB），restore 写前按源实际 DB×3 + CAS×2 + 256 MiB 预留，写后重读实际 runtime；超限停止，不清理旧证据/换根/提额。该预留是保守经验上界，不是无 OS 配额时的硬保证。
 - **失败**：缺件、损坏、未知结构、预算超限、工具失败、版本不支持均停止对应操作并保留集合/目标/日志；不使用旧失败目标重试。成功、不完整、拒绝分别记录。真实进程故障覆盖导出中、CAS 复制中、完成标记前、恢复中、验证中、回执前；导出/恢复中故障用 lock-wait 同步点证明工具仍阻塞，父进程终止并在 finally 确认 child 消失/事务回滚，再核查 NOLOGIN/无完成标记或回执。边界标记绑定 child 创建令牌、backend pid/backend_start/xact_start；测试按名称+创建令牌区分 PID 复用，绝不误杀同名新进程，并有界等待 backend、prepared xact 与锁终态。CLOSURE/OWNER_REBUILD 的闭包、Owner 重建和 Owner 历史校验在阶段 action 内执行；安全定位 run 后的预算上限拒绝进入 operation 审计；hard exit 只有 START，结束状态保持 UNKNOWN/未完成，不伪造 END。verify 失败阶段也进入 receipt 并绑定日志哈希。
 
 ## 测试

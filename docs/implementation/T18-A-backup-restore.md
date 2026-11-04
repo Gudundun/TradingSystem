@@ -286,7 +286,7 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
   uv run --locked system recovery-provision --run-dir <runs/uuid> --owner-kind source [--pg-bin <pg18-bin>]
   uv run --locked system recovery-provision --run-dir <runs/uuid> --owner-kind target --case-id <uuid> [--pg-bin <pg18-bin>]
   ```
-- 链路：校验全新 owner 路径 → 选择授权端口（Windows 63181/63182，POSIX 空闲 loopback）→ 校验 PostgreSQL 18 → 核有效停止线 `13,695,941,762 bytes`（14 GiB 累计与本轮 3 GiB 新增取较小）→ 写 `control/creation-intents/` intent → 以子进程运行现有 provisioner → 记录真实返回码/起止/输出哈希为 provision result → 成功后在 cluster 写入 0600 nonce → source 运行 `alembic upgrade head`（target 不迁移）→ `record_creation_receipt` 复核 intent/result/nonce 并保存回执。
+- 链路：校验全新 owner 路径 → 选择授权端口（Windows 63181/63182，POSIX 空闲 loopback）→ 校验 PostgreSQL 18 → 核有效停止线 `15,117,173,619 bytes`（15 GiB 累计、14.5 GiB 停止线与本轮 1.8 GiB 新增取较小）→ 写 `control/creation-intents/` intent → 以子进程运行现有 provisioner → 记录真实返回码/起止/输出哈希为 provision result → 成功后在 cluster 写入 0600 nonce → source 运行 `alembic upgrade head`（target 不迁移）→ `record_creation_receipt` 复核 intent/result/nonce 并保存回执。
 - 信任边界：intent/result 在 run `control/` 的当前用户受限 ACL 下，nonce 在 cluster 内 0600；三者绑定“同一用户本次实际执行”。可拒绝复制旧集群后补登记；不防御已拥有该用户全部本地写权限的进程。未扩大管理员权限、未绕过身份核验。
 - 测试 support 的 `provision` 已改为调用同一 `provision_owner`，不再维护私有创建链；`recovery-register` 保留为复核/重写回执入口。
 
@@ -414,7 +414,7 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 
 ### R04 补证资源估算（仅估算，不执行）
 
-- 当前 runtime `13,184,438,336` bytes；停止线 `13,695,941,762` bytes，剩余 `511,503,426` bytes（约 488 MiB）；14 GiB 总额余量约 1.72 GiB，但**不能当作本轮可写余量**，原起点不重置。
+- **R04 已授权（2026-11-04，取代上方旧估算）**：总预算 15 GiB=`16,106,127,360` bytes，停止线 14.5 GiB=`15,569,256,448` bytes，本轮新增 ≤1.8 GiB=`1,932,735,283` bytes；起点 `13,184,438,336`，有效操作停止线 `min(14.5 GiB, 起点+1.8 GiB)=15,117,173,619` bytes。旧停止线与旧测量保留为历史，不再作为本轮有效线。
 - 最小 R04 定向集（每项新 source，失败/成功后不可复用；B3 restore 可复用专用最小 source+backup set）：
   | 项 | 新资源 | 估算 |
   |---|---|---|
@@ -427,5 +427,5 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
   | 小计 | 6 source + 1 target | ~1.34 GiB |
   | WAL/临时/日志/失败保留/安全余量 | | 0.2–0.3 GiB |
   | **合计** | | **约 1.5–1.65 GiB** |
-- 当前 488 MiB **不足**：按最小集缺口约 **1.0–1.2 GiB**。若只跑 B1 两项（~440 MiB + 余量）会贴近停止线，不建议。需要新的一轮新增预算授权约 **1.2 GiB**（仍低于 14 GiB 的 1.72 GiB 余量，留约 0.5 GiB 安全量），或明确缩减到单项并接受覆盖不足。不得清理/提额/换根。
+- 上述旧估算的缺口已由 R04 授权的 1.8 GiB 覆盖；本轮实际可用 `1,932,735,283` bytes（约 1.8 GiB），三批最小集预计 1.5–1.65 GiB，保留约 0.15–0.3 GiB 安全量。仍不得清理/提额/换根。
 - 峰值：单项 source+target 约 150 MiB 集群 + 60 MiB WAL/临时 + 20 MiB 日志/证据 ≈ 230 MiB；失败目标/集合保留按项累计。未实测。
