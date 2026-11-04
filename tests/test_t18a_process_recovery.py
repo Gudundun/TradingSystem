@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 import shutil
+import subprocess
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -311,24 +313,50 @@ def test_backup_in_progress_hard_exits(fault_source: SetArtifact) -> None:
         label="in-progress-DURING_DUMP",
     )
     sync_directory = support.wait_sync_ready(fault_source.run, "DURING_DUMP")
-    with support.external_lock(
-        fault_source.source_values,
-        fault_source.run / "source",
-        ["LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE"],
-    ):
-        support.release_sync(sync_directory)
-        result = support.finish_worker(started, timeout=180)
-        marker = _boundary(fault_source.run, "DURING_DUMP")
-        assert marker is not None
-        summary = marker["summary"]
-        pid = int(summary["child_pid"])
-        assert support.terminate_and_wait(pid, "pg_dump")
-    assert result.returncode == 17, (result.returncode, result.stdout)
-    assert summary["in_progress"] is True
-    assert summary["sync_label"] == "lock_wait"
-    assert not (fault_source.run / "sets" / set_id / "completion.json").exists()
-    assert (fault_source.run / "sets" / set_id / "db.dump.tmp").exists()
-    support.clear_source_isolation(fault_source.run)
+    marker: dict[str, Any] | None = None
+    summary: dict[str, Any] | None = None
+    result: subprocess.CompletedProcess[str] | None = None
+    try:
+        with support.external_lock(
+            fault_source.source_values,
+            fault_source.run / "source",
+            ["LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE"],
+        ):
+            try:
+                support.release_sync(sync_directory)
+                result = support.finish_worker(started, timeout=180)
+                marker = _boundary(fault_source.run, "DURING_DUMP")
+                assert marker is not None
+                summary = marker["summary"]
+                assert summary["child_start_token"]
+                assert summary["backend_pid"]
+                assert "xact_start" in summary
+                assert support.terminate_and_wait(
+                    int(summary["child_pid"]),
+                    "pg_dump",
+                    summary["child_start_token"],
+                )
+            finally:
+                if marker is not None and summary is not None:
+                    assert support.terminate_and_wait(
+                        int(summary["child_pid"]),
+                        "pg_dump",
+                        summary["child_start_token"],
+                    )
+        assert result is not None and result.returncode == 17, (
+            None if result is None else (result.returncode, result.stdout)
+        )
+        assert summary is not None and summary["in_progress"] is True
+        assert summary["sync_label"] == "lock_wait"
+        assert support.wait_backend_gone(
+            fault_source.source_values,
+            fault_source.run / "source",
+            int(summary["backend_pid"]),
+        ) == (0, 0, 0)
+        assert not (fault_source.run / "sets" / set_id / "completion.json").exists()
+        assert (fault_source.run / "sets" / set_id / "db.dump.tmp").exists()
+    finally:
+        support.clear_source_isolation(fault_source.run)
 
     set_id = str(uuid4())
     result = support.worker_run(
@@ -364,25 +392,77 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
             label="in-progress-restore",
         )
         sync_directory = support.wait_sync_ready(minimal_set.run, "DURING_RESTORE_DB")
+        marker: dict[str, Any] | None = None
+        summary: dict[str, Any] | None = None
+        result: subprocess.CompletedProcess[str] | None = None
         with support.external_lock(
             values,
             owner,
             ["LOCK TABLE pg_catalog.pg_proc IN ACCESS EXCLUSIVE MODE"],
         ):
-            support.release_sync(sync_directory)
-            result = support.finish_worker(started, timeout=180)
-            marker = _boundary(minimal_set.run, "DURING_RESTORE_DB")
-            assert marker is not None
-            pid = int(marker["summary"]["child_pid"])
-            assert support.terminate_and_wait(pid, "pg_restore")
-        assert result.returncode == 17, (result.returncode, result.stdout)
-        assert marker["summary"]["in_progress"] is True
-        assert marker["summary"]["sync_label"] == "catalog_lock_wait"
+            try:
+                support.release_sync(sync_directory)
+                result = support.finish_worker(started, timeout=180)
+                marker = _boundary(minimal_set.run, "DURING_RESTORE_DB")
+                assert marker is not None
+                summary = marker["summary"]
+                assert summary["child_start_token"]
+                assert summary["backend_pid"]
+                assert "xact_start" in summary
+                assert support.terminate_and_wait(
+                    int(summary["child_pid"]),
+                    "pg_restore",
+                    summary["child_start_token"],
+                )
+            finally:
+                if marker is not None and summary is not None:
+                    assert support.terminate_and_wait(
+                        int(summary["child_pid"]),
+                        "pg_restore",
+                        summary["child_start_token"],
+                    )
+        assert result is not None and result.returncode == 17, (
+            None if result is None else (result.returncode, result.stdout)
+        )
+        assert summary is not None and summary["in_progress"] is True
+        assert summary["sync_label"] == "catalog_lock_wait"
+        assert support.wait_backend_gone(values, owner, int(summary["backend_pid"])) == (0, 0, 0)
         assert not (owner / "restore-receipt.json").exists()
         assert support.login_denied(values)
         assert not support.relation_exists(values, owner, "public.alembic_version")
     finally:
         support.stop_cluster(owner, values)
+
+
+def test_in_progress_timeout_cleanup_is_bounded(fault_source: SetArtifact) -> None:
+    started = support.start_worker(
+        fault_source.run,
+        operation="BACKUP",
+        set_id=str(uuid4()),
+        fault="DURING_DUMP",
+        label="timeout-cleanup",
+    )
+    support.wait_sync_ready(fault_source.run, "DURING_DUMP")
+    try:
+        with pytest.raises(support.SupportError):
+            support.finish_worker(started, timeout=1)
+        assert started.process.poll() is not None
+        engine = support.admin_engine(fault_source.source_values, fault_source.run / "source")
+        try:
+            with engine.connect() as connection:
+                count = int(
+                    connection.scalar(
+                        text(
+                            "SELECT count(*) FROM pg_stat_activity "
+                            "WHERE application_name='t18a-pg-dump'"
+                        )
+                    )
+                )
+        finally:
+            engine.dispose()
+        assert count == 0
+    finally:
+        support.clear_source_isolation(fault_source.run)
 
 
 def test_restore_pre_gate_refuses_existing_login(minimal_set: SetArtifact) -> None:
@@ -537,6 +617,7 @@ def test_cas_nested_missing_object_blocks_backup() -> None:
         assert result.returncode == 1
         assert "RECOVERY_INTEGRITY_FAILED" in result.stdout
         assert not (run / "sets" / set_id / "completion.json").exists()
+        _assert_closure_failure(run)
     finally:
         support.stop_cluster(owner, values)
 
@@ -568,6 +649,7 @@ def test_cas_wrong_typed_version_blocks_backup() -> None:
         assert result.returncode == 1
         assert "RECOVERY_INTEGRITY_FAILED" in result.stdout
         assert not (run / "sets" / set_id / "completion.json").exists()
+        _assert_closure_failure(run)
     finally:
         support.stop_cluster(owner, values)
 
@@ -905,3 +987,177 @@ def test_recovery_provision_cli_rejects_wrong_port_and_outside_root(
     )
     assert rejected.returncode == 1
     assert "RECOVERY_PATH_REJECTED" in rejected.stdout
+
+
+def _insert_mutated_snapshot(
+    values: dict[str, str],
+    table: str,
+    mutate: Any,
+    encoded: Any,
+) -> None:
+    """Append a hash-consistent snapshot whose members disagree with Authority."""
+    engine = support.engine_for(values)
+    try:
+        with engine.begin() as connection:
+            row = (
+                connection.execute(text(f"SELECT * FROM {table} ORDER BY id LIMIT 1"))
+                .mappings()
+                .one()
+            )
+            cas = LocalCAS(Path(values["TS_STORAGE_ROOT"]) / "test" / "objects")
+            content = json.loads(cas.read(str(row["content_key"])))
+            mutate(content)
+            new_id = str(uuid4())
+            if table == "decision.snapshots":
+                decision_id = str(uuid4())
+                content["command"]["decision_id"] = decision_id
+                raw = encoded(content)
+                key = cas.put_bytes(raw)
+                connection.execute(
+                    text(
+                        "INSERT INTO decision.snapshots VALUES "
+                        "(:id,:decision,:key,:hash,clock_timestamp())"
+                    ),
+                    {
+                        "id": new_id,
+                        "decision": decision_id,
+                        "key": key,
+                        "hash": hashlib.sha256(raw).hexdigest(),
+                    },
+                )
+            elif table == "pcr.snapshots":
+                raw = encoded(content)
+                key = cas.put_bytes(raw)
+                connection.execute(
+                    text(
+                        "INSERT INTO pcr.snapshots VALUES (:id,:plan,:key,:hash,clock_timestamp())"
+                    ),
+                    {
+                        "id": new_id,
+                        "plan": str(row["plan_id"]),
+                        "key": key,
+                        "hash": hashlib.sha256(raw).hexdigest(),
+                    },
+                )
+            else:
+                raise AssertionError(f"unsupported snapshot table: {table}")
+    finally:
+        engine.dispose()
+
+
+def _assert_closure_failure(run: Path) -> None:
+    rejection = support.latest_rejection(run)
+    assert rejection is not None
+    data = json.loads(rejection.read_text(encoding="utf-8"))
+    assert data["stage"] == "CLOSURE"
+    assert data["log_reference"] == "CLOSURE.log"
+    log = run / "evidence" / data["operation_id"] / "CLOSURE.log"
+    assert log.is_file()
+    lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert lines[0]["event"] == "START"
+    assert lines[-1]["event"] == "END"
+    assert lines[-1]["exit_code"] == 1
+    assert lines[-1]["error_category"]
+    assert hashlib.sha256(log.read_bytes()).hexdigest() == data["stage_evidence_sha256"]
+
+
+def test_owner_history_rejects_decision_thesis_hypothesis_mismatch() -> None:
+    from trading_system.decision.infrastructure import encoded as decision_encoded
+
+    run = support.new_run()
+    owner = run / "source"
+    values = support.provision(owner, port=63181 if os.name == "nt" else None, migrate=True)
+    try:
+        support.generate_source(values, run)
+
+        def mutate(content: dict[str, Any]) -> None:
+            content["thesis"]["hypothesis"]["text"] += " tampered"
+
+        _insert_mutated_snapshot(values, "decision.snapshots", mutate, decision_encoded)
+        set_id = str(uuid4())
+        result = support.worker_run(
+            run, operation="BACKUP", set_id=set_id, label="decision-member-mismatch"
+        )
+        assert result.returncode == 1
+        assert "RECOVERY_INTEGRITY_FAILED" in result.stdout
+        assert not (run / "sets" / set_id / "completion.json").exists()
+        _assert_closure_failure(run)
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_owner_history_rejects_pcr_market_published_at_mismatch() -> None:
+    from trading_system.pcr.infrastructure import encoded as pcr_encoded
+
+    run = support.new_run()
+    owner = run / "source"
+    values = support.provision(owner, port=63181 if os.name == "nt" else None, migrate=True)
+    try:
+        support.generate_source(values, run)
+
+        def mutate(content: dict[str, Any]) -> None:
+            content["market"]["published_at"] = "2099-01-01T00:00:00+00:00"
+
+        _insert_mutated_snapshot(values, "pcr.snapshots", mutate, pcr_encoded)
+        set_id = str(uuid4())
+        result = support.worker_run(
+            run, operation="BACKUP", set_id=set_id, label="pcr-market-mismatch"
+        )
+        assert result.returncode == 1
+        assert "RECOVERY_INTEGRITY_FAILED" in result.stdout
+        assert not (run / "sets" / set_id / "completion.json").exists()
+        _assert_closure_failure(run)
+    finally:
+        support.stop_cluster(owner, values)
+
+
+def test_owner_history_accepts_unpublished_pcr_snapshot() -> None:
+    from trading_system.platform.cas import LocalCAS as CasStore
+    from trading_system.platform.clock import SystemClock
+    from trading_system.platform.observability import StructuredLogger
+    from trading_system.platform.secrets import SecretRedactor
+    from trading_system.thesis_cli import build_plan_store
+
+    run = support.new_run()
+    owner = run / "source"
+    values = support.provision(owner, port=63181 if os.name == "nt" else None, migrate=True)
+    try:
+        support.generate_source(values, run)
+        engine = support.engine_for(values)
+        try:
+            cas = CasStore(Path(values["TS_STORAGE_ROOT"]) / "test" / "objects")
+            clock = SystemClock()
+            redactor = SecretRedactor()
+            plans = build_plan_store(
+                engine,
+                cas,
+                clock,
+                StructuredLogger(io.StringIO(), clock, redactor),
+                redactor,
+            )
+            with engine.begin() as connection:
+                row = connection.execute(
+                    text("SELECT content_key FROM pcr.snapshots ORDER BY frozen_at DESC LIMIT 1")
+                ).one()
+                # Reuse the latest frozen command so its expected base version
+                # is current; if the fixture advanced, generate a fresh command
+                # through the formal PC&R Owner before freeze.
+                command = json.loads(cas.read(str(row[0])))["command"]
+                command["plan_id"] = str(uuid4())
+                ref = plans.freeze(connection, command)
+                snapshot_id = ref["input_snapshot_ref"]["object_id"]
+                assert (
+                    connection.scalar(
+                        text("SELECT count(*) FROM pcr.plans WHERE snapshot_id=:id"),
+                        {"id": snapshot_id},
+                    )
+                    == 0
+                )
+        finally:
+            engine.dispose()
+        set_id = str(uuid4())
+        result = support.worker_run(run, operation="BACKUP", set_id=set_id, label="unpublished-pcr")
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        assert (run / "sets" / set_id / "completion.json").is_file()
+    finally:
+        support.stop_cluster(owner, values)

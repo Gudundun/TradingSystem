@@ -341,15 +341,43 @@ def _prepare_progress_probe(connection: Any, application_name: str) -> None:
     if application_name not in PROGRESS_APPLICATIONS:
         raise ContractError("unknown progress application name")
     connection.execute(
-        "PREPARE t18a_progress AS SELECT 1 FROM pg_stat_get_activity(NULL) "
+        "PREPARE t18a_progress AS SELECT pid, backend_start::text, xact_start::text "
+        "FROM pg_stat_get_activity(NULL) "
         f"WHERE application_name = '{application_name}' AND state='active' "
         "AND wait_event_type='Lock'"
     )
 
 
-def _progress_probe(connection: Any) -> bool:
+def _progress_probe(connection: Any) -> tuple[int, str | None, str | None] | None:
     row = connection.execute("EXECUTE t18a_progress").fetchone()
-    return row is not None
+    if row is None:
+        return None
+    return int(row[0]), row[1], row[2]
+
+
+def _process_start_token(pid: int) -> str | None:
+    """Bind a child PID to its creation time so PID reuse is detectable."""
+    if os.name == "nt":
+        result = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CreationDate",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        value = result.stdout.strip()
+        return value or None
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    fields = raw.rsplit(")", 1)[1].split()
+    return fields[19] if len(fields) > 19 else None
 
 
 def _run_tool_in_progress(
@@ -365,7 +393,7 @@ def _run_tool_in_progress(
     run_dir: Path,
     operation_id: str,
     exit_fn: Callable[[int], Any],
-    progress: Callable[[], bool],
+    progress: Callable[[], tuple[int, str | None, str | None] | None],
     sync_label: str = "unknown",
     timeout: int = 600,
 ) -> int:
@@ -389,14 +417,18 @@ def _run_tool_in_progress(
             try:
                 reached = progress()
             except Exception:
-                reached = False
-            if reached:
+                reached = None
+            if reached is not None:
                 if process.poll() is not None:
                     stdout, stderr = process.communicate(timeout=30)
                     _write_tool_outcome(
                         log_path, args, process.returncode, stdout, stderr, passwords
                     )
                     raise ToolFailure("tool completed before the synchronization point")
+                child_start = _process_start_token(process.pid)
+                if child_start is None:
+                    raise ToolFailure("tool process identity is unavailable")
+                backend_pid, backend_start, xact_start = reached
                 _mark_boundary(
                     run_dir,
                     operation_id,
@@ -404,6 +436,10 @@ def _run_tool_in_progress(
                     {
                         "in_progress": True,
                         "child_pid": process.pid,
+                        "child_start_token": child_start,
+                        "backend_pid": backend_pid,
+                        "backend_start": backend_start,
+                        "xact_start": xact_start,
                         "tool": Path(args[0]).name,
                         "application_name": application_name,
                         "sync_label": sync_label,
@@ -2073,36 +2109,20 @@ def _validate_snapshot_row(
             ):
                 raise IntegrityFailure("research snapshot model content mismatch")
     if column == ("pcr", "snapshots", "content_key"):
+        # A frozen input snapshot is legal before any Plan row exists.  The
+        # authoritative input rebuild and plan output binding are checked by
+        # validate_owner_history with the real Owner stores.
         rows = connection.execute(
             """
-            SELECT p.id, p.snapshot_id, p.run_id, p.request_id, p.attempt_id,
-                   p.generated_at, p.content
+            SELECT p.id
             FROM pcr.plans p JOIN pcr.snapshots s ON s.id=p.snapshot_id
             WHERE s.content_key=%s
             """,
             (key,),
         ).fetchall()
-        if not rows:
-            raise IntegrityFailure("pcr snapshot plan binding mismatch")
-        from trading_system.pcr.infrastructure import PlanStore
-
-        # `_content` is a pure reconstructor that does not read instance state.
-        # `object.__new__` keeps the type correct without constructing a store
-        # (whose constructor requires live DB readers) and without a None hack.
-        builder = object.__new__(PlanStore)
         for row in rows:
             if content["command"].get("plan_id") != str(row[0]):
                 raise IntegrityFailure("pcr snapshot plan binding mismatch")
-            expected = builder._content(  # noqa: SLF001 - pure content builder
-                str(row[1]),
-                content,
-                str(row[2]),
-                str(row[3]),
-                str(row[4]),
-                row[5],
-            )
-            if row[6] != expected:
-                raise IntegrityFailure("pcr snapshot frozen combination mismatch")
     if column == ("decision", "snapshots", "content_key"):
         rows = connection.execute(
             "SELECT decision_id FROM decision.snapshots WHERE content_key=%s", (key,)
@@ -2484,20 +2504,21 @@ def owner_rebuild(spec: ConnectionSpec) -> list[dict[str, Any]]:
     return result
 
 
-def validate_research_owner(spec: ConnectionSpec, cas_path: Path) -> int:
-    """Reuse the Research Owner's historical `_load` for every snapshot."""
+def validate_owner_history(spec: ConnectionSpec, cas_path: Path) -> dict[str, int]:
+    """Reuse the formal Owner historical `_load` for every owned snapshot.
+
+    The composition root builds the real Research/Thesis/Decision/PC&R stores;
+    each `_load` re-resolves authoritative members and compares the exact
+    frozen bytes.  PC&R input snapshots are validated even when no Plan row
+    exists yet, so a legal frozen-but-unpublished input is not called corrupt.
+    """
     import io
 
-    from trading_system.de.verified.infrastructure import VerifiedCapability
-    from trading_system.governance.contracts import METHOD as GOV_METHOD
-    from trading_system.governance.evaluator import evaluate_scope
-    from trading_system.governance.infrastructure import GovernanceStore
-    from trading_system.model.infrastructure import GatewayCapability
     from trading_system.platform.cas import LocalCAS
     from trading_system.platform.clock import SystemClock
     from trading_system.platform.observability import StructuredLogger
     from trading_system.platform.secrets import SecretRedactor
-    from trading_system.research.infrastructure import ResearchStore
+    from trading_system.thesis_cli import build_plan_store
 
     url = URL.create(
         "postgresql+psycopg",
@@ -2516,31 +2537,84 @@ def validate_research_owner(spec: ConnectionSpec, cas_path: Path) -> int:
         cas = LocalCAS(cas_path)
         redactor = SecretRedactor()
         clock = SystemClock()
-        de = VerifiedCapability(cas, "TEST")
-        gov = GovernanceStore(engine, cas, "TEST", {GOV_METHOD: evaluate_scope}, redactor)
-        gateway = GatewayCapability(
-            engine,
-            cas,
-            "TEST",
-            clock,
-            StructuredLogger(io.StringIO(), clock, redactor),
-            redactor,
-        )
-        research = ResearchStore(engine, cas, "TEST", de, gov, gateway, redactor)
+        logger = StructuredLogger(io.StringIO(), clock, redactor)
+        plans = build_plan_store(engine, cas, clock, logger, redactor)
+        decision = cast(Any, plans.candidates)
+        thesis = cast(Any, decision.theses)
+        research = cast(Any, thesis.assessments)
+        counts: dict[str, int] = {}
         with engine.connect() as connection:
-            ids = [
+            for name, store, table in (
+                ("research", research, "research.snapshots"),
+                ("thesis", thesis, "thesis.snapshots"),
+                ("decision", decision, "decision.snapshots"),
+            ):
+                ids = [
+                    str(row[0])
+                    for row in connection.execute(text(f"SELECT id FROM {table} ORDER BY id")).all()
+                ]
+                for snapshot_id in ids:
+                    store._load(  # noqa: SLF001 - Owner historical read-only load
+                        connection,
+                        {
+                            "input_snapshot_ref": {
+                                "object_id": snapshot_id,
+                                "version": "1",
+                            }
+                        },
+                        historical=True,
+                    )
+                counts[name] = len(ids)
+            snapshot_ids = [
                 str(row[0])
                 for row in connection.execute(
-                    text("SELECT id FROM research.snapshots ORDER BY id")
+                    text("SELECT id FROM pcr.snapshots ORDER BY id")
                 ).all()
             ]
-            for snapshot_id in ids:
-                research._load(  # noqa: SLF001 - Owner historical read-only load
+            frozen_by_id: dict[str, dict[str, Any]] = {}
+            for snapshot_id in snapshot_ids:
+                _, frozen = plans._load(  # noqa: SLF001 - Owner historical load
                     connection,
-                    {"input_snapshot_ref": {"object_id": snapshot_id, "version": "1"}},
+                    {
+                        "input_snapshot_ref": {
+                            "object_id": snapshot_id,
+                            "version": "1",
+                        }
+                    },
                     historical=True,
                 )
-        return len(ids)
+                frozen_by_id[snapshot_id] = frozen
+            counts["pcr"] = len(snapshot_ids)
+            plan_rows = connection.execute(
+                text(
+                    """
+                    SELECT p.id, p.snapshot_id, p.run_id, p.request_id,
+                           p.attempt_id, p.generated_at, p.content,
+                           p.completion_id, pub.completion_id
+                    FROM pcr.plans p
+                    LEFT JOIN pcr.publications pub ON pub.plan_id=p.id
+                    ORDER BY p.id
+                    """
+                )
+            ).all()
+            for row in plan_rows:
+                snapshot_id = str(row[1])
+                snapshot_frozen = frozen_by_id.get(snapshot_id)
+                if snapshot_frozen is None:
+                    raise IntegrityFailure("pcr plan snapshot is missing")
+                expected = plans._content(  # noqa: SLF001 - Owner reconstructor
+                    snapshot_id,
+                    snapshot_frozen,
+                    str(row[2]),
+                    str(row[3]),
+                    str(row[4]),
+                    row[5],
+                )
+                if row[6] != expected:
+                    raise IntegrityFailure("pcr snapshot frozen combination mismatch")
+                if row[8] is not None and str(row[8]) != str(row[7]):
+                    raise IntegrityFailure("pcr publication completion mismatch")
+        return counts
     finally:
         engine.dispose()
 
@@ -2708,14 +2782,14 @@ def backup(
     values = os.environ if environ is None else environ
     root = authorized_runtime_root(values)
     run_dir = validate_run_dir(Path(run_dir_value), root)
-    if runtime_budget > AUTHORIZED_RUNTIME_STOP_BYTES or round_budget > MAX_ROUND_BYTES:
-        raise ContractError("budget cannot exceed the authorized hard limit")
     operation_id = str(uuid4())
     try:
         code_sha = git_head()
     except Exception:
         code_sha = "0" * 40
     try:
+        if runtime_budget > AUTHORIZED_RUNTIME_STOP_BYTES or round_budget > MAX_ROUND_BYTES:
+            raise ContractError("budget cannot exceed the authorized hard limit")
         return _backup_impl(
             run_dir,
             set_id,
@@ -2902,32 +2976,38 @@ def _backup_impl(
         )
         stages.append(cas_stage.record)
         _fault(fault, "AFTER_CAS_COPY", run_dir, operation_id, cas_stage.summary, exit_fn)
-        with _connect(backup_spec) as closure_connection:
-            closure = reference_closure(
-                closure_connection,
-                {item.key: item for item in objects},
-                set_path / "cas",
-            )
         closure_path = set_path / "closure.json"
-        write_json_new(closure_path, closure)
-        rebuild = owner_rebuild(backup_spec)
-        research_snapshots = validate_research_owner(source.admin_db, cas_source)
         rebuild_path = set_path / "owner-rebuild.json"
-        write_json_new(rebuild_path, {"states": rebuild})
+
+        def _closure_action() -> dict[str, Any]:
+            with _connect(backup_spec) as closure_connection:
+                closure = reference_closure(
+                    closure_connection,
+                    {item.key: item for item in objects},
+                    set_path / "cas",
+                )
+            rebuild = owner_rebuild(backup_spec)
+            owner_history = validate_owner_history(source.admin_db, cas_source)
+            write_json_new(closure_path, closure)
+            write_json_new(rebuild_path, {"states": rebuild})
+            return {
+                "references": closure["referenced_count"],
+                "unreferenced": closure["unreferenced_count"],
+                "owner_states": len(rebuild),
+                "owner_history": owner_history,
+                "schema_sha256": canonical_digest(schema),
+            }
+
         closure_stage = _stage_log(
             run_dir,
             operation_id,
             "CLOSURE",
-            lambda: {
-                "references": closure["referenced_count"],
-                "unreferenced": closure["unreferenced_count"],
-                "owner_states": len(rebuild),
-                "research_snapshots": research_snapshots,
-                "schema_sha256": canonical_digest(schema),
-            },
+            _closure_action,
             passwords=passwords,
         )
         stages.append(closure_stage.record)
+        closure = read_json_document(closure_path)
+        rebuild = read_json_document(rebuild_path)["states"]
         stability_stage = _stage_log(
             run_dir,
             operation_id,
@@ -3328,14 +3408,14 @@ def restore(
     values = os.environ if environ is None else environ
     root = authorized_runtime_root(values)
     run_dir = validate_run_dir(Path(run_dir_value), root)
-    if runtime_budget > AUTHORIZED_RUNTIME_STOP_BYTES or round_budget > MAX_ROUND_BYTES:
-        raise ContractError("budget cannot exceed the authorized hard limit")
     operation_id = str(uuid4())
     try:
         code_sha = git_head()
     except Exception:
         code_sha = "0" * 40
     try:
+        if runtime_budget > AUTHORIZED_RUNTIME_STOP_BYTES or round_budget > MAX_ROUND_BYTES:
+            raise ContractError("budget cannot exceed the authorized hard limit")
         return _restore_impl(
             run_dir,
             set_id,
@@ -3639,18 +3719,22 @@ def _restore_impl(
             passwords=passwords,
         )
         stages.append(closure_stage.record)
-    rebuild = owner_rebuild(verify_spec)
-    research_snapshots = validate_research_owner(
-        target_spec.admin_db, cas_root(target_spec.storage_root)
-    )
+
+    def _rebuild_action() -> dict[str, Any]:
+        rebuild = owner_rebuild(verify_spec)
+        owner_history = validate_owner_history(
+            target_spec.admin_db, cas_root(target_spec.storage_root)
+        )
+        return {
+            **_compare_rebuild(rebuild, source_rebuild),
+            "owner_history": owner_history,
+        }
+
     rebuild_stage = _stage_log(
         run_dir,
         operation_id,
         "OWNER_REBUILD",
-        lambda: {
-            **_compare_rebuild(rebuild, source_rebuild),
-            "research_snapshots": research_snapshots,
-        },
+        _rebuild_action,
         passwords=passwords,
     )
     stages.append(rebuild_stage.record)
@@ -4184,14 +4268,14 @@ def _verify_impl(run_dir: Path, set_id: str, case_id: str, audit: _VerifyAudit) 
     def verify_rebuild() -> dict[str, Any]:
         rebuild = owner_rebuild(verify_spec)
         _compare_rebuild(rebuild, read_json_document(set_path / "owner-rebuild.json")["states"])
-        research_snapshots = validate_research_owner(
+        owner_history = validate_owner_history(
             target_spec.admin_db, cas_root(target_spec.storage_root)
         )
         state["states"] = len(rebuild)
         return {
             "states": len(rebuild),
             "equal": True,
-            "research_snapshots": research_snapshots,
+            "owner_history": owner_history,
         }
 
     audit.stage("OWNER_REBUILD", verify_rebuild)

@@ -598,11 +598,38 @@ def process_name(pid: int) -> str | None:
         return None
 
 
-def terminate_child(pid: int, expected_name: str) -> bool:
+def process_start_token(pid: int) -> str | None:
+    """Return a PID lifecycle token so reuse by another process is detectable."""
+    if os.name == "nt":
+        result = subprocess.run(
+            [
+                "powershell",
+                "-NoProfile",
+                "-Command",
+                f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CreationDate",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=10,
+        )
+        value = result.stdout.strip()
+        return value or None
+    try:
+        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+    except OSError:
+        return None
+    fields = raw.rsplit(")", 1)[1].split()
+    return fields[19] if len(fields) > 19 else None
+
+
+def terminate_child(pid: int, expected_name: str, start_token: str | None = None) -> bool:
     actual = process_name(pid)
     if actual is None:
         return False
     if expected_name.lower() not in actual:
+        return False
+    if start_token is not None and process_start_token(pid) != start_token:
         return False
     if os.name == "nt":
         subprocess.run(
@@ -619,24 +646,73 @@ def terminate_child(pid: int, expected_name: str) -> bool:
     return True
 
 
-def terminate_and_wait(pid: int, expected_name: str, timeout: float = 30.0) -> bool:
-    """Terminate only a confirmed child, then prove it is gone.
+def terminate_and_wait(
+    pid: int,
+    expected_name: str,
+    start_token: str | None = None,
+    timeout: float = 30.0,
+) -> bool:
+    """Terminate only the confirmed child, then prove it is gone.
 
-    A reused PID whose name no longer matches the owned child counts as gone;
-    an owned child that still matches after the bounded wait is a failure.
+    A reused PID whose name or creation token differs from the owned child is
+    treated as already gone and is never killed.  A still-matching child that
+    does not exit within the bounded wait is a failure.
     """
     actual = process_name(pid)
     if actual is None or expected_name.lower() not in actual:
         return True
-    if not terminate_child(pid, expected_name):
+    if start_token is not None and process_start_token(pid) != start_token:
+        return True
+    if not terminate_child(pid, expected_name, start_token):
         return False
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         current = process_name(pid)
         if current is None or expected_name.lower() not in current:
             return True
+        if start_token is not None and process_start_token(pid) != start_token:
+            return True
         time.sleep(0.05)
     raise SupportError("terminated child did not exit within the bounded wait")
+
+
+def backend_state(values: Mapping[str, str], owner: Path, backend_pid: int) -> tuple[int, int, int]:
+    """Return (matching backend count, prepared xacts, locks) after a fault."""
+    engine = admin_engine(values, owner)
+    try:
+        with engine.connect() as connection:
+            present = int(
+                connection.scalar(
+                    text("SELECT count(*) FROM pg_stat_activity WHERE pid=:pid"),
+                    {"pid": backend_pid},
+                )
+            )
+            prepared = int(connection.scalar(text("SELECT count(*) FROM pg_prepared_xacts")))
+            locks = int(
+                connection.scalar(
+                    text("SELECT count(*) FROM pg_locks WHERE pid=:pid"),
+                    {"pid": backend_pid},
+                )
+            )
+            return present, prepared, locks
+    finally:
+        engine.dispose()
+
+
+def wait_backend_gone(
+    values: Mapping[str, str],
+    owner: Path,
+    backend_pid: int,
+    timeout: float = 30.0,
+) -> tuple[int, int, int]:
+    """Wait boundedly for the owned backend, its locks and prepared xacts to end."""
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        state = backend_state(values, owner, backend_pid)
+        if state == (0, 0, 0):
+            return state
+        time.sleep(0.05)
+    raise SupportError("backend did not reach its final state within the bounded wait")
 
 
 def login_denied(values: Mapping[str, str]) -> bool:
@@ -801,6 +877,7 @@ __all__ = [
     "SupportError",
     "admin_password",
     "applied_environment",
+    "backend_state",
     "boundary_files",
     "cli_run",
     "database_identity",
@@ -812,10 +889,12 @@ __all__ = [
     "new_run",
     "pg_bin",
     "port_free",
+    "process_start_token",
     "provision",
     "runtime_root",
     "source_environment",
     "stop_cluster",
     "target_environment",
+    "wait_backend_gone",
     "worker_run",
 ]
