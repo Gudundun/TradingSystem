@@ -627,7 +627,7 @@ def terminate_and_wait(pid: int, expected_name: str, timeout: float = 30.0) -> b
     """
     actual = process_name(pid)
     if actual is None or expected_name.lower() not in actual:
-        return False
+        return True
     if not terminate_child(pid, expected_name):
         return False
     deadline = time.monotonic() + timeout

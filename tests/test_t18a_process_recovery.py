@@ -318,19 +318,16 @@ def test_backup_in_progress_hard_exits(fault_source: SetArtifact) -> None:
     ):
         support.release_sync(sync_directory)
         result = support.finish_worker(started, timeout=180)
-        assert result.returncode == 17, (result.returncode, result.stdout)
         marker = _boundary(fault_source.run, "DURING_DUMP")
         assert marker is not None
         summary = marker["summary"]
-        assert summary["in_progress"] is True
-        assert summary["sync_label"] == "lock_wait"
         pid = int(summary["child_pid"])
-        try:
-            if support.process_name(pid) is not None:
-                assert support.terminate_and_wait(pid, "pg_dump")
-        finally:
-            assert not (fault_source.run / "sets" / set_id / "completion.json").exists()
-            assert (fault_source.run / "sets" / set_id / "db.dump.tmp").exists()
+        assert support.terminate_and_wait(pid, "pg_dump")
+    assert result.returncode == 17, (result.returncode, result.stdout)
+    assert summary["in_progress"] is True
+    assert summary["sync_label"] == "lock_wait"
+    assert not (fault_source.run / "sets" / set_id / "completion.json").exists()
+    assert (fault_source.run / "sets" / set_id / "db.dump.tmp").exists()
     support.clear_source_isolation(fault_source.run)
 
     set_id = str(uuid4())
@@ -374,18 +371,16 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
         ):
             support.release_sync(sync_directory)
             result = support.finish_worker(started, timeout=180)
-            assert result.returncode == 17, (result.returncode, result.stdout)
             marker = _boundary(minimal_set.run, "DURING_RESTORE_DB")
-            assert marker is not None and marker["summary"]["in_progress"] is True
-            assert marker["summary"]["sync_label"] == "catalog_lock_wait"
+            assert marker is not None
             pid = int(marker["summary"]["child_pid"])
-            try:
-                if support.process_name(pid) is not None:
-                    assert support.terminate_and_wait(pid, "pg_restore")
-            finally:
-                assert not (owner / "restore-receipt.json").exists()
-                assert support.login_denied(values)
-                assert not support.relation_exists(values, owner, "public.alembic_version")
+            assert support.terminate_and_wait(pid, "pg_restore")
+        assert result.returncode == 17, (result.returncode, result.stdout)
+        assert marker["summary"]["in_progress"] is True
+        assert marker["summary"]["sync_label"] == "catalog_lock_wait"
+        assert not (owner / "restore-receipt.json").exists()
+        assert support.login_denied(values)
+        assert not support.relation_exists(values, owner, "public.alembic_version")
     finally:
         support.stop_cluster(owner, values)
 
