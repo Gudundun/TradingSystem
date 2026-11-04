@@ -16,7 +16,7 @@ import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -112,83 +112,11 @@ def _child_environment(injected: Mapping[str, str]) -> dict[str, str]:
     return environment
 
 
-def _run(args: list[str], environment: Mapping[str, str], timeout: int = 300) -> str:
-    result = subprocess.run(
-        args,
-        cwd=SOURCE_ROOT,
-        env=dict(environment),
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=timeout,
-    )
-    password = environment.get("TS_DB_PASSWORD", "")
-    output = result.stdout + result.stderr
-    if password and password in output:
-        raise SupportError("runtime credential appeared in process output")
-    if result.returncode:
-        raise SupportError("runtime command failed: " + " ".join(Path(arg).name for arg in args))
-    return output
-
-
 def provision(owner: Path, *, port: int | None, migrate: bool) -> dict[str, str]:
-    """Create exactly one new TEST cluster and optionally migrate it to head."""
+    """Create exactly one new TEST cluster through the supported CLI path."""
     if owner.exists():
         raise SupportError("owner directory must be new")
-    from trading_system.platform.recovery_contracts import check_runtime_budget
-
-    check_runtime_budget(runtime_root(), 256 * 1024 * 1024)
-    binary = pg_bin()
-    chosen = free_port() if port is None else port
-    if port is not None:
-        port_free(port)
-    intent = _write_creation_intent(owner, chosen)
-    started = datetime.now(UTC)
-    output = _run(
-        [
-            sys.executable,
-            str(SOURCE_ROOT / "scripts" / "provision_postgres.py"),
-            "--bin-dir",
-            str(binary),
-            "--root",
-            str(owner),
-            "--port",
-            str(chosen),
-            "--test-only",
-        ],
-        _child_environment({}),
-    )
-    ended = datetime.now(UTC)
-    _write_provision_result(owner, intent, started, ended, output)
-    values = dict(
-        line.split("=", 1)
-        for line in (owner / ".test.env").read_text(encoding="utf-8").splitlines()
-    )
-    environment = _child_environment(values)
-    if migrate:
-        _run([sys.executable, "-m", "alembic", "upgrade", "head"], environment)
-    _record_creation(owner)
-    return values
-
-
-def _write_creation_intent(owner: Path, port: int) -> dict[str, Any]:
-    from trading_system.platform.recovery import write_creation_intent
-
-    if owner.name == "source":
-        return write_creation_intent(owner.parent, "source", None, port)
-    if owner.parent.name == "targets":
-        return write_creation_intent(owner.parent.parent, "target", owner.name, port)
-    raise SupportError("owner directory is outside the T18-A layout")
-
-
-def _write_provision_result(
-    owner: Path,
-    intent: dict[str, Any],
-    started: datetime,
-    ended: datetime,
-    output: str,
-) -> None:
-    from trading_system.platform.recovery import write_provision_result
+    from trading_system.platform.recovery import provision_owner
 
     if owner.name == "source":
         run_dir, kind, case_id = owner.parent, "source", None
@@ -196,32 +124,18 @@ def _write_provision_result(
         run_dir, kind, case_id = owner.parent.parent, "target", owner.name
     else:
         raise SupportError("owner directory is outside the T18-A layout")
-    write_provision_result(
+    provision_owner(
         run_dir,
         kind,
         case_id,
-        intent,
-        returncode=0,
-        started_at=started,
-        ended_at=ended,
-        output=output,
+        pg_bin_path=pg_bin(),
+        port=port,
+        migrate=migrate,
     )
-    nonce_path = owner / "cluster" / ".t18a-provision-nonce"
-    if nonce_path.is_symlink() or nonce_path.exists():
-        raise SupportError("provision nonce path is not new")
-    nonce_path.write_text(str(intent["nonce"]), encoding="utf-8")
-    nonce_path.chmod(0o600)
-
-
-def _record_creation(owner: Path) -> None:
-    from trading_system.platform.recovery import record_creation_receipt
-
-    if owner.name == "source":
-        record_creation_receipt(owner.parent, "source")
-    elif owner.parent.name == "targets":
-        record_creation_receipt(owner.parent.parent, "target", owner.name)
-    else:
-        raise SupportError("owner directory is outside the T18-A layout")
+    return dict(
+        line.split("=", 1)
+        for line in (owner / ".test.env").read_text(encoding="utf-8").splitlines()
+    )
 
 
 def stop_cluster(owner: Path, values: Mapping[str, str]) -> None:

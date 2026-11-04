@@ -9,6 +9,7 @@ from typing import Any
 
 from trading_system.platform.recovery import (
     backup,
+    provision_owner,
     record_creation_receipt,
     restore,
     status,
@@ -29,7 +30,20 @@ def recovery_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
     case_id = getattr(args, "case_id", None)
     try:
         value: dict[str, Any]
-        if args.command == "recovery-register":
+        if args.command == "recovery-provision":
+            owner_kind = getattr(args, "owner_kind", None)
+            if owner_kind not in {"source", "target"}:
+                parser.error("--owner-kind source|target is required")
+            if owner_kind == "target" and not case_id:
+                parser.error("--case-id is required for a target")
+            value = provision_owner(
+                run_dir,
+                owner_kind,
+                case_id,
+                pg_bin_path=getattr(args, "pg_bin", None),
+                port=getattr(args, "port", None),
+            )
+        elif args.command == "recovery-register":
             owner_kind = getattr(args, "owner_kind", None)
             if owner_kind not in {"source", "target"}:
                 parser.error("--owner-kind source|target is required")

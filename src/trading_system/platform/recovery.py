@@ -15,7 +15,9 @@ import json
 import os
 import re
 import secrets
+import socket
 import subprocess
+import sys
 import tempfile
 import time
 from collections.abc import Callable, Mapping, Sequence
@@ -76,17 +78,20 @@ from trading_system.platform.recovery_contracts import (
     cas_object_path,
     cas_root,
     check_round_budget,
+    check_runtime_budget,
     control_dir,
     directory_usage,
     document_digest,
     evidence_dir,
     file_sha256,
     fixed_ports_for_platform,
+    free_fixed_port,
     load_completion,
     load_creation_intent,
     load_creation_receipt,
     load_manifest,
     load_restore_receipt,
+    read_environment_file,
     read_json_document,
     set_dir,
     source_dir,
@@ -102,6 +107,7 @@ RESTORE_CAS_FACTOR = 2
 RESTORE_FIXED_OVERHEAD = 256 * 1024 * 1024
 BACKUP_GROWTH_FACTOR = 2
 BACKUP_FIXED_OVERHEAD = 64 * 1024 * 1024
+PROVISION_MARGIN_BYTES = 256 * 1024 * 1024
 
 RESTORE_STAGES = (
     "SET_VALIDATION",
@@ -593,6 +599,150 @@ def _verify_provision_chain(
         or evidence.get("nonce_sha256") != hashlib.sha256(nonce.encode("utf-8")).hexdigest()
     ):
         raise IntegrityFailure("creation receipt provision evidence mismatch")
+
+
+def _provision_port(owner_kind: Literal["source", "target"], requested: int | None) -> int:
+    """Use the authorized fixed port, or a fresh loopback port on POSIX."""
+    fixed_source, fixed_target = fixed_ports_for_platform()
+    fixed = fixed_source if owner_kind == "source" else fixed_target
+    if requested is not None:
+        if not 1 <= requested <= 65535:
+            raise ContractError("provision port is invalid")
+        if fixed is not None and requested != fixed:
+            raise ContractError("authorized fixed port required")
+        port = requested
+    elif fixed is not None:
+        port = fixed
+    else:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind(("127.0.0.1", 0))
+            port = int(probe.getsockname()[1])
+    free_fixed_port(port)
+    return port
+
+
+def _provision_environment(values: Mapping[str, str]) -> dict[str, str]:
+    """Strip inherited TEST credentials before invoking another process."""
+    environment = {key: value for key, value in values.items() if not key.startswith(("TS_", "PG"))}
+    environment["PYTEST_ADDOPTS"] = ""
+    return environment
+
+
+def _migration_environment(
+    values: Mapping[str, str], owner_values: Mapping[str, str]
+) -> dict[str, str]:
+    environment = _provision_environment(values)
+    environment.update(owner_values)
+    return environment
+
+
+def _write_provision_nonce(owner: Path, nonce: str) -> None:
+    path = _nonce_path(owner / "cluster")
+    if path.exists() or path.is_symlink():
+        raise ContractError("provision nonce already exists")
+    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
+        stream.write(nonce)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.chmod(path, 0o600)
+
+
+def provision_owner(
+    run_dir_value: str | Path,
+    owner_kind: str,
+    case_id: str | None = None,
+    *,
+    pg_bin_path: str | Path | None = None,
+    port: int | None = None,
+    migrate: bool | None = None,
+    register: bool = True,
+    environ: Mapping[str, str] | None = None,
+) -> dict[str, Any]:
+    """Provision one new TEST owner and bind the real creation chain.
+
+    The supported CLI path writes the intent, runs the existing provisioner,
+    records its real result and cluster nonce, optionally migrates a source,
+    and registers the creation receipt.  It never registers an existing
+    cluster: both the intent and the owner path must be new.
+    """
+    values = os.environ if environ is None else environ
+    root = authorized_runtime_root(values)
+    run_dir = validate_run_dir(Path(run_dir_value), root)
+    if owner_kind not in {"source", "target"}:
+        raise ContractError("owner kind must be source or target")
+    kind: Literal["source", "target"] = cast(Literal["source", "target"], owner_kind)
+    if kind == "target" and not case_id:
+        raise ContractError("target provisioning requires a case id")
+    owner = source_dir(run_dir) if kind == "source" else target_dir(run_dir, case_id or "")
+    if owner.exists() or owner.is_symlink():
+        raise ContractError("provision requires a new owner path")
+    binary = (
+        pg_bin(values)
+        if pg_bin_path is None
+        else pg_bin({**values, "TS_T05_PG_BIN": str(pg_bin_path)})
+    )
+    chosen = _provision_port(kind, port)
+    check_runtime_budget(root, PROVISION_MARGIN_BYTES)
+    intent = write_creation_intent(run_dir, kind, case_id, chosen, environ=values)
+    started = _now()
+    result = subprocess.run(
+        [
+            sys.executable,
+            str(SOURCE_ROOT / "scripts" / "provision_postgres.py"),
+            "--bin-dir",
+            str(binary),
+            "--root",
+            str(owner),
+            "--port",
+            str(chosen),
+            "--test-only",
+        ],
+        cwd=SOURCE_ROOT,
+        env=_provision_environment(values),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=900,
+    )
+    ended = _now()
+    write_provision_result(
+        run_dir,
+        kind,
+        case_id,
+        intent,
+        returncode=result.returncode,
+        started_at=started,
+        ended_at=ended,
+        output=result.stdout + result.stderr,
+        environ=values,
+    )
+    if result.returncode:
+        raise ToolFailure("PostgreSQL TEST provisioning failed")
+    _write_provision_nonce(owner, str(intent["nonce"]))
+    should_migrate = kind == "source" if migrate is None else migrate
+    if should_migrate:
+        owner_values = read_environment_file(owner / ".test.env")
+        migration = subprocess.run(
+            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            cwd=SOURCE_ROOT,
+            env=_migration_environment(values, owner_values),
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=900,
+        )
+        if migration.returncode:
+            raise ToolFailure("source migration failed")
+    receipt = record_creation_receipt(run_dir, kind, case_id, environ=values) if register else None
+    return {
+        "owner_kind": kind,
+        "case_id": case_id,
+        "owner": str(owner.resolve(strict=True)),
+        "port": chosen,
+        "migrated": should_migrate,
+        "creation_receipt_sha256": (None if receipt is None else str(receipt["receipt_sha256"])),
+    }
 
 
 def _intent_matches(
@@ -1414,13 +1564,10 @@ def schema_inventory(connection: Any) -> dict[str, Any]:
                t.typcategory AS category,
                rn.nspname AS relation_schema, rc.relname AS relation_name,
                rc.relkind AS relation_kind,
-               en.nspname AS element_schema, et.typname AS element_name,
                pg_get_userbyid(t.typowner) AS owner, t.typacl::text AS acl
         FROM pg_type t JOIN pg_namespace n ON n.oid=t.typnamespace
         LEFT JOIN pg_class rc ON rc.oid=t.typrelid
         LEFT JOIN pg_namespace rn ON rn.oid=rc.relnamespace
-        LEFT JOIN pg_type et ON et.oid=t.typelem
-        LEFT JOIN pg_namespace en ON en.oid=et.typnamespace
         WHERE n.nspname NOT IN ('pg_catalog','information_schema')
           AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'
           AND t.typelem=0 AND t.typtype IN ('b','c','d','e','r','m')
@@ -1900,11 +2047,14 @@ def _validate_snapshot_row(
             raise IntegrityFailure("pcr snapshot plan binding mismatch")
         from trading_system.pcr.infrastructure import PlanStore
 
+        # `_content` is a pure reconstructor that does not read instance state.
+        # `object.__new__` keeps the type correct without constructing a store
+        # (whose constructor requires live DB readers) and without a None hack.
+        builder = object.__new__(PlanStore)
         for row in rows:
             if content["command"].get("plan_id") != str(row[0]):
                 raise IntegrityFailure("pcr snapshot plan binding mismatch")
-            expected = PlanStore._content(  # noqa: SLF001
-                None,  # type: ignore[arg-type]  # _content does not use self
+            expected = builder._content(  # noqa: SLF001 - pure content builder
                 str(row[0]),
                 content,
                 str(row[1]),
@@ -4070,6 +4220,7 @@ __all__ = [
     "owner_rebuild",
     "permission_inventory",
     "pg_bin",
+    "provision_owner",
     "reference_closure",
     "restore",
     "restore_cas_isolation",

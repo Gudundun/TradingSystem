@@ -11,7 +11,7 @@ from uuid import uuid4
 
 import pytest
 
-from trading_system.platform.recovery import isolate_cas, restore_cas_isolation
+from trading_system.platform.recovery import isolate_cas, provision_owner, restore_cas_isolation
 from trading_system.platform.recovery_contracts import (
     RECOVERY_SET_VERSION,
     RESTORE_RECEIPT_VERSION,
@@ -28,6 +28,7 @@ from trading_system.platform.recovery_contracts import (
     RestoreReceipt,
     SourceIdentity,
     StageRecord,
+    ToolFailure,
     authorized_runtime_root,
     canonical_digest,
     cas_object_path,
@@ -77,6 +78,26 @@ def test_authorized_root_requires_explicit_layout(tmp_path: Path) -> None:
         validate_run_dir(root / "runs" / "not-a-uuid", root)
     with pytest.raises(PathError):
         validate_run_dir(root / "other" / str(uuid4()), root)
+
+
+def test_provision_owner_requires_new_owner_and_pg18(tmp_path: Path) -> None:
+    root = tmp_path / "t18a"
+    (root / "runs").mkdir(parents=True)
+    run = root / "runs" / str(uuid4())
+    run.mkdir()
+    environ = {"RUNNER_TEMP": str(tmp_path)}
+    (run / "source").mkdir()
+    with pytest.raises(ContractError):
+        provision_owner(run, "source", None, pg_bin_path=tmp_path, environ=environ)
+    with pytest.raises(ToolFailure):
+        provision_owner(
+            run,
+            "target",
+            str(uuid4()),
+            pg_bin_path=tmp_path / "missing",
+            environ=environ,
+        )
+    assert not (run / "control" / "creation-intents").exists()
 
 
 def test_environment_contract(tmp_path: Path) -> None:
