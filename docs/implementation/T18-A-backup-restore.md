@@ -340,3 +340,37 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 2. 定向补证的执行授权（新建 TEST 集群、pg_dump/pg_restore、故障注入、pytest），按固定 SHA `e34f592` 记录。
 3. Q1 正向路径使用 `recovery-provision`；如需直接使用 `scripts/provision_postgres.py` 而不经该命令，需另行批准修改脚本（本轮未改）。
 4. 若选 A，需另行批准归档目标、复制/删除与恢复演练，验证前不得释放空间。
+
+## 2026-11-04 R02 定向动态补证记录（原 FAIL 保留）
+
+### 授权与计量
+
+- 用户授权资源方案 B：原根 `D:\TradingSystem_Development\T18-A-runtime-20261102`，累计 14 GiB，本轮新增 ≤3 GiB，DB/CAS 分别 ≤512 MiB。起点实测 `10,474,716,290` bytes（91 runs、272,908 files），有效停止线 `13,695,941,762` bytes；代码以 `AUTHORIZED_RUNTIME_STOP_BYTES` 写前守卫，预算参数超过停止线直接拒绝。
+- 最终实测 `13,184,438,336` bytes、342,507 files；本轮新增 `2,709,722,046` bytes（约 2.52 GiB），距停止线余 `511,503,426` bytes，距 14 GiB 余 `1,847,947,200` bytes。未清理、未迁移、未换根、未改端口。
+- 模式：Windows 本地 TEST；每个新集群记录 port/system_identifier/data_directory；失败目标与失败 run 全部保留，不复用。
+
+### 分批结果
+
+| 批次 | 被测 SHA | 结果 | 本轮增量 |
+|---|---|---|---|
+| 1 CLI/身份/预算 | `7450c31` | 5 passed（46.04s）：CLI provision 链、post-hoc 拒绝、错端口/外部目录、预算收紧、backup 预算 | +144,077,065 bytes |
+| 2 数据/恢复负例 | `7450c31` | 5 passed（75.52s）：非空目标、composite、未知管理员会话、restore 预算、错环境/端口 | +295,180,536 bytes |
+| 3 真实故障 | `6244003` | 2 passed（80.83s）：dump lock-wait、restore catalog lock-wait，父进程持锁、worker exit 17、child 终止、无 completion/receipt | +1,595,568,922 bytes（含首次失败与诊断） |
+| 4 提交态完整链 | `327f0e7` | 4 passed（124.32s）：manifest/completion/receipt、前后指纹、verify/status、角色 SQLSTATE | +231,597,299 bytes（含首次失败） |
+| 补证 Q1/Q2 | `af629b2` | 2 passed（40.93s）+ 首轮 3 passed：CAS 缺失成员、未知嵌套引用、旧集群/junction/错回执、CAS 嵌套缺失/错版本 | +443,298,224 bytes（含首轮 2 个测试断言失败） |
+
+### 动态暴露并修复的问题
+
+1. **锁探针自阻塞**：父进程持 `pg_catalog` 锁时，进度查询 `pg_stat_activity` 无法解析；改为 `pg_stat_get_activity(NULL)`、预编译语句和 2s `statement_timeout`，worker 等待 180s 有界。
+2. **恢复连接被锁拒绝**：持 `pg_class/pg_namespace` AccessExclusive 会使新连接超时；改为在连接后阻塞首个 TOC 语句的 `pg_catalog.pg_proc` 锁，探针在加锁前预编译。
+3. **Decision 身份比较错误**：`decision.snapshots.id` 是快照行 id，内容绑定的是 `decision_id` 列；已改为比较 `decision_id`。
+4. **ApprovalPolicy 成员过度要求**：基础 `approval.synthetic-exact@1` 不含 `authorization_model`；改为家族基础集 + 方法级扩展集。
+5. **PC&R 重建参数错误**：`PlanStore._content` 的 `snapshot` 参数应为 `pcr.plans.snapshot_id`（输入快照），不是 plan id；已改。
+6. **Research response 类型错误**：Owner 的 `model.response` 是序列化字符串（`assess` 接受 str），shape 检查改为 str。
+7. **测试断言**：CAS 缺失成员错误文案、creation gate 在删除回执后仍读取回执；已改为当前文案并在删除前保存回执。
+
+### 覆盖与未覆盖
+
+- 已覆盖：Q1 CLI 正向/事后注册/错端口/外部目录/旧集群 junction/错回执；Q2 Research/PC&R 正例与 CAS 缺失成员/未知嵌套/错版本/嵌套缺失；Q3 预算收紧与 backup/restore 写前拒绝；Q4 非空目标/composite；Q5 未知管理员会话；Q6 dump/restore 真实阻塞与硬退出；Q7 角色 SQLSTATE（先确认事务 off）；Q8 失败阶段/rejection 证据；Q9 CLI 语法与 register；Q10 原失败证据保留。
+- 未覆盖/NOTRUN：POSIX CAS 隔离、Linux CI、完整模块合并套件、部分 Q2 错误路径与 Q8 全部拒绝路径；AUTO/业务恢复/delivery/ack 未执行。
+- 原 R01/R02 FAIL 与本次新增失败（首次 batch 3/4/补证）全部保留；定向通过不等于 R02 发现关闭。建议由总调度决定是否派发 R03，重点复核动态修复的 Decision/Governance/PC&R/Research 校验与故障测试同步机制。
