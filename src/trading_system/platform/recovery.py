@@ -3025,6 +3025,7 @@ def _dump_stage(
     ]
     if fault == "DURING_DUMP":
         with _connect(source.admin_db, autocommit=True) as progress_connection:
+            progress_connection.execute("SET statement_timeout = '2s'")
             code = _run_tool_in_progress(
                 args,
                 environment=os.environ,
@@ -3040,7 +3041,7 @@ def _dump_stage(
                 sync_label="lock_wait",
                 progress=lambda: (
                     progress_connection.execute(
-                        "SELECT 1 FROM pg_stat_activity "
+                        "SELECT 1 FROM pg_stat_get_activity(NULL) "
                         "WHERE application_name='t18a-pg-dump' "
                         "AND state='active' AND wait_event_type='Lock'"
                     ).fetchone()
@@ -3775,6 +3776,7 @@ def _restore_db_stage(
     ]
     if fault == "DURING_RESTORE_DB":
         with _connect(target.admin_db, autocommit=True) as progress_connection:
+            progress_connection.execute("SET statement_timeout = '2s'")
             code = _run_tool_in_progress(
                 args,
                 environment=os.environ,
@@ -3790,7 +3792,7 @@ def _restore_db_stage(
                 sync_label="catalog_lock_wait",
                 progress=lambda: (
                     progress_connection.execute(
-                        "SELECT 1 FROM pg_stat_activity "
+                        "SELECT 1 FROM pg_stat_get_activity(NULL) "
                         "WHERE application_name='t18a-pg-restore' "
                         "AND state='active' AND wait_event_type='Lock'"
                     ).fetchone()

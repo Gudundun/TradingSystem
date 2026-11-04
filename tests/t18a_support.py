@@ -374,8 +374,15 @@ def start_worker(
     return StartedWorker(process, directory, receipt)
 
 
-def finish_worker(started: StartedWorker) -> subprocess.CompletedProcess[str]:
-    stdout, stderr = started.process.communicate(timeout=1800)
+def finish_worker(
+    started: StartedWorker, *, timeout: float = 1800
+) -> subprocess.CompletedProcess[str]:
+    try:
+        stdout, stderr = started.process.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        started.process.kill()
+        started.process.communicate(timeout=30)
+        raise SupportError("worker did not finish within the bounded wait") from None
     result = subprocess.CompletedProcess(
         started.process.args, started.process.returncode, stdout, stderr
     )

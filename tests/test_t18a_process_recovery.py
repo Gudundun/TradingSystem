@@ -317,7 +317,7 @@ def test_backup_in_progress_hard_exits(fault_source: SetArtifact) -> None:
         ["LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE"],
     ):
         support.release_sync(sync_directory)
-        result = support.finish_worker(started)
+        result = support.finish_worker(started, timeout=180)
         assert result.returncode == 17, (result.returncode, result.stdout)
         marker = _boundary(fault_source.run, "DURING_DUMP")
         assert marker is not None
@@ -373,7 +373,7 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
             ["LOCK TABLE pg_catalog.pg_namespace, pg_catalog.pg_class IN ACCESS EXCLUSIVE MODE"],
         ):
             support.release_sync(sync_directory)
-            result = support.finish_worker(started)
+            result = support.finish_worker(started, timeout=180)
             assert result.returncode == 17, (result.returncode, result.stdout)
             marker = _boundary(minimal_set.run, "DURING_RESTORE_DB")
             assert marker is not None and marker["summary"]["in_progress"] is True
