@@ -811,3 +811,102 @@ def test_post_hoc_register_without_provision_result_is_rejected() -> None:
     )
     with pytest.raises(ContractError):
         record_creation_receipt(run, "source")
+
+
+def _env_values(owner: Path) -> dict[str, str]:
+    return dict(
+        line.split("=", 1)
+        for line in (owner / ".test.env").read_text(encoding="utf-8").splitlines()
+    )
+
+
+def test_recovery_provision_cli_creates_bound_chain() -> None:
+    run = support.new_run()
+    owner = run / "source"
+    values: dict[str, str] | None = None
+    try:
+        result = support.cli_run(
+            "recovery-provision",
+            "--run-dir",
+            str(run),
+            "--owner-kind",
+            "source",
+            "--pg-bin",
+            str(support.pg_bin()),
+        )
+        assert result.returncode == 0, (result.stdout, result.stderr)
+        value = json.loads(result.stdout.strip().splitlines()[-1])
+        assert value["owner_kind"] == "source" and value["migrated"] is True
+        if os.name == "nt":
+            assert value["port"] == 63181
+        intent_path = run / "control" / "creation-intents" / "source-source.json.consumed"
+        result_path = run / "control" / "creation-results" / "source-source.json"
+        assert intent_path.is_file() and result_path.is_file()
+        intent = json.loads(intent_path.read_text(encoding="utf-8"))
+        provision_result = json.loads(result_path.read_text(encoding="utf-8"))
+        nonce = (owner / "cluster" / ".t18a-provision-nonce").read_text(encoding="utf-8").strip()
+        assert nonce == intent["nonce"] == provision_result["nonce"]
+        assert provision_result["intent_sha256"] == intent["intent_sha256"]
+        receipt = load_creation_receipt(owner / "creation-receipt.json")
+        assert receipt.intent_sha256 == intent["intent_sha256"]
+        assert (
+            receipt.provision_evidence["provision_result_sha256"]
+            == provision_result["result_sha256"]
+        )
+        values = _env_values(owner)
+        with psycopg.connect(
+            host=values["TS_DB_HOST"],
+            port=int(values["TS_DB_PORT"]),
+            user=support.ADMIN_ROLE,
+            password=support.admin_password(owner),
+            dbname=support.EXPECTED_DATABASE,
+            autocommit=True,
+            connect_timeout=5,
+        ) as connection:
+            row = connection.execute(
+                "SELECT current_setting('data_directory'), current_setting('port'), "
+                "(SELECT system_identifier::text FROM pg_control_system())"
+            ).fetchone()
+        assert row is not None
+        assert row[1] == str(value["port"])
+        assert Path(row[0]).resolve() == (owner / "cluster").resolve()
+        assert row[2] == receipt.system_identifier
+    finally:
+        if values is None and (owner / ".test.env").is_file():
+            values = _env_values(owner)
+        if values is not None:
+            support.stop_cluster(owner, values)
+
+
+def test_recovery_provision_cli_rejects_wrong_port_and_outside_root(
+    tmp_path: Path,
+) -> None:
+    run = support.new_run()
+    for port in ("70000", "63182" if os.name == "nt" else "0"):
+        rejected = support.cli_run(
+            "recovery-provision",
+            "--run-dir",
+            str(run),
+            "--owner-kind",
+            "source",
+            "--pg-bin",
+            str(support.pg_bin()),
+            "--port",
+            port,
+        )
+        assert rejected.returncode == 1, (port, rejected.stdout)
+        assert "RECOVERY_CONTRACT_REJECTED" in rejected.stdout
+        assert not (run / "source").exists()
+    outside = tmp_path / str(uuid4())
+    outside.mkdir()
+    rejected = support.cli_run(
+        "recovery-provision",
+        "--run-dir",
+        str(outside),
+        "--owner-kind",
+        "source",
+        "--pg-bin",
+        str(support.pg_bin()),
+    )
+    assert rejected.returncode == 1
+    assert "RECOVERY_PATH_REJECTED" in rejected.stdout
