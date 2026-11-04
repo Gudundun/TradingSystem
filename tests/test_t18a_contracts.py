@@ -297,7 +297,7 @@ def test_referenced_cas_content_missing_member_or_version_is_rejected(
             "member": "",
         }
     ]
-    with pytest.raises(IntegrityFailure, match="missing required members"):
+    with pytest.raises(IntegrityFailure, match="members are incomplete"):
         validate_cas_contents(None, root, inventory, references)
 
 

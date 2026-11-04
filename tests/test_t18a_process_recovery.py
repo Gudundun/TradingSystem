@@ -675,6 +675,7 @@ def test_creation_receipt_and_raw_cluster_link_gate() -> None:
         assert not support.login_denied(first_values)
         (second_owner / "cluster").unlink()
         support.stop_cluster(first_owner, first_values)
+        first_receipt = load_creation_receipt(first_owner / "creation-receipt.json")
         for intent_file in (first / "control" / "creation-intents").glob("*"):
             intent_file.unlink()
         (first_owner / "creation-receipt.json").unlink()
@@ -686,7 +687,6 @@ def test_creation_receipt_and_raw_cluster_link_gate() -> None:
             third_owner, port=63181 if os.name == "nt" else None, migrate=True
         )
         receipt = load_creation_receipt(third_owner / "creation-receipt.json")
-        first_receipt = load_creation_receipt(first_owner / "creation-receipt.json")
         wrong = receipt.model_copy(
             update={
                 "system_identifier": first_receipt.system_identifier,
