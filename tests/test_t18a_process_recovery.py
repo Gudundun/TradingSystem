@@ -27,6 +27,7 @@ from trading_system.platform.recovery_contracts import (
     DatabaseArtifact,
     directory_usage,
     document_digest,
+    file_sha256,
     load_completion,
     load_creation_receipt,
     load_manifest,
@@ -463,6 +464,56 @@ def test_in_progress_timeout_cleanup_is_bounded(fault_source: SetArtifact) -> No
         assert count == 0
     finally:
         support.clear_source_isolation(fault_source.run)
+
+
+def test_restore_owner_rebuild_failure_records_stage(minimal_set: SetArtifact) -> None:
+    new_set = str(uuid4())
+    copied = support.clone_set(minimal_set.run, minimal_set.set_id, new_set)
+    old_manifest = load_manifest(copied / "manifest.json")
+    completion = load_completion(copied / "completion.json", old_manifest)
+    rebuild_path = copied / "owner-rebuild.json"
+    rebuild_path.unlink()
+    write_json_new(rebuild_path, {"states": [{"injected": True}]})
+    artifacts = dict(old_manifest.artifacts)
+    artifacts["owner-rebuild.json"] = file_sha256(rebuild_path)
+    manifest = old_manifest.model_copy(update={"artifacts": artifacts, "manifest_sha256": "0" * 64})
+    manifest = manifest.model_copy(
+        update={"manifest_sha256": document_digest(manifest, exclude="manifest_sha256")}
+    )
+    (copied / "manifest.json").unlink()
+    write_json_new(copied / "manifest.json", manifest)
+    (copied / "completion.json").unlink()
+    write_json_new(
+        copied / "completion.json",
+        completion.model_copy(update={"manifest_sha256": manifest.manifest_sha256}),
+    )
+    case_id, owner, values = _target(minimal_set.run)
+    try:
+        result = support.worker_run(
+            minimal_set.run,
+            operation="RESTORE",
+            set_id=new_set,
+            case_id=case_id,
+            label="owner-rebuild-failure",
+        )
+        assert result.returncode == 1
+        assert "RECOVERY_INTEGRITY_FAILED" in result.stdout
+        assert not (owner / "restore-receipt.json").exists()
+        rejection = support.latest_rejection(minimal_set.run)
+        assert rejection is not None
+        data = json.loads(rejection.read_text(encoding="utf-8"))
+        assert data["stage"] == "OWNER_REBUILD"
+        assert data["log_reference"] == "OWNER_REBUILD.log"
+        log = minimal_set.run / "evidence" / data["operation_id"] / "OWNER_REBUILD.log"
+        assert log.is_file()
+        lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+        assert lines[0]["event"] == "START"
+        assert lines[-1]["event"] == "END"
+        assert lines[-1]["exit_code"] == 1
+        assert lines[-1]["error_category"]
+        assert hashlib.sha256(log.read_bytes()).hexdigest() == data["stage_evidence_sha256"]
+    finally:
+        support.stop_cluster(owner, values)
 
 
 def test_restore_pre_gate_refuses_existing_login(minimal_set: SetArtifact) -> None:
