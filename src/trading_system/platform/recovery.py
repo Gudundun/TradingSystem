@@ -2554,16 +2554,19 @@ def validate_owner_history(spec: ConnectionSpec, cas_path: Path) -> dict[str, in
                     for row in connection.execute(text(f"SELECT id FROM {table} ORDER BY id")).all()
                 ]
                 for snapshot_id in ids:
-                    store._load(  # noqa: SLF001 - Owner historical read-only load
-                        connection,
-                        {
-                            "input_snapshot_ref": {
-                                "object_id": snapshot_id,
-                                "version": "1",
-                            }
-                        },
-                        historical=True,
-                    )
+                    try:
+                        store._load(  # noqa: SLF001 - Owner historical read-only load
+                            connection,
+                            {
+                                "input_snapshot_ref": {
+                                    "object_id": snapshot_id,
+                                    "version": "1",
+                                }
+                            },
+                            historical=True,
+                        )
+                    except (KeyError, ValueError) as exc:
+                        raise IntegrityFailure(f"owner history {name} snapshot mismatch") from exc
                 counts[name] = len(ids)
             snapshot_ids = [
                 str(row[0])
@@ -2573,16 +2576,19 @@ def validate_owner_history(spec: ConnectionSpec, cas_path: Path) -> dict[str, in
             ]
             frozen_by_id: dict[str, dict[str, Any]] = {}
             for snapshot_id in snapshot_ids:
-                _, frozen = plans._load(  # noqa: SLF001 - Owner historical load
-                    connection,
-                    {
-                        "input_snapshot_ref": {
-                            "object_id": snapshot_id,
-                            "version": "1",
-                        }
-                    },
-                    historical=True,
-                )
+                try:
+                    _, frozen = plans._load(  # noqa: SLF001 - Owner historical load
+                        connection,
+                        {
+                            "input_snapshot_ref": {
+                                "object_id": snapshot_id,
+                                "version": "1",
+                            }
+                        },
+                        historical=True,
+                    )
+                except (KeyError, ValueError) as exc:
+                    raise IntegrityFailure("owner history pcr snapshot mismatch") from exc
                 frozen_by_id[snapshot_id] = frozen
             counts["pcr"] = len(snapshot_ids)
             plan_rows = connection.execute(
@@ -2602,14 +2608,17 @@ def validate_owner_history(spec: ConnectionSpec, cas_path: Path) -> dict[str, in
                 snapshot_frozen = frozen_by_id.get(snapshot_id)
                 if snapshot_frozen is None:
                     raise IntegrityFailure("pcr plan snapshot is missing")
-                expected = plans._content(  # noqa: SLF001 - Owner reconstructor
-                    snapshot_id,
-                    snapshot_frozen,
-                    str(row[2]),
-                    str(row[3]),
-                    str(row[4]),
-                    row[5],
-                )
+                try:
+                    expected = plans._content(  # noqa: SLF001 - Owner reconstructor
+                        snapshot_id,
+                        snapshot_frozen,
+                        str(row[2]),
+                        str(row[3]),
+                        str(row[4]),
+                        row[5],
+                    )
+                except (KeyError, ValueError) as exc:
+                    raise IntegrityFailure("pcr snapshot frozen combination mismatch") from exc
                 if row[6] != expected:
                     raise IntegrityFailure("pcr snapshot frozen combination mismatch")
                 if row[8] is not None and str(row[8]) != str(row[7]):
