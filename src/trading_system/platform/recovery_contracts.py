@@ -284,7 +284,6 @@ GOVERNANCE_PARAMETER_REQUIRED: dict[str, frozenset[str]] = {
     ),
     "ApprovalPolicy": frozenset(
         {
-            "authorization_model",
             "auto_allowlist",
             "declaration",
             "local_principal",
@@ -299,6 +298,27 @@ GOVERNANCE_PARAMETER_REQUIRED: dict[str, frozenset[str]] = {
             "max_instrument_fraction",
             "max_risk_asset_fraction",
             "min_cash_fraction",
+        }
+    ),
+}
+
+GOVERNANCE_METHOD_REQUIRED: dict[str, frozenset[str]] = {
+    "approval.synthetic-target-opening@2": frozenset(
+        {
+            "authorization_model",
+            "calendar_ref",
+            "timezone",
+            "opening_time",
+            "exclusive_cutoff_time",
+        }
+    ),
+    "approval.synthetic-replanning-opening@3": frozenset(
+        {
+            "authorization_model",
+            "calendar_ref",
+            "timezone",
+            "opening_time",
+            "exclusive_cutoff_time",
         }
     ),
 }

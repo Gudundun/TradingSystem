@@ -42,6 +42,7 @@ from trading_system.platform.recovery_contracts import (
     CAS_REFERENCE_COLUMNS,
     EXPECTED_DATABASE,
     EXPECTED_ROLE,
+    GOVERNANCE_METHOD_REQUIRED,
     GOVERNANCE_PARAMETER_REQUIRED,
     LOGICAL_REF_FAMILIES,
     LOGICAL_REF_PREFIXES,
@@ -1945,7 +1946,7 @@ def _validate_snapshot_shape(column: tuple[str, str, str], content: Any) -> None
             "response",
         } <= set(model):
             raise IntegrityFailure("research snapshot model members are incomplete")
-        if not isinstance(model.get("input"), dict) or not isinstance(model.get("response"), dict):
+        if not isinstance(model.get("input"), dict) or not isinstance(model.get("response"), str):
             raise IntegrityFailure("research snapshot model input/response is invalid")
     if column == ("pcr", "snapshots", "content_key"):
         pcr_command = content.get("command")
@@ -2074,7 +2075,7 @@ def _validate_snapshot_row(
     if column == ("pcr", "snapshots", "content_key"):
         rows = connection.execute(
             """
-            SELECT p.id, p.run_id, p.request_id, p.attempt_id,
+            SELECT p.id, p.snapshot_id, p.run_id, p.request_id, p.attempt_id,
                    p.generated_at, p.content
             FROM pcr.plans p JOIN pcr.snapshots s ON s.id=p.snapshot_id
             WHERE s.content_key=%s
@@ -2093,18 +2094,18 @@ def _validate_snapshot_row(
             if content["command"].get("plan_id") != str(row[0]):
                 raise IntegrityFailure("pcr snapshot plan binding mismatch")
             expected = builder._content(  # noqa: SLF001 - pure content builder
-                str(row[0]),
-                content,
                 str(row[1]),
+                content,
                 str(row[2]),
                 str(row[3]),
-                row[4],
+                str(row[4]),
+                row[5],
             )
-            if row[5] != expected:
+            if row[6] != expected:
                 raise IntegrityFailure("pcr snapshot frozen combination mismatch")
     if column == ("decision", "snapshots", "content_key"):
         rows = connection.execute(
-            "SELECT id FROM decision.snapshots WHERE content_key=%s", (key,)
+            "SELECT decision_id FROM decision.snapshots WHERE content_key=%s", (key,)
         ).fetchall()
         if not rows or any(content["command"].get("decision_id") != str(row[0]) for row in rows):
             raise IntegrityFailure("decision snapshot identity mismatch")
@@ -2132,14 +2133,17 @@ def _validate_snapshot_row(
             raise IntegrityFailure("market record row content mismatch")
     if column == ("governance", "versions", "parameter_key"):
         rows = connection.execute(
-            "SELECT family FROM governance.versions WHERE parameter_key=%s", (key,)
+            "SELECT family, method FROM governance.versions WHERE parameter_key=%s", (key,)
         ).fetchall()
         if not rows:
             raise IntegrityFailure("governance parameter row is missing")
-        for row in rows:
-            required = GOVERNANCE_PARAMETER_REQUIRED.get(str(row[0]))
+        for family, method in rows:
+            required = GOVERNANCE_PARAMETER_REQUIRED.get(str(family))
             if required is None or not required <= set(content):
                 raise IntegrityFailure("governance parameter members are incomplete")
+            extra = GOVERNANCE_METHOD_REQUIRED.get(str(method))
+            if extra is not None and not extra <= set(content):
+                raise IntegrityFailure("governance method members are incomplete")
     if column == ("governance", "snapshots", "content_key"):
         parameter_key = content.get("parameter_key")
         parameter_hash = content.get("parameter_hash")
