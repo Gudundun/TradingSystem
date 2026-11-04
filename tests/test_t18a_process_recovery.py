@@ -1144,6 +1144,21 @@ def test_owner_history_accepts_unpublished_pcr_snapshot() -> None:
                 # through the formal PC&R Owner before freeze.
                 command = json.loads(cas.read(str(row[0])))["command"]
                 command["plan_id"] = str(uuid4())
+                policy_head = plans.policies._head(  # noqa: SLF001 - active policy
+                    connection, read_only=True
+                )
+                command["policy_snapshot_ref"] = {
+                    "object_id": policy_head["snapshot_id"],
+                    "version": "1",
+                }
+                plan_head = plans._head(  # noqa: SLF001 - current plan head
+                    connection, command["state_ref"]["object_id"]
+                )
+                state = plans.states.read(connection, command["state_ref"])
+                command["expected_base_version"] = {
+                    "portfolio_state_version": state["state_ref"]["version"],
+                    "plan_version": plan_head["version"],
+                }
                 ref = plans.freeze(connection, command)
                 snapshot_id = ref["input_snapshot_ref"]["object_id"]
                 assert (
