@@ -370,7 +370,7 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
         with support.external_lock(
             values,
             owner,
-            ["LOCK TABLE pg_catalog.pg_namespace, pg_catalog.pg_class IN ACCESS EXCLUSIVE MODE"],
+            ["LOCK TABLE pg_catalog.pg_proc IN ACCESS EXCLUSIVE MODE"],
         ):
             support.release_sync(sync_directory)
             result = support.finish_worker(started, timeout=180)
