@@ -402,15 +402,15 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 
 ### B4 阶段内执行与审计
 
-- backup 的 `reference_closure`/`owner_rebuild`/`validate_owner_history` 移入 `CLOSURE` 阶段 action（`recovery.py:2982`）；restore 的 `owner_rebuild`/`validate_owner_history` 移入 `OWNER_REBUILD` 阶段 action（`recovery.py:3723`）。失败时 `_stage_log` 生成真实阶段起止/exit/类别/证据哈希，`_record_rejection` 绑定该 StageRecord 与 `CLOSURE.log`/`OWNER_REBUILD.log`。
-- `backup`/`restore` 的预算参数上限拒绝移入 operation 审计 try（`recovery.py:2792`/`3418`），安全定位 run 后不再在 try 前漏记录。hard exit 仍只有 START，结束状态保持 UNKNOWN/未完成，不伪造 END。
+- backup 的 `reference_closure`/`owner_rebuild`/`validate_owner_history` 移入 `CLOSURE` 阶段 action（`recovery.py:2991`）；restore 的 `owner_rebuild`/`validate_owner_history` 移入 `OWNER_REBUILD` 阶段 action（`recovery.py:3732`）。失败时 `_stage_log` 生成真实阶段起止/exit/类别/证据哈希，`_record_rejection` 绑定该 StageRecord 与 `CLOSURE.log`/`OWNER_REBUILD.log`。
+- `backup`/`restore` 的预算参数上限拒绝移入 operation 审计 try（`recovery.py:2801`/`3427`），安全定位 run 后不再在 try 前漏记录。hard exit 仍只有 START，结束状态保持 UNKNOWN/未完成，不伪造 END。
 - 测试定义：`_assert_closure_failure` 校验 rejection 的 stage=`CLOSURE`、日志引用、START/END、exit=1、类别与日志哈希；已挂到 CAS 缺失/错版本及 Decision/PC&R 成员错配测试。
 
 ### 静态检查与未运行
 
 - `ruff check`（9 个允许路径）、`ruff format --check`（9 个允许路径）、`mypy`（4 个源文件）、`py_compile`、`git diff --check` 全部通过。
 - **未运行 pytest、preflight、pre-commit、PostgreSQL、备份/恢复/故障实验**；未连接历史集群、未创建资源、未清理/迁移/提额/换根/改端口；未 push/PR/Ready/Merge、未新委派。Linux/POSIX/CI、完整组合套件、全部 CAS 错误/拒绝路径、prepared transaction 变体 NOTRUN。
-- 实现提交：`69960fa949ed819fdbe34d0342b9db6301a3bcab`（3 路径，534 insertions / 115 deletions）。
+- 实现提交：`69960fa949ed819fdbe34d0342b9db6301a3bcab`（3 路径，534 insertions / 115 deletions）＋ `6870c501ded9e2785b875a3bdf8a3691f9870689`（1 路径，37 insertions / 28 deletions；Owner `_load`/`_content` 的 `IntegrityError`/`ValueError` 映射为 `IntegrityFailure`，使失败类别为 `RECOVERY_INTEGRITY_FAILED`）。最终实现 SHA 为 `6870c50`。
 
 ### R04 补证资源估算（仅估算，不执行）
 
