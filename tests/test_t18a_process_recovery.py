@@ -1136,13 +1136,19 @@ def test_owner_history_accepts_unpublished_pcr_snapshot() -> None:
                 redactor,
             )
             with engine.begin() as connection:
-                row = connection.execute(
-                    text("SELECT content_key FROM pcr.snapshots ORDER BY frozen_at DESC LIMIT 1")
-                ).one()
-                # Reuse the latest frozen command so its expected base version
-                # is current; if the fixture advanced, generate a fresh command
-                # through the formal PC&R Owner before freeze.
-                command = json.loads(cas.read(str(row[0])))["command"]
+                rows = connection.execute(
+                    text("SELECT content_key FROM pcr.snapshots ORDER BY frozen_at DESC")
+                ).all()
+                command = None
+                for (content_key,) in rows:
+                    candidate = json.loads(cas.read(str(content_key)))["command"]
+                    if candidate.get("contract_version") == "pcr.construct@1":
+                        command = candidate
+                        break
+                assert command is not None
+                # Reuse a genesis command; replanning has stricter exact
+                # policy/planning requirements.  If the fixture advanced,
+                # generate a fresh command through the formal Owner.
                 command["plan_id"] = str(uuid4())
                 policy_head = plans.policies._head(  # noqa: SLF001 - active policy
                     connection, read_only=True
