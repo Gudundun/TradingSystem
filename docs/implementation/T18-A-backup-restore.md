@@ -374,3 +374,58 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 - 已覆盖：Q1 CLI 正向/事后注册/错端口/外部目录/旧集群 junction/错回执；Q2 Research/PC&R 正例与 CAS 缺失成员/未知嵌套/错版本/嵌套缺失；Q3 预算收紧与 backup/restore 写前拒绝；Q4 非空目标/composite；Q5 未知管理员会话；Q6 dump/restore 真实阻塞与硬退出；Q7 角色 SQLSTATE（先确认事务 off）；Q8 失败阶段/rejection 证据；Q9 CLI 语法与 register；Q10 原失败证据保留。
 - 未覆盖/NOTRUN：POSIX CAS 隔离、Linux CI、完整模块合并套件、部分 Q2 错误路径与 Q8 全部拒绝路径；AUTO/业务恢复/delivery/ack 未执行。
 - 原 R01/R02 FAIL 与本次新增失败（首次 batch 3/4/补证）全部保留；定向通过不等于 R02 发现关闭。建议由总调度决定是否派发 R03，重点复核动态修复的 Decision/Governance/PC&R/Research 校验与故障测试同步机制。
+
+## 2026-11-04 R03 四组阻塞定向返修（静态）
+
+### 输入与范围
+
+- R03 Standards FAIL：P1×1、P2×2（PC&R 权威成员组合、owned child/backend/事务终态、实际失败阶段审计）。
+- R03 Spec FAIL：P1×1、P2×3（Decision/Thesis 成员组合、合法未发布 PC&R 快照、故障终态、CLOSURE 失败审计）。
+- 原 R01/R02/R03 FAIL 全部保留，不重签不删改；本轮只做 B1–B4 代码/测试定义/文档、静态检查与本地 commit，未运行 pytest/PG/备份恢复/故障，未创建资源。
+
+### B1 CAS 正确权威成员组合
+
+- `recovery.py:2507` 新增 `validate_owner_history`：通过正式组合根 `build_plan_store` 构造真实 Research/Thesis/Decision/PC&R 存储，对全部已登记快照调用 Owner `_load(historical=True)`，由 Owner `_resolve` 重建权威成员并比较冻结字节。覆盖 Decision 的 thesis/valuation/policy、Thesis 的 assessment/policy、Research 的 model 调用、PC&R 的 candidate/market/state/policy 与 replanning planning/execution。
+- 删除 `_validate_snapshot_row` 中对 `PlanStore` 的 `object.__new__` 和 `_content` 字段级重算；PC&R 输出重建改在 `validate_owner_history` 内用真实 `PlanStore._content` 执行。
+- 测试定义：`test_owner_history_rejects_decision_thesis_hypothesis_mismatch`（Decision 全部 id/refs 正确、仅 `thesis.hypothesis.text` 错、CAS 哈希自洽）、`test_owner_history_rejects_pcr_market_published_at_mismatch`（`market.published_at` 晚于 `as_of`、`_content` 输出不变仍拒绝）。
+
+### B2 合法未发布 PC&R 快照
+
+- `_validate_snapshot_row` 的 PC&R 分支不再因无 `pcr.plans` 行拒绝；先接受冻结输入快照，`validate_owner_history` 用 `PlanStore._load` 独立验证输入，存在 Plan 时才核 `_content` 与 publication completion 绑定。
+- 测试定义：`test_owner_history_accepts_unpublished_pcr_snapshot` 通过正式 `PlanStore.freeze` 生成无 Plan 的快照，备份应成功；不破坏在途/WAITING/Attempt。
+
+### B3 owned child 生命周期与终态
+
+- 边界标记新增 `child_start_token`（创建时间）、`backend_pid`、`backend_start`、`xact_start`；`_process_start_token` 在 Windows 用 `Get-CimInstance`、POSIX 用 `/proc/<pid>/stat`。
+- `t18a_support.py` 的 `terminate_child`/`terminate_and_wait` 同时核对名称与创建令牌；PID 被同名新进程复用时视为原 child 已消失且不误杀。新增 `backend_state`/`wait_backend_gone`，有界等待 backend、prepared xact、锁归零；测试把 child 终止放入 `finally`，并在释放父锁后核终态。
+- 测试定义：`test_in_progress_timeout_cleanup_is_bounded` 覆盖 `finish_worker` 超时后的 worker 清理与无 backend。
+
+### B4 阶段内执行与审计
+
+- backup 的 `reference_closure`/`owner_rebuild`/`validate_owner_history` 移入 `CLOSURE` 阶段 action（`recovery.py:2982`）；restore 的 `owner_rebuild`/`validate_owner_history` 移入 `OWNER_REBUILD` 阶段 action（`recovery.py:3723`）。失败时 `_stage_log` 生成真实阶段起止/exit/类别/证据哈希，`_record_rejection` 绑定该 StageRecord 与 `CLOSURE.log`/`OWNER_REBUILD.log`。
+- `backup`/`restore` 的预算参数上限拒绝移入 operation 审计 try（`recovery.py:2792`/`3418`），安全定位 run 后不再在 try 前漏记录。hard exit 仍只有 START，结束状态保持 UNKNOWN/未完成，不伪造 END。
+- 测试定义：`_assert_closure_failure` 校验 rejection 的 stage=`CLOSURE`、日志引用、START/END、exit=1、类别与日志哈希；已挂到 CAS 缺失/错版本及 Decision/PC&R 成员错配测试。
+
+### 静态检查与未运行
+
+- `ruff check`（9 个允许路径）、`ruff format --check`（9 个允许路径）、`mypy`（4 个源文件）、`py_compile`、`git diff --check` 全部通过。
+- **未运行 pytest、preflight、pre-commit、PostgreSQL、备份/恢复/故障实验**；未连接历史集群、未创建资源、未清理/迁移/提额/换根/改端口；未 push/PR/Ready/Merge、未新委派。Linux/POSIX/CI、完整组合套件、全部 CAS 错误/拒绝路径、prepared transaction 变体 NOTRUN。
+- 实现提交：`69960fa949ed819fdbe34d0342b9db6301a3bcab`（3 路径，534 insertions / 115 deletions）。
+
+### R04 补证资源估算（仅估算，不执行）
+
+- 当前 runtime `13,184,438,336` bytes；停止线 `13,695,941,762` bytes，剩余 `511,503,426` bytes（约 488 MiB）；14 GiB 总额余量约 1.72 GiB，但**不能当作本轮可写余量**，原起点不重置。
+- 最小 R04 定向集（每项新 source，失败/成功后不可复用；B3 restore 可复用专用最小 source+backup set）：
+  | 项 | 新资源 | 估算 |
+  |---|---|---|
+  | B1 Decision 成员错配 | 1 新 source + 生成/失败保留 | ~220 MiB |
+  | B1 PC&R published_at 错配 | 1 新 source + 生成/失败保留 | ~220 MiB |
+  | B2 未发布 PC&R 快照成功 | 1 新 source + 完整 backup 集合 | ~180 MiB |
+  | B3 dump 故障 + restore 故障 | 1 新 source + 1 新 target（restore 复用最小集合） | ~420 MiB |
+  | B3 超时清理 | 1 新 source | ~120 MiB |
+  | B4 CLOSURE 失败审计 | 1 新 source + 失败保留 | ~180 MiB |
+  | 小计 | 6 source + 1 target | ~1.34 GiB |
+  | WAL/临时/日志/失败保留/安全余量 | | 0.2–0.3 GiB |
+  | **合计** | | **约 1.5–1.65 GiB** |
+- 当前 488 MiB **不足**：按最小集缺口约 **1.0–1.2 GiB**。若只跑 B1 两项（~440 MiB + 余量）会贴近停止线，不建议。需要新的一轮新增预算授权约 **1.2 GiB**（仍低于 14 GiB 的 1.72 GiB 余量，留约 0.5 GiB 安全量），或明确缩减到单项并接受覆盖不足。不得清理/提额/换根。
+- 峰值：单项 source+target 约 150 MiB 集群 + 60 MiB WAL/临时 + 20 MiB 日志/证据 ≈ 230 MiB；失败目标/集合保留按项累计。未实测。
