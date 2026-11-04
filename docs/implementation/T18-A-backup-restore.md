@@ -429,3 +429,51 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
   | **合计** | | **约 1.5–1.65 GiB** |
 - 上述旧估算的缺口已由 R04 授权的 1.8 GiB 覆盖；本轮实际可用 `1,932,735,283` bytes（约 1.8 GiB），三批最小集预计 1.5–1.65 GiB，保留约 0.15–0.3 GiB 安全量。仍不得清理/提额/换根。
 - 峰值：单项 source+target 约 150 MiB 集群 + 60 MiB WAL/临时 + 20 MiB 日志/证据 ≈ 230 MiB；失败目标/集合保留按项累计。未实测。
+
+## 2026-11-04 R04 定向动态补证结果
+
+### 授权与最终被测版本
+
+- 授权：总 15 GiB、停止线 14.5 GiB、本轮新增 ≤1.8 GiB；起点 `13,184,438,336`，有效停止线 `15,117,173,619` bytes。旧停止线仅保留为历史。
+- **最终被测 SHA `f9544054cbe3268faeb41c8fa66f67e990388980`**（产品代码 `71cb2eb`；`a726e08`/`4d38ff3`/`f954405` 为测试夹具/断言修正）。新候选不得沿用 `6870c50` 冒充 R04 版本。
+- 最终 runtime `14,481,187,274` bytes、132 runs；本轮新增 `1,296,748,938` bytes（约 1.21 GiB），距停止线余 `635,986,345` bytes。未清理、未迁移、未换根/端口。
+
+### 第一批 B1/B2
+
+| 项 | 运行/结果 | 证据 |
+|---|---|---|
+| Decision `thesis.hypothesis` 错位（对象全在、hash 自洽、仅成员错） | run `919c65d7…`；backup exit1 | rejection stage `CLOSURE`、category `RECOVERY_INTEGRITY_FAILED`、`CLOSURE.log` 哈希前缀 `230e1029744ce433`；source system_identifier `7704339816372594072`、port 63181 |
+| PC&R `market.published_at` 晚于 `as_of` | run `08c8bebe…`；backup exit1 | rejection stage `CLOSURE`、`RECOVERY_INTEGRITY_FAILED`、日志哈希前缀 `034553146e6c242b`；source `7704340014383649568`、63181 |
+| 正式 Owner 生成、无 Plan 的 PC&R 快照 | run `c6c3010c…`；backup exit0、completion 写入 | source `7704341009366864892`、63181；`pcr.plans` 无新行；未误拒合法在途快照 |
+
+夹具修正链：`4138504` 使用当前 active policy/head；`a726e08` 改用 genesis 命令（replanning 有更严格精确 policy/planning 要求）。两次失败运行 `5069eecf…`、`4203050c…` 保留；修正仅影响测试夹具，不改变产品 SHA。
+
+### 第二批 B3
+
+| 项 | 运行/结果 | 证据 |
+|---|---|---|
+| dump 实际阻塞并硬退出 | run `3e482d27…` 首次通过（a726e08）；最终代码 `f52958c5…` 通过 | marker `DURING_DUMP`：child 37700、创建令牌非空、backend 3312、`xact_start` 存在；CAS 复制 marker `copied=1,total=2`；worker exit17；无 completion |
+| restore 实际阻塞并硬退出 | `4dd8e96b…` 首次失败（marker None）；`71cb2eb` 去掉探针 text cast 后 run `b34ed5b6…` 通过 | marker `DURING_RESTORE_DB`：child 37460、创建令牌、backend 7136、`xact_start`；target system_identifier `7704342672393317204`、port 63182；无 restore receipt |
+| 超时清理 | run `aee5e509…`（a726e08）通过 | `finish_worker(timeout=1)` 有界杀 worker；无 `t18a-pg-dump` backend；该路径不含探针 no-cast 改动，按影响复用 |
+| PID 复用/终态 | 代码静态核对 + 测试定义 | 名称+创建令牌不匹配即视为原 child 已消失、不误杀；`wait_backend_gone` 有界等待 backend/prepared xact/lock 归零；异常 finally 保留 |
+
+失败链：`4dd8e96b…` 保留为真实失败；`71cb2eb` 只改探针列选择（避免 `::text` 在父锁下的额外解析），产品 owner 校验未变。
+
+### 第三批 B4
+
+| 项 | 运行/结果 | 证据 |
+|---|---|---|
+| CLOSURE 实际失败（缺嵌套对象） | run `74f064de…` 通过 | rejection stage `CLOSURE`；START/END、exit=1、类别、日志哈希断言通过 |
+| CLOSURE 实际失败（错 typed version） | run `de8af751…` 通过 | 同上 |
+| OWNER_REBUILD 实际失败 | `2c1d8c66…` 首次因测试期望类别失败；`f954405` 修正为 `RECOVERY_VERIFICATION_FAILED` 后 run `d78218d2…` 通过 | rejection stage `OWNER_REBUILD`、category `RECOVERY_VERIFICATION_FAILED`、`OWNER_REBUILD.log` 哈希前缀 `3464a5d2bc32c216`；START/END、exit=1；target `7704343750088551396`、63182；无 restore receipt |
+| 预算拒绝审计 | 代码路径静态核对 | backup/restore 的 budget 上限拒绝在 operation_id/审计 try 内；未单独运行边界值 |
+
+### 静态与未运行
+
+- `ruff check`、`ruff format --check`（9 路径）、`mypy`（4 源文件）、`py_compile`、`git diff --check` 通过。
+- 未运行完整模块套件、Linux/POSIX/CI、prepared transaction 变体、全部 CAS/拒绝错误组合；未读 PROD/Secrets；未 push/PR/Ready/Merge；未启动 B/C/D/T19。
+- 原 R01/R02/R03 FAIL 全部保留；R04 定向通过不等于正式 R04 审核结论。
+
+### 是否建议进入正式 R04 审核
+
+**建议**由总调度在核对上述证据后，考虑派发 R04 Standards/Spec 独立审核。理由：三批目标证据已取得，B1/B2 的真实 Owner 完整性拒绝与合法未发布快照正例、B3 的真实阻塞/身份/终态、B4 的 CLOSURE/OWNER_REBUILD 失败阶段均已直接落盘；但仍有 Windows-only、完整套件与 POSIX/CI 未跑，且测试夹具修正链较多，独立复核有实际价值。最终是否派发及结论由总调度决定。
