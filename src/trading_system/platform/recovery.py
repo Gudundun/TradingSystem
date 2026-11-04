@@ -341,7 +341,7 @@ def _prepare_progress_probe(connection: Any, application_name: str) -> None:
     if application_name not in PROGRESS_APPLICATIONS:
         raise ContractError("unknown progress application name")
     connection.execute(
-        "PREPARE t18a_progress AS SELECT pid, backend_start::text, xact_start::text "
+        "PREPARE t18a_progress AS SELECT pid, backend_start, xact_start "
         "FROM pg_stat_get_activity(NULL) "
         f"WHERE application_name = '{application_name}' AND state='active' "
         "AND wait_event_type='Lock'"
@@ -352,7 +352,11 @@ def _progress_probe(connection: Any) -> tuple[int, str | None, str | None] | Non
     row = connection.execute("EXECUTE t18a_progress").fetchone()
     if row is None:
         return None
-    return int(row[0]), row[1], row[2]
+    return (
+        int(row[0]),
+        None if row[1] is None else str(row[1]),
+        None if row[2] is None else str(row[2]),
+    )
 
 
 def _process_start_token(pid: int) -> str | None:
