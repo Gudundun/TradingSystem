@@ -332,17 +332,22 @@ def _write_tool_outcome(
     )
 
 
-def _prepare_progress_probe(connection: Any) -> None:
+PROGRESS_APPLICATIONS = frozenset({"t18a-pg-dump", "t18a-pg-restore"})
+
+
+def _prepare_progress_probe(connection: Any, application_name: str) -> None:
     """Resolve the lock-wait probe before a test may lock the catalogs."""
+    if application_name not in PROGRESS_APPLICATIONS:
+        raise ContractError("unknown progress application name")
     connection.execute(
         "PREPARE t18a_progress AS SELECT 1 FROM pg_stat_get_activity(NULL) "
-        "WHERE application_name = $1::text AND state='active' "
+        f"WHERE application_name = '{application_name}' AND state='active' "
         "AND wait_event_type='Lock'"
     )
 
 
-def _progress_probe(connection: Any, application_name: str) -> bool:
-    row = connection.execute("EXECUTE t18a_progress (%s)", (application_name,)).fetchone()
+def _progress_probe(connection: Any) -> bool:
+    row = connection.execute("EXECUTE t18a_progress").fetchone()
     return row is not None
 
 
@@ -3059,7 +3064,7 @@ def _dump_stage(
     if fault == "DURING_DUMP":
         with _connect(source.admin_db, autocommit=True) as progress_connection:
             progress_connection.execute("SET statement_timeout = '2s'")
-            _prepare_progress_probe(progress_connection)
+            _prepare_progress_probe(progress_connection, "t18a-pg-dump")
             code = _run_tool_in_progress(
                 args,
                 environment=os.environ,
@@ -3073,7 +3078,7 @@ def _dump_stage(
                 operation_id=operation_id,
                 exit_fn=exit_fn,
                 sync_label="lock_wait",
-                progress=lambda: _progress_probe(progress_connection, "t18a-pg-dump"),
+                progress=lambda: _progress_probe(progress_connection),
             )
     else:
         code = _run_tool(
@@ -3804,7 +3809,7 @@ def _restore_db_stage(
     if fault == "DURING_RESTORE_DB":
         with _connect(target.admin_db, autocommit=True) as progress_connection:
             progress_connection.execute("SET statement_timeout = '2s'")
-            _prepare_progress_probe(progress_connection)
+            _prepare_progress_probe(progress_connection, "t18a-pg-restore")
             code = _run_tool_in_progress(
                 args,
                 environment=os.environ,
@@ -3818,7 +3823,7 @@ def _restore_db_stage(
                 operation_id=operation_id,
                 exit_fn=exit_fn,
                 sync_label="catalog_lock_wait",
-                progress=lambda: _progress_probe(progress_connection, "t18a-pg-restore"),
+                progress=lambda: _progress_probe(progress_connection),
             )
     else:
         code = _run_tool(
