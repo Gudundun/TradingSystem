@@ -7,15 +7,19 @@
 四条命令都只接受位于授权 runtime 根内的运行目录；环境文件必须显式为 `TS_ENVIRONMENT=TEST`、loopback 数据库和独立 storage。
 
 ```powershell
-uv run --locked system recovery-register --run-dir <runs/uuid> --owner-kind source
-uv run --locked system recovery-register --run-dir <runs/uuid> --owner-kind target --case-id <uuid>
+uv run --locked system recovery-provision --run-dir <runs/uuid> --owner-kind source [--pg-bin <pg18-bin>]
+uv run --locked system recovery-provision --run-dir <runs/uuid> --owner-kind target --case-id <uuid> [--pg-bin <pg18-bin>]
+uv run --locked system recovery-register  --run-dir <runs/uuid> --owner-kind source
+uv run --locked system recovery-register  --run-dir <runs/uuid> --owner-kind target --case-id <uuid>
 uv run --locked system recovery-backup  --run-dir <runs/uuid> --set-id <uuid>
 uv run --locked system recovery-restore --run-dir <runs/uuid> --set-id <uuid> --case-id <uuid>
 uv run --locked system recovery-verify  --run-dir <runs/uuid> --set-id <uuid> --case-id <uuid>
 uv run --locked system recovery-status  --run-dir <runs/uuid> --set-id <uuid> [--case-id <uuid>]
 ```
 
-- `recovery-register`：只用于**本轮 provision 生命周期**。provision 前必须在 `control/creation-intents/` 写入预创建 intent；provision 结束后写入绑定该 intent 的 provision result 和 cluster 内 `.t18a-provision-nonce`；register 核对 intent、result、nonce、run/owner/端口后保存回执，不再使用文件 mtime/ctime 推断创建时间。缺 intent 或 result/nonce 的事后注册（包括对既有集群）一律拒绝。当前测试 support 的 provision helper 会写这三项；直接使用 `scripts/provision_postgres.py` 时须由同一受控流程补充，否则 register 会拒绝。backup/restore 在任何数据库写入前核对回执与实际连接；`--set-id` 仅 backup/restore/verify/status 需要。
+- `recovery-provision`：受支持的创建入口。它要求 owner 路径全新，先写 `control/creation-intents/` 的 intent，再调用现有 `scripts/provision_postgres.py --test-only`，记录真实返回码/起止/输出哈希为 provision result，成功后写入 cluster 内 `.t18a-provision-nonce`；source 默认迁移到 head，target 不迁移；最后自动登记 creation receipt。`--pg-bin` 省略时使用 `TS_T05_PG_BIN` 或平台默认 PostgreSQL 18 目录；Windows 固定端口 63181/63182，POSIX 每次选择空闲 loopback 端口。失败时 intent/result 保留用于审计，owner 不可复用。
+- `recovery-register`：用于复核已完成的创建链并（重新）写入回执，不创建集群。它核对 intent、provision result、nonce、run/owner/端口后保存回执，不再使用文件 mtime/ctime 推断创建时间。缺 intent 或 result/nonce 的事后注册（包括对既有集群）一律拒绝，`recovery-provision` 之外的既有集群无法补登记。backup/restore 在任何数据库写入前核对回执与实际连接；`--set-id` 仅 backup/restore/verify/status 需要。
+- **信任边界**：intent/result 位于 run 的 `control/`（当前 OS 用户受限 ACL），nonce 位于 cluster 内 `0600` 文件。三者绑定“同一用户执行的本次 provision”，能拒绝复制旧集群后补登记；不防御已经拥有该用户全部本地写权限的进程。没有新增管理员权限或身份绕过。
 - `recovery-backup`：停止源应用写入、隔离源 CAS、生成 `db.dump`、复制全部 CAS、解码受解释的 CAS 快照并核 typed refs/版本/递归依赖、计算结构/内容/序列/权限/引用闭包与 Owner State 重建，最后才原子发布 `completion.json`。
 - `recovery-restore`：只恢复到本轮新建、空的另一个 TEST 集群。**首次 DB 写入前**完成目标路径/创建回执、应用角色 NOLOGIN、现有客户端会话与 prepared transaction 检查、全应用对象空库和空 CAS 检查；随后才单事务 `pg_restore`，再复制 CAS 并做只读核验。目标已有对象/函数/类型/schema、非空 CAS、与源相同集群或端口、已有登录会话均拒绝。
 - `recovery-verify`：不修改目标，重新核结构、内容、序列、权限、CAS 内容闭包、Owner State 重建，并确认 `ts_test` 不可登录、验证角色属性/成员关系/有效写权限只读。每次 verify 生成独立 operation_id、阶段日志、证据哈希和 `verify-receipt.json`。

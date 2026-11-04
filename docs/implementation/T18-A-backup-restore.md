@@ -269,9 +269,74 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
   5. Q8：早期拒绝在无失败阶段记录时生成 `REJECTION.log`（START/END、exit=1、类别）与对应 `StageRecord`（起止、证据哈希）；`rejection.json` 增加阶段起止/exit/类别/证据哈希/日志引用/版本/code SHA。仍不声称所有拒绝路径审计已完备。
   6. Q3：backup 预留改为 `DB×2 + CAS×2 + 64 MiB`（dump 后为 `dump + CAS×2 + 64 MiB`），restore 改为 `源 DB×3 + CAS×2 + 256 MiB` 并在写后重读实际总量；仍是保守经验上界，不是硬保证。
 - 静态自查：`ruff check`、`ruff format --check`、`mypy`（4 个源文件）全部通过；`git diff --check` 通过。**未运行 pytest、未运行 pre-commit、未启动 PG、未做备份/恢复/故障实验、未做动态验证**；本 checkout 的 `.git/hooks` 只有 `.sample` 且未配置 `core.hooksPath`，提交不会自动执行 pre-commit。
-- 仍待动态验证/未决：intent/result/nonce 当前由测试 support 的 provision helper 写入，`scripts/provision_postgres.py` 本身不写；直接走 CLI provision→register 的流程会因缺链被拒绝，需由同一受控流程补充（该脚本不在本轮 11 路径白名单，未修改）。该链能阻止“复制旧集群后补登记”的常规路径，但不能抵御同时可写 run 控制目录与 cluster 的本地伪造。Research/PC&R Owner 重建与真实数据的一致性、锁握手在 Windows 的真实阻塞、预算在真实峰值下不越 10 GiB，均需受控测试；POSIX 隔离与 Linux CI 仍待外部证据；`PlanStore._content` 以 `None` 作为未使用的 `self` 调用属静态兼容处理，若 Owner 实现改为使用实例状态需同步调整。
+- 仍待动态验证/未决：`recovery-provision` 已提供正式 CLI 创建链（intent→现有 provisioner→真实 result→cluster nonce→receipt），测试 support 也改为调用同一函数；`scripts/provision_postgres.py` 本身仍只创建集群、不写链，这是有意的分层且未修改该脚本。该链能阻止“复制旧集群后补登记”的常规路径，但不抵御同时可写 run 控制目录与 cluster 的本地伪造。Research/PC&R Owner 重建与真实数据的一致性、锁握手在 Windows 的真实阻塞、预算在真实峰值下不越 10 GiB，均需受控测试；POSIX 隔离与 Linux CI 仍待外部证据。
 
 ### 当前边界
 
 - 本轮只完成代码/测试定义/文档返修与本地 commit，未验证、未关闭任何 R02 发现；不启动新一轮独审、不 push/PR/Ready/Merge、不启动 T18-B/C/D/T19。
 - 原 R01/R02 FAIL、旧 25/1 和两轮红色日志保留；Q10 的准确 not-run 与证据时点见上。
+
+## 2026-11-04 最后静态阻塞处理与资源核定
+
+### Q1 正式 CLI 创建闭环
+
+- 实现提交：`e34f59244a9ccfdc2830e21a7133680ccb6f1cb0`（5 路径，207 insertions / 104 deletions）。未修改 `scripts/provision_postgres.py`；复用其既有 `--bin-dir/--root/--port/--test-only` 接口。
+- 受支持命令（仅文本，未执行）：
+  ```powershell
+  uv run --locked system recovery-provision --run-dir <runs/uuid> --owner-kind source [--pg-bin <pg18-bin>]
+  uv run --locked system recovery-provision --run-dir <runs/uuid> --owner-kind target --case-id <uuid> [--pg-bin <pg18-bin>]
+  ```
+- 链路：校验全新 owner 路径 → 选择授权端口（Windows 63181/63182，POSIX 空闲 loopback）→ 校验 PostgreSQL 18 → 核 10 GiB 预算 → 写 `control/creation-intents/` intent → 以子进程运行现有 provisioner → 记录真实返回码/起止/输出哈希为 provision result → 成功后在 cluster 写入 0600 nonce → source 运行 `alembic upgrade head`（target 不迁移）→ `record_creation_receipt` 复核 intent/result/nonce 并保存回执。
+- 信任边界：intent/result 在 run `control/` 的当前用户受限 ACL 下，nonce 在 cluster 内 0600；三者绑定“同一用户本次实际执行”。可拒绝复制旧集群后补登记；不防御已拥有该用户全部本地写权限的进程。未扩大管理员权限、未绕过身份核验。
+- 测试 support 的 `provision` 已改为调用同一 `provision_owner`，不再维护私有创建链；`recovery-register` 保留为复核/重写回执入口。
+
+### Q2/Q4 遗留清理
+
+- Q2：`PlanStore._content` 改为 `object.__new__(PlanStore)` 构造的纯重建器调用，去掉 `None` 作为 `self` 的类型忽略；`_content` 仍不读取实例状态，若未来改为使用实例状态需同步调整。
+- Q4：`schema_inventory` 的 types 查询删除恒为 NULL 的 `element_schema/element_name` 及 `typelem` 连接，保留 composite 的 `relation_schema/relation_name/relation_kind`；`t.typelem=0` 过滤不变。
+
+### 静态检查与未运行
+
+- `ruff check`、`ruff format --check`（8 个允许路径）、`mypy`（4 个源文件）、`git diff --check` 全部通过。
+- **未运行 pytest、pre-commit、PostgreSQL、备份/恢复/故障实验、动态验证**；未 push/PR/Ready/Merge、未新委派。原 R02 FAIL 保留。
+
+### 资源方案 A/B/C（只核定，不实施）
+
+当前累计占用 10,474,716,290 bytes（9.7554 GiB），10 GiB 上限 10,737,418,240 bytes，剩余 262,701,950 bytes（250.5 MiB）。只读抽样：单集群约 70–74 MiB；runtime 有 91 runs / 85 个 source/target owner 目录；D: 卷实测可用约 66 GiB（`df`，仅说明物理空间）。
+
+| 方案 | 机制 | 所需权限/改动 | 物理磁盘 | 证据追溯 | 风险/结论 |
+|---|---|---|---|---|---|
+| A 归档旧证据 | 复制到受保护归档位并校验恢复后再删除原 evidence | 单独批准归档目标、复制/删除、恢复演练 | 归档位需先容纳 ≥2 GiB；删除后原根释放 | 需哈希清单与路径映射；receipt 中绝对路径可能失效 | 高风险；验证前零可用空间；不得当本轮空间 |
+| B 提高原根累计上限 | 仅政策提案：14 GiB 累计、3 GiB 新补证、约 1.24 GiB 安全量 | 用户批准新上限；不改端口/根/证据 | 现有 9.7554 + 3 = 12.7554 GiB，物理可容纳 | 全部历史原地保留，追溯性最好 | 推荐：改动最小、可逆、不清理 |
+| C 独立新资源池 | 新根 + 独立配额/隔离；并行需新端口 | 批准新根/配额/端口；修改 `authorized_runtime_root`/预算参数化/策略 | 新根额外约 3 GiB；D: 可容纳 | 两套根，审计需同时枚举 | 隔离最好但契约改动最大；适合后续并行/长期 |
+
+- B 的账：14 GiB = 15,032,385,536 bytes；可用 4,557,669,246 bytes（4.2442 GiB）；减 3 GiB 补证后余 1.2442 GiB。本轮**不修改** `MAX_RUNTIME_BYTES=10 GiB`，仅作为待批提案。
+- 不给“10 GiB 不变又新增约 2 GiB 且不清理”的不可执行方案。
+
+### 最小补证计划（保守估算，非实测）
+
+| 组 | 新集群/复用 | 增量估算 | 失败保留/峰值 |
+|---|---|---|---|
+| Q1 CLI 正例 | 2 新（source+target） | ~256 MiB | 失败保留 source/target；峰值约 150 MiB |
+| Q2 Owner/typed refs | 2 新（source+target） | ~256 MiB | 失败保留 target；峰值约 150 MiB |
+| Q3 预算单元 | 0（复用 temp） | ~20 MiB | 无集群 |
+| Q4 composite 负例 | 1 新 target + 复用 minimal source | ~128 MiB | 失败 target 保留 |
+| Q5 遗留管理员会话 | 1 新 target + 复用 minimal source | ~128 MiB | 失败 target 保留 |
+| Q6 dump/restore 锁等待 | 1 新 source + 1 新 target + 复用 minimal set | ~288 MiB | 失败 source/target 均保留；双集群峰值约 250 MiB |
+| Q7 权限负例 | 2 新（role 测试 source+target） | ~256 MiB | 失败 target 保留 |
+| Q8 审计/拒绝 | 复用 minimal set | ~32 MiB | 无新集群 |
+| 最终提交态 restore+verify | 2 新（source+target） | ~256 MiB | 失败 target 保留 |
+| 小计 | **12 个新集群** | **~1.62 GiB** | |
+| WAL/临时/日志/重试/安全余量 | | 0.3–0.4 GiB | 双集群+一个失败 target 峰值约 350 MiB |
+| **合计** | | **约 1.9–2.0 GiB** | |
+
+- 单集群基线按实测 70–74 MiB，另计 32 MiB WAL/临时、8 MiB dump/CAS、12 MiB 日志/evidence；失败目标不可复用、按保留计入。
+- 3 GiB 新预算对上述**定向最小集**足够，余约 1.0–1.1 GiB；若一次运行两个完整模块（process 约 15 个 target + 6 个 source、backup_restore 约 2 个集群，含 WAL/日志），估算约 2.7–3.0 GiB，3 GiB 接近上限，应分批或提高到 4 GiB。
+- 并行峰值与 WAL/临时增长为估算，不是实测；实际以每批前后 `directory_usage` 为准。
+
+### 需额外授权
+
+1. 资源方案选择：推荐 B（14 GiB 累计、3 GiB 补证预算、约 1.24 GiB 安全量）；若要求隔离则选 C（新根/配额/端口策略）。
+2. 定向补证的执行授权（新建 TEST 集群、pg_dump/pg_restore、故障注入、pytest），按固定 SHA `e34f592` 记录。
+3. Q1 正向路径使用 `recovery-provision`；如需直接使用 `scripts/provision_postgres.py` 而不经该命令，需另行批准修改脚本（本轮未改）。
+4. 若选 A，需另行批准归档目标、复制/删除与恢复演练，验证前不得释放空间。
