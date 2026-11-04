@@ -28,7 +28,13 @@ AUTHORIZED_WINDOWS_ROOT = Path(r"D:\TradingSystem_Development\T18-A-runtime-2026
 SOURCE_PORT = 63181
 TARGET_PORT = 63182
 MAX_ROUND_BYTES = 512 * 1024 * 1024
-MAX_RUNTIME_BYTES = 10 * 1024 * 1024 * 1024
+MAX_RUNTIME_BYTES = 14 * 1024 * 1024 * 1024
+AUTHORIZED_ROUND_BASELINE_BYTES = 10_474_716_290
+AUTHORIZED_ROUND_ADDITIONAL_BYTES = 3 * 1024 * 1024 * 1024
+AUTHORIZED_RUNTIME_STOP_BYTES = min(
+    MAX_RUNTIME_BYTES,
+    AUTHORIZED_ROUND_BASELINE_BYTES + AUTHORIZED_ROUND_ADDITIONAL_BYTES,
+)
 MAX_DOCUMENT_BYTES = 64 * 1024 * 1024
 SOURCE_ROOT = Path(__file__).resolve().parents[3]
 
@@ -708,10 +714,10 @@ def directory_usage(root: Path) -> int:
 
 
 def check_runtime_budget(
-    root: Path, additional: int = 0, *, budget: int = MAX_RUNTIME_BYTES
+    root: Path, additional: int = 0, *, budget: int = AUTHORIZED_RUNTIME_STOP_BYTES
 ) -> None:
-    if budget > MAX_RUNTIME_BYTES:
-        raise ContractError("runtime budget cannot exceed the authorized hard limit")
+    if budget > AUTHORIZED_RUNTIME_STOP_BYTES:
+        raise ContractError("runtime budget cannot exceed the authorized round stop line")
     if directory_usage(root) + additional > budget:
         raise ContractError("runtime budget exceeded")
 
@@ -1006,6 +1012,9 @@ def is_regular_file(path: Path) -> bool:
 __all__ = [
     "ADMIN_ROLE",
     "ALLOWED_EXTRA_SCHEMA",
+    "AUTHORIZED_ROUND_ADDITIONAL_BYTES",
+    "AUTHORIZED_ROUND_BASELINE_BYTES",
+    "AUTHORIZED_RUNTIME_STOP_BYTES",
     "AUTHORIZED_WINDOWS_ROOT",
     "BACKUP_ROLE",
     "BOUNDARIES",

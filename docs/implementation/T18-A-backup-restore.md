@@ -286,7 +286,7 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
   uv run --locked system recovery-provision --run-dir <runs/uuid> --owner-kind source [--pg-bin <pg18-bin>]
   uv run --locked system recovery-provision --run-dir <runs/uuid> --owner-kind target --case-id <uuid> [--pg-bin <pg18-bin>]
   ```
-- 链路：校验全新 owner 路径 → 选择授权端口（Windows 63181/63182，POSIX 空闲 loopback）→ 校验 PostgreSQL 18 → 核 10 GiB 预算 → 写 `control/creation-intents/` intent → 以子进程运行现有 provisioner → 记录真实返回码/起止/输出哈希为 provision result → 成功后在 cluster 写入 0600 nonce → source 运行 `alembic upgrade head`（target 不迁移）→ `record_creation_receipt` 复核 intent/result/nonce 并保存回执。
+- 链路：校验全新 owner 路径 → 选择授权端口（Windows 63181/63182，POSIX 空闲 loopback）→ 校验 PostgreSQL 18 → 核有效停止线 `13,695,941,762 bytes`（14 GiB 累计与本轮 3 GiB 新增取较小）→ 写 `control/creation-intents/` intent → 以子进程运行现有 provisioner → 记录真实返回码/起止/输出哈希为 provision result → 成功后在 cluster 写入 0600 nonce → source 运行 `alembic upgrade head`（target 不迁移）→ `record_creation_receipt` 复核 intent/result/nonce 并保存回执。
 - 信任边界：intent/result 在 run `control/` 的当前用户受限 ACL 下，nonce 在 cluster 内 0600；三者绑定“同一用户本次实际执行”。可拒绝复制旧集群后补登记；不防御已拥有该用户全部本地写权限的进程。未扩大管理员权限、未绕过身份核验。
 - 测试 support 的 `provision` 已改为调用同一 `provision_owner`，不再维护私有创建链；`recovery-register` 保留为复核/重写回执入口。
 
@@ -310,8 +310,8 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 | B 提高原根累计上限 | 仅政策提案：14 GiB 累计、3 GiB 新补证、约 1.24 GiB 安全量 | 用户批准新上限；不改端口/根/证据 | 现有 9.7554 + 3 = 12.7554 GiB，物理可容纳 | 全部历史原地保留，追溯性最好 | 推荐：改动最小、可逆、不清理 |
 | C 独立新资源池 | 新根 + 独立配额/隔离；并行需新端口 | 批准新根/配额/端口；修改 `authorized_runtime_root`/预算参数化/策略 | 新根额外约 3 GiB；D: 可容纳 | 两套根，审计需同时枚举 | 隔离最好但契约改动最大；适合后续并行/长期 |
 
-- B 的账：14 GiB = 15,032,385,536 bytes；可用 4,557,669,246 bytes（4.2442 GiB）；减 3 GiB 补证后余 1.2442 GiB。本轮**不修改** `MAX_RUNTIME_BYTES=10 GiB`，仅作为待批提案。
-- 不给“10 GiB 不变又新增约 2 GiB 且不清理”的不可执行方案。
+- **B 已获用户授权并落地（2026-11-04）**：`MAX_RUNTIME_BYTES=14 GiB=15,032,385,536 bytes`；另设本轮新增基线 `10,474,716,290 bytes`、新增上限 `3 GiB=3,221,225,472 bytes`，有效停止线 `min(14 GiB, 基线+3 GiB)=13,695,941,762 bytes`。`check_runtime_budget`、backup/restore 的 `runtime_budget` 默认值与上限均改为该停止线；传入更大预算直接拒绝。provision/backup/restore 在写前按实际 runtime + 预留复核，不能只事后发现越线。
+- 不再提供“10 GiB 不变又新增约 2 GiB 且不清理”的不可执行方案；A 仍需单独归档与恢复演练，C 需新根/配额/端口策略授权，本轮不实施。
 
 ### 最小补证计划（保守估算，非实测）
 

@@ -140,14 +140,15 @@ def test_cas_key_and_path_containment(tmp_path: Path) -> None:
 
 def test_budget_parameters_can_only_tighten_hard_limits(tmp_path: Path) -> None:
     from trading_system.platform.recovery_contracts import (
+        AUTHORIZED_RUNTIME_STOP_BYTES,
         MAX_ROUND_BYTES,
-        MAX_RUNTIME_BYTES,
         check_round_budget,
         check_runtime_budget,
     )
 
+    assert AUTHORIZED_RUNTIME_STOP_BYTES == 13_695_941_762
     with pytest.raises(ContractError):
-        check_runtime_budget(tmp_path, budget=MAX_RUNTIME_BYTES + 1)
+        check_runtime_budget(tmp_path, budget=AUTHORIZED_RUNTIME_STOP_BYTES + 1)
     with pytest.raises(ContractError):
         check_round_budget(1, budget=MAX_ROUND_BYTES + 1)
     check_round_budget(MAX_ROUND_BYTES)

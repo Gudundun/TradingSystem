@@ -34,6 +34,7 @@ from sqlalchemy.engine import URL
 
 from trading_system.platform.recovery_contracts import (
     ADMIN_ROLE,
+    AUTHORIZED_RUNTIME_STOP_BYTES,
     BACKUP_ROLE,
     BOUNDARIES,
     CAS_CONTENT_SCHEMAS,
@@ -45,7 +46,6 @@ from trading_system.platform.recovery_contracts import (
     LOGICAL_REF_FAMILIES,
     LOGICAL_REF_PREFIXES,
     MAX_ROUND_BYTES,
-    MAX_RUNTIME_BYTES,
     NESTED_CAS_KEYS,
     RECOVERY_SET_VERSION,
     REF_SUFFIX,
@@ -2660,13 +2660,13 @@ def backup(
     fault: str | None = None,
     exit_fn: Callable[[int], Any] = os._exit,
     environ: Mapping[str, str] | None = None,
-    runtime_budget: int = MAX_RUNTIME_BYTES,
+    runtime_budget: int = AUTHORIZED_RUNTIME_STOP_BYTES,
     round_budget: int = MAX_ROUND_BYTES,
 ) -> dict[str, Any]:
     values = os.environ if environ is None else environ
     root = authorized_runtime_root(values)
     run_dir = validate_run_dir(Path(run_dir_value), root)
-    if runtime_budget > MAX_RUNTIME_BYTES or round_budget > MAX_ROUND_BYTES:
+    if runtime_budget > AUTHORIZED_RUNTIME_STOP_BYTES or round_budget > MAX_ROUND_BYTES:
         raise ContractError("budget cannot exceed the authorized hard limit")
     operation_id = str(uuid4())
     try:
@@ -3285,13 +3285,13 @@ def restore(
     fault: str | None = None,
     exit_fn: Callable[[int], Any] = os._exit,
     environ: Mapping[str, str] | None = None,
-    runtime_budget: int = MAX_RUNTIME_BYTES,
+    runtime_budget: int = AUTHORIZED_RUNTIME_STOP_BYTES,
     round_budget: int = MAX_ROUND_BYTES,
 ) -> dict[str, Any]:
     values = os.environ if environ is None else environ
     root = authorized_runtime_root(values)
     run_dir = validate_run_dir(Path(run_dir_value), root)
-    if runtime_budget > MAX_RUNTIME_BYTES or round_budget > MAX_ROUND_BYTES:
+    if runtime_budget > AUTHORIZED_RUNTIME_STOP_BYTES or round_budget > MAX_ROUND_BYTES:
         raise ContractError("budget cannot exceed the authorized hard limit")
     operation_id = str(uuid4())
     try:
