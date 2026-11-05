@@ -506,7 +506,7 @@ def test_in_progress_timeout_after_tool_start_cleans_child(
                 support.release_sync(sync_directory)
                 child = support.wait_child_start(fault_source.run, "DURING_DUMP")
                 with pytest.raises(support.SupportError):
-                    support.finish_worker(started, timeout=0.01)
+                    support.finish_worker(started, timeout=0.0)
             finally:
                 if child is None:
                     child = support.latest_child_start(fault_source.run, "DURING_DUMP")
