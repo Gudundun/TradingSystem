@@ -286,7 +286,7 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
   uv run --locked system recovery-provision --run-dir <runs/uuid> --owner-kind source [--pg-bin <pg18-bin>]
   uv run --locked system recovery-provision --run-dir <runs/uuid> --owner-kind target --case-id <uuid> [--pg-bin <pg18-bin>]
   ```
-- 链路：校验全新 owner 路径 → 选择授权端口（Windows 63181/63182，POSIX 空闲 loopback）→ 校验 PostgreSQL 18 → 核有效停止线 `16,238,056,085 bytes`（16 GiB 累计、15.5 GiB 阶段线与本轮 0.75 GiB 新增取较小）→ 写 `control/creation-intents/` intent → 以子进程运行现有 provisioner → 记录真实返回码/起止/输出哈希为 provision result → 成功后在 cluster 写入 0600 nonce → source 运行 `alembic upgrade head`（target 不迁移）→ `record_creation_receipt` 复核 intent/result/nonce 并保存回执。
+- 链路：校验全新 owner 路径 → 选择授权端口（Windows 63181/63182，POSIX 空闲 loopback）→ 校验 PostgreSQL 18 → 核有效停止线 `16,641,252,898 bytes`（16 GiB 累计、15.5 GiB 阶段线与本轮 0.6 GiB 新增取较小）→ 写 `control/creation-intents/` intent → 以子进程运行现有 provisioner → 记录真实返回码/起止/输出哈希为 provision result → 成功后在 cluster 写入 0600 nonce → source 运行 `alembic upgrade head`（target 不迁移）→ `record_creation_receipt` 复核 intent/result/nonce 并保存回执。
 - 信任边界：intent/result 在 run `control/` 的当前用户受限 ACL 下，nonce 在 cluster 内 0600；三者绑定“同一用户本次实际执行”。可拒绝复制旧集群后补登记；不防御已拥有该用户全部本地写权限的进程。未扩大管理员权限、未绕过身份核验。
 - 测试 support 的 `provision` 已改为调用同一 `provision_owner`，不再维护私有创建链；`recovery-register` 保留为复核/重写回执入口。
 
