@@ -189,30 +189,25 @@ def _assert_budget_rejection(run: Path, operation: str, set_id: str, case_id: st
     assert hashlib.sha256(log.read_bytes()).hexdigest() == data["stage_evidence_sha256"]
 
 
-def test_budget_limit_rejection_is_audited(tmp_path: Path) -> None:
-    root = tmp_path / "t18a"
-    (root / "runs").mkdir(parents=True)
-    environ = {"RUNNER_TEMP": str(tmp_path)}
+def test_budget_limit_rejection_is_audited() -> None:
+    from tests import t18a_support as support
+
     set_id, case_id = str(uuid4()), str(uuid4())
-    backup_run = root / "runs" / str(uuid4())
-    backup_run.mkdir()
+    backup_run = support.new_run()
     with pytest.raises(ContractError):
         backup(
             backup_run,
             set_id,
             runtime_budget=AUTHORIZED_RUNTIME_STOP_BYTES + 1,
-            environ=environ,
         )
     _assert_budget_rejection(backup_run, "BACKUP", set_id, None)
-    restore_run = root / "runs" / str(uuid4())
-    restore_run.mkdir()
+    restore_run = support.new_run()
     with pytest.raises(ContractError):
         restore(
             restore_run,
             set_id,
             case_id,
             runtime_budget=AUTHORIZED_RUNTIME_STOP_BYTES + 1,
-            environ=environ,
         )
     _assert_budget_rejection(restore_run, "RESTORE", set_id, case_id)
 
