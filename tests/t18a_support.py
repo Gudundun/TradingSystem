@@ -806,7 +806,7 @@ class BackendProbe:
                 "SELECT oid FROM pg_database WHERE datname = current_database()"
             ).fetchone()[0]
         )
-        self.connection.execute("SET statement_timeout = '2s'")
+        self.connection.execute("SET statement_timeout = '10s'")
         self.connection.execute(
             "PREPARE t18a_backend_probe AS SELECT 1 FROM pg_stat_get_activity(NULL) "
             f"WHERE application_name = '{application_name}'"
@@ -817,7 +817,9 @@ class BackendProbe:
             "FROM pg_stat_get_activity(NULL) "
             f"WHERE application_name = '{application_name}'"
         )
-        self.connection.execute("PREPARE t18a_terminate AS SELECT pg_terminate_backend($1::int)")
+        self.connection.execute(
+            "PREPARE t18a_terminate AS SELECT pg_terminate_backend($1::int, 5000)"
+        )
 
     def present(self) -> bool:
         try:
@@ -883,7 +885,7 @@ class BackendProbe:
                 raise SupportError("backend transaction identity mismatch")
         try:
             result = self.connection.execute(
-                f"EXECUTE t18a_terminate ({int(row['pid'])})"
+                f"EXECUTE t18a_terminate ({int(row['pid'])}, 5000)"
             ).fetchone()
         except Exception as exc:
             raise SupportError("backend termination failed") from exc
