@@ -543,17 +543,32 @@ def test_in_progress_missing_marker_uses_child_start(
     sync_directory = support.wait_sync_ready(fault_source.run, "DURING_DUMP")
     child: dict[str, Any] | None = None
     try:
-        support.release_sync(sync_directory)
-        result = support.finish_worker(started, timeout=180)
-        assert result.returncode == 1
-        marker = _boundary(fault_source.run, "DURING_DUMP")
-        assert marker is None
-        child = support.wait_child_start(fault_source.run, "DURING_DUMP")
-        assert support.terminate_and_wait(
-            int(child["child_pid"]),
-            str(child["tool"]),
-            child["child_start_token"],
-        )
+        with support.external_lock(
+            fault_source.source_values,
+            fault_source.run / "source",
+            [
+                "LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE",
+                "LOCK TABLE pg_catalog.pg_proc IN ACCESS EXCLUSIVE MODE",
+            ],
+        ):
+            try:
+                support.release_sync(sync_directory)
+                child = support.wait_child_start(fault_source.run, "DURING_DUMP")
+                with pytest.raises(support.SupportError):
+                    support.finish_worker(started, timeout=0.0)
+                marker = _boundary(fault_source.run, "DURING_DUMP")
+                assert marker is None
+            finally:
+                if child is None:
+                    child = support.latest_child_start(fault_source.run, "DURING_DUMP")
+                if child is None:
+                    raise support.SupportError("owned child identity is unavailable")
+                assert support.terminate_and_wait(
+                    int(child["child_pid"]),
+                    str(child["tool"]),
+                    child["child_start_token"],
+                )
+        assert started.process.poll() is not None
         assert (
             support.wait_application_backend_gone(
                 fault_source.source_values,
@@ -566,14 +581,6 @@ def test_in_progress_missing_marker_uses_child_start(
             (fault_source.run / "sets").glob("*/completion.json")
         )
     finally:
-        if child is None:
-            child = support.latest_child_start(fault_source.run, "DURING_DUMP")
-        if child is not None:
-            support.terminate_and_wait(
-                int(child["child_pid"]),
-                str(child["tool"]),
-                child["child_start_token"],
-            )
         support.clear_source_isolation(fault_source.run)
 
 
