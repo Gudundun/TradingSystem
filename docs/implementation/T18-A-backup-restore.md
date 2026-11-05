@@ -576,3 +576,33 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 - B3 的“cleanup→backend→父锁释放”已在真实 backup 路径 PASS；restore 路径、marker 缺失、真实 PG tool 异常注入仍 NOTRUN。
 - 最小剩余缺口：restore 场景 ~200 MiB + marker 缺失 ~120 MiB + 真实 PG tool 异常 ~120 MiB + 安全余量 ~150 MiB ≈ **0.55–0.6 GiB**；当前剩余 214 MiB 不足。
 - **暂不建议正式 R04 两轴独审**；需追加约 0.6 GiB 定向预算完成上述最小场景，或由总调度明确接受 NOTRUN 限制。B1/B2/B4 现有证据按代码差异适用，不因本轮支持代码改动失效。
+
+## 2026-11-05 B3 最后动态补证（新 0.75 GiB 轮）
+
+### 授权与最终候选
+
+- 起点 `15,432,749,717`，新增 ≤0.75 GiB=`805,306,368`，有效停止线 `min(16 GiB, 15.5 GiB, 起点+0.75 GiB)=16,238,056,085` bytes；旧轮记录不改写。
+- 产品代码 `0ad999b`（预算常量与 backend 身份绑定；`recovery.py` 行为未变）；最终被测 SHA `3759df2c69fc5cd46b4abe4b9bb9964b48968f0e`；docs HEAD `0ad999b`（本段提交后更新）。
+- 最终 runtime `15,997,007,804` bytes、162 runs；本轮新增 `564,258,087` bytes；剩余 `241,048,281` bytes。未清理/迁移/换根。
+
+### 结果
+
+| 场景 | 结果 | 证据 |
+|---|---|---|
+| B3-1 真实 pg_dump 已启动后 token 查询异常 | **PASS**（`2d2242d`） | 1 passed / 9.70s；真实 pg_dump 由 Popen 启动，注入令牌查询 RuntimeError；局部 kill/wait 后无 `t18a-pg-dump` backend；原异常传播 |
+| B3-2 真实 restore cleanup→backend→父锁释放 | **FAIL→NOTRUN（预算）** | 备份路径此前 `a6bae84d…` PASS（child 13064/backend 10724，probe 锁内确认消失）。restore 多次未达目标：首次 backend 未先终止；修复 `eb6a674` 后 `EXECUTE` 参数错误；修复 `b1f698c` 后仍因 `pg_terminate_backend` 在锁下超时；`a73eae7` 增 5s 等待；最终 `3759df2` 仍未完成——run `29c97401…` 的 RESTORE 因剩余预算不足在 `_restore_impl` 前置 `ContractError` 拒绝，未进入 DB_RESTORE。无 target 故障证据 |
+| B3-3 marker 缺失真实分支 | **NOTRUN（预算）** | 低资源 helper 证据（损坏 marker/child-start）可复用；真实 child/backend 分支未跑 |
+
+补充：B4 公开 budget 审计复用 `9a0b856a…`/`39c12de3…`；no-PG 6 节点 `6 passed in 6.78s`（`0ad999b`）覆盖预算收紧、未知身份/异常、错误 token、坏 marker、worker Popen 异常清理。
+
+### 关键修正与实际采用
+
+- `BackendProbe.terminate` 现同时约束 `pid + datid + application_name + backend_start + xact_start`（`pg_stat_get_activity` 无 `datname`，用 `datid` 对当前库）；不匹配/查询失败保持 UNKNOWN，不操作。
+- 父侧 `cleanup→backend 终止→probe 确认消失` 在释放父锁前执行；backup 路径已 PASS；restore 因 budget 未到达该路径。
+- 失败链保留：`bqfxanuqp`（backend 未先终止）、`bch2eix2e`（EXECUTE 参数）、`bgi8qunrq`（terminate 超时/参数）、`bi4ke3cmp`（restore 预算拒绝后 worker 等待超时，已停止并停 cluster）。均未改写。
+
+### 缺口与建议
+
+- 当前剩余 `241,048,281` bytes **低于 provision 256 MiB 预留**，无法再创建 restore source/target；B3-2 restore 与 B3-3 无法在剩余额度内完成。
+- 最小缺口：restore 场景 ~300 MiB（source+target+restore 预留）＋ marker 缺失 ~120 MiB＋安全余量 ~150 MiB ≈ **0.55–0.6 GiB**；需追加约 0.6 GiB 新一轮授权。
+- B1/B2/B4 证据未受产品代码改动影响；B3-1 PASS、B3-2 backup PASS、B3-2 restore/B3-3 NOTRUN。**暂不建议正式 R04 两轴独审**，直至 restore 顺序与 marker 缺失补齐或总调度明确接受限制。
