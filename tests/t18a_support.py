@@ -805,12 +805,34 @@ class BackendProbe:
             "PREPARE t18a_backend_probe AS SELECT 1 FROM pg_stat_get_activity(NULL) "
             f"WHERE application_name = '{application_name}'"
         )
+        self.connection.execute(
+            "PREPARE t18a_backend_pid AS SELECT pid FROM pg_stat_get_activity(NULL) "
+            f"WHERE application_name = '{application_name}'"
+        )
+        self.connection.execute("PREPARE t18a_terminate AS SELECT pg_terminate_backend($1::int)")
 
     def present(self) -> bool:
         try:
             return self.connection.execute("EXECUTE t18a_backend_probe").fetchone() is not None
         except Exception as exc:
             raise SupportError("backend probe failed") from exc
+
+    def backend_pid(self) -> int | None:
+        try:
+            row = self.connection.execute("EXECUTE t18a_backend_pid").fetchone()
+        except Exception as exc:
+            raise SupportError("backend pid probe failed") from exc
+        return None if row is None else int(row[0])
+
+    def terminate(self, backend_pid: int | None = None) -> bool:
+        pid = self.backend_pid() if backend_pid is None else backend_pid
+        if pid is None:
+            return False
+        try:
+            row = self.connection.execute("EXECUTE t18a_terminate (%s)", (pid,)).fetchone()
+        except Exception as exc:
+            raise SupportError("backend termination failed") from exc
+        return bool(row is not None and row[0])
 
     def wait_absent(self, timeout: float = 30.0) -> None:
         deadline = time.monotonic() + timeout

@@ -354,6 +354,13 @@ def test_backup_in_progress_hard_exits(fault_source: SetArtifact) -> None:
                     except BaseException as exc:
                         cleanup_error = exc
                 try:
+                    backend_pid = (
+                        int(summary["backend_pid"])
+                        if summary is not None and "backend_pid" in summary
+                        else None
+                    )
+                    if not probe.terminate(backend_pid):
+                        raise support.SupportError("bound backend is unavailable")
                     probe.wait_absent()
                 except BaseException as exc:
                     if cleanup_error is None:
@@ -450,6 +457,13 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
                     except BaseException as exc:
                         cleanup_error = exc
                 try:
+                    backend_pid = (
+                        int(summary["backend_pid"])
+                        if summary is not None and "backend_pid" in summary
+                        else None
+                    )
+                    if not probe.terminate(backend_pid):
+                        raise support.SupportError("bound backend is unavailable")
                     probe.wait_absent()
                 except BaseException as exc:
                     if cleanup_error is None:
