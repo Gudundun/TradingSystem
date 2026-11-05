@@ -5,14 +5,24 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import subprocess
+import sys
+import time
 from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
 import pytest
 
-from trading_system.platform.recovery import isolate_cas, provision_owner, restore_cas_isolation
+from trading_system.platform.recovery import (
+    backup,
+    isolate_cas,
+    provision_owner,
+    restore,
+    restore_cas_isolation,
+)
 from trading_system.platform.recovery_contracts import (
+    AUTHORIZED_RUNTIME_STOP_BYTES,
     RECOVERY_SET_VERSION,
     RESTORE_RECEIPT_VERSION,
     CASInventory,
@@ -154,6 +164,79 @@ def test_budget_parameters_can_only_tighten_hard_limits(tmp_path: Path) -> None:
     check_round_budget(MAX_ROUND_BYTES)
     with pytest.raises(ContractError):
         check_round_budget(MAX_ROUND_BYTES + 1)
+
+
+def _assert_budget_rejection(run: Path, operation: str, set_id: str, case_id: str | None) -> None:
+    rejections = sorted((run / "evidence").rglob("rejection.json"))
+    assert len(rejections) == 1
+    data = json.loads(rejections[0].read_text(encoding="utf-8"))
+    assert data["operation"] == operation
+    assert data["run_id"] == run.name
+    assert data["set_id"] == set_id
+    assert data["case_id"] == case_id
+    assert len(data["code_sha"]) == 40
+    assert data["stage"] == "REJECTION"
+    assert data["stage_exit_code"] == 1
+    assert data["stage_error_category"] == "RECOVERY_CONTRACT_REJECTED"
+    assert data["log_reference"] == "REJECTION.log"
+    log = run / "evidence" / data["operation_id"] / "REJECTION.log"
+    assert log.is_file()
+    lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert lines[0]["event"] == "START"
+    assert lines[-1]["event"] == "END"
+    assert lines[-1]["exit_code"] == 1
+    assert lines[-1]["error_category"] == "RECOVERY_CONTRACT_REJECTED"
+    assert hashlib.sha256(log.read_bytes()).hexdigest() == data["stage_evidence_sha256"]
+
+
+def test_budget_limit_rejection_is_audited(tmp_path: Path) -> None:
+    root = tmp_path / "t18a"
+    (root / "runs").mkdir(parents=True)
+    environ = {"RUNNER_TEMP": str(tmp_path)}
+    set_id, case_id = str(uuid4()), str(uuid4())
+    backup_run = root / "runs" / str(uuid4())
+    backup_run.mkdir()
+    with pytest.raises(ContractError):
+        backup(
+            backup_run,
+            set_id,
+            runtime_budget=AUTHORIZED_RUNTIME_STOP_BYTES + 1,
+            environ=environ,
+        )
+    _assert_budget_rejection(backup_run, "BACKUP", set_id, None)
+    restore_run = root / "runs" / str(uuid4())
+    restore_run.mkdir()
+    with pytest.raises(ContractError):
+        restore(
+            restore_run,
+            set_id,
+            case_id,
+            runtime_budget=AUTHORIZED_RUNTIME_STOP_BYTES + 1,
+            environ=environ,
+        )
+    _assert_budget_rejection(restore_run, "RESTORE", set_id, case_id)
+
+
+def test_terminate_and_wait_does_not_kill_reused_token() -> None:
+    from tests import t18a_support as support
+
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        token = support.process_start_token(process.pid)
+        assert token
+        assert support.terminate_and_wait(process.pid, "python", "0") is True
+        time.sleep(0.2)
+        assert process.poll() is None
+        assert support.terminate_and_wait(process.pid, "python", token) is True
+        assert process.poll() is not None
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=30)
 
 
 def test_document_write_is_exclusive_and_digest_is_canonical(tmp_path: Path) -> None:

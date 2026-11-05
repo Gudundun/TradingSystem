@@ -493,6 +493,34 @@ def latest_rejection(run: Path) -> Path | None:
     return files[-1] if files else None
 
 
+def latest_child_start(run: Path, boundary: str) -> dict[str, Any] | None:
+    """Return the newest child identity written by this run's fault worker."""
+    files = sorted(
+        (run / "evidence").rglob("child-start.json"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    for path in reversed(files):
+        try:
+            value = json.loads(path.read_text(encoding="utf-8"))
+        except OSError:
+            continue
+        except ValueError:
+            continue
+        if value.get("boundary") == boundary:
+            return dict(value)
+    return None
+
+
+def wait_child_start(run: Path, boundary: str, timeout: float = 120.0) -> dict[str, Any]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        value = latest_child_start(run, boundary)
+        if value is not None:
+            return value
+        time.sleep(0.05)
+    raise SupportError("fault child identity was not written within the bounded wait")
+
+
 def latest_verify_receipt(run: Path) -> Path | None:
     files = sorted(
         (run / "evidence").rglob("verify-receipt.json"),
@@ -606,7 +634,9 @@ def process_start_token(pid: int) -> str | None:
                 "powershell",
                 "-NoProfile",
                 "-Command",
-                f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CreationDate",
+                "$p=Get-CimInstance Win32_Process -Filter "
+                f"'ProcessId={pid}'; if ($p) "
+                "{ ([datetime]$p.CreationDate).ToUniversalTime().Ticks }",
             ],
             capture_output=True,
             text=True,
@@ -614,7 +644,7 @@ def process_start_token(pid: int) -> str | None:
             timeout=10,
         )
         value = result.stdout.strip()
-        return value or None
+        return value if value.isdigit() else None
     try:
         raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
     except OSError:
@@ -713,6 +743,32 @@ def wait_backend_gone(
             return state
         time.sleep(0.05)
     raise SupportError("backend did not reach its final state within the bounded wait")
+
+
+def wait_application_backend_gone(
+    values: Mapping[str, str],
+    owner: Path,
+    application_name: str,
+    timeout: float = 30.0,
+) -> int:
+    """Wait boundedly until no backend of this operation's application remains."""
+    engine = admin_engine(values, owner)
+    try:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with engine.connect() as connection:
+                count = int(
+                    connection.scalar(
+                        text("SELECT count(*) FROM pg_stat_activity WHERE application_name=:name"),
+                        {"name": application_name},
+                    )
+                )
+            if count == 0:
+                return count
+            time.sleep(0.05)
+        raise SupportError("application backend did not disappear within the bounded wait")
+    finally:
+        engine.dispose()
 
 
 def login_denied(values: Mapping[str, str]) -> bool:
@@ -886,6 +942,7 @@ __all__ = [
     "engine_for",
     "free_port",
     "generate_source",
+    "latest_child_start",
     "new_run",
     "pg_bin",
     "port_free",
@@ -895,6 +952,8 @@ __all__ = [
     "source_environment",
     "stop_cluster",
     "target_environment",
+    "wait_application_backend_gone",
     "wait_backend_gone",
+    "wait_child_start",
     "worker_run",
 ]

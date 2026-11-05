@@ -344,6 +344,15 @@ def test_backup_in_progress_hard_exits(fault_source: SetArtifact) -> None:
                         "pg_dump",
                         summary["child_start_token"],
                     )
+                else:
+                    child = support.latest_child_start(fault_source.run, "DURING_DUMP")
+                    if child is None:
+                        raise support.SupportError("owned child identity is unavailable")
+                    assert support.terminate_and_wait(
+                        int(child["child_pid"]),
+                        str(child["tool"]),
+                        child["child_start_token"],
+                    )
         assert result is not None and result.returncode == 17, (
             None if result is None else (result.returncode, result.stdout)
         )
@@ -422,6 +431,15 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
                         "pg_restore",
                         summary["child_start_token"],
                     )
+                else:
+                    child = support.latest_child_start(minimal_set.run, "DURING_RESTORE_DB")
+                    if child is None:
+                        raise support.SupportError("owned child identity is unavailable")
+                    assert support.terminate_and_wait(
+                        int(child["child_pid"]),
+                        str(child["tool"]),
+                        child["child_start_token"],
+                    )
         assert result is not None and result.returncode == 17, (
             None if result is None else (result.returncode, result.stdout)
         )
@@ -462,6 +480,52 @@ def test_in_progress_timeout_cleanup_is_bounded(fault_source: SetArtifact) -> No
         finally:
             engine.dispose()
         assert count == 0
+    finally:
+        support.clear_source_isolation(fault_source.run)
+
+
+def test_in_progress_timeout_after_tool_start_cleans_child(
+    fault_source: SetArtifact,
+) -> None:
+    started = support.start_worker(
+        fault_source.run,
+        operation="BACKUP",
+        set_id=str(uuid4()),
+        fault="DURING_DUMP",
+        label="timeout-after-tool-start",
+    )
+    sync_directory = support.wait_sync_ready(fault_source.run, "DURING_DUMP")
+    child: dict[str, Any] | None = None
+    try:
+        with support.external_lock(
+            fault_source.source_values,
+            fault_source.run / "source",
+            ["LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE"],
+        ):
+            try:
+                support.release_sync(sync_directory)
+                child = support.wait_child_start(fault_source.run, "DURING_DUMP")
+                with pytest.raises(support.SupportError):
+                    support.finish_worker(started, timeout=0.01)
+            finally:
+                if child is None:
+                    child = support.latest_child_start(fault_source.run, "DURING_DUMP")
+                if child is None:
+                    raise support.SupportError("owned child identity is unavailable")
+                assert support.terminate_and_wait(
+                    int(child["child_pid"]),
+                    str(child["tool"]),
+                    child["child_start_token"],
+                )
+        assert started.process.poll() is not None
+        assert (
+            support.wait_application_backend_gone(
+                fault_source.source_values,
+                fault_source.run / "source",
+                "t18a-pg-dump",
+            )
+            == 0
+        )
     finally:
         support.clear_source_isolation(fault_source.run)
 

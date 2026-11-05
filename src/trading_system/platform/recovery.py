@@ -367,7 +367,9 @@ def _process_start_token(pid: int) -> str | None:
                 "powershell",
                 "-NoProfile",
                 "-Command",
-                f"(Get-CimInstance Win32_Process -Filter 'ProcessId={pid}').CreationDate",
+                "$p=Get-CimInstance Win32_Process -Filter "
+                f"'ProcessId={pid}'; if ($p) "
+                "{ ([datetime]$p.CreationDate).ToUniversalTime().Ticks }",
             ],
             capture_output=True,
             text=True,
@@ -375,7 +377,7 @@ def _process_start_token(pid: int) -> str | None:
             timeout=10,
         )
         value = result.stdout.strip()
-        return value or None
+        return value if value.isdigit() else None
     try:
         raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
     except OSError:
@@ -415,7 +417,24 @@ def _run_tool_in_progress(
             application_name=application_name,
         ),
     )
+    child_start: str | None = None
     if fault == boundary:
+        child_start = _process_start_token(process.pid)
+        if child_start is None:
+            process.kill()
+            process.communicate(timeout=30)
+            raise ToolFailure("tool process identity is unavailable")
+        write_json_new(
+            evidence_dir(run_dir, operation_id) / "child-start.json",
+            {
+                "boundary": boundary,
+                "child_pid": process.pid,
+                "child_start_token": child_start,
+                "tool": Path(args[0]).name,
+                "application_name": application_name,
+                "at": _iso(_now()),
+            },
+        )
         deadline = time.monotonic() + 120
         while process.poll() is None:
             try:
@@ -429,9 +448,7 @@ def _run_tool_in_progress(
                         log_path, args, process.returncode, stdout, stderr, passwords
                     )
                     raise ToolFailure("tool completed before the synchronization point")
-                child_start = _process_start_token(process.pid)
-                if child_start is None:
-                    raise ToolFailure("tool process identity is unavailable")
+                assert child_start is not None
                 backend_pid, backend_start, xact_start = reached
                 _mark_boundary(
                     run_dir,
