@@ -8,6 +8,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
@@ -497,6 +498,62 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
         support.stop_cluster(owner, values)
 
 
+def test_real_pgdump_identity_exception_cleans_child(
+    fault_source: SetArtifact, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    operation_id = str(uuid4())
+    evidence = fault_source.run / "evidence" / operation_id
+    evidence.mkdir(parents=True)
+    executable = "pg_dump.exe" if os.name == "nt" else "pg_dump"
+    args = [
+        str(support.pg_bin() / executable),
+        "--host",
+        fault_source.source_values["TS_DB_HOST"],
+        "--port",
+        fault_source.source_values["TS_DB_PORT"],
+        "--username",
+        support.ADMIN_ROLE,
+        "--dbname",
+        support.EXPECTED_DATABASE,
+        "--format=custom",
+        "--file",
+        str(evidence / "child.dump"),
+    ]
+    monkeypatch.setattr(recovery_module, "_await_test_lock", lambda *a, **k: None)
+
+    def fail(pid: int) -> str:
+        time.sleep(0.5)
+        raise RuntimeError("synthetic identity query failure")
+
+    monkeypatch.setattr(recovery_module, "_process_start_token", fail)
+    with pytest.raises(RuntimeError, match="synthetic identity query failure"):
+        recovery_module._run_tool_in_progress(  # noqa: SLF001
+            args,
+            environment=os.environ,
+            log_path=evidence / "pg_dump.log",
+            passwords=(support.admin_password(fault_source.run / "source"),),
+            read_only=True,
+            application_name="t18a-pg-dump",
+            fault="DURING_DUMP",
+            boundary="DURING_DUMP",
+            run_dir=fault_source.run,
+            operation_id=operation_id,
+            exit_fn=lambda code: None,
+            progress=lambda: None,
+            sync_label="lock_wait",
+        )
+    assert (
+        support.wait_application_backend_gone(
+            fault_source.source_values,
+            fault_source.run / "source",
+            "t18a-pg-dump",
+        )
+        == 0
+    )
+
+
 def test_in_progress_timeout_cleanup_is_bounded(fault_source: SetArtifact) -> None:
     started = support.start_worker(
         fault_source.run,
@@ -586,32 +643,59 @@ def test_in_progress_missing_marker_uses_child_start(
     )
     sync_directory = support.wait_sync_ready(fault_source.run, "DURING_DUMP")
     child: dict[str, Any] | None = None
+    body_error: BaseException | None = None
+    cleanup_error: BaseException | None = None
     try:
-        with support.external_lock(
+        with support.backend_probe(
             fault_source.source_values,
             fault_source.run / "source",
-            [
-                "LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE",
-                "LOCK TABLE pg_catalog.pg_proc IN ACCESS EXCLUSIVE MODE",
-            ],
-        ):
-            try:
-                support.release_sync(sync_directory)
-                child = support.wait_child_start(fault_source.run, "DURING_DUMP")
-                with pytest.raises(support.SupportError):
-                    support.finish_worker(started, timeout=0.0)
-                marker = _boundary(fault_source.run, "DURING_DUMP")
-                assert marker is None
-            finally:
-                if child is None:
-                    child = support.read_child_start(sync_directory)
-                if child is None:
-                    raise support.SupportError("owned child identity is unavailable")
-                assert support.terminate_and_wait(
-                    int(child["child_pid"]),
-                    str(child["tool"]),
-                    child["child_start_token"],
-                )
+            "t18a-pg-dump",
+        ) as probe:
+            with support.external_lock(
+                fault_source.source_values,
+                fault_source.run / "source",
+                [
+                    "LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE",
+                    "LOCK TABLE pg_catalog.pg_proc IN ACCESS EXCLUSIVE MODE",
+                ],
+            ):
+                try:
+                    support.release_sync(sync_directory)
+                    child = support.wait_child_start(fault_source.run, "DURING_DUMP")
+                    with pytest.raises(support.SupportError):
+                        support.finish_worker(started, timeout=0.0)
+                    marker = _boundary(fault_source.run, "DURING_DUMP")
+                    assert marker is None
+                except BaseException as exc:
+                    body_error = exc
+                finally:
+                    try:
+                        if child is None:
+                            child = support.read_child_start(sync_directory)
+                        if child is None:
+                            raise support.SupportError("owned child identity is unavailable")
+                        assert support.terminate_and_wait(
+                            int(child["child_pid"]),
+                            str(child["tool"]),
+                            child["child_start_token"],
+                        )
+                    except BaseException as exc:
+                        cleanup_error = exc
+                try:
+                    if not probe.terminate():
+                        raise support.SupportError("bound backend is unavailable")
+                    probe.wait_absent()
+                except BaseException as exc:
+                    if cleanup_error is None:
+                        cleanup_error = exc
+                    else:
+                        cleanup_error.add_note(f"backend probe also failed: {type(exc).__name__}")
+        if body_error is not None:
+            if cleanup_error is not None:
+                body_error.add_note(f"cleanup also failed: {type(cleanup_error).__name__}")
+            raise body_error
+        if cleanup_error is not None:
+            raise cleanup_error
         assert started.process.poll() is not None
         assert (
             support.wait_application_backend_gone(
