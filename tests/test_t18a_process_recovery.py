@@ -596,6 +596,11 @@ def test_in_progress_timeout_after_tool_start_cleans_child(
         label="timeout-after-tool-start",
     )
     sync_directory = support.wait_sync_ready(fault_source.run, "DURING_DUMP")
+    support.terminate_application_backend(
+        fault_source.source_values,
+        fault_source.run / "source",
+        "t18a-recovery",
+    )
     child: dict[str, Any] | None = None
     body_error: BaseException | None = None
     cleanup_error: BaseException | None = None

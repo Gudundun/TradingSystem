@@ -919,6 +919,31 @@ def backend_probe(
         probe.close()
 
 
+def terminate_application_backend(
+    values: Mapping[str, str], owner: Path, application_name: str
+) -> None:
+    """Terminate exactly one current backend of this operation's application."""
+    engine = admin_engine(values, owner)
+    try:
+        with engine.connect() as connection:
+            connection.execute(text("SET statement_timeout = '5s'"))
+            rows = connection.execute(
+                text(
+                    "SELECT pid FROM pg_stat_activity "
+                    "WHERE application_name=:name AND datname=current_database()"
+                ),
+                {"name": application_name},
+            ).fetchall()
+        if len(rows) != 1:
+            raise SupportError("application backend identity is not unique")
+        pid = int(rows[0][0])
+        with engine.connect() as connection:
+            connection.execute(text("SET statement_timeout = '10s'"))
+            connection.execute(text("SELECT pg_terminate_backend(:pid, 5000)"), {"pid": pid})
+    finally:
+        engine.dispose()
+
+
 def backend_state(values: Mapping[str, str], owner: Path, backend_pid: int) -> tuple[int, int, int]:
     """Return (matching backend count, prepared xacts, locks) after a fault."""
     engine = admin_engine(values, owner)
@@ -1172,6 +1197,7 @@ __all__ = [
     "source_environment",
     "stop_cluster",
     "target_environment",
+    "terminate_application_backend",
     "wait_application_backend_gone",
     "wait_backend_gone",
     "wait_child_start",
