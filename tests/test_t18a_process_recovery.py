@@ -530,6 +530,53 @@ def test_in_progress_timeout_after_tool_start_cleans_child(
         support.clear_source_isolation(fault_source.run)
 
 
+def test_in_progress_missing_marker_uses_child_start(
+    fault_source: SetArtifact,
+) -> None:
+    started = support.start_worker(
+        fault_source.run,
+        operation="BACKUP",
+        set_id=str(uuid4()),
+        fault="DURING_DUMP",
+        label="missing-marker",
+    )
+    sync_directory = support.wait_sync_ready(fault_source.run, "DURING_DUMP")
+    child: dict[str, Any] | None = None
+    try:
+        support.release_sync(sync_directory)
+        result = support.finish_worker(started, timeout=180)
+        assert result.returncode == 1
+        marker = _boundary(fault_source.run, "DURING_DUMP")
+        assert marker is None
+        child = support.wait_child_start(fault_source.run, "DURING_DUMP")
+        assert support.terminate_and_wait(
+            int(child["child_pid"]),
+            str(child["tool"]),
+            child["child_start_token"],
+        )
+        assert (
+            support.wait_application_backend_gone(
+                fault_source.source_values,
+                fault_source.run / "source",
+                "t18a-pg-dump",
+            )
+            == 0
+        )
+        assert not (fault_source.run / "sets").exists() or not any(
+            (fault_source.run / "sets").glob("*/completion.json")
+        )
+    finally:
+        if child is None:
+            child = support.latest_child_start(fault_source.run, "DURING_DUMP")
+        if child is not None:
+            support.terminate_and_wait(
+                int(child["child_pid"]),
+                str(child["tool"]),
+                child["child_start_token"],
+            )
+        support.clear_source_isolation(fault_source.run)
+
+
 def test_restore_owner_rebuild_failure_records_stage(minimal_set: SetArtifact) -> None:
     new_set = str(uuid4())
     copied = support.clone_set(minimal_set.run, minimal_set.set_id, new_set)
