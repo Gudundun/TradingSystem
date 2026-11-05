@@ -657,9 +657,45 @@ def external_lock(
         connection.close()
 
 
-def process_identity(pid: int) -> tuple[str, str | None, str | None] | None:
-    """Return PRESENT(name, UTC ticks), ABSENT, or None when unknown.
+def _parse_proc_stat(raw: str) -> tuple[str, str] | None:
+    """Return (PRESENT|EXITED, starttime) from a Linux /proc stat line."""
+    try:
+        fields = raw.rsplit(")", 1)[1].split()
+    except IndexError:
+        return None
+    if len(fields) <= 19:
+        return None
+    state = fields[0]
+    token = fields[19]
+    if state in {"Z", "X", "x"}:
+        return ("EXITED", token)
+    return ("PRESENT", token)
 
+
+def _posix_process_identity(
+    pid: int, proc_root: Path = Path("/proc")
+) -> tuple[str, str | None, str | None] | None:
+    proc = proc_root / str(pid)
+    if not proc.exists():
+        return ("ABSENT", None, None)
+    try:
+        name = (proc / "comm").read_text(encoding="utf-8").strip().lower()
+        raw = (proc / "stat").read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return ("ABSENT", None, None)
+    except OSError:
+        return None
+    parsed = _parse_proc_stat(raw)
+    if parsed is None:
+        return None
+    state, token = parsed
+    return (state, name, token)
+
+
+def process_identity(pid: int) -> tuple[str, str | None, str | None] | None:
+    """Return PRESENT, EXITED (zombie/dead), ABSENT, or None when unknown.
+
+    EXITED means the process cannot execute again but may not yet be reaped.
     None means the identity query failed, timed out, or was unparseable.
     Callers must treat it as UNKNOWN, not as a confirmed exit.
     """
@@ -697,17 +733,7 @@ def process_identity(pid: int) -> tuple[str, str | None, str | None] | None:
         if len(parts) != 3 or parts[0] != "PRESENT" or not parts[2].isdigit():
             return None
         return ("PRESENT", parts[1].lower(), parts[2])
-    proc = Path(f"/proc/{pid}")
-    if not proc.exists():
-        return ("ABSENT", None, None)
-    try:
-        name = (proc / "comm").read_text(encoding="utf-8").strip().lower()
-        fields = (proc / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
-    except OSError:
-        return None
-    if len(fields) <= 19:
-        return None
-    return ("PRESENT", name, fields[19])
+    return _posix_process_identity(pid)
 
 
 def process_name(pid: int) -> str | None:
@@ -760,7 +786,7 @@ def terminate_and_wait(
         raise SupportError("process identity query failed") from exc
     if state is None:
         raise SupportError("process identity is unknown")
-    if state[0] == "ABSENT":
+    if state[0] in {"ABSENT", "EXITED"}:
         return True
     if state[1] is None or expected_name.lower() not in state[1]:
         return True
@@ -779,7 +805,7 @@ def terminate_and_wait(
             raise SupportError("process identity query failed") from exc
         if current is None:
             raise SupportError("process identity became unknown")
-        if current[0] == "ABSENT":
+        if current[0] in {"ABSENT", "EXITED"}:
             return True
         if current[1] is None or expected_name.lower() not in current[1]:
             return True

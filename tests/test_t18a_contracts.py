@@ -309,6 +309,74 @@ def test_worker_popen_cleanup_on_identity_exception(
     assert state == ("ABSENT", None, None)
 
 
+def test_posix_process_identity_running_zombie_absent(tmp_path: Path) -> None:
+    from tests import t18a_support as support
+
+    proc_root = tmp_path / "proc"
+    running = proc_root / "100"
+    running.mkdir(parents=True)
+    (running / "comm").write_text("python\n", encoding="utf-8")
+    (running / "stat").write_text(
+        "100 (python) R " + " ".join(["0"] * 18) + " 12345\n",
+        encoding="utf-8",
+    )
+    assert support._posix_process_identity(  # noqa: SLF001
+        100, proc_root
+    ) == ("PRESENT", "python", "12345")
+
+    zombie = proc_root / "101"
+    zombie.mkdir()
+    (zombie / "comm").write_text("python\n", encoding="utf-8")
+    (zombie / "stat").write_text(
+        "101 (python) Z " + " ".join(["0"] * 18) + " 12346\n",
+        encoding="utf-8",
+    )
+    assert support._posix_process_identity(  # noqa: SLF001
+        101, proc_root
+    ) == ("EXITED", "python", "12346")
+
+    assert support._posix_process_identity(  # noqa: SLF001
+        999, proc_root
+    ) == ("ABSENT", None, None)
+
+    unreadable = proc_root / "102"
+    (unreadable / "comm").mkdir(parents=True)
+    (unreadable / "stat").write_text("102 (python) R", encoding="utf-8")
+    assert (
+        support._posix_process_identity(  # noqa: SLF001
+            102, proc_root
+        )
+        is None
+    )
+
+    malformed = proc_root / "103"
+    malformed.mkdir()
+    (malformed / "comm").write_text("python\n", encoding="utf-8")
+    (malformed / "stat").write_text("not-a-stat-line", encoding="utf-8")
+    assert (
+        support._posix_process_identity(  # noqa: SLF001
+            103, proc_root
+        )
+        is None
+    )
+
+
+def test_terminate_and_wait_accepts_exited_lifecycle(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import t18a_support as support
+
+    states = iter(
+        [
+            ("PRESENT", "python", "12345"),
+            ("EXITED", "python", "12345"),
+        ]
+    )
+    monkeypatch.setattr(support, "process_identity", lambda pid: next(states))
+    monkeypatch.setattr(support, "terminate_child", lambda *args: True)
+    assert support.terminate_and_wait(1, "python", "12345") is True
+
+
 @pytest.mark.skipif(os.name != "nt", reason="Windows CIM adapter")
 def test_cim_error_does_not_become_absent(
     monkeypatch: pytest.MonkeyPatch,
