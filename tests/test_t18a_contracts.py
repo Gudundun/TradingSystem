@@ -283,7 +283,7 @@ def test_owned_child_identity_ignores_corrupt_marker(tmp_path: Path) -> None:
     (directory / "child-start.json").write_text("not-json", encoding="utf-8")
     assert support.read_child_start(directory) is None
     assert support.owned_child_identity({"summary": {}}, directory) is None
-    assert support.owned_child_identity(valid, directory) == valid
+    assert support.owned_child_identity({"summary": valid}, directory) == valid
 
 
 def test_document_write_is_exclusive_and_digest_is_canonical(tmp_path: Path) -> None:
