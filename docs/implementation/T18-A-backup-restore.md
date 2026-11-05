@@ -672,3 +672,10 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 - **Spec R04-R1：PASS_WITH_LIMITS，必要阻塞 0，新增 P1/P2/P3 均 0。** 入口：`thread:delegated-task:command:mcp:4ea5d0b8-fc46-4259-a3fa-3c806f280599:delegate-task:5f0137fe-d6b7-4a0f-a506-5200909f637c`。
 - 原 R04 两轴 FAIL（各 2×P2）保留不改写；本轮 F1 CIM 适配层、F2 锁内超时收口、F3 restore CAS 闭包阶段化、F4 版本标注均判定关闭。F2 为受控终止本 operation progress backend 后的真实工具超时，不是自然网络超时；F3 为真实 stage action 直接证据＋公开入口静态集成＋未变审计链复用，未新跑 public restore+PG；自然 marker 写失败、POSIX/Linux、正常 CI、完整组合模块、prepared transaction、严格 TOCTOU 仍 NOTRUN。旧完整链 `c3dc538d` 属 `327f0e7`，不升级为最终完整 PASS。
 - 范围仅冻结 T18-A TEST/SYNTHETIC；非 PROD 恢复、真实交易、T18-B/C/D/T19 验收，不授权 Merge。
+
+### PR #44 正常 Linux CI 失败与修复
+
+- 失败绑定 `a2c637d`：PR run `41992787782` / job `127128746278` 与 push run `41992715553` 均 failure；PG18/provision DEVTEST/ruff/format/mypy/migrate DEV 成功，Full tests 失败，health/precommit skipped。pytest collected 1655，**1 failed / 1454 passed / 1552.61s**；`tests/test_t18a_backup_restore.py` 10 项全通过。
+- 失败 node：`tests/test_t18a_contracts.py::test_terminate_and_wait_does_not_kill_reused_token`（Linux Python 3.14）。错误 token 后进程仍存活；正确 token 后 `terminate_and_wait` 30s 超时。根因：POSIX `process_identity` 仅看 `/proc` 存在与 comm/stat/starttime，未看 stat state；Popen owner 尚未 `wait()`，SIGKILL 后为 Z zombie，`/proc` 仍存在，循环误判 alive。
+- 修复 `59d8dad`：POSIX 解析 `/proc/<pid>/stat` state，`Z`/`X`/`x` 返回新 `EXITED` 状态；`terminate_and_wait` 将 `ABSENT`/`EXITED` 视为终止成功，`terminate_child` 只对 `PRESENT` 操作；`process_name`/`process_start_token` 仅对 `PRESENT` 返回值。`EXITED` 表示不可再执行但可能尚未 reap，不称已 reaped，也不对未知 PID 盲杀。Windows CIM 分支保持原三态，不回退。
+- 局部 no-PG 回归：`test_posix_process_identity_running_zombie_absent`（真实解析 R/Z/absent/读失败/malformed）、`test_terminate_and_wait_accepts_exited_lifecycle`、CIM 适配层与错误 token 节点共 `4 passed in 3.97s`；本地未创建 PG，POSIX 真实由正常 CI 覆盖。CI 新 exact-head 运行待触发，不重跑旧 SHA。
