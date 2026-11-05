@@ -885,7 +885,7 @@ class BackendProbe:
                 raise SupportError("backend transaction identity mismatch")
         try:
             result = self.connection.execute(
-                f"EXECUTE t18a_terminate ({int(row['pid'])}, 5000)"
+                f"EXECUTE t18a_terminate ({int(row['pid'])})"
             ).fetchone()
         except Exception as exc:
             raise SupportError("backend termination failed") from exc
