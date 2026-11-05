@@ -636,3 +636,31 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 - B3-1、B3-2、B3-3 均取得 PASS；剩余风险：marker 缺失为受控删除而非自然写失败；`pg_terminate_backend` 依赖 10s statement/5s server wait；TOCTOU 未消除；Linux/POSIX/CI、完整模块未跑。
 - B1/B2/B4 与 Q1/Q4/Q5/Q7/Q9/Q10 证据按未变产品范围适用；Q3 按新轮预算。
 - **建议**总调度考虑启动正式 R04 两轴独审（仅建议，本次未授权启动）。
+
+## 2026-11-05 R04 第 1 轮修复（F1–F4）
+
+### 修复与候选
+
+- 产品代码 `ca07815`（CIM 适配层、restore CAS 闭包阶段化；`recovery.py` 行为基线仍含 `5ac39c3`）；测试 `7b24b9d`；**最终被测 SHA `7b24b9d4e83f9a0303543a545cce4b6b94cb9792`**。
+- F1：Windows `Get-CimInstance` 加 `-ErrorAction Stop` 并 `try/catch` 输出 `ERROR|`；Python 仅在接受明确 `ABSENT` 且 stderr 为空时判 absent，`ERROR|`/stderr 非空/不可解析均 UNKNOWN。适配层测试直接伪造 subprocess 返回（error+ABSENT）验证不假 gone。
+- F2：`test_in_progress_timeout_after_tool_start_cleans_child` 改为锁内 `BackendProbe` 收口；测试在释放 sync 前终止本 operation 的 progress backend，使 worker 必然等待，`finish_worker(timeout=0)` 确定性超时；child 清理/backend 终止/`wait_absent` 均在父锁释放前，body/cleanup 错误分别保留。
+- F3：restore 的 `_cas_inventory`、`reference_closure`、`_compare_closure` 移入 `VERIFY_CAS_CLOSURE` action（`_verify_cas_closure_action`），真实失败获得阶段 START/END、exit、类别、日志哈希，不再回退 generic REJECTION。
+- F4：B3-2 版本标注更正为 `9eb0af6` 实测、按未变路径复用于 `ea62569`/`d91d221`。
+
+### 动态结果
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| F1 CIM 适配层 error+ABSENT | **PASS** | `test_cim_error_does_not_become_absent`；与 F3/身份/坏 marker 共 4 节点 `4 passed in 3.12s`（`ca07815`）；`process_identity` 返回 None，不判 absent |
+| F2 工具启动后超时 | **PASS** | run `5cf2359a-a3f8-4755-9d07-7b388a78bfc8`；`1 passed in 17.26s`（`7b24b9d`）；worker 等待、`finish_worker(0)` 抛 SupportError；child 终止、probe 锁内 `terminate`+`wait_absent`；无 completion |
+| F3 restore CAS 闭包失败阶段 | **PASS（helper/stage）** | `test_restore_cas_closure_failure_is_staged`：真实 `_verify_cas_closure_action` 在 `VERIFY_CAS_CLOSURE` action 内触发 `_cas_inventory` 失败；日志 START/END、exit1、`RECOVERY_INTEGRITY_FAILED`，无 `REJECTION.log`。未用 public restore+PG，属直接 stage helper 证据；旧真实 restore 链按未变路径复用 |
+| F4 版本标注 | **PASS（docs）** | 文档已改为 `9eb0af6` 实测、复用至 `ea62569`/`d91d221` |
+
+失败→修复：F2 首次 `bvws0i3cg` 因 worker 在 timeout 前已 mark/exit，`finish_worker(0.0)` 未抛错；改为先终止本 operation progress backend 使其等待，再固定超时，`5cf2359a` PASS。F1/F3 无首轮失败。
+
+### 资源与结论
+
+- 最终 runtime `16,410,258,580` bytes、168 runs；本轮新增 `413,250,776` bytes；剩余 `230,994,318` bytes。未清理/迁移/换根。
+- F1–F4 均已静态/定向证据收口；F3 为 stage helper 直接证据，未声称 public restore 全链重跑；F2 的超时由测试受控终止 progress backend 触发，非自然网络超时。
+- B1/B2/B4 既有证据按未变范围适用；R01/R02/R03 FAIL 与首次失败保留。
+- **建议**总调度启动新的独立 R04 受影响范围复审（新 delegate，非原 reviewer 续聊）；本次未授权启动。
