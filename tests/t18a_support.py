@@ -806,11 +806,12 @@ class BackendProbe:
             application_name="t18a-backend-probe",
             connect_timeout=5,
         )
-        self.datid = int(
-            self.connection.execute(
-                "SELECT oid FROM pg_database WHERE datname = current_database()"
-            ).fetchone()[0]
-        )
+        datid_row = self.connection.execute(
+            "SELECT oid FROM pg_database WHERE datname = current_database()"
+        ).fetchone()
+        if datid_row is None:
+            raise SupportError("current database identity is unavailable")
+        self.datid = int(datid_row[0])
         self.connection.execute("SET statement_timeout = '10s'")
         self.connection.execute(
             "PREPARE t18a_backend_probe AS SELECT 1 FROM pg_stat_get_activity(NULL) "
@@ -835,7 +836,7 @@ class BackendProbe:
     def identities(self) -> list[dict[str, Any]]:
         try:
             cursor = self.connection.execute("EXECUTE t18a_backend_identity")
-            columns = [description.name for description in cursor.description]
+            columns = [description.name for description in (cursor.description or [])]
             return [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
         except Exception as exc:
             raise SupportError("backend identity probe failed") from exc

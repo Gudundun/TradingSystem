@@ -12,7 +12,7 @@ import time
 from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import psycopg
@@ -1478,7 +1478,8 @@ def test_owner_history_accepts_unpublished_pcr_snapshot() -> None:
                 # policy/planning requirements.  If the fixture advanced,
                 # generate a fresh command through the formal Owner.
                 command["plan_id"] = str(uuid4())
-                policy_head = plans.policies._head(  # noqa: SLF001 - active policy
+                policy_reader = cast(Any, plans.policies)
+                policy_head = policy_reader._head(  # noqa: SLF001 - active policy
                     connection, read_only=True
                 )
                 command["policy_snapshot_ref"] = {

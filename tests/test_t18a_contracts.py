@@ -10,6 +10,7 @@ import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 
 import pytest
@@ -314,32 +315,32 @@ def test_cim_error_does_not_become_absent(
 ) -> None:
     from tests import t18a_support as support
 
-    def fake_result(stdout: str, stderr: str) -> object:
-        def run(args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+    def fake_result(stdout: str, stderr: str) -> Any:
+        def run(args: Any, **kwargs: Any) -> subprocess.CompletedProcess[str]:
             return subprocess.CompletedProcess(args, 0, stdout, stderr)
 
         return run
 
     monkeypatch.setattr(
-        support.subprocess,
+        subprocess,
         "run",
         fake_result("ABSENT\n", "Get-CimInstance : access denied\n"),
     )
     assert support.process_identity(123) is None
     monkeypatch.setattr(
-        support.subprocess,
+        subprocess,
         "run",
         fake_result("ERROR|CimException\n", ""),
     )
     assert support.process_identity(123) is None
     monkeypatch.setattr(
-        support.subprocess,
+        subprocess,
         "run",
         fake_result("ABSENT\n", ""),
     )
     assert support.process_identity(123) == ("ABSENT", None, None)
     monkeypatch.setattr(
-        support.subprocess,
+        subprocess,
         "run",
         fake_result("PRESENT|python.exe|639294396572037200\n", ""),
     )
