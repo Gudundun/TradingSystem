@@ -662,8 +662,12 @@ def test_in_progress_missing_marker_uses_child_start(
                 try:
                     support.release_sync(sync_directory)
                     child = support.wait_child_start(fault_source.run, "DURING_DUMP")
-                    with pytest.raises(support.SupportError):
-                        support.finish_worker(started, timeout=0.0)
+                    result = support.finish_worker(started, timeout=180)
+                    assert result.returncode == 17
+                    for path in (fault_source.run / "evidence").glob(
+                        "*/boundary-DURING_DUMP-*.json"
+                    ):
+                        path.unlink()
                     marker = _boundary(fault_source.run, "DURING_DUMP")
                     assert marker is None
                 except BaseException as exc:
