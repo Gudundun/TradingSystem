@@ -502,3 +502,38 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 - 失败 setup 的 run 目录保留；未清理、未提额、未换根/端口。所有首次失败与重试保留。
 - 影响核对：B1/B2 owner 校验代码自 `6870c50` 未变，原负例/正例证据仍适用；B3 旧证据在 token/child-start 改动前，生命周期结论以 `0f02d8e` 后为准；Q1/Q3/Q4/Q5/Q7/Q9/Q10 未受本次 helper 修复影响（Q3 预算常量已按 R04 授权更新）。
 - 是否具备正式 R04 独审：**暂不建议**。B4 审计、正常/超时/生命周期不匹配已有动态证据，但 marker 缺失分支因预算不足未实跑；建议追加约 0.3 GiB 新一轮预算以完成该最小测试，或由总调度明确接受该分支为 NOTRUN 限制。最终由总调度决定。
+
+## 2026-11-05 Sol B3 复核采纳与最小收口
+
+### Sol 输入与采纳
+
+- Sol（GPT-6.1 Sol / Medium）完成一次只读 B3 技术分析，非正式 R04 两轴审核；其建议由总调度采纳后，本轮只落实 S1–S3，不新增通用进程框架。
+- **S1 采纳**：`process_identity` 返回 `PRESENT(name, UTC ticks)`、`ABSENT` 或 `None`（查询失败/超时/不可解析）。`None` 保持 UNKNOWN，`terminate_and_wait` 抛 `SupportError`，不按 PID 盲杀、不返回清理成功。
+- **S2 采纳**：worker 在 `Popen` 成功后用局部 `try/except` 覆盖令牌查询、child-start 写入、progress、marker 写入的普通异常；异常时用原 Popen 有界 kill/wait，清理二次异常以 `add_note` 保留，原异常继续传播。`os._exit(17)` 仍直接硬退，由父进程接管。
+- **S3 采纳**：父侧通过本 operation 的 `sync_directory` 读取 child-start（`read_child_start`/`owned_child_identity`），不信任损坏 marker；marker 缺字段时回退 child-start，二者都不可用明确失败。backend 查询加 `statement_timeout='2s'`。
+- 未采纳/限制：不为 `backend_start`/`xact_start` 增加完整生命周期匹配（当前专用串行 TEST 下仅记录，报告不称完整绑定）；不引入原生进程句柄框架；`taskkill` 与校验之间仍有 TOCTOU，未宣称严格防复用。
+
+### 低资源动态结果（无 PG/DB）
+
+- 受控 Python 进程：错误 token 不杀、正确 token 终止；**PASS**（历史 2 passed / 3.66s，`0f02d8e`）。
+- 身份查询返回 `None` 或抛异常：`terminate_and_wait` 抛 `SupportError`，受控进程保持存活；**PASS**（本次 `d671ea4`）。
+- 损坏 marker + child-start 读取失败：`owned_child_identity` 回退/拒绝，不盲目索引坏字段；**PASS**（本次 `d671ea4`）。
+- B4 公开 backup/restore 预算拒绝审计：**PASS，复用** `9a0b856a…`（BACKUP，哈希前缀 `67ce7daaed0810c6`）与 `39c12de3…`（RESTORE，`ac345d95576ade46`），未重跑。
+- 本次 4 个 no-PG 节点：`4 passed in 6.24s`（`d671ea4`）。
+
+### 失败证据更正（保留旧记录）
+
+- `dcbcd322…` 在 `90b4470` **不是 setup 失败**：它进入 `DB_DUMP`，因 `tool process identity is unavailable` 拒绝；随后测试等待 child-start 失败。原因是未加锁时 pg_dump 很快退出，令牌查询返回 None。
+- `946cbbe` 首次是端口 63181 setup 拒绝（`dcbcd322` 遗留集群），清理集群后才出现预算 setup 拒绝。此前“dcbcd322 为 setup 失败”的表述不准确；旧记录保留，本段为准。
+
+### 新增待真实 PG 验证（NOTRUN）
+
+- S2 worker 普通异常（令牌查询抛异常/child-start 写入失败）后的 kill/wait 与清理异常保留。
+- S3 cleanup→backend 终态→父锁释放顺序；`backend_start`/`xact_start` 参与匹配尚未实现。
+- marker 缺失最终分支；剩余 `221,712,809` bytes 小于 provision 256 MiB 预留，未创建 PG。
+- 最小新增资源估算：S2 一项 ~120 MiB、S3 一项 ~200 MiB、marker 缺失 ~120 MiB、安全余量 ~200 MiB，合计约 **0.6–0.7 GiB**；需新一轮定向预算授权，当前余额不足，不自行扩容/清理。
+
+### 版本与结论
+
+- 产品修复 `5ac39c3`；测试 `d671ea4`；**最终被测 SHA `d671ea43821f1c44f80e595cafb1c04ba81d3c57`**。
+- B1/B2/B4 既有有效证据按代码差异适用；B3 正常/超时/错误 token/未知身份已有证据，S2/S3 异常 PG 分支仍 NOTRUN。**暂不建议正式 R04 独审**；需先完成上述最小 PG 补证或由总调度明确接受限制。
