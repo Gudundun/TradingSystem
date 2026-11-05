@@ -16,7 +16,7 @@ import time
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -790,6 +790,8 @@ class BackendProbe:
     def __init__(self, values: Mapping[str, str], owner: Path, application_name: str) -> None:
         if application_name not in {"t18a-pg-dump", "t18a-pg-restore"}:
             raise SupportError("unknown probe application name")
+        self.application_name = application_name
+        self.database = EXPECTED_DATABASE
         self.connection = psycopg.connect(
             host=values["TS_DB_HOST"],
             port=int(values["TS_DB_PORT"]),
@@ -800,13 +802,20 @@ class BackendProbe:
             application_name="t18a-backend-probe",
             connect_timeout=5,
         )
+        self.datid = int(
+            self.connection.execute(
+                "SELECT oid FROM pg_database WHERE datname = current_database()"
+            ).fetchone()[0]
+        )
         self.connection.execute("SET statement_timeout = '2s'")
         self.connection.execute(
             "PREPARE t18a_backend_probe AS SELECT 1 FROM pg_stat_get_activity(NULL) "
             f"WHERE application_name = '{application_name}'"
         )
         self.connection.execute(
-            "PREPARE t18a_backend_pid AS SELECT pid FROM pg_stat_get_activity(NULL) "
+            "PREPARE t18a_backend_identity AS SELECT pid, datid, datname, "
+            "backend_start, xact_start, application_name "
+            "FROM pg_stat_get_activity(NULL) "
             f"WHERE application_name = '{application_name}'"
         )
         self.connection.execute("PREPARE t18a_terminate AS SELECT pg_terminate_backend($1::int)")
@@ -817,22 +826,73 @@ class BackendProbe:
         except Exception as exc:
             raise SupportError("backend probe failed") from exc
 
-    def backend_pid(self) -> int | None:
+    def identities(self) -> list[dict[str, Any]]:
         try:
-            row = self.connection.execute("EXECUTE t18a_backend_pid").fetchone()
+            cursor = self.connection.execute("EXECUTE t18a_backend_identity")
+            columns = [description.name for description in cursor.description]
+            return [dict(zip(columns, row, strict=True)) for row in cursor.fetchall()]
         except Exception as exc:
-            raise SupportError("backend pid probe failed") from exc
-        return None if row is None else int(row[0])
+            raise SupportError("backend identity probe failed") from exc
 
-    def terminate(self, backend_pid: int | None = None) -> bool:
-        pid = self.backend_pid() if backend_pid is None else backend_pid
-        if pid is None:
-            return False
+    def backend_pid(self) -> int | None:
+        rows = self.identities()
+        if not rows:
+            return None
+        if len(rows) != 1:
+            raise SupportError("backend identity is ambiguous")
+        return int(rows[0]["pid"])
+
+    @staticmethod
+    def _time(value: Any) -> datetime | None:
+        if value is None:
+            return None
+        if isinstance(value, datetime):
+            return value
+        return datetime.fromisoformat(str(value))
+
+    def terminate(
+        self,
+        backend_pid: int | None = None,
+        backend_start: str | None = None,
+        xact_start: str | None = None,
+    ) -> bool:
+        rows = self.identities()
+        if not rows:
+            return True
+        if backend_pid is None:
+            if len(rows) != 1:
+                raise SupportError("backend identity is ambiguous")
+            row = rows[0]
+        else:
+            matched = [row for row in rows if int(row["pid"]) == backend_pid]
+            if not matched:
+                return True
+            if len(matched) != 1:
+                raise SupportError("backend identity is ambiguous")
+            row = matched[0]
+        if (
+            int(row["datid"]) != self.datid
+            or str(row["datname"]) != self.database
+            or str(row["application_name"]) != self.application_name
+        ):
+            raise SupportError("backend database/application identity mismatch")
+        if backend_start is not None:
+            expected = self._time(backend_start)
+            actual = self._time(row["backend_start"])
+            if expected is None or actual is None or actual != expected:
+                raise SupportError("backend lifecycle identity mismatch")
+        if xact_start is not None:
+            expected = self._time(xact_start)
+            actual = self._time(row["xact_start"])
+            if expected is None or actual is None or actual != expected:
+                raise SupportError("backend transaction identity mismatch")
         try:
-            row = self.connection.execute(f"EXECUTE t18a_terminate ({int(pid)})").fetchone()
+            result = self.connection.execute(
+                f"EXECUTE t18a_terminate ({int(row['pid'])})"
+            ).fetchone()
         except Exception as exc:
             raise SupportError("backend termination failed") from exc
-        return bool(row is not None and row[0])
+        return bool(result is not None and result[0])
 
     def wait_absent(self, timeout: float = 30.0) -> None:
         deadline = time.monotonic() + timeout

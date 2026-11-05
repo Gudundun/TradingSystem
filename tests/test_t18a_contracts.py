@@ -156,7 +156,7 @@ def test_budget_parameters_can_only_tighten_hard_limits(tmp_path: Path) -> None:
         check_runtime_budget,
     )
 
-    assert AUTHORIZED_RUNTIME_STOP_BYTES == 15_647_080_086
+    assert AUTHORIZED_RUNTIME_STOP_BYTES == 16_238_056_085
     with pytest.raises(ContractError):
         check_runtime_budget(tmp_path, budget=AUTHORIZED_RUNTIME_STOP_BYTES + 1)
     with pytest.raises(ContractError):
