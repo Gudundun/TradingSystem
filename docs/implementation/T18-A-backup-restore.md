@@ -537,3 +537,42 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 
 - 产品修复 `5ac39c3`；测试 `d671ea4`；**最终被测 SHA `d671ea43821f1c44f80e595cafb1c04ba81d3c57`**。
 - B1/B2/B4 既有有效证据按代码差异适用；B3 正常/超时/错误 token/未知身份已有证据，S2/S3 异常 PG 分支仍 NOTRUN。**暂不建议正式 R04 独审**；需先完成上述最小 PG 补证或由总调度明确接受限制。
+
+## 2026-11-05 B3 最终异常补证
+
+### 授权与预算
+
+- 新轮起点 `14,895,460,810`，新增 ≤0.7 GiB=`751,619,276`，有效停止线 `min(15 GiB, 14.7 GiB, 起点+0.7 GiB)=15,647,080,086` bytes。旧轮失败/占用保留，不重置起点。
+- 最终 runtime `15,432,749,717` bytes、154 runs；本轮新增 `537,288,907` bytes；剩余 `214,330,369` bytes。未清理/迁移/换根/扩容。
+
+### 采纳与实现
+
+- 产品代码 `8713542`（预算常量；recovery.py 行为自 `5ac39c3`）；最终被测 SHA `b1f698c`（support/test 修正）。
+- S1：`process_identity` 三态；查询未知/异常保持 UNKNOWN，不杀、不虚报成功。
+- S2：worker 在 Popen 后用局部异常保护 kill/wait，原异常与 cleanup 异常分别保留（`add_note`）。
+- S3：父侧从本 operation `sync_directory` 读取 child-start；不信任坏 marker；在释放父锁前用预编译 probe 确认 backend 消失；若仍存在，用绑定 `backend_pid` 执行 `pg_terminate_backend(<literal>)`，再等 backend 消失；cleanup/backend 错误分别保留。
+
+### 动态结果
+
+| 场景 | 结果 | 证据 |
+|---|---|---|
+| S2 worker 身份查询异常后 Popen kill/wait（受控进程，无 PG） | **PASS** | 5 个 no-PG 节点 `5 passed in 7.10s`（`8713542`）；受控 child 被终止，原 RuntimeError 传播 |
+| 未知身份/错误 token 不误杀 | **PASS** | 同名进程错误 token 存活；未知/异常抛 SupportError，不杀 |
+| 损坏 marker / child-start 读取失败 | **PASS** | `owned_child_identity` 回退/拒绝，无坏索引 |
+| 真实 backup cleanup→backend→父锁释放 | **PASS** | run `a6bae84d…`：child-start child 13064/token `639294523550438510`；marker backend 10724、`xact_start`；probe 在锁内确认 backend 消失；worker exit17；无 completion |
+| 真实 restore 同顺序 | **NOTRUN（预算）** | `993fa7b1…` 的 target provision 因剩余 `214,330,369` bytes < 256 MiB 预留被拒，未创建 target |
+| marker 缺失最终分支 | **NOTRUN（预算）** | 低资源 helper 证据可复用；真实 child/backend 分支未跑 |
+| 真实 PG tool 已创建后身份查询/child-start 写异常 | **NOTRUN（预算）** | 受控 Popen 证据已覆盖 S2 代码路径；未在真实 pg_dump 上注入 |
+
+### 首次失败与修复链
+
+- 首次 backend-before-release：`bqfxanuqp` 两项 FAIL（backend 在锁内仍存在），因为只杀 client 不足；修复 `eb6a674` 增加 `pg_terminate_backend`。
+- 第二次：`bch2eix2e` 两项 FAIL（`EXECUTE` 参数不被接受，`UndefinedParameter`）；修复 `b1f698c` 用字面量 pid。
+- 第三次：backup PASS，restore 因 target provision 预算不足 FAIL；未再重跑。全部失败 run/日志保留。
+- `dcbcd322`/`946cbbe` 的准确首次失败链见上一节更正，不改写。
+
+### 结论与缺口
+
+- B3 的“cleanup→backend→父锁释放”已在真实 backup 路径 PASS；restore 路径、marker 缺失、真实 PG tool 异常注入仍 NOTRUN。
+- 最小剩余缺口：restore 场景 ~200 MiB + marker 缺失 ~120 MiB + 真实 PG tool 异常 ~120 MiB + 安全余量 ~150 MiB ≈ **0.55–0.6 GiB**；当前剩余 214 MiB 不足。
+- **暂不建议正式 R04 两轴独审**；需追加约 0.6 GiB 定向预算完成上述最小场景，或由总调度明确接受 NOTRUN 限制。B1/B2/B4 现有证据按代码差异适用，不因本轮支持代码改动失效。
