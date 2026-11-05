@@ -156,7 +156,7 @@ def test_budget_parameters_can_only_tighten_hard_limits(tmp_path: Path) -> None:
         check_runtime_budget,
     )
 
-    assert AUTHORIZED_RUNTIME_STOP_BYTES == 15_117_173_619
+    assert AUTHORIZED_RUNTIME_STOP_BYTES == 15_647_080_086
     with pytest.raises(ContractError):
         check_runtime_budget(tmp_path, budget=AUTHORIZED_RUNTIME_STOP_BYTES + 1)
     with pytest.raises(ContractError):
@@ -265,6 +265,47 @@ def test_unknown_process_identity_does_not_kill(
         if process.poll() is None:
             process.kill()
             process.wait(timeout=30)
+
+
+def test_worker_popen_cleanup_on_identity_exception(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from tests import t18a_support as support
+    from trading_system.platform import recovery as recovery_module
+
+    run = support.new_run()
+    operation_id = str(uuid4())
+    evidence = run / "evidence" / operation_id
+    evidence.mkdir(parents=True)
+    pid_file = tmp_path / "child.pid"
+    code = f"import os,time; open(r'{pid_file}','w').write(str(os.getpid())); time.sleep(30)"
+    monkeypatch.setattr(recovery_module, "_await_test_lock", lambda *a, **k: None)
+
+    def fail(pid: int) -> str:
+        time.sleep(0.5)
+        raise RuntimeError("synthetic identity query failure")
+
+    monkeypatch.setattr(recovery_module, "_process_start_token", fail)
+    with pytest.raises(RuntimeError, match="synthetic identity query failure"):
+        recovery_module._run_tool_in_progress(  # noqa: SLF001
+            [sys.executable, "-c", code],
+            environment=os.environ,
+            log_path=evidence / "pg_dump.log",
+            passwords=(),
+            read_only=False,
+            application_name="t18a-pg-dump",
+            fault="DURING_DUMP",
+            boundary="DURING_DUMP",
+            run_dir=run,
+            operation_id=operation_id,
+            exit_fn=lambda code: None,
+            progress=lambda: None,
+            sync_label="lock_wait",
+        )
+    assert pid_file.is_file()
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    state = support.process_identity(pid)
+    assert state == ("ABSENT", None, None)
 
 
 def test_owned_child_identity_ignores_corrupt_marker(tmp_path: Path) -> None:

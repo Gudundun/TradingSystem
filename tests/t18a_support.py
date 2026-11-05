@@ -784,6 +784,57 @@ def terminate_and_wait(
     raise SupportError("terminated child did not exit within the bounded wait")
 
 
+class BackendProbe:
+    """Reusable prepared probe that stays safe under a parent catalog lock."""
+
+    def __init__(self, values: Mapping[str, str], owner: Path, application_name: str) -> None:
+        if application_name not in {"t18a-pg-dump", "t18a-pg-restore"}:
+            raise SupportError("unknown probe application name")
+        self.connection = psycopg.connect(
+            host=values["TS_DB_HOST"],
+            port=int(values["TS_DB_PORT"]),
+            user=ADMIN_ROLE,
+            password=admin_password(owner),
+            dbname=EXPECTED_DATABASE,
+            autocommit=True,
+            application_name="t18a-backend-probe",
+            connect_timeout=5,
+        )
+        self.connection.execute("SET statement_timeout = '2s'")
+        self.connection.execute(
+            "PREPARE t18a_backend_probe AS SELECT 1 FROM pg_stat_get_activity(NULL) "
+            f"WHERE application_name = '{application_name}'"
+        )
+
+    def present(self) -> bool:
+        try:
+            return self.connection.execute("EXECUTE t18a_backend_probe").fetchone() is not None
+        except Exception as exc:
+            raise SupportError("backend probe failed") from exc
+
+    def wait_absent(self, timeout: float = 30.0) -> None:
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if not self.present():
+                return
+            time.sleep(0.05)
+        raise SupportError("backend remained present before lock release")
+
+    def close(self) -> None:
+        self.connection.close()
+
+
+@contextmanager
+def backend_probe(
+    values: Mapping[str, str], owner: Path, application_name: str
+) -> Iterator[BackendProbe]:
+    probe = BackendProbe(values, owner, application_name)
+    try:
+        yield probe
+    finally:
+        probe.close()
+
+
 def backend_state(values: Mapping[str, str], owner: Path, backend_pid: int) -> tuple[int, int, int]:
     """Return (matching backend count, prepared xacts, locks) after a fault."""
     engine = admin_engine(values, owner)
@@ -1013,6 +1064,8 @@ __all__ = [
     "SupportError",
     "admin_password",
     "applied_environment",
+    "BackendProbe",
+    "backend_probe",
     "backend_state",
     "boundary_files",
     "cli_run",

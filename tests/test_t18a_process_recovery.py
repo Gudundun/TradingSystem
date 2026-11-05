@@ -317,35 +317,55 @@ def test_backup_in_progress_hard_exits(fault_source: SetArtifact) -> None:
     marker: dict[str, Any] | None = None
     summary: dict[str, Any] | None = None
     result: subprocess.CompletedProcess[str] | None = None
+    body_error: BaseException | None = None
+    cleanup_error: BaseException | None = None
     try:
-        with support.external_lock(
+        with support.backend_probe(
             fault_source.source_values,
             fault_source.run / "source",
-            ["LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE"],
-        ):
-            try:
-                support.release_sync(sync_directory)
-                result = support.finish_worker(started, timeout=180)
-                marker = _boundary(fault_source.run, "DURING_DUMP")
-                assert marker is not None
-                summary = marker["summary"]
-                assert summary["child_start_token"]
-                assert summary["backend_pid"]
-                assert "xact_start" in summary
-                assert support.terminate_and_wait(
-                    int(summary["child_pid"]),
-                    "pg_dump",
-                    summary["child_start_token"],
-                )
-            finally:
-                identity = support.owned_child_identity(marker, sync_directory)
-                if identity is None:
-                    raise support.SupportError("owned child identity is unavailable")
-                assert support.terminate_and_wait(
-                    int(identity["child_pid"]),
-                    str(identity["tool"]),
-                    identity["child_start_token"],
-                )
+            "t18a-pg-dump",
+        ) as probe:
+            with support.external_lock(
+                fault_source.source_values,
+                fault_source.run / "source",
+                ["LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE"],
+            ):
+                try:
+                    support.release_sync(sync_directory)
+                    result = support.finish_worker(started, timeout=180)
+                    marker = _boundary(fault_source.run, "DURING_DUMP")
+                    assert marker is not None
+                    summary = marker["summary"]
+                    assert summary["child_start_token"]
+                    assert summary["backend_pid"]
+                    assert "xact_start" in summary
+                except BaseException as exc:
+                    body_error = exc
+                finally:
+                    try:
+                        identity = support.owned_child_identity(marker, sync_directory)
+                        if identity is None:
+                            raise support.SupportError("owned child identity is unavailable")
+                        assert support.terminate_and_wait(
+                            int(identity["child_pid"]),
+                            str(identity["tool"]),
+                            identity["child_start_token"],
+                        )
+                    except BaseException as exc:
+                        cleanup_error = exc
+                try:
+                    probe.wait_absent()
+                except BaseException as exc:
+                    if cleanup_error is None:
+                        cleanup_error = exc
+                    else:
+                        cleanup_error.add_note(f"backend probe also failed: {type(exc).__name__}")
+        if body_error is not None:
+            if cleanup_error is not None:
+                body_error.add_note(f"cleanup also failed: {type(cleanup_error).__name__}")
+            raise body_error
+        if cleanup_error is not None:
+            raise cleanup_error
         assert result is not None and result.returncode == 17, (
             None if result is None else (result.returncode, result.stdout)
         )
@@ -398,34 +418,50 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
         marker: dict[str, Any] | None = None
         summary: dict[str, Any] | None = None
         result: subprocess.CompletedProcess[str] | None = None
-        with support.external_lock(
-            values,
-            owner,
-            ["LOCK TABLE pg_catalog.pg_proc IN ACCESS EXCLUSIVE MODE"],
-        ):
-            try:
-                support.release_sync(sync_directory)
-                result = support.finish_worker(started, timeout=180)
-                marker = _boundary(minimal_set.run, "DURING_RESTORE_DB")
-                assert marker is not None
-                summary = marker["summary"]
-                assert summary["child_start_token"]
-                assert summary["backend_pid"]
-                assert "xact_start" in summary
-                assert support.terminate_and_wait(
-                    int(summary["child_pid"]),
-                    "pg_restore",
-                    summary["child_start_token"],
-                )
-            finally:
-                identity = support.owned_child_identity(marker, sync_directory)
-                if identity is None:
-                    raise support.SupportError("owned child identity is unavailable")
-                assert support.terminate_and_wait(
-                    int(identity["child_pid"]),
-                    str(identity["tool"]),
-                    identity["child_start_token"],
-                )
+        body_error: BaseException | None = None
+        cleanup_error: BaseException | None = None
+        with support.backend_probe(values, owner, "t18a-pg-restore") as probe:
+            with support.external_lock(
+                values,
+                owner,
+                ["LOCK TABLE pg_catalog.pg_proc IN ACCESS EXCLUSIVE MODE"],
+            ):
+                try:
+                    support.release_sync(sync_directory)
+                    result = support.finish_worker(started, timeout=180)
+                    marker = _boundary(minimal_set.run, "DURING_RESTORE_DB")
+                    assert marker is not None
+                    summary = marker["summary"]
+                    assert summary["child_start_token"]
+                    assert summary["backend_pid"]
+                    assert "xact_start" in summary
+                except BaseException as exc:
+                    body_error = exc
+                finally:
+                    try:
+                        identity = support.owned_child_identity(marker, sync_directory)
+                        if identity is None:
+                            raise support.SupportError("owned child identity is unavailable")
+                        assert support.terminate_and_wait(
+                            int(identity["child_pid"]),
+                            str(identity["tool"]),
+                            identity["child_start_token"],
+                        )
+                    except BaseException as exc:
+                        cleanup_error = exc
+                try:
+                    probe.wait_absent()
+                except BaseException as exc:
+                    if cleanup_error is None:
+                        cleanup_error = exc
+                    else:
+                        cleanup_error.add_note(f"backend probe also failed: {type(exc).__name__}")
+        if body_error is not None:
+            if cleanup_error is not None:
+                body_error.add_note(f"cleanup also failed: {type(cleanup_error).__name__}")
+            raise body_error
+        if cleanup_error is not None:
+            raise cleanup_error
         assert result is not None and result.returncode == 17, (
             None if result is None else (result.returncode, result.stdout)
         )
