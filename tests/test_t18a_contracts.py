@@ -308,6 +308,80 @@ def test_worker_popen_cleanup_on_identity_exception(
     assert state == ("ABSENT", None, None)
 
 
+@pytest.mark.skipif(os.name != "nt", reason="Windows CIM adapter")
+def test_cim_error_does_not_become_absent(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import t18a_support as support
+
+    def fake_result(stdout: str, stderr: str) -> object:
+        def run(args: object, **kwargs: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(args, 0, stdout, stderr)
+
+        return run
+
+    monkeypatch.setattr(
+        support.subprocess,
+        "run",
+        fake_result("ABSENT\n", "Get-CimInstance : access denied\n"),
+    )
+    assert support.process_identity(123) is None
+    monkeypatch.setattr(
+        support.subprocess,
+        "run",
+        fake_result("ERROR|CimException\n", ""),
+    )
+    assert support.process_identity(123) is None
+    monkeypatch.setattr(
+        support.subprocess,
+        "run",
+        fake_result("ABSENT\n", ""),
+    )
+    assert support.process_identity(123) == ("ABSENT", None, None)
+    monkeypatch.setattr(
+        support.subprocess,
+        "run",
+        fake_result("PRESENT|python.exe|639294396572037200\n", ""),
+    )
+    assert support.process_identity(123) == (
+        "PRESENT",
+        "python.exe",
+        "639294396572037200",
+    )
+
+
+def test_restore_cas_closure_failure_is_staged(tmp_path: Path) -> None:
+    from tests import t18a_support as support
+    from trading_system.platform import recovery as recovery_module
+
+    run = support.new_run()
+    operation_id = str(uuid4())
+    storage = tmp_path / "storage"
+    objects = storage / "test" / "objects"
+    bad = objects / "sha256" / "aa" / "not-a-digest"
+    bad.parent.mkdir(parents=True)
+    bad.write_bytes(b"x")
+    with pytest.raises(IntegrityFailure):
+        recovery_module._stage_log(  # noqa: SLF001
+            run,
+            operation_id,
+            "VERIFY_CAS_CLOSURE",
+            lambda: recovery_module._verify_cas_closure_action(  # noqa: SLF001
+                None, storage, {}, object()
+            ),
+            passwords=(),
+        )
+    log = run / "evidence" / operation_id / "VERIFY_CAS_CLOSURE.log"
+    assert log.is_file()
+    lines = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert lines[0]["stage"] == "VERIFY_CAS_CLOSURE"
+    assert lines[0]["event"] == "START"
+    assert lines[-1]["event"] == "END"
+    assert lines[-1]["exit_code"] == 1
+    assert lines[-1]["error_category"] == "RECOVERY_INTEGRITY_FAILED"
+    assert not (run / "evidence" / operation_id / "REJECTION.log").exists()
+
+
 def test_owned_child_identity_ignores_corrupt_marker(tmp_path: Path) -> None:
     from tests import t18a_support as support
 

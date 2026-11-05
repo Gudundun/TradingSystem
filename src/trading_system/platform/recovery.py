@@ -3737,22 +3737,23 @@ def _restore_impl(
             passwords=passwords,
         )
         stages.append(permission_stage.record)
-        target_cas, target_total = _cas_inventory(cas_root(target_spec.storage_root))
-        target_closure = reference_closure(
-            connection,
-            {item.key: item for item in target_cas},
-            cas_root(target_spec.storage_root),
-        )
+        closure_capture: dict[str, Any] = {}
         closure_stage = _stage_log(
             run_dir,
             operation_id,
             "VERIFY_CAS_CLOSURE",
-            lambda: _compare_closure(
-                target_closure, source_closure, target_cas, manifest, target_total
+            lambda: _verify_cas_closure_action(
+                connection,
+                target_spec.storage_root,
+                source_closure,
+                manifest,
+                capture=closure_capture,
             ),
             passwords=passwords,
         )
         stages.append(closure_stage.record)
+        target_cas = closure_capture["target_cas"]
+        target_total = closure_capture["target_total"]
 
     def _rebuild_action() -> dict[str, Any]:
         rebuild = owner_rebuild(verify_spec)
@@ -3982,6 +3983,27 @@ def _compare(
     if canonical_digest(target) != expected or dict(target) != dict(source):
         raise VerificationFailure(f"{name} differs from the RecoverySet")
     return {"name": name, "sha256": expected, "equal": True}
+
+
+def _verify_cas_closure_action(
+    connection: Any,
+    storage_root: Path,
+    source_closure: Mapping[str, Any],
+    manifest: Any,
+    *,
+    capture: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    cas_path = cas_root(storage_root)
+    target_cas, target_total = _cas_inventory(cas_path)
+    if capture is not None:
+        capture["target_cas"] = target_cas
+        capture["target_total"] = target_total
+    target_closure = reference_closure(
+        connection,
+        {item.key: item for item in target_cas},
+        cas_path,
+    )
+    return _compare_closure(target_closure, source_closure, target_cas, manifest, target_total)
 
 
 def _compare_closure(

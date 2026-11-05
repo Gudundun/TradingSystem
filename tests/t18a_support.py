@@ -669,11 +669,12 @@ def process_identity(pid: int) -> tuple[str, str | None, str | None] | None:
                 "powershell",
                 "-NoProfile",
                 "-Command",
-                "$p=Get-CimInstance Win32_Process -Filter "
-                f"'ProcessId={pid}'; if ($p) "
+                "try { $p=Get-CimInstance Win32_Process -Filter "
+                f"'ProcessId={pid}' -ErrorAction Stop; if ($p) "
                 "{ 'PRESENT|' + $p.Name + '|' + "
                 "([datetime]$p.CreationDate).ToUniversalTime().Ticks } "
-                "else { 'ABSENT' }",
+                "else { 'ABSENT' } } "
+                "catch { 'ERROR|' + $_.Exception.GetType().Name }",
             ],
             capture_output=True,
             text=True,
@@ -686,7 +687,11 @@ def process_identity(pid: int) -> tuple[str, str | None, str | None] | None:
         if not lines:
             return None
         line = lines[-1]
+        if line.startswith("ERROR|"):
+            return None
         if line == "ABSENT":
+            if result.stderr.strip():
+                return None
             return ("ABSENT", None, None)
         parts = line.split("|", 2)
         if len(parts) != 3 or parts[0] != "PRESENT" or not parts[2].isdigit():

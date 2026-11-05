@@ -597,35 +597,57 @@ def test_in_progress_timeout_after_tool_start_cleans_child(
     )
     sync_directory = support.wait_sync_ready(fault_source.run, "DURING_DUMP")
     child: dict[str, Any] | None = None
+    body_error: BaseException | None = None
+    cleanup_error: BaseException | None = None
     try:
-        with support.external_lock(
+        with support.backend_probe(
             fault_source.source_values,
             fault_source.run / "source",
-            ["LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE"],
-        ):
-            try:
-                support.release_sync(sync_directory)
-                child = support.wait_child_start(fault_source.run, "DURING_DUMP")
-                with pytest.raises(support.SupportError):
-                    support.finish_worker(started, timeout=0.0)
-            finally:
-                if child is None:
-                    child = support.read_child_start(sync_directory)
-                if child is None:
-                    raise support.SupportError("owned child identity is unavailable")
-                assert support.terminate_and_wait(
-                    int(child["child_pid"]),
-                    str(child["tool"]),
-                    child["child_start_token"],
-                )
-        assert started.process.poll() is not None
-        assert (
-            support.wait_application_backend_gone(
+            "t18a-pg-dump",
+        ) as probe:
+            with support.external_lock(
                 fault_source.source_values,
                 fault_source.run / "source",
-                "t18a-pg-dump",
-            )
-            == 0
+                ["LOCK TABLE workflow.runs IN ACCESS EXCLUSIVE MODE"],
+            ):
+                try:
+                    support.release_sync(sync_directory)
+                    child = support.wait_child_start(fault_source.run, "DURING_DUMP")
+                    with pytest.raises(support.SupportError):
+                        support.finish_worker(started, timeout=0.0)
+                except BaseException as exc:
+                    body_error = exc
+                finally:
+                    try:
+                        if child is None:
+                            child = support.read_child_start(sync_directory)
+                        if child is None:
+                            raise support.SupportError("owned child identity is unavailable")
+                        assert support.terminate_and_wait(
+                            int(child["child_pid"]),
+                            str(child["tool"]),
+                            child["child_start_token"],
+                        )
+                    except BaseException as exc:
+                        cleanup_error = exc
+                try:
+                    if not probe.terminate():
+                        raise support.SupportError("bound backend is unavailable")
+                    probe.wait_absent()
+                except BaseException as exc:
+                    if cleanup_error is None:
+                        cleanup_error = exc
+                    else:
+                        cleanup_error.add_note(f"backend probe also failed: {type(exc).__name__}")
+        if body_error is not None:
+            if cleanup_error is not None:
+                body_error.add_note(f"cleanup also failed: {type(cleanup_error).__name__}")
+            raise body_error
+        if cleanup_error is not None:
+            raise cleanup_error
+        assert started.process.poll() is not None
+        assert not (fault_source.run / "sets").exists() or not any(
+            (fault_source.run / "sets").glob("*/completion.json")
         )
     finally:
         support.clear_source_isolation(fault_source.run)

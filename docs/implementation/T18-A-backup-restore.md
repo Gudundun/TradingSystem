@@ -619,7 +619,7 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 
 | 场景 | 结果 | 证据 |
 |---|---|---|
-| B3-2 真实 restore：cleanup→backend/txn 终态→父锁释放 | **PASS**（`ea62569`） | run `c239f17a-82f8-48eb-b865-4eccc335594f`：source `7704588832072711428`/63181，target `7704588904633372160`/63182；child-start child 34672/token `639294612003409420`；marker backend 40772、`backend_start`/`xact_start`；probe 按 pid+datid+app+start+xact 身份匹配后终止，`wait_absent()` 在父锁释放前通过；worker exit17；无 `restore-receipt.json` |
+| B3-2 真实 restore：cleanup→backend/txn 终态→父锁释放 | **PASS（`9eb0af6` 实测，按未变路径复用于 `ea62569`/`d91d221`）** | run `c239f17a-82f8-48eb-b865-4eccc335594f`：source `7704588832072711428`/63181，target `7704588904633372160`/63182；child-start child 34672/token `639294612003409420`；marker backend 40772、`backend_start`/`xact_start`；probe 按 pid+datid+app+start+xact 身份匹配后终止，`wait_absent()` 在父锁释放前通过；worker exit17；无 `restore-receipt.json` |
 | B3-3 真实 PG child/backend 存在后 marker 缺失 | **PASS**（`ea62569`） | run `0ec4ac2b-fa31-4b58-8fe2-fb9ecbf79b7d`：source `7704589248375109640`/63181；child-start child 20744/token `639294612826838180`；worker 在锁下 exit17 后由测试删除 marker（受控“不可读”），`_boundary` 为 None；按本 operation child-start 清理 child，probe 按唯一 app/datid 身份终止 backend 并 `wait_absent()`；无 completion |
 | B3-1 真实 pg_dump token 异常 | **PASS（复用）** | `2d2242d`：1 passed / 9.70s；真实 pg_dump 启动后注入 RuntimeError，Popen 有界 kill/wait，无 backend |
 
@@ -627,7 +627,7 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 
 ### 失败→修复→重测
 
-- B3-2：`bqfxanuqp` backend 未先终止 → `eb6a674` 加 terminate；`bch2eix2e` EXECUTE 参数错误 → `b1f698c` 字面量；`bgi8qunrq` terminate 超时 → `a73eae7` 5s 等待；`aa337059` EXECUTE 参数数量 → `3759df2` 只传 pid；`29c97401` 预算前置拒绝。最终 `c239f17a` PASS。
+- B3-2：`bqfxanuqp` backend 未先终止 → `eb6a674` 加 terminate；`bch2eix2e` EXECUTE 参数错误 → `b1f698c` 字面量；`bgi8qunrq` terminate 超时 → `a73eae7` 5s 等待；`aa337059` EXECUTE 参数数量 → `3759df2` 只传 pid；`29c97401` 预算前置拒绝。最终 `c239f17a` PASS（实测 `9eb0af6`，按未变路径复用于 `ea62569`/`d91d221`）。
 - B3-3：首次 `c3ee35f1` 因双锁下进度仍先写 marker，`marker is None` 断言失败；`ea62569` 改为 worker 在锁下 exit17 后由测试删除 marker，保证 child/backend 已存在而 marker 不可读；`0ec4ac2b` PASS。该“缺失”是受控删除，不是自然写入失败，报告如实区分。
 - 全部失败 run/日志保留；`dcbcd322`/`946cbbe` 首次失败链不改写。
 
