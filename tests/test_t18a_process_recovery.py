@@ -338,21 +338,14 @@ def test_backup_in_progress_hard_exits(fault_source: SetArtifact) -> None:
                     summary["child_start_token"],
                 )
             finally:
-                if marker is not None and summary is not None:
-                    assert support.terminate_and_wait(
-                        int(summary["child_pid"]),
-                        "pg_dump",
-                        summary["child_start_token"],
-                    )
-                else:
-                    child = support.latest_child_start(fault_source.run, "DURING_DUMP")
-                    if child is None:
-                        raise support.SupportError("owned child identity is unavailable")
-                    assert support.terminate_and_wait(
-                        int(child["child_pid"]),
-                        str(child["tool"]),
-                        child["child_start_token"],
-                    )
+                identity = support.owned_child_identity(marker, sync_directory)
+                if identity is None:
+                    raise support.SupportError("owned child identity is unavailable")
+                assert support.terminate_and_wait(
+                    int(identity["child_pid"]),
+                    str(identity["tool"]),
+                    identity["child_start_token"],
+                )
         assert result is not None and result.returncode == 17, (
             None if result is None else (result.returncode, result.stdout)
         )
@@ -425,21 +418,14 @@ def test_restore_in_progress_hard_exit(minimal_set: SetArtifact) -> None:
                     summary["child_start_token"],
                 )
             finally:
-                if marker is not None and summary is not None:
-                    assert support.terminate_and_wait(
-                        int(summary["child_pid"]),
-                        "pg_restore",
-                        summary["child_start_token"],
-                    )
-                else:
-                    child = support.latest_child_start(minimal_set.run, "DURING_RESTORE_DB")
-                    if child is None:
-                        raise support.SupportError("owned child identity is unavailable")
-                    assert support.terminate_and_wait(
-                        int(child["child_pid"]),
-                        str(child["tool"]),
-                        child["child_start_token"],
-                    )
+                identity = support.owned_child_identity(marker, sync_directory)
+                if identity is None:
+                    raise support.SupportError("owned child identity is unavailable")
+                assert support.terminate_and_wait(
+                    int(identity["child_pid"]),
+                    str(identity["tool"]),
+                    identity["child_start_token"],
+                )
         assert result is not None and result.returncode == 17, (
             None if result is None else (result.returncode, result.stdout)
         )
@@ -509,7 +495,7 @@ def test_in_progress_timeout_after_tool_start_cleans_child(
                     support.finish_worker(started, timeout=0.0)
             finally:
                 if child is None:
-                    child = support.latest_child_start(fault_source.run, "DURING_DUMP")
+                    child = support.read_child_start(sync_directory)
                 if child is None:
                     raise support.SupportError("owned child identity is unavailable")
                 assert support.terminate_and_wait(
@@ -560,7 +546,7 @@ def test_in_progress_missing_marker_uses_child_start(
                 assert marker is None
             finally:
                 if child is None:
-                    child = support.latest_child_start(fault_source.run, "DURING_DUMP")
+                    child = support.read_child_start(sync_directory)
                 if child is None:
                     raise support.SupportError("owned child identity is unavailable")
                 assert support.terminate_and_wait(

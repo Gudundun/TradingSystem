@@ -234,6 +234,58 @@ def test_terminate_and_wait_does_not_kill_reused_token() -> None:
             process.wait(timeout=30)
 
 
+def test_unknown_process_identity_does_not_kill(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from tests import t18a_support as support
+
+    process = subprocess.Popen(
+        [sys.executable, "-c", "import time; time.sleep(30)"],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    try:
+        monkeypatch.setattr(support, "process_identity", lambda pid: None)
+        with pytest.raises(support.SupportError):
+            support.terminate_and_wait(process.pid, "python", "1")
+        assert process.poll() is None
+
+        def fail(pid: int) -> object:
+            raise RuntimeError("synthetic identity query failure")
+
+        monkeypatch.setattr(support, "process_identity", fail)
+        with pytest.raises(support.SupportError):
+            support.terminate_and_wait(process.pid, "python", "1")
+        assert process.poll() is None
+        monkeypatch.undo()
+        token = support.process_start_token(process.pid)
+        assert token
+        assert support.terminate_and_wait(process.pid, "python", token)
+    finally:
+        if process.poll() is None:
+            process.kill()
+            process.wait(timeout=30)
+
+
+def test_owned_child_identity_ignores_corrupt_marker(tmp_path: Path) -> None:
+    from tests import t18a_support as support
+
+    directory = tmp_path / "operation"
+    directory.mkdir()
+    valid = {
+        "child_pid": 1234,
+        "child_start_token": "639294396572037200",
+        "tool": "pg_dump.exe",
+    }
+    (directory / "child-start.json").write_text(json.dumps(valid), encoding="utf-8")
+    assert support.owned_child_identity({"summary": {"child_pid": "bad"}}, directory) == valid
+    assert support.owned_child_identity(None, directory) == valid
+    (directory / "child-start.json").write_text("not-json", encoding="utf-8")
+    assert support.read_child_start(directory) is None
+    assert support.owned_child_identity({"summary": {}}, directory) is None
+    assert support.owned_child_identity(valid, directory) == valid
+
+
 def test_document_write_is_exclusive_and_digest_is_canonical(tmp_path: Path) -> None:
     path = tmp_path / "document.json"
     first = write_json_new(path, {"b": 2, "a": 1})

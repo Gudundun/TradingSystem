@@ -521,6 +521,56 @@ def wait_child_start(run: Path, boundary: str, timeout: float = 120.0) -> dict[s
     raise SupportError("fault child identity was not written within the bounded wait")
 
 
+def read_child_start(directory: Path) -> dict[str, Any] | None:
+    """Read and shape-check the child identity in this operation's evidence."""
+    path = directory / "child-start.json"
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except OSError:
+        return None
+    except ValueError:
+        return None
+    if not isinstance(value, dict):
+        return None
+    child_pid = value.get("child_pid")
+    token = value.get("child_start_token")
+    tool = value.get("tool")
+    if (
+        not isinstance(child_pid, int)
+        or not isinstance(token, str)
+        or not token
+        or not isinstance(tool, str)
+        or not tool
+    ):
+        return None
+    return dict(value)
+
+
+def owned_child_identity(
+    marker: Mapping[str, Any] | None, sync_directory: Path
+) -> dict[str, Any] | None:
+    """Prefer a complete marker, but never trust a corrupt one for cleanup."""
+    if isinstance(marker, Mapping):
+        summary = marker.get("summary")
+        if isinstance(summary, Mapping):
+            child_pid = summary.get("child_pid")
+            token = summary.get("child_start_token")
+            tool = summary.get("tool")
+            if (
+                isinstance(child_pid, int)
+                and isinstance(token, str)
+                and token
+                and isinstance(tool, str)
+                and tool
+            ):
+                return {
+                    "child_pid": child_pid,
+                    "child_start_token": token,
+                    "tool": tool,
+                }
+    return read_child_start(sync_directory)
+
+
 def latest_verify_receipt(run: Path) -> Path | None:
     files = sorted(
         (run / "evidence").rglob("verify-receipt.json"),
@@ -607,27 +657,12 @@ def external_lock(
         connection.close()
 
 
-def process_name(pid: int) -> str | None:
-    if os.name == "nt":
-        result = subprocess.run(
-            ["tasklist", "/FI", f"PID eq {pid}", "/FO", "CSV", "/NH"],
-            capture_output=True,
-            text=True,
-            check=False,
-            timeout=30,
-        )
-        if result.returncode or "No tasks" in result.stdout:
-            return None
-        first = result.stdout.splitlines()[0].split(",")[0].strip('"')
-        return first.lower()
-    try:
-        return Path(f"/proc/{pid}/comm").read_text(encoding="utf-8").strip().lower()
-    except OSError:
-        return None
+def process_identity(pid: int) -> tuple[str, str | None, str | None] | None:
+    """Return PRESENT(name, UTC ticks), ABSENT, or None when unknown.
 
-
-def process_start_token(pid: int) -> str | None:
-    """Return a PID lifecycle token so reuse by another process is detectable."""
+    None means the identity query failed, timed out, or was unparseable.
+    Callers must treat it as UNKNOWN, not as a confirmed exit.
+    """
     if os.name == "nt":
         result = subprocess.run(
             [
@@ -636,30 +671,57 @@ def process_start_token(pid: int) -> str | None:
                 "-Command",
                 "$p=Get-CimInstance Win32_Process -Filter "
                 f"'ProcessId={pid}'; if ($p) "
-                "{ ([datetime]$p.CreationDate).ToUniversalTime().Ticks }",
+                "{ 'PRESENT|' + $p.Name + '|' + "
+                "([datetime]$p.CreationDate).ToUniversalTime().Ticks } "
+                "else { 'ABSENT' }",
             ],
             capture_output=True,
             text=True,
             check=False,
             timeout=10,
         )
-        value = result.stdout.strip()
-        return value if value.isdigit() else None
+        if result.returncode != 0:
+            return None
+        lines = [line.strip() for line in result.stdout.splitlines() if line.strip()]
+        if not lines:
+            return None
+        line = lines[-1]
+        if line == "ABSENT":
+            return ("ABSENT", None, None)
+        parts = line.split("|", 2)
+        if len(parts) != 3 or parts[0] != "PRESENT" or not parts[2].isdigit():
+            return None
+        return ("PRESENT", parts[1].lower(), parts[2])
+    proc = Path(f"/proc/{pid}")
+    if not proc.exists():
+        return ("ABSENT", None, None)
     try:
-        raw = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        name = (proc / "comm").read_text(encoding="utf-8").strip().lower()
+        fields = (proc / "stat").read_text(encoding="utf-8").rsplit(")", 1)[1].split()
     except OSError:
         return None
-    fields = raw.rsplit(")", 1)[1].split()
-    return fields[19] if len(fields) > 19 else None
+    if len(fields) <= 19:
+        return None
+    return ("PRESENT", name, fields[19])
+
+
+def process_name(pid: int) -> str | None:
+    state = process_identity(pid)
+    return state[1] if state is not None and state[0] == "PRESENT" else None
+
+
+def process_start_token(pid: int) -> str | None:
+    state = process_identity(pid)
+    return state[2] if state is not None and state[0] == "PRESENT" else None
 
 
 def terminate_child(pid: int, expected_name: str, start_token: str | None = None) -> bool:
-    actual = process_name(pid)
-    if actual is None:
+    state = process_identity(pid)
+    if state is None or state[0] != "PRESENT" or state[1] is None:
         return False
-    if expected_name.lower() not in actual:
+    if expected_name.lower() not in state[1]:
         return False
-    if start_token is not None and process_start_token(pid) != start_token:
+    if start_token is not None and state[2] != start_token:
         return False
     if os.name == "nt":
         subprocess.run(
@@ -682,25 +744,41 @@ def terminate_and_wait(
     start_token: str | None = None,
     timeout: float = 30.0,
 ) -> bool:
-    """Terminate only the confirmed child, then prove it is gone.
+    """Terminate only a confirmed child, then prove it is gone.
 
-    A reused PID whose name or creation token differs from the owned child is
-    treated as already gone and is never killed.  A still-matching child that
-    does not exit within the bounded wait is a failure.
+    CONFIRMED_GONE and DIFFERENT_LIFECYCLE are safe terminal answers.  An
+    unknown identity query raises instead of returning a false success.
     """
-    actual = process_name(pid)
-    if actual is None or expected_name.lower() not in actual:
+    try:
+        state = process_identity(pid)
+    except Exception as exc:
+        raise SupportError("process identity query failed") from exc
+    if state is None:
+        raise SupportError("process identity is unknown")
+    if state[0] == "ABSENT":
         return True
-    if start_token is not None and process_start_token(pid) != start_token:
+    if state[1] is None or expected_name.lower() not in state[1]:
         return True
+    if start_token is not None:
+        if state[2] is None:
+            raise SupportError("process lifecycle token is unknown")
+        if state[2] != start_token:
+            return True
     if not terminate_child(pid, expected_name, start_token):
         return False
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
-        current = process_name(pid)
-        if current is None or expected_name.lower() not in current:
+        try:
+            current = process_identity(pid)
+        except Exception as exc:
+            raise SupportError("process identity query failed") from exc
+        if current is None:
+            raise SupportError("process identity became unknown")
+        if current[0] == "ABSENT":
             return True
-        if start_token is not None and process_start_token(pid) != start_token:
+        if current[1] is None or expected_name.lower() not in current[1]:
+            return True
+        if start_token is not None and current[2] != start_token:
             return True
         time.sleep(0.05)
     raise SupportError("terminated child did not exit within the bounded wait")
@@ -711,6 +789,7 @@ def backend_state(values: Mapping[str, str], owner: Path, backend_pid: int) -> t
     engine = admin_engine(values, owner)
     try:
         with engine.connect() as connection:
+            connection.execute(text("SET statement_timeout = '2s'"))
             present = int(
                 connection.scalar(
                     text("SELECT count(*) FROM pg_stat_activity WHERE pid=:pid"),
@@ -757,6 +836,7 @@ def wait_application_backend_gone(
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             with engine.connect() as connection:
+                connection.execute(text("SET statement_timeout = '2s'"))
                 count = int(
                     connection.scalar(
                         text("SELECT count(*) FROM pg_stat_activity WHERE application_name=:name"),
@@ -944,10 +1024,13 @@ __all__ = [
     "generate_source",
     "latest_child_start",
     "new_run",
+    "owned_child_identity",
     "pg_bin",
     "port_free",
+    "process_identity",
     "process_start_token",
     "provision",
+    "read_child_start",
     "runtime_root",
     "source_environment",
     "stop_cluster",

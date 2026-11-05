@@ -419,65 +419,69 @@ def _run_tool_in_progress(
     )
     child_start: str | None = None
     if fault == boundary:
-        child_start = _process_start_token(process.pid)
-        if child_start is None:
-            process.kill()
-            process.communicate(timeout=30)
-            raise ToolFailure("tool process identity is unavailable")
-        write_json_new(
-            evidence_dir(run_dir, operation_id) / "child-start.json",
-            {
-                "boundary": boundary,
-                "child_pid": process.pid,
-                "child_start_token": child_start,
-                "tool": Path(args[0]).name,
-                "application_name": application_name,
-                "at": _iso(_now()),
-            },
-        )
-        deadline = time.monotonic() + 120
-        while process.poll() is None:
-            try:
-                reached = progress()
-            except Exception:
-                reached = None
-            if reached is not None:
-                if process.poll() is not None:
-                    stdout, stderr = process.communicate(timeout=30)
-                    _write_tool_outcome(
-                        log_path, args, process.returncode, stdout, stderr, passwords
+        try:
+            child_start = _process_start_token(process.pid)
+            if child_start is None:
+                raise ToolFailure("tool process identity is unavailable")
+            write_json_new(
+                evidence_dir(run_dir, operation_id) / "child-start.json",
+                {
+                    "boundary": boundary,
+                    "child_pid": process.pid,
+                    "child_start_token": child_start,
+                    "tool": Path(args[0]).name,
+                    "application_name": application_name,
+                    "at": _iso(_now()),
+                },
+            )
+            deadline = time.monotonic() + 120
+            while process.poll() is None:
+                try:
+                    reached = progress()
+                except Exception:
+                    reached = None
+                if reached is not None:
+                    if process.poll() is not None:
+                        stdout, stderr = process.communicate(timeout=30)
+                        _write_tool_outcome(
+                            log_path, args, process.returncode, stdout, stderr, passwords
+                        )
+                        raise ToolFailure("tool completed before the synchronization point")
+                    assert child_start is not None
+                    backend_pid, backend_start, xact_start = reached
+                    _mark_boundary(
+                        run_dir,
+                        operation_id,
+                        boundary,
+                        {
+                            "in_progress": True,
+                            "child_pid": process.pid,
+                            "child_start_token": child_start,
+                            "backend_pid": backend_pid,
+                            "backend_start": backend_start,
+                            "xact_start": xact_start,
+                            "tool": Path(args[0]).name,
+                            "application_name": application_name,
+                            "sync_label": sync_label,
+                        },
                     )
-                    raise ToolFailure("tool completed before the synchronization point")
-                assert child_start is not None
-                backend_pid, backend_start, xact_start = reached
-                _mark_boundary(
-                    run_dir,
-                    operation_id,
-                    boundary,
-                    {
-                        "in_progress": True,
-                        "child_pid": process.pid,
-                        "child_start_token": child_start,
-                        "backend_pid": backend_pid,
-                        "backend_start": backend_start,
-                        "xact_start": xact_start,
-                        "tool": Path(args[0]).name,
-                        "application_name": application_name,
-                        "sync_label": sync_label,
-                    },
-                )
-                exit_fn(17)
-            if time.monotonic() > deadline:
-                process.kill()
-                stdout, stderr = process.communicate(timeout=30)
-                _write_tool_outcome(log_path, args, process.returncode, stdout, stderr, passwords)
-                raise ToolFailure("in-progress boundary was not reached")
-            time.sleep(0.05)
-        stdout, stderr = process.communicate(timeout=30)
-        _write_tool_outcome(log_path, args, process.returncode, stdout, stderr, passwords)
-        raise ToolFailure(
-            f"tool exited before the in-progress boundary (exit {process.returncode})"
-        )
+                    exit_fn(17)
+                if time.monotonic() > deadline:
+                    raise ToolFailure("in-progress boundary was not reached")
+                time.sleep(0.05)
+            stdout, stderr = process.communicate(timeout=30)
+            _write_tool_outcome(log_path, args, process.returncode, stdout, stderr, passwords)
+            raise ToolFailure(
+                f"tool exited before the in-progress boundary (exit {process.returncode})"
+            )
+        except BaseException as exc:
+            if process.poll() is None:
+                try:
+                    process.kill()
+                    process.communicate(timeout=30)
+                except Exception as cleanup_exc:
+                    exc.add_note(f"child cleanup failed: {type(cleanup_exc).__name__}")
+            raise
     stdout, stderr = process.communicate(timeout=timeout)
     _write_tool_outcome(log_path, args, process.returncode, stdout, stderr, passwords)
     return int(process.returncode or 0)
