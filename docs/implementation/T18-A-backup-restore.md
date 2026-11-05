@@ -477,3 +477,28 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 ### 是否建议进入正式 R04 审核
 
 **建议**由总调度在核对上述证据后，考虑派发 R04 Standards/Spec 独立审核。理由：三批目标证据已取得，B1/B2 的真实 Owner 完整性拒绝与合法未发布快照正例、B3 的真实阻塞/身份/终态、B4 的 CLOSURE/OWNER_REBUILD 失败阶段均已直接落盘；但仍有 Windows-only、完整套件与 POSIX/CI 未跑，且测试夹具修正链较多，独立复核有实际价值。最终是否派发及结论由总调度决定。
+
+## 2026-11-05 R04 收口补证
+
+### 追加修复与最终候选
+
+- 产品修复：`0271faa`（预算拒绝进入 operation 审计、`child-start.json` 在锁等待前落盘、创建令牌改为 UTC ticks、marker 缺失时用 child-start 收口）。
+- 测试/夹具：`0f02d8e`（预算拒绝审计测试改在授权 runtime 根）、`7d790fc`（post-tool 超时用 timeout=0）、`90b4470`/`946cbbe`（marker 缺失路径测试定义）。
+- **最终被测 SHA `946cbbeb8888250d2f60306968f6caa7d118a0fe`**（产品代码 `0271faa`；后续均为测试定义/断言）。不得沿用 `f954405` 冒充收口版本。
+
+### 动态结果
+
+| 项 | 结果 | 证据 |
+|---|---|---|
+| B4 预算拒绝审计（backup/restore 公开入口，无 PG/DB） | **PASS** | run `9a0b856a…`（BACKUP）与 `39c12de3…`（RESTORE）：stage `REJECTION`、exit 1、category `RECOVERY_CONTRACT_REJECTED`、`REJECTION.log` 哈希前缀 `67ce7daaed0810c6`/`ac345d95576ade46`；operation_id/run/set/case/codeSHA 均断言 |
+| PID/token 不匹配不误杀 | **PASS**（无 PG） | 受控 Python 进程：错误 token 返回 True 且进程仍存活；正确 token 后终止；无真实无关进程被误杀 |
+| dump/restore 正常故障终态 | **PASS**（`0f02d8e`） | run `a7653101…`：child-start 与 marker 均为 child 10916、token `639294396572037200`、backend 32888、xact；run `2747c55b…`：child 23312、token `639294396898576430`、backend 39000、xact；worker exit17 |
+| post-tool 超时 | **PASS**（`7d790fc`） | run `ec33e143…`：child-start + marker，timeout=0 抛 SupportError，child 终止，无 backend |
+| marker 缺失时用 child-start 收口 | **NOTRUN** | 测试 `test_in_progress_missing_marker_uses_child_start` 已定义并两次修正；最终 setup 因剩余 `221,716,783` bytes < provision 预留 256 MiB 被预算拒绝，未创建新集群。不得以静态定义冒充动态证明 |
+
+### 资源与最终边界
+
+- 最终 runtime `14,895,456,836` bytes、141 runs；本轮新增 `1,711,018,500` bytes（约 1.59 GiB），距停止线余 `221,716,783` bytes。
+- 失败 setup 的 run 目录保留；未清理、未提额、未换根/端口。所有首次失败与重试保留。
+- 影响核对：B1/B2 owner 校验代码自 `6870c50` 未变，原负例/正例证据仍适用；B3 旧证据在 token/child-start 改动前，生命周期结论以 `0f02d8e` 后为准；Q1/Q3/Q4/Q5/Q7/Q9/Q10 未受本次 helper 修复影响（Q3 预算常量已按 R04 授权更新）。
+- 是否具备正式 R04 独审：**暂不建议**。B4 审计、正常/超时/生命周期不匹配已有动态证据，但 marker 缺失分支因预算不足未实跑；建议追加约 0.3 GiB 新一轮预算以完成该最小测试，或由总调度明确接受该分支为 NOTRUN 限制。最终由总调度决定。
