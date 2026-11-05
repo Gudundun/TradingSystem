@@ -829,7 +829,7 @@ class BackendProbe:
         if pid is None:
             return False
         try:
-            row = self.connection.execute("EXECUTE t18a_terminate (%s)", (pid,)).fetchone()
+            row = self.connection.execute(f"EXECUTE t18a_terminate ({int(pid)})").fetchone()
         except Exception as exc:
             raise SupportError("backend termination failed") from exc
         return bool(row is not None and row[0])
