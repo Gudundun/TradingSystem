@@ -791,7 +791,6 @@ class BackendProbe:
         if application_name not in {"t18a-pg-dump", "t18a-pg-restore"}:
             raise SupportError("unknown probe application name")
         self.application_name = application_name
-        self.database = EXPECTED_DATABASE
         self.connection = psycopg.connect(
             host=values["TS_DB_HOST"],
             port=int(values["TS_DB_PORT"]),
@@ -813,7 +812,7 @@ class BackendProbe:
             f"WHERE application_name = '{application_name}'"
         )
         self.connection.execute(
-            "PREPARE t18a_backend_identity AS SELECT pid, datid, datname, "
+            "PREPARE t18a_backend_identity AS SELECT pid, datid, "
             "backend_start, xact_start, application_name "
             "FROM pg_stat_get_activity(NULL) "
             f"WHERE application_name = '{application_name}'"
@@ -870,11 +869,7 @@ class BackendProbe:
             if len(matched) != 1:
                 raise SupportError("backend identity is ambiguous")
             row = matched[0]
-        if (
-            int(row["datid"]) != self.datid
-            or str(row["datname"]) != self.database
-            or str(row["application_name"]) != self.application_name
-        ):
+        if int(row["datid"]) != self.datid or str(row["application_name"]) != self.application_name:
             raise SupportError("backend database/application identity mismatch")
         if backend_start is not None:
             expected = self._time(backend_start)
