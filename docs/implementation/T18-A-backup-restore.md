@@ -664,3 +664,11 @@ IMPLEMENTATION_NOT_STARTED：2026-11-02主调度完成资源/基线/模型能力
 - F1–F4 均已静态/定向证据收口；F3 为 stage helper 直接证据，未声称 public restore 全链重跑；F2 的超时由测试受控终止 progress backend 触发，非自然网络超时。
 - B1/B2/B4 既有证据按未变范围适用；R01/R02/R03 FAIL 与首次失败保留。
 - **建议**总调度启动新的独立 R04 受影响范围复审（新 delegate，非原 reviewer 续聊）；本次未授权启动。
+
+## 2026-11-05 R04-R1 正式两轴复审结论
+
+- 被审 docHEAD `965aeae0e85fd497291bf406274ba3ea03d63c9c`；被审测试树 `7b24b9d4e83f9a0303543a545cce4b6b94cb9792`；产品 `ca078150ba688db0e4c5fc97296313824a081944`。后续 `14976a2` 仅为严格 mypy 类型修正，行为等价；不得把 docs 后续 SHA 冒充被审 SHA。
+- **Standards R04-R1：PASS_WITH_LIMITS，必要阻塞 0，新增 P1/P2/P3 均 0。** 入口：`thread:delegated-task:command:mcp:4ea5d0b8-fc46-4259-a3fa-3c806f280599:delegate-task:3de22e28-8658-4fc1-8a40-dc828eef747b`。
+- **Spec R04-R1：PASS_WITH_LIMITS，必要阻塞 0，新增 P1/P2/P3 均 0。** 入口：`thread:delegated-task:command:mcp:4ea5d0b8-fc46-4259-a3fa-3c806f280599:delegate-task:5f0137fe-d6b7-4a0f-a506-5200909f637c`。
+- 原 R04 两轴 FAIL（各 2×P2）保留不改写；本轮 F1 CIM 适配层、F2 锁内超时收口、F3 restore CAS 闭包阶段化、F4 版本标注均判定关闭。F2 为受控终止本 operation progress backend 后的真实工具超时，不是自然网络超时；F3 为真实 stage action 直接证据＋公开入口静态集成＋未变审计链复用，未新跑 public restore+PG；自然 marker 写失败、POSIX/Linux、正常 CI、完整组合模块、prepared transaction、严格 TOCTOU 仍 NOTRUN。旧完整链 `c3dc538d` 属 `327f0e7`，不升级为最终完整 PASS。
+- 范围仅冻结 T18-A TEST/SYNTHETIC；非 PROD 恢复、真实交易、T18-B/C/D/T19 验收，不授权 Merge。
