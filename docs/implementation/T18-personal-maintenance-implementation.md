@@ -227,3 +227,18 @@ P0 纯契约可不依赖运行数据库；实际 OS 锁文件测试仍需经批�
 红绿记录：首轮 **19 failed / 54 passed**，问题是父级前置校验与严格 JSON 模式的解析路径不一致，以及 Literal[True] 会接受整数 1；改为类型完成后的凭据检查，并为布尔声明增加类型核验，复跑 73 passed。随后补充非终态依据变化和无 IO 反例，最终 75 passed。首次 mypy 有 25 条类型错误（exclude 的 frozenset 类型及测试 kwargs 的字典推断），已精确修正；早期 Ruff 格式/导入错误也已修正。原始失败输出保留在本会话工具记录，不将其覆盖为初次通过，不另写未授权日志文件。
 
 本轮未开展独立实现审核；本地测试不替代其结论。无 PG、DDL、真实锁/文件、业务入口、PROD、旧资源、费用或远端操作。P0a 是本地可测试候选，下一步由总调度固定本提交组织独审；P0b 等待 scratch，P1/P3 仍受权限、单头合流和合法恢复目标门槛约束。耗时/实际费用无完整计量，UNKNOWN。
+
+## 12. P0a 两项 Spec P2 返修（2026-11-25）
+
+本次派单附带的固定 `e1b5fb72b1ae5bfc69b921e9c179242f9e5b2a00` 独审结论为 Standards PASS_WITH_LIMITS / Spec FAIL。历史结论及 §11 的 75 项本地通过记录保留，不改为验收通过。仅修改 `release_manifest.py`、`tests/test_t18p_manifest.py` 与本交付段，`maintenance_contracts.py`、A 和固定设计 `7508409` 不变；当前返修仍待新的独立复审。
+
+1. **目录证据不足：** 原 CatalogCoverage 七个裸布尔值不能表达冻结契约 §7 要求的证据。现改为七个固定目录各自必需的 CatalogVerification，包含固定 catalog 身份、directory_id/version、精确成员 inventory_sha256、非空原始证据 `{object_id,version,sha256}` 集合、带时区 verified_at、PASS/BLOCKED/UNKNOWN 结果。拒绝缺目录、缺原件引用/摘要/时间/结果、无时区时间、错目录、重复原件身份和成员摘要不符；旧布尔结构不兼容，不自动升级。实际目录成员先按既有规则规范排序，再与证据摘要核对。任一侧任一目录 UNKNOWN/BLOCKED 均禁止正向比较。
+2. **首次加载纯性：** 移除对 A recovery_contracts 的导入，因为该模块顶层 SOURCE_ROOT 会调用 Path.resolve。清单模块用标准库 json.dumps 的相同 UTF-8/键排序/分隔符/非有限数拒绝规则与 hashlib.sha256 实现原 P0 有限 JSON 域的相同摘要语义；不改 A、不引入共享泛化模块。四组兼容向量与从 A 源码提取的三个纯函数定义比较字节/hash，不执行 A 的模块顶层。
+
+组合摘要保留目录身份/version/成员摘要及所有真实契约、workflow、prompt、路由、Policy、配置/资源、工具链成员；仅移除目录验证时间、结果、动态原始回执引用等验证元数据。完整 manifest_hash 仍覆盖这些证据。换验证时间/原始回执 hash/结果不会改变组合摘要；更新成员/目录身份则改变组合摘要，旧证据也不能覆盖新成员。比较结果另检查目录结果，不能因组合 hash 相同放行 UNKNOWN。所有引用仍是内存声明，未读取证据原件或证明实际运行完整。
+
+新增首次加载测试在允许的源码加载/编译之后，用全新模块命名空间首次执行模块体：拦截运行期 Path.resolve/stat/open、mkdir、网络及子进程，并显式拒绝导入 recovery_contracts；不把 Python 解释器读取依赖模块本身冒称为禁止事项，也不宣称做了新的冷启动进程/系统级无 IO 证明。原有纯函数调用测试继续保留。测试只读加载仓库 Python 源码，没有 scratch、锁或回执文件读写。
+
+实际复验沿用 §11 的既有 Python 3.14.7 解释器和禁缓存/禁字节码/禁 pytest 文件捕获配置：两套定向测试 **94 passed**；本次两改动 Python 文件 Ruff check/format check 通过，mypy `--no-incremental --cache-dir=nul --follow-imports=silent` 显示 checked 2 source files 成功。初次 mypy 出现 1 条测试 AST 的 list 不变性类型错误，已加精确 `list[ast.stmt]` 标注；初次 Ruff 的 5 条长行由格式化修正。工具原始输出与历史 FAIL 保留，不另写日志文件。另核 UTF-8、文档链接、三路径差异和 diff --check；提交 SHA 由交付回执报告。
+
+本次未启动任何数据库/新环境/进程故障演练，不创建磁盘运行锁或 scratch，不改 DDL、业务入口、PROD、资源和 A，不读私有数据/秘密，不付费、不远端写入、不派子任务。动态证据继续 NOTRUN；两项修复只是提交给新独立复审的本地候选，不自签关闭 Spec FAIL。耗时与实际费用无完整计量，UNKNOWN。

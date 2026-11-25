@@ -1,5 +1,6 @@
 """In-memory T18 release claims and comparison, never runtime collection/admission."""
 
+import hashlib
 import json
 import math
 from collections.abc import Mapping
@@ -19,8 +20,6 @@ from trading_system.platform.maintenance_contracts import (
     Timestamp,
     reject_secret_shapes,
 )
-from trading_system.platform.recovery_contracts import canonical_bytes as _canonical_bytes
-from trading_system.platform.recovery_contracts import canonical_digest as _canonical_digest
 
 
 def _json_value(value: object) -> object:
@@ -38,14 +37,19 @@ def _json_value(value: object) -> object:
 
 
 def canonical_bytes(value: object) -> bytes:
-    """Reuse the A canonical algorithm, restricted to non-secret finite JSON."""
+    """A-compatible finite-JSON encoding without importing A's runtime contracts."""
     reject_secret_shapes(value)
-    return _canonical_bytes(_json_value(value))
+    return json.dumps(
+        _json_value(value),
+        sort_keys=True,
+        ensure_ascii=False,
+        separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
 
 
 def canonical_digest(value: object) -> str:
-    reject_secret_shapes(value)
-    return _canonical_digest(_json_value(value))
+    return hashlib.sha256(canonical_bytes(value)).hexdigest()
 
 
 def decode_document(payload: str) -> dict[str, Any]:
@@ -168,21 +172,54 @@ class NotApplicable(MaintenanceValue):
     evidence_hash: Hash
 
 
-class CatalogCoverage(MaintenanceValue):
-    contracts: Literal[True]
-    workflows: Literal[True]
-    prompts: Literal[True]
-    model_routing: Literal[True]
-    policy_refs: Literal[True]
-    config: Literal[True]
-    toolchain: Literal[True]
+CatalogName = Literal[
+    "contracts", "workflows", "prompts", "model_routing", "policy_refs", "config", "toolchain"
+]
 
-    @field_validator("*", mode="before")
-    @classmethod
-    def literal_boolean(cls, value: Any) -> Any:
-        if type(value) is not bool:
-            raise ValueError("Coverage must be a literal boolean")
-        return value
+
+class CatalogOriginalRef(MaintenanceValue):
+    object_id: Identifier
+    version: Identifier
+    sha256: Hash
+
+
+class CatalogVerification(MaintenanceValue):
+    catalog: CatalogName
+    directory_id: Identifier
+    directory_version: Identifier
+    inventory_sha256: Hash
+    originals: Annotated[tuple[CatalogOriginalRef, ...], Field(min_length=1)]
+    verified_at: Timestamp
+    result: Literal["PASS", "BLOCKED", "UNKNOWN"]
+
+    @model_validator(mode="after")
+    def exact_originals(self) -> Self:
+        identities = [(ref.object_id, ref.version) for ref in self.originals]
+        if len(set(identities)) != len(identities):
+            raise ValueError("Duplicate original evidence identity")
+        object.__setattr__(
+            self,
+            "originals",
+            tuple(ref for _, ref in sorted(zip(identities, self.originals, strict=True))),
+        )
+        return self
+
+
+class CatalogCoverage(MaintenanceValue):
+    contracts: CatalogVerification
+    workflows: CatalogVerification
+    prompts: CatalogVerification
+    model_routing: CatalogVerification
+    policy_refs: CatalogVerification
+    config: CatalogVerification
+    toolchain: CatalogVerification
+
+    @model_validator(mode="after")
+    def fixed_directories(self) -> Self:
+        for name in type(self).model_fields:
+            if getattr(self, name).catalog != name:
+                raise ValueError("Verification belongs to a different catalog")
+        return self
 
 
 class ReleaseContents(MaintenanceValue):
@@ -266,6 +303,11 @@ class ReleaseContents(MaintenanceValue):
         resource = self.config_profile.resource
         if any(ref.bound_resource != resource for ref in self.recovery_refs):
             raise ValueError("Recovery reference binds a different resource or incarnation")
+        data = self.model_dump(mode="json")
+        for name in CatalogCoverage.model_fields:
+            member = data["config_profile" if name == "config" else name]
+            if getattr(self.completeness, name).inventory_sha256 != canonical_digest(member):
+                raise ValueError("Catalog evidence does not bind the exact directory members")
         return self
 
 
@@ -290,7 +332,17 @@ def _contents(value: ReleaseContents) -> ReleaseContents:
 
 
 def combination_payload(value: ReleaseContents) -> dict[str, Any]:
-    return _contents(value).model_dump(mode="json", exclude=set(_COMBINATION_EXCLUDED))
+    contents = _contents(value)
+    data = contents.model_dump(mode="json", exclude=set(_COMBINATION_EXCLUDED))
+    # Keep directory identity/version/member digest; receipt evidence is dynamic.
+    data["completeness"] = {
+        name: {
+            key: member[key]
+            for key in ("catalog", "directory_id", "directory_version", "inventory_sha256")
+        }
+        for name, member in data["completeness"].items()
+    }
+    return data
 
 
 class ReleaseManifest(ReleaseContents):
@@ -307,6 +359,8 @@ class ReleaseManifest(ReleaseContents):
             raise ValueError("Release digest mismatch")
         refs = [self.compatibility.evidence.sha256, self.compatibility.from_release_hash]
         refs.extend(ref.verification.sha256 for ref in self.recovery_refs)
+        for name in CatalogCoverage.model_fields:
+            refs.extend(ref.sha256 for ref in getattr(self.completeness, name).originals)
         if self.manifest_hash in refs:
             raise ValueError("Release evidence cannot refer to its own release digest")
         return self
@@ -345,4 +399,10 @@ def compare_release(
             differences.append(f"compatibility.{name}")
     if declared.compatibility.result != "PASS" or actual.compatibility.result != "PASS":
         differences.append("compatibility.result")
+    for name in CatalogCoverage.model_fields:
+        if (
+            getattr(declared.completeness, name).result != "PASS"
+            or getattr(actual.completeness, name).result != "PASS"
+        ):
+            differences.append(f"completeness.{name}.result")
     return ReleaseComparison(matches=not differences, differences=tuple(sorted(differences)))
