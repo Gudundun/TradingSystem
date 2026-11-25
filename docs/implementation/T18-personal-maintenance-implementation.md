@@ -20,7 +20,8 @@
 
 | 包 | 精确路径 | 交付及进入下一包的门槛 |
 |---|---|---|
-| P0 离线契约最小初包 | 新 `src/trading_system/platform/maintenance_contracts.py`、`src/trading_system/platform/release_manifest.py`、`src/trading_system/platform/maintenance_io.py`；新 `tests/test_t18p_contracts.py`、`tests/test_t18p_manifest.py`、`tests/test_t18p_locks.py` | 闭集 DTO/状态/身份/授权引用、规范化摘要、无副作用清单比对、固定锁实现；无 engine/角色/DDL/应用入口接线。仅受批准测试 scratch 可做 OS 锁小测试，未获 scratch 则只做纯内存测试。固定 SHA 自检＋独审，不冒称真实组合或 PG 证据 |
+| P0a 纯内存初包（本轮范围） | 新 `src/trading_system/platform/maintenance_contracts.py`、`src/trading_system/platform/release_manifest.py`；新 `tests/test_t18p_contracts.py`、`tests/test_t18p_manifest.py` | 具体闭集 DTO/状态/身份/引用、规范化摘要及无副作用比较；仅消费调用方提供的内存值，不采集真实运行组合，不写锁/回执文件，不接 engine/角色/DDL/业务入口 |
+| P0b 锁与文件部分（等待 scratch） | 新 `src/trading_system/platform/maintenance_io.py`、`tests/test_t18p_locks.py` | 真实锁、身份创建及回执文件读写单列；必须先有明确 scratch/预算授权与对应独审。P0a 测试通过不构成 P0b 或整体 P0 运行验收 |
 | P1 DB 及会话原语 | 新 `src/trading_system/platform/maintenance_gate.py`、`src/trading_system/platform/maintenance_session.py`；新 `migrations/versions/t18_personal_maintenance_v2.py`；新 `tests/test_t18p_schema.py`、`tests/test_t18p_session.py`、`tests/t18p_support.py`、`tests/t18p_worker.py` | §3 的单头父版本先明确，§4–§6 的 SQL/权限候选独审后才生成/运行 DDL；真实测试另需资源批准。门、两表、窄函数及 begin/end/observer/运维路径形成固定候选，单测不替代真 PG |
 | P2 守卫与受管入口 | 新 `src/trading_system/platform/guarded_cas.py`、`src/trading_system/release_cli.py`、`tests/test_t18p_gate.py`、`tests/test_t18p_process.py`；修改 §7 所列现有文件 | P1 语义/权限通过；所有真实写构造点与事务同连接接入，close/release 和 F1/F2 全路径可测试。未接完前禁止对长期数据开启 v2；资源不足不运行 PG 场景 |
 | P3 联合恢复与版本桥 | 修改 `src/trading_system/platform/recovery.py`、`src/trading_system/platform/recovery_contracts.py`、`src/trading_system/recovery_cli.py`；新 `tests/test_t18p_recovery.py`；按需修改 `tests/t18p_support.py`、`tests/t18p_worker.py` | §8 支持矩阵、两端角色与目标资格先审；真实 DB+CAS 备份→新空目标恢复→独立只读验证；A 原默认行为不放宽。无目标即 BLOCKED，不降低 backup_required |
@@ -34,7 +35,7 @@
 
 推荐最小整合：T20 与 T18 的获准候选确定顺序后，T18 新迁移接在包含 T20 的单一头 H 之后；若集成选择 T18 在前，则由 T20 作者将其未发布/未部署迁移接在 R18 后。只由各自唯一作者改各自新文件，不改历史 0001–0023，不直接编辑 T20 文件、不自动移动已部署 revision。出现已部署多头则停止相依 DDL，另给显式 merge/兼容计划，不暗中重命名历史。
 
-DDL 开始前的整合回执必须给出：两个候选完整 SHA、迁移文件 hash、有序 revision/parent 清单、唯一最终头 `F`、empty→F 与 supported previous→F 的路径、各业务表/两控制表归属。无 DB 的图检查可用 Alembic ScriptDirectory 读取文件，不连接环境；任何引入 env.py/Secrets 的命令不算离线。仅有编号相同、文件名或表数相同不能认定兼容。
+DDL 开始前的整合回执必须覆盖最终实际纳入的 **T18/T20/T22 全部候选**：逐项列 actual HEAD 完整 SHA、dirty/WIP/审核/合入状态、每份迁移文件 hash、revision/parent、有序父链、各 Authority/引用闭包/Owner 重建/恢复目录版本；未纳入者明确排除及原因。汇合后再记录唯一最终头 `F`、empty→F 与 supported previous→F 的路径、业务表与两控制表归属，不能仅收两候选或预选版本编号。无 DB 的图检查可用 Alembic ScriptDirectory 读取文件，不连接环境；任何引入 env.py/Secrets 的命令不算离线。仅有编号相同、文件名或表数相同不能认定兼容。本轮 P0a 不采集这些实时输入，不把当前值冻结为未来合流事实。
 
 契约 §8 的 empty/0023→旧 0024 是语义候选，不是新部署 revision。实施支持目录须把这些场景对应为 empty/0023→F 的实际链，并分别验证 T20 历史语义；F 若加入其他未核组件则不自动受支持。旧 B 现存 0024 资源只读留证，不列 v2 原地升级路径；不导入其 gate/OPEN/epoch。
 
@@ -202,3 +203,27 @@ P0 纯契约可不依赖运行数据库；实际 OS 锁文件测试仍需经批�
 3. **真实 PG/恢复资源及角色权限可行性未核准。** 真 PG 与 V10 BLOCKED；只读文件证据不使目标合格。需要资源时提交最小具体申请，期间可继续已审 P0 和独立无资源工作；不请求重复采用既定单用户方向。
 
 本轮新增可用成果是一份能分包编码/审核的精确实施映射，没有新增运行能力。实际自检与提交 SHA 由交付回执报告；代码/DDL/测试/恢复/CI 全部未运行，未远端写入。耗时、token、实际费用无完整计量，UNKNOWN；未调用付费业务服务。下一个可见成果为绑定本映射完整 SHA 的独审结果及获准 P0；T18-C/D、PROD 与 T19 正式依赖解除仍待各自门槛。
+
+## 11. P0a 纯内存实施交付（2026-11-25）
+
+本段承接后续直接派单，以上 §1/§10 的未实施状态保留为映射形成时快照。映射 `3b0be54a5c11ed15fbfe0eb18acd2a5ae13dc5ff` 的[独立映射 R1](t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3Ab6819c1e-a767-4931-893b-80d0eb448ef4%3Adelegate-task%3Ats-formal-20261125-t18-ddl-mapping-audit-r1)已回读，Standards PASS / Spec PASS_WITH_LIMITS，仅放行纯内存 P0。原作者本轮据授权先完成 §2 的 P0a/P0b 拆分和 §3 的 T18/T20/T22 回执要求，再仅实现四个获准文件及本段，不改固定 v2 契约。
+
+实际新增能力：`maintenance_contracts.py` 提供严格、冻结、拒绝未知字段的数据结构，覆盖 TEST 资源/代际、进程/backend、NONE/ACTIVE/CLEAN 会话形状、门引用、精确 CLOSING 关系与窄结束的结构匹配；`release_manifest.py` 提供内存 JSON 解码、规范化摘要、闭集发布内容、封装 hash、解析完整性和两个调用方提供组合的比较。复用现有 Pydantic 及 A 的 canonical_bytes/canonical_digest，不增加依赖或通用框架。
+
+目录成员按身份唯一并规范排序；迁移链保持有意义的顺序并要求单一头，不固定版本编号。清单包含契约/workflow/prompt/routing/Policy/config/资源/toolchain/恢复引用和目录完整声明。空目录须有固定规则的 N/A 证据，UNKNOWN 不当 N/A；缺字段/未知字段、错资源/代际、摘要篡改、重复 JSON 键、非有限数字、凭据形状、后续 release verification 回引及错误恢复引用均拒绝。比较同时检查非终态兼容依据，UNKNOWN/BLOCKED 不返回匹配。
+
+**纯层限制：** 这些值由调用方提供，hash 和结构自洽不证明实际环境、真实证据或独立测试已成立。session_end_matches 只判结构前提，不证明锁、原连接、写者排空或可提交 CLEAN；compare_release 只比较两份声明，不授予 release/业务权限。凭据检查只拒绝已知字段和形状，不能识别任意无特征秘密；因此只允许白名单非秘密成员。P0b、所有 DB/进程/文件及恢复证据保持 NOTRUN。
+
+实际验证使用已安装 Python 3.14.7 工具链（`D:/TradingSystem_Development/T18-B-release-gate-20261109/.venv/Scripts/python.exe`），只作为现有解释器使用，不接旧 B 数据资源。PYTHONPATH 指向本工作树 src/根，已输出两个实际模块路径确认没有误测 D: 代码；未创建环境/安装依赖。设置 PYTHONDONTWRITEBYTECODE=1，Python `-B`；pytest 禁用插件自动加载、磁盘缓存/断言重写与文件捕获，全部 fixture 为内存数据。Ruff 使用 --no-cache；mypy 使用 --no-incremental --cache-dir=nul。未使用 scratch/锁文件/回执文件。
+
+| 验证 | 实际结果与范围 |
+|---|---|
+| 两组定向测试 | `python -B -m pytest -s -p no:cacheprovider --assert=plain tests/test_t18p_contracts.py tests/test_t18p_manifest.py -q --tb=short`：**75 passed**；包括禁止 open/stat/mkdir/网络/子进程的纯函数反例 |
+| Ruff | 四个新增文件 check --no-cache、format --no-cache 检查通过 |
+| mypy | --no-incremental --cache-dir=nul --follow-imports=silent 四新增文件：Success，checked 4 source files；未声称全库类型检查 |
+| 架构 | 直接只读调用既有 architecture_guard.violations(Path("src/trading_system"))，返回 []；没有运行会创建 tmp_path 的架构测试 |
+| 文档/范围 | UTF-8、相对链接、完整暂存差异、diff --check 及五路径范围核对；提交 SHA 见交付回执 |
+
+红绿记录：首轮 **19 failed / 54 passed**，问题是父级前置校验与严格 JSON 模式的解析路径不一致，以及 Literal[True] 会接受整数 1；改为类型完成后的凭据检查，并为布尔声明增加类型核验，复跑 73 passed。随后补充非终态依据变化和无 IO 反例，最终 75 passed。首次 mypy 有 25 条类型错误（exclude 的 frozenset 类型及测试 kwargs 的字典推断），已精确修正；早期 Ruff 格式/导入错误也已修正。原始失败输出保留在本会话工具记录，不将其覆盖为初次通过，不另写未授权日志文件。
+
+本轮未开展独立实现审核；本地测试不替代其结论。无 PG、DDL、真实锁/文件、业务入口、PROD、旧资源、费用或远端操作。P0a 是本地可测试候选，下一步由总调度固定本提交组织独审；P0b 等待 scratch，P1/P3 仍受权限、单头合流和合法恢复目标门槛约束。耗时/实际费用无完整计量，UNKNOWN。
