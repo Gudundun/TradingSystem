@@ -11,6 +11,7 @@ from sqlalchemy import Connection, Engine, text
 from trading_system.decision.application import check_expiry, evaluate
 from trading_system.decision.contracts import DEFINITION, DecisionCommand, DecisionReader
 from trading_system.platform.cas import IntegrityError, LocalCAS
+from trading_system.platform.clock import verified_timestamp
 from trading_system.platform.secrets import SecretRedactor
 from trading_system.thesis.contracts import AssessmentRef, PolicyReader
 from trading_system.workflow.contracts import Claim
@@ -77,6 +78,12 @@ class DecisionStore:
         policy = self.policies.research_policy(
             c, thesis["policy"]["evaluation_ref"]["object_id"], historical=historical
         )
+        policy = {
+            **policy,
+            "evaluated_at": verified_timestamp(
+                thesis["policy"]["evaluated_at"], policy["evaluated_at"]
+            ),
+        }
         evaluate(command, thesis, valuation, policy)
         frozen = {
             "command": command.model_dump(mode="json"),
@@ -278,6 +285,9 @@ class DecisionStore:
             str(row["request_id"]),
             str(row["attempt_id"]),
             row["generated_at"],
+        )
+        expected["generated_at"] = verified_timestamp(
+            row["content"].get("generated_at"), row["generated_at"]
         )
         proposal = c.scalar(
             text("SELECT content FROM decision.proposals WHERE decision_id=:id"), {"id": identity}

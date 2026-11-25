@@ -9,6 +9,7 @@ from uuid import uuid4
 from sqlalchemy import Connection, Engine, text
 
 from trading_system.platform.cas import IntegrityError, LocalCAS
+from trading_system.platform.clock import verified_timestamp
 from trading_system.platform.secrets import SecretRedactor
 from trading_system.thesis.application import inspect_assessment, record_declarations
 from trading_system.thesis.contracts import (
@@ -67,6 +68,12 @@ class ThesisStore:
         policy = self.policies.research_policy(
             c, assessment["policy"]["evaluation_ref"]["object_id"], historical=historical
         )
+        policy = {
+            **policy,
+            "evaluated_at": verified_timestamp(
+                assessment["policy"]["evaluated_at"], policy["evaluated_at"]
+            ),
+        }
         if policy != assessment["policy"] or policy["decision"]["outcome"] != "PASS":
             raise IntegrityError("Exact allowed Policy required")
         record_declarations(command, inspection)
@@ -230,7 +237,9 @@ class ThesisStore:
         replay.update(
             {
                 "input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"},
-                "generated_at": row["generated_at"].isoformat(),
+                "generated_at": verified_timestamp(
+                    row["content"].get("generated_at"), row["generated_at"]
+                ),
                 "workflow_run_id": row["run_id"],
                 "request_id": row["request_id"],
                 "attempt_id": row["attempt_id"],

@@ -10,6 +10,7 @@ from sqlalchemy import Connection, Engine, text
 
 from trading_system.model.application import Command
 from trading_system.platform.cas import IntegrityError, LocalCAS
+from trading_system.platform.clock import verified_timestamp
 from trading_system.platform.secrets import SecretRedactor
 from trading_system.research.application import assess, aware, check_context
 from trading_system.research.contracts import (
@@ -133,6 +134,12 @@ class ResearchStore:
         policy = self.policies.research_policy(
             c, frozen["policy"]["evaluation_ref"]["object_id"], historical=historical
         )
+        policy = {
+            **policy,
+            "evaluated_at": verified_timestamp(
+                frozen["policy"]["evaluated_at"], policy["evaluated_at"]
+            ),
+        }
         self._boundary(context, policy)
         if context != frozen["context"] or policy != frozen["policy"]:
             raise IntegrityError("Model input does not match authoritative frozen members")
@@ -187,8 +194,17 @@ class ResearchStore:
             .one()
         )
         raw = self.cas.read(str(row["content_key"]))
+        if row["content_hash"] != digest(raw):
+            raise IntegrityError("ResearchInputSnapshot mismatch")
+        stored = json.loads(raw)
         frozen = self._resolve(c, str(row["model_request_id"]), historical=historical)
-        if row["content_hash"] != digest(raw) or raw != encoded(frozen):
+        # The Model owner returns independently read DB instants. The Research
+        # snapshot owns the spelling originally used in this particular input.
+        for key in ("created_at", "result_at"):
+            frozen["model"][key] = verified_timestamp(
+                stored["model"].get(key), frozen["model"][key]
+            )
+        if raw != encoded(frozen):
             raise IntegrityError("ResearchInputSnapshot mismatch")
         return str(row["id"]), frozen
 
@@ -345,7 +361,7 @@ class ResearchStore:
             "prompt_version": model["prompt_version"],
             "as_of": model["input"]["context"]["requested_as_of"],
             "cutoff_at": model["input"]["context"]["cutoff_at"],
-            "generated_at": row["generated_at"].isoformat(),
+            "generated_at": verified_timestamp(stored.get("generated_at"), row["generated_at"]),
             "trace_id": model["trace_id"],
             "workflow_run_id": row["run_id"],
             "request_id": row["request_id"],

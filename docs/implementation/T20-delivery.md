@@ -61,3 +61,9 @@ system monitoring-status --producer-registry <producer.json> --run-id <Main-run>
 固定 `2066ef6807c56a03ad7d89e52d4e81437885b7d9` 的独立 Standards／Spec 均 FAIL，指向同一 P2。Market Owner 将 PostgreSQL 的原件可得时刻直接按会话时区序列化，历史快照在换时区后因此误判为完整性错误。修订只在正式重读时核对同一时刻并保留原发布时的字符串，继续核对完整内容、摘要、object ID 与发布记录。冻结、落库与原有历史无需重写。既有失败保持历史记录。
 
 本地全库 Ruff／格式／mypy 通过，定向 170 项测试通过。15 项 Market/T20 PostgreSQL 读取、并发恢复与迁移用例收集完成，包括 UTC→Asia/Shanghai 与反向两项新增 Market 读取回归；真实 PG 未运行。新候选以 Git 实际 HEAD 为准，继续独审与精确 CI。
+
+## R2 实现审核与整链时区修订
+
+固定 `4f029b6981c45b2da5a9e5e5270c844c139931cc` 的 R2 Standards／Spec 均 FAIL。原 Market P2 静态关闭；整条重读链仍可能因 Decision/Thesis 等上游发布记录的 offset 字面差异失败。此次继续由每个 Owner 从原事实重建，按具体时间字段验证同一 UTC 瞬间并保留历史表示；其余字段、身份、CAS/JSON 摘要、发布和既有权限判定继续严格比较。对 T20 可选的正式 Valuation Branch 路径同样覆盖其执行与终态的已发布时间。没有重写历史或改数据库时区。两轮原 FAIL 保留。
+
+全库 Ruff／格式／mypy 通过，298 项定向纯测试通过。17 项相关 PostgreSQL 用例已收集，包含显式 UTC→Asia/Shanghai（无估值）与 Asia/Shanghai→UTC（有估值）两条完整 status/续接验证；不同真实时刻、缺失时区和非法时间另有实际纯负例。PG 用例未执行；最终实现审查与 CI 仍待当前 Git HEAD。

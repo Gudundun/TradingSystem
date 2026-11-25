@@ -50,11 +50,18 @@ pytestmark = pytest.mark.integration
 
 
 class Harness:
-    def __init__(self, h: ResearchHarness, patch: pytest.MonkeyPatch, ttl: int = 86400) -> None:
+    def __init__(
+        self,
+        h: ResearchHarness,
+        patch: pytest.MonkeyPatch,
+        ttl: int = 86400,
+        *,
+        necessity: str = "NOT_REQUIRED",
+    ) -> None:
         self.h = h
         self.ledger = LedgerHarness(h, patch)
         self.decisions = DecisionHarness(h)
-        decision, _ = self.decisions.command(necessity="NOT_REQUIRED", proposal=False)
+        decision, _ = self.decisions.command(necessity=necessity, proposal=False)
         market = MarketCapability(h.cas, "TEST")
         mh = MarketHarness(
             h.engine,
@@ -246,19 +253,45 @@ def test_real_owner_chain_dedupe_concurrency_no_economic_side_effect_and_process
             == 1
         )
 
-    # History remains readable through a different session timezone.
-    def shanghai(c: Connection) -> None:
-        c.exec_driver_sql("SET LOCAL TIME ZONE 'Asia/Shanghai'")
-
-    event.listen(research.engine, "begin", shanghai)
-    try:
-        assert h.runner.status(runs[0])["decision"] == result["decision"]
-    finally:
-        event.remove(research.engine, "begin", shanghai)
     for schema, table in ADDITIONS:
         with pytest.raises(DBAPIError), research.engine.begin() as c:
             assignment = "id=id" if table == "monitoring_outbox" else "content=content"
             c.execute(text(f"UPDATE {schema}.{table} SET {assignment}"))
+
+
+@pytest.mark.parametrize(
+    ("publish_zone", "read_zone", "necessity", "offset"),
+    [("UTC", "Asia/Shanghai", "NOT_REQUIRED", 0), ("Asia/Shanghai", "UTC", "REQUIRED", 8)],
+)
+def test_public_history_replays_exact_owner_result_across_session_timezones(
+    research: ResearchHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    publish_zone: str,
+    read_zone: str,
+    necessity: str,
+    offset: int,
+) -> None:
+    zone = publish_zone
+
+    def session_zone(c: Connection) -> None:
+        c.execute(text("SELECT set_config('TimeZone',:zone,true)"), {"zone": zone})
+
+    event.listen(research.engine, "begin", session_zone)
+    try:
+        h = Harness(research, monkeypatch, necessity=necessity)
+        run = h.runner.submit(h.command, BUDGET)
+        expected = h.runner.advance(run, BUDGET, 2)
+        assert expected["business_outcome"] == "NO_ACTION"
+        assert datetime.fromisoformat(expected["decision"]["generated_at"]).utcoffset() == (
+            timedelta(hours=offset)
+        )
+        zone = read_zone
+        with research.engine.begin() as c:
+            assert c.scalar(text("SHOW TimeZone")) == read_zone
+        assert h.runner.status(run)["decision"] == expected["decision"]
+        assert h.runner.advance(run, BUDGET, 2)["decision"] == expected["decision"]
+    finally:
+        event.remove(research.engine, "begin", session_zone)
 
 
 @pytest.mark.parametrize("admitted", [False, True])

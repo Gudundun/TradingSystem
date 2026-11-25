@@ -9,6 +9,7 @@ from uuid import uuid4
 from sqlalchemy import Connection, text
 
 from trading_system.platform.cas import IntegrityError
+from trading_system.platform.clock import verified_timestamp
 from trading_system.thesis.contracts import AssessmentRef
 from trading_system.thesis.infrastructure import ThesisStore, encoded
 from trading_system.thesis.valuation import calculate
@@ -302,6 +303,9 @@ class ValuationStore:
             str(row["attempt_id"]),
             row["generated_at"],
         )
+        expected["generated_at"] = verified_timestamp(
+            row["content"].get("generated_at"), row["generated_at"]
+        )
         result_row = (
             c.execute(
                 text("SELECT * FROM thesis.valuation_results WHERE execution_id=:id"),
@@ -495,6 +499,9 @@ class ValuationStore:
             str(row["request_id"]),
             str(row["attempt_id"]),
             row["generated_at"],
+        )
+        expected["generated_at"] = verified_timestamp(
+            row["content"].get("generated_at"), row["generated_at"]
         )
         expected_result = expected["result_ref"]
         if (
