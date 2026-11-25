@@ -7,6 +7,7 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator, model_valida
 
 from trading_system.decision.candidate import PortfolioCandidateHandoff as PortfolioCandidateHandoff
 from trading_system.thesis.contracts import AssessmentRef, VersionRef
+from trading_system.workflow.application import LocalCapability
 
 DEFINITION = "t10.decision@1"
 OPERATION = "decision.evaluate@1"
@@ -22,6 +23,10 @@ class ReevaluationDecisionReader(DecisionReader, Protocol):
     def reevaluation_subject(
         self, transaction: object, command: dict[str, Any], *, historical: bool = False
     ) -> str: ...
+
+
+class MonitoredDecisionOwner(ReevaluationDecisionReader, LocalCapability, Protocol):
+    def freeze_monitoring(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]: ...
 
 
 class PortfolioTestContext(BaseModel):

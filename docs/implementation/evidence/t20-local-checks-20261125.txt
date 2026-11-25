@@ -1,0 +1,9 @@
+T20 local recovery after implementation worker usage limit
+Candidate starts at 4f1ea72; coordinator rechecked working tree before scoped commit.
+
+ruff check src tests migrations scripts: exit 0.
+ruff format --check src tests migrations scripts: exit 0, 272 files checked before this text receipt.
+mypy: exit 0, 271 source files.
+pytest -q tests/test_monitoring.py tests/test_architecture.py tests/test_reevaluation_contracts.py tests/test_reevaluation_values.py tests/test_decision.py tests/test_workflow_policy.py: exit 0, 156 passed in 1.83s.
+pytest --collect-only -q tests/test_monitoring_integration.py tests/test_monitoring_migration.py: exit 0, 11 collected in 0.89s; no dynamic execution.
+Earlier non-integration broad regression outcomes are recorded in T20-delivery.md from the interrupted writer. No local PostgreSQL test, independent implementation review, or CI is proven by this receipt.

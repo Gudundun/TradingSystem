@@ -8,6 +8,7 @@ import pytest
 from sqlalchemy import Connection, text
 
 from tests.t17c_support import cluster, migrate
+from tests.t20_schema import ADDITIONS as T20_ADDITIONS
 from tests.test_research_integration import ResearchHarness
 from tests.test_target_opening_fill_integration import Harness
 from trading_system.platform.cas import LocalCAS
@@ -46,6 +47,9 @@ ADDITIONS.add(("portfolio", "planning_snapshots"))
 ADDITIONS |= {("approval", "wait_requests"), ("approval", "wait_closures")}
 
 ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
+
+
+ADDITIONS |= T20_ADDITIONS
 
 
 def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
@@ -101,7 +105,7 @@ def test_old_owner_fill_history_schema_rows_health_and_reentry(
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 114
+                assert len(tables) == 120
                 for schema, name in ADDITIONS:
                     assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (

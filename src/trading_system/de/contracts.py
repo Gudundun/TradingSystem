@@ -2,13 +2,17 @@
 
 import re
 from datetime import date, datetime
-from typing import Literal, Self
+from typing import Any, Literal, Protocol, Self
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 DEFINITION = "t03.byd-raw@1"
 OPERATION = "de.receive-byd-raw@1"
+
+
+class MarketSnapshotReader(Protocol):
+    def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
 
 
 class FrozenModel(BaseModel):

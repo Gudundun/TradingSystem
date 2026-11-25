@@ -90,6 +90,12 @@ class DecisionStore:
         return frozen
 
     def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        if str(inputs.get("decision_id", "")).startswith("monitoring-decision:"):
+            raise ValueError("Reserved Monitoring Decision requires Main admission")
+        return self._freeze(transaction, inputs)
+
+    def _freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        """Owner freeze shared with the explicitly registered Main causal adapter."""
         c = cast(Connection, transaction)
         command = parse(inputs)
         c.execute(text("LOCK TABLE decision.snapshots IN ROW EXCLUSIVE MODE"))
@@ -108,6 +114,12 @@ class DecisionStore:
             },
         )
         return {"input_snapshot_ref": {"object_id": identity, "version": "1"}}
+
+    def freeze_monitoring(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        """Registered Main adapter supplies its checked cause in this same transaction."""
+        if not str(inputs.get("decision_id", "")).startswith("monitoring-decision:"):
+            raise ValueError("Exact reserved Monitoring Decision identity required")
+        return self._freeze(transaction, inputs)
 
     def _load(
         self, c: Connection, inputs: dict[str, Any], *, historical: bool = False

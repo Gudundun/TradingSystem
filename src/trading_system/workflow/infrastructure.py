@@ -100,6 +100,15 @@ class PostgresRuntime:
         ):
             raise ValueError("Unregistered local operation or invalid intake key")
         capability = self.capabilities[operation]
+        if operation in {"main.monitoring-reevaluation@1", "main.monitored-decision@1"}:
+            ref = inputs.get(
+                "trigger_ref" if operation == "main.monitoring-reevaluation@1" else "main_ref"
+            )
+            stage = "MAIN" if operation == "main.monitoring-reevaluation@1" else "DECISION"
+            if not isinstance(ref, dict) or intake_key != (
+                "monitoring:" + str(ref.get("object_id")) + ":" + stage
+            ):
+                raise ValueError("Monitoring requires the exact fixed causal intake key")
         if isinstance(capability, AdmissionFreeze):
             if admission is not None and admission is not capability:
                 raise ValueError("Cannot replace the registered owner admission adapter")
@@ -122,6 +131,13 @@ class PostgresRuntime:
         operations: tuple[str, ...],
         admission: AdmissionFreeze | None = None,
     ) -> str:
+        # Monitoring identities are a closed causal namespace. Even a runtime
+        # composed only with the ordinary Decision Owner cannot preempt them.
+        if intake_key.startswith("monitoring:") and operations not in {
+            ("main.monitoring-reevaluation@1",),
+            ("main.monitored-decision@1",),
+        }:
+            raise ValueError("Reserved Monitoring intake requires its registered adapter")
         run_id = str(uuid4())
         with self.engine.begin() as c:
             # Serialize duplicate intake before resolving any mutable owner head.
