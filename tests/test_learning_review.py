@@ -128,6 +128,9 @@ def vectors() -> tuple[EvaluationHorizon, ReviewCommand, dict[str, Any]]:
     actual.update(plan_ref=ref("actual"), candidate_ref=ref("proposal"), generated_at=DECLARED)
     actual["actions"][0].update(plan_ref=ref("actual"), action_ref=ref("actual:action"))
     fill = {
+        "owner": "execution",
+        "contract_version": "execution.fill-fact@1",
+        "model_version": "execution.target-opening-fill@1",
         "instrument_ref": ref("byd-instrument"),
         "plan_ref": ref("actual"),
         "action_ref": ref("actual:action"),
@@ -138,7 +141,7 @@ def vectors() -> tuple[EvaluationHorizon, ReviewCommand, dict[str, Any]]:
         "price": "101",
         "market_at": START,
         "published_at": START,
-        "mode": {"environment": "TEST", "portfolio_mode": "SHADOW", "execution_mode": "SHADOW"},
+        "mode": {"environment": "TEST", "portfolio_mode": "SHADOW", "approval_path": "AUTO"},
         "costs": {"is_fill_cost_fact": True, "total_cost": "5"},
     }
     after = {
@@ -147,6 +150,7 @@ def vectors() -> tuple[EvaluationHorizon, ReviewCommand, dict[str, Any]]:
         "confirmed_cash": "989895",
         "ledger_event_ids": ["genesis", "fill-event"],
         "positions": {"byd": {"shares": 100, "instrument_ref": ref("byd-instrument")}},
+        "approval_path": "AUTO",
         "as_of": START,
     }
     decision = {
@@ -233,7 +237,8 @@ def test_three_baselines_four_evaluations_without_causal_claim() -> None:
         (("plan", "state_ref"), ref("wrong-run", 0)),
         (("plan", "candidate_ref"), ref("unrelated-proposal")),
         (("fill", "fill", "action_ref"), ref("wrong-action")),
-        (("fill", "fill", "mode", "execution_mode"), "LIVE_AUTO"),
+        (("fill", "fill", "mode", "portfolio_mode"), "LIVE"),
+        (("fill", "fill", "model_version"), "unknown-execution-model"),
         (("fill", "fill", "published_at"), "2026-11-26T00:00:00+00:00"),
         (("fill", "fill", "costs", "total_cost"), None),
         (("booking", "fill_ref"), ref("wrong-fill")),

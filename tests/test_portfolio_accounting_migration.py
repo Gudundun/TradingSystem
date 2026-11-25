@@ -9,7 +9,6 @@ import pytest
 from sqlalchemy import Connection, text
 
 from tests.learning_migration_support import LEARNING_TABLES
-
 from tests.t17c_support import cluster, migrate
 from tests.test_research_integration import ResearchHarness
 from tests.test_target_opening_fill_integration import Harness

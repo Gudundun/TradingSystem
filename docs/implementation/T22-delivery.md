@@ -1,4 +1,46 @@
-# T22 合成行动复盘：本地候选交付
+# T22 合成行动复盘：持久化候选与阶段证据
+
+## 当前接续：正式 Main 发布实现，动态验收仍 NOTRUN
+
+2026-11-25，总调度明确要求沿 IP-6D §4.2–4.3 补齐正式运行与发布。以下是当前候选状态；下方原 artifact 交付完整保留为阶段一记录，不用阶段一缺口描述冒充当前实现。
+
+恢复亲核：同一 worktree/分支，HEAD=`9f716c82142150ba6a50d9efff6026264e7958c8`，clean。历史链为 `aee7c272` → 阶段一 `5fab072f0e221ec82fdf6461168a462fd8a2e991` → 保全实现 `caa18e4` → 总调度兼容补丁 `75f3a6bae69d94a790b0984220f0fcbf00e15f1e` → 迁移保全测试 `9f716c8`。本轮仅继续 Learning、适用测试与交付；新 SHA 见本次本地提交和交付消息。
+
+`LearningStore` 位于 `src/trading_system/learning/publication/infrastructure.py`，复用 Main Operation、AdmissionFreeze、Request/Attempt、lease、恢复与 completion。DECLARE/REVIEW/PROPOSE 均经 `learning.operation@1` / `learning.operation` 受理：
+
+- 准入冻结明确命令、实际 Owner 输入、观察期、三类基线及求值时间到 Learning 输入记录与 CAS；声明还要求在观察开始之前实际发布。同 intake 内容必须一致，不同 intake 不得重复占用同一业务身份。
+- 同一 DB 事务形成 Result、Publication、Outbox 与必要的 Horizon Registry；Main 独立复核 lease。重复同 claim 发布返回原权威结果。CAS 残留字节不能证明数据库已发布。
+- 权威回读核对冻结输入哈希、重算结果、原声明、Main Run/Request/Operation、Attempt、completion 和 Outbox。发布后恢复读取自己的冻结权威，不重新要求上游当前行动资格；丢 completion 按原 publication 对账。
+- Learning 只写自己的结果、Finding、ChangeProposal。Proposal 为 PROPOSED_UNVALIDATED，无 Prompt、路由、Policy、决策/研究方法或成交模型的激活权。
+
+实查修复：阶段 fixture 曾虚构 Fill.mode.execution_mode，真实 Owner Fill 没有该字段；现在核对原 Fill 契约、已知 Shadow 成交模型和 TEST/SHADOW/审批路径，未改变经济行为。另补重复 publish 返回原结果，并强化 readback 的 Main 和时序绑定。五个既有迁移测试仅修正导入排版，不改断言。
+
+迁移保持 `0024_t22_learning_candidate`，父版本 `0023_fill_delivery`，仅新增 Learning 的 inputs/results/publications/outbox/horizons 五表及不可更新/删除触发器。实查只有一个 Alembic head。候选不引用尚未验收的 T20；正式合并顺序由总调度统一线性化。旧结构/表数断言保留，明确增加五表。
+
+总调度兼容补丁已在基线中，**没有重复 cherry-pick**：`75f3a6b` 原样来自 `1a73acb7e87b1c95bbdc7ebe958bbdcb8b61b9de`，仅把 T18-A provision 迁移目标从 head 固定到原支持的 SCHEMA_REVISION=0023_fill_delivery，没有扩大恢复边界。总调度报告旧 Windows contract suite 为 20 passed / 1 skipped / 1 failed，授权 runtime path 的单项失败在同基线复现；这是已报告历史，不计作本轮新回归或动态通过。
+
+### 本轮验证与接续
+
+最终输出见 [持久化候选检查回执](evidence/t22-durable-checks.txt)。实际完成：
+
+- 安全定向回归 **163 passed / 19 deselected**；覆盖正式命令拒绝、稳定业务身份，以及阶段计算、CAS、CLI、架构和受影响规则回归。
+- 全库 Ruff、format 检查通过；全库 strict mypy **275 source files** 通过。CLI help 与单一迁移 head 实查通过。
+- [标准 CI Owner 集成](../../tests/test_learning_workflow_integration.py) **9 项已收集、动态 NOTRUN**。无需外供预建案例，直接复用标准 CI with_local_env 已 provision/migrate 的 TEST PG，由原 Owner 工作流生成 PDF/Evidence、Fake Model、Research、Thesis、Decision、Plan、Approval、Fill 和 Ledger，再驱动正式 Learning。该文件自身没有 provision、迁移或新资源代码。
+- [旧库迁移保全](../../tests/test_learning_migration.py) **1 项已收集、动态 NOTRUN**。它复用既有 CI fixture，本地未运行。
+
+九项 Owner 集成覆盖 HUMAN/AUTO；准入后改变求值时钟仍保留原冻结结果；三基线/四评价与实际费用；重复 intake/publish；已有其他 Run 的 Plan/Fill/booking 错绑无输入/结果；NO_ACTION 不误称 Run 无 Fill；准入后过观察期发布被拒；Outbox 故障整笔回滚后重试；丢 completion、重建适配器且上游暂不可用时恢复；过期 lease 无结果；五表实际触发器拒绝 UPDATE/DELETE。这是已编写且通过收集/类型检查的验收设计，**不是本地动态 PASS**。
+
+中间检查曾发现测试误导入 helper 名、单文件 mypy 缺源码根导致 import-untyped，以及测试尝试使用正式 Ref 禁止的 version=2。已改为实际 helper、项目默认全库 mypy、另一合法 exact object id，最终检查通过；保留会话失败回执，不抹成从未发生。
+
+### 最多三项剩余边界
+
+1. 本地未正向识别授权 TEST PG，未开数据库、未调用 provision、未运行上述 10 项动态测试。正式原子性与恢复结果等待标准 CI 或既有合法环境回执，不能因收集/类型通过解除 T22/T24 依赖。
+2. 独立 Standards/Spec、精确 HEAD CI、Premerge 尚未运行；总调度负责后续集成与远端。本轮只做本地候选，不 Push/PR/Merge、不启动下一票。
+3. 经济范围仍为一笔同初始 State 的 BYD BUY 或 Decision-only NO_ACTION；原 Plan 净收益、真实策略效果、宽基指数比较、多笔/SELL/正式重评因果归因仍 UNKNOWN 或未实现。
+
+下一成果：总调度读取固定提交及完整 aee7c272→候选差异，执行标准 CI 与独立审核。历史提交和失败/未运行记录保留。本次接续精确总耗时、模型 Token 和费用 UNKNOWN；业务外部 provider/付费调用未发生。
+
+## 阶段一：5fab072 本地 artifact 交付（保留原记录）
 
 日期：2026-11-25，Australia/Perth。状态：**有限本地实现候选；独立 Standards/Spec 未运行，正式 T22 整票验收未声明**。
 

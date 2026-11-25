@@ -7,7 +7,6 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from tests.learning_migration_support import LEARNING_TABLES
-
 from tests.t17c_support import cluster, migrate
 from tests.test_approval_wait_migration import snapshot
 from tests.test_portfolio_ledger_integration import LedgerHarness, command

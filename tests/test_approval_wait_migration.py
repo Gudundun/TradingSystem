@@ -8,7 +8,6 @@ import pytest
 from sqlalchemy import Connection, text
 
 from tests.learning_migration_support import LEARNING_TABLES
-
 from tests.test_approval_integration import Harness
 from tests.test_market_integration import migrate
 from tests.test_research_integration import ResearchHarness

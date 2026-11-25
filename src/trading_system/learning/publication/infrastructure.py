@@ -11,7 +11,12 @@ from sqlalchemy import Connection, Engine, text
 from trading_system.learning.application import evaluate, instant
 from trading_system.learning.contracts import EvaluationHorizon, ReviewFacts
 from trading_system.learning.infrastructure import ReviewArtifacts, encoded
-from trading_system.learning.workflow_contracts import DEFINITION, OperationCommand, parse
+from trading_system.learning.workflow_contracts import (
+    DEFINITION,
+    OPERATION,
+    OperationCommand,
+    parse,
+)
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.clock import FixedClock
 from trading_system.platform.secrets import SecretRedactor
@@ -67,6 +72,7 @@ class LearningStore:
                 if (
                     previous["kind"] != "DECLARE"
                     or previous["body"]["horizon_key"] != horizon.supersedes_key
+                    or instant(previous["generated_at"]) > now
                 ):
                     raise ValueError("Horizon revision requires its authoritative predecessor")
             receipt = service.declaration(c, horizon)
@@ -83,6 +89,7 @@ class LearningStore:
             if (
                 declared["kind"] != "DECLARE"
                 or declared["body"]["horizon_key"] != command.review.horizon_key
+                or instant(declared["generated_at"]) > now
             ):
                 raise ValueError("Review requires the exact authoritative horizon, not an artifact")
             result = service.review_content(c, command.review)
@@ -92,7 +99,7 @@ class LearningStore:
             return result
         assert command.source_review_ref is not None
         source = self.read_in(c, command.source_review_ref.model_dump())
-        if source["kind"] != "REVIEW":
+        if source["kind"] != "REVIEW" or instant(source["generated_at"]) > now:
             raise ValueError("ChangeProposal requires an authoritative ReviewCase")
         return {
             "contract_version": "learning.change-proposal@1",
@@ -204,6 +211,23 @@ class LearningStore:
                 or instant(frozen["frozen_at"]) > command.horizon.start_at
             ):
                 raise IntegrityError("Learning declaration replay mismatch")
+            if command.predecessor_ref is not None:
+                previous = self.read_in(c, command.predecessor_ref.model_dump())
+                old = EvaluationHorizon.model_validate_json(
+                    encoded(previous["body"]["declaration"]["horizon"])
+                )
+                if (
+                    previous["kind"] != "DECLARE"
+                    or previous["body"]["horizon_key"] != command.horizon.supersedes_key
+                    or old.horizon_id != command.horizon.horizon_id
+                    or old.version + 1 != command.horizon.version
+                    or old.initial_state_ref != command.horizon.initial_state_ref
+                    or old.original_plan_ref != command.horizon.original_plan_ref
+                    or not instant(previous["generated_at"])
+                    <= instant(frozen["frozen_at"])
+                    <= old.start_at
+                ):
+                    raise IntegrityError("Learning predecessor authority/lineage mismatch")
         else:
             assert command.source_review_ref is not None
             source = self.read_in(c, command.source_review_ref.model_dump())
@@ -218,7 +242,11 @@ class LearningStore:
                 "activation_authority": False,
                 "required_next_owner": "Governance",
             }
-            if source["kind"] != "REVIEW" or body != expected:
+            if (
+                source["kind"] != "REVIEW"
+                or body != expected
+                or instant(source["generated_at"]) > instant(frozen["frozen_at"])
+            ):
                 raise IntegrityError("Learning ChangeProposal source mismatch")
         return frozen
 
@@ -269,6 +297,9 @@ class LearningStore:
         self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
     ) -> str:
         c = cast(Connection, transaction)
+        previous = self.publication(c, claim.completion_id)
+        if previous is not None:
+            return previous
         # Locks precede the business publication timestamp; Runtime independently
         # fences the lease again after this entire transaction-local method.
         for table in ("results", "publications", "outbox", "horizons"):
@@ -342,10 +373,13 @@ class LearningStore:
         pub = (
             c.execute(
                 text("""SELECT p.*,o.result_id AS outbox_result,
-            q.specification,q.completion_id AS request_completion,q.run_id AS request_run,
+            q.specification,q.operation,q.completion_id AS request_completion,
+            q.run_id AS request_run,
+            r.specification AS run_specification,
             a.request_id AS attempt_request FROM learning.publications p
             JOIN learning.outbox o ON o.id=p.id
             JOIN workflow.requests q ON q.id=p.request_id
+            JOIN workflow.runs r ON r.id=q.run_id
             JOIN workflow.attempts a ON a.id=p.attempt_id WHERE p.result_id=:id"""),
                 {"id": exact.object_id},
             )
@@ -364,12 +398,18 @@ class LearningStore:
             or pub["request_run"] != row["run_id"]
             or pub["completion_id"] != pub["request_completion"]
             or pub["specification"]["definition"] != DEFINITION
+            or pub["operation"] != OPERATION
+            or pub["run_specification"] != pub["specification"]
+            or pub["specification"]["environment"] != "TEST"
+            or row["generated_at"] < instant(frozen["frozen_at"])
             or pub["specification"]["inputs"] != {"learning_input_ref": exact.model_dump()}
             or pub["specification"]["admission_specification"]["inputs"]
             != command.model_dump(mode="json")
         ):
             raise IntegrityError("Learning publication/Owner provenance mismatch")
         if command.horizon is not None:
+            if row["generated_at"] > command.horizon.start_at:
+                raise IntegrityError("Authoritative horizon was published after observation began")
             registered = (
                 c.execute(
                     text("SELECT * FROM learning.horizons WHERE declaration_id=:id"),

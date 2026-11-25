@@ -173,11 +173,14 @@ def evaluate(
             or fill["direction"] != "BUY"
             or fill["shares"] != action["economic_target"]["shares"]
             or fill["currency"] != "CNY"
+            or fill["owner"] != "execution"
+            or fill["contract_version"] != "execution.fill-fact@1"
+            or fill["model_version"] != "execution.target-opening-fill@1"
             or fill["instrument_ref"]
             != inputs["baseline_market"]["snapshot"]["input"]["instrument_ref"]
             or fill["mode"]["environment"] != "TEST"
             or fill["mode"]["portfolio_mode"] != "SHADOW"
-            or fill["mode"]["execution_mode"] != "SHADOW"
+            or fill["mode"]["approval_path"] not in {"HUMAN", "AUTO"}
             or fill["costs"]["is_fill_cost_fact"] is not True
         ):
             raise ValueError("Exact TEST Plan/Action/Fill chain required")
@@ -198,6 +201,7 @@ def evaluate(
             or end["environment"] != "TEST"
             or end["portfolio_mode"] != "SHADOW"
             or end["currency"] != "CNY"
+            or end["approval_path"] != fill["mode"]["approval_path"]
             or end["state_ref"]["object_id"] != state["state_ref"]["object_id"]
             or end["state_ref"]["version"] != state["state_ref"]["version"] + 1
             or end["ledger_event_ids"] != [*state["ledger_event_ids"], booking["event_id"]]
