@@ -67,3 +67,7 @@ system monitoring-status --producer-registry <producer.json> --run-id <Main-run>
 固定 `4f029b6981c45b2da5a9e5e5270c844c139931cc` 的 R2 Standards／Spec 均 FAIL。原 Market P2 静态关闭；整条重读链仍可能因 Decision/Thesis 等上游发布记录的 offset 字面差异失败。此次继续由每个 Owner 从原事实重建，按具体时间字段验证同一 UTC 瞬间并保留历史表示；其余字段、身份、CAS/JSON 摘要、发布和既有权限判定继续严格比较。对 T20 可选的正式 Valuation Branch 路径同样覆盖其执行与终态的已发布时间。没有重写历史或改数据库时区。两轮原 FAIL 保留。
 
 全库 Ruff／格式／mypy 通过，298 项定向纯测试通过。17 项相关 PostgreSQL 用例已收集，包含显式 UTC→Asia/Shanghai（无估值）与 Asia/Shanghai→UTC（有估值）两条完整 status/续接验证；不同真实时刻、缺失时区和非法时间另有实际纯负例。PG 用例未执行；最终实现审查与 CI 仍待当前 Git HEAD。
+
+## Draft PR #45 首次 PostgreSQL CI
+
+固定 `8a8f5f1` 的 R3 实现静态独审 Standards PASS／Spec PASS_WITH_LIMITS，两个历史 P2 静态关闭。GitHub PR CI [45567258828](https://github.com/Gudundun/TradingSystem/actions/runs/45567258828) 为 FAIL，484 passed／1 error，停在 tests/test_governance.py 的旧迁移保全夹具。该夹具比较旧表全集，未排除刚新增的三张 workflow.monitoring 表；同形 Model Gateway 夹具亦补上相同精确集合。两套仍逐表逐列及逐原表行摘要比较，六张新表另由 T20 的目标迁移测试完整检查。产品代码不变，旧失败日志保留；新固定版本需完整 CI。
