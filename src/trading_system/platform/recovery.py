@@ -824,7 +824,7 @@ def provision_owner(
     if should_migrate:
         owner_values = read_environment_file(owner / ".test.env")
         migration = subprocess.run(
-            [sys.executable, "-m", "alembic", "upgrade", "head"],
+            [sys.executable, "-m", "alembic", "upgrade", SCHEMA_REVISION],
             cwd=SOURCE_ROOT,
             env=_migration_environment(values, owner_values),
             capture_output=True,
