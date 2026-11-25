@@ -266,7 +266,13 @@ def test_empty_catalog_requires_fixed_na_rule_and_evidence() -> None:
         {"catalog": "prompts", "reason": "NO_INSTALLED_COMPONENT", "evidence_hash": HASH},
     )
     refresh_synthetic_evidence(data)
-    assert ReleaseContents.model_validate(data).prompts == ()
+    initial = seal_release(ReleaseContents.model_validate(data))
+    assert initial.prompts == ()
+    data["not_applicable"][0]["evidence_hash"] = "b" * 64
+    refreshed = seal_release(ReleaseContents.model_validate(data))
+    assert refreshed.combination_hash == initial.combination_hash
+    assert refreshed.manifest_hash != initial.manifest_hash
+    assert compare_release(initial, refreshed).matches
     data["not_applicable"][0]["reason"] = "UNKNOWN"
     with pytest.raises(ValidationError):
         ReleaseContents.model_validate(data)
@@ -356,7 +362,18 @@ def test_backup_references_bind_resource_and_cannot_be_omitted() -> None:
         "verification": {"kind": "RECOVERY_VERIFY", "sha256": HASH},
     }
     data["recovery_refs"] = (ref,)
-    assert seal_release(ReleaseContents.model_validate(data)).backup_required
+    initial = seal_release(ReleaseContents.model_validate(data))
+    assert initial.backup_required
+    data["recovery_refs"][0]["verification"]["sha256"] = "b" * 64
+    refreshed = seal_release(ReleaseContents.model_validate(data))
+    assert refreshed.combination_hash == initial.combination_hash
+    assert refreshed.manifest_hash != initial.manifest_hash
+    assert compare_release(initial, refreshed).matches
+
+    data["recovery_refs"][0]["original_manifest_hash"] = "b" * 64
+    changed = seal_release(ReleaseContents.model_validate(data))
+    assert changed.combination_hash != initial.combination_hash
+    assert compare_release(initial, changed).differences == ("recovery_refs",)
     foreign = deepcopy(data)
     foreign["recovery_refs"][0]["bound_resource"]["incarnation"] = OTHER
     with pytest.raises(ValidationError):

@@ -342,6 +342,10 @@ def combination_payload(value: ReleaseContents) -> dict[str, Any]:
         }
         for name, member in data["completeness"].items()
     }
+    for recovery in data["recovery_refs"]:
+        recovery.pop("verification")
+    for entry in data["not_applicable"]:
+        entry.pop("evidence_hash")
     return data
 
 

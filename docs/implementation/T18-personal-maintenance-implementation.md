@@ -242,3 +242,7 @@ P0 纯契约可不依赖运行数据库；实际 OS 锁文件测试仍需经批�
 实际复验沿用 §11 的既有 Python 3.14.7 解释器和禁缓存/禁字节码/禁 pytest 文件捕获配置：两套定向测试 **94 passed**；本次两改动 Python 文件 Ruff check/format check 通过，mypy `--no-incremental --cache-dir=nul --follow-imports=silent` 显示 checked 2 source files 成功。初次 mypy 出现 1 条测试 AST 的 list 不变性类型错误，已加精确 `list[ast.stmt]` 标注；初次 Ruff 的 5 条长行由格式化修正。工具原始输出与历史 FAIL 保留，不另写日志文件。另核 UTF-8、文档链接、三路径差异和 diff --check；提交 SHA 由交付回执报告。
 
 本次未启动任何数据库/新环境/进程故障演练，不创建磁盘运行锁或 scratch，不改 DDL、业务入口、PROD、资源和 A，不读私有数据/秘密，不付费、不远端写入、不派子任务。动态证据继续 NOTRUN；两项修复只是提交给新独立复审的本地候选，不自签关闭 Spec FAIL。耗时与实际费用无完整计量，UNKNOWN。
+
+## 13. P0a R2 独审与组合摘要返修
+
+`4c2edf5` R2 Standards PASS_WITH_LIMITS／Spec FAIL。一项 P2：恢复独立验证回执和 N/A 实测依据刷新会误改变同一运行组合。只从组合投影删除 recovery_refs 的 verification 和 not_applicable 的 evidence_hash；完整清单摘要仍覆盖证据，原 RecoverySet 身份、原 manifest、code、schema、源与目标绑定和 N/A 枚举理由仍参与组合比较。复验两类回执刷新不改变组合摘要、改变完整摘要；更换实质 RecoverySet 原 manifest 则改变组合摘要。R1 两项关闭和 R2 FAIL 保留。94 项纯测试、修改两文件 Ruff／格式／mypy 通过；先前另一套 mypy 启动内部错误未作通过证据。动态锁、PG、恢复及 CI 仍 NOTRUN。
