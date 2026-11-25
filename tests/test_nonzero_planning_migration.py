@@ -7,6 +7,8 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, text
 
+from tests.learning_migration_support import LEARNING_TABLES
+
 from tests.t17c_support import cluster, migrate
 from tests.test_portfolio_ledger_integration import LedgerHarness, command
 from tests.test_research_integration import ResearchHarness
@@ -24,6 +26,7 @@ ADDITIONS = {
 }
 
 ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
+ADDITIONS |= LEARNING_TABLES
 
 
 def fingerprint(c: Connection) -> dict[tuple[str, str], Any]:
@@ -114,7 +117,7 @@ def test_complete_t16_schema_state_fill_rowhash_reentry(monkeypatch: pytest.Monk
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 114
+                assert len(tables) == 119
                 for schema, name in ADDITIONS:
                     assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (

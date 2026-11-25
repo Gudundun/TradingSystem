@@ -68,7 +68,7 @@ def test_migration_from_empty_and_reentrant(settings: Settings) -> None:
                 ),
                 {"schemas": list(SCHEMAS)},
             )
-            assert business_tables == 114  # prior 112 + Fill delivery/ack
+            assert business_tables == 119  # prior 114 + five Learning authority tables
     finally:
         engine.dispose()
 

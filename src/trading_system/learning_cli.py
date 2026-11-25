@@ -4,9 +4,10 @@ import argparse
 import json
 import sys
 from pathlib import Path
+from threading import Event
 from typing import cast
 
-from sqlalchemy import Engine, text
+from sqlalchemy import Engine
 
 from trading_system.approval.authorization.infrastructure import ApprovalStore
 from trading_system.de.market.infrastructure import MarketCapability
@@ -15,8 +16,9 @@ from trading_system.decision.infrastructure import DecisionStore
 from trading_system.execution.fill.infrastructure import FillStore
 from trading_system.governance.approval.infrastructure import ApprovalPolicyStore
 from trading_system.governance.execution.infrastructure import ExecutionPolicyStore
-from trading_system.learning.contracts import EvaluationHorizon, ReviewCommand
 from trading_system.learning.infrastructure import OwnerFacts, ReviewArtifacts
+from trading_system.learning.publication.infrastructure import LearningStore
+from trading_system.learning.workflow_contracts import DEFINITION, OPERATION, OperationCommand
 from trading_system.model.infrastructure import GatewayCapability
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.clock import SystemClock
@@ -29,6 +31,9 @@ from trading_system.portfolio.ledger.infrastructure import AccountingStore
 from trading_system.research.infrastructure import ResearchStore
 from trading_system.thesis.infrastructure import ThesisStore
 from trading_system.thesis_cli import build_plan_store
+from trading_system.workflow.application import Runtime
+from trading_system.workflow.contracts import ExecutionPolicy
+from trading_system.workflow.infrastructure import PostgresRuntime
 
 
 def build_review(
@@ -71,18 +76,35 @@ def build_review(
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("operation", choices=("declare", "review", "read", "propose"))
+    parser.add_argument("operation", choices=("submit", "status", "resume", "read"))
     parser.add_argument("--input-file", type=Path)
-    parser.add_argument("--review-key")
-    parser.add_argument("--kind")
-    parser.add_argument("--reason")
+    parser.add_argument("--result-id")
+    parser.add_argument("--run-id")
+    parser.add_argument("--key")
+    parser.add_argument("--max-attempts", type=int)
+    parser.add_argument("--elapsed-seconds", type=float)
+    parser.add_argument("--lease-seconds", type=float)
+    parser.add_argument("--backoff-seconds", type=float)
+    parser.add_argument("--limit", type=int)
     args = parser.parse_args()
-    if args.operation in {"declare", "review"} and args.input_file is None:
-        parser.error("--input-file required")
-    if args.operation in {"read", "propose"} and args.review_key is None:
-        parser.error("--review-key required")
-    if args.operation == "propose" and (args.kind is None or args.reason is None):
-        parser.error("--kind and --reason required")
+    if args.operation == "submit" and any(
+        v is None
+        for v in (
+            args.input_file,
+            args.key,
+            args.max_attempts,
+            args.elapsed_seconds,
+            args.lease_seconds,
+            args.backoff_seconds,
+        )
+    ):
+        parser.error("Explicit input-file, intake key and all technical budgets required")
+    if args.operation in {"status", "resume"} and args.run_id is None:
+        parser.error("--run-id required")
+    if args.operation == "read" and args.result_id is None:
+        parser.error("--result-id required")
+    if args.operation in {"submit", "resume"} and (args.limit is None or args.limit < 1):
+        parser.error("Explicit positive --limit required")
     engine = None
     try:
         settings = load_settings()
@@ -91,42 +113,59 @@ def main() -> int:
         secrets = EnvironmentSecrets()
         redactor = SecretRedactor((secrets.get("TS_DB_PASSWORD"),))
         raw = args.input_file.read_bytes() if args.input_file else b""
-        for content in (raw.decode(), args.reason or ""):
-            if redactor.redact(content) != content:
-                raise ValueError("Sensitive input refused")
+        if redactor.redact(raw.decode()) != raw.decode():
+            raise ValueError("Sensitive input refused")
         engine = open_engine(settings, secrets)
         with engine.connect() as connection:
             verify_database(connection, settings)
-        service = build_review(
-            engine, LocalCAS(settings.storage_path / "objects"), SystemClock(), redactor
-        )
-        with engine.begin() as connection:
-            # Existing historical Owner readers also acquire shared lifecycle
-            # locks. PostgreSQL READ ONLY rejects those SELECT ... FOR SHARE
-            # statements. Use a consistent transaction without invoking writes.
-            connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ"))
-            if args.operation == "declare":
-                key = service.declare(connection, EvaluationHorizon.model_validate_json(raw))
-            elif args.operation == "review":
-                key = service.review(connection, ReviewCommand.model_validate_json(raw))
-            elif args.operation == "read":
-                result = service.read_review(args.review_key)
-                print(
-                    json.dumps(
-                        {
-                            "ok": True,
-                            "review_key": args.review_key,
-                            "maturity": result["maturity"],
-                            "outcome": result["outcome"],
-                            "publication_status": result["publication_status"],
-                        }
-                    )
+        cas, clock = LocalCAS(settings.storage_path / "objects"), SystemClock()
+        service = build_review(engine, cas, clock, redactor)
+        cap = LearningStore(engine, cas, "TEST", service.facts, redactor)
+        if args.operation == "read":
+            print(
+                json.dumps(
+                    {
+                        "ok": True,
+                        "learning": cap.result({"object_id": args.result_id, "version": "1"}),
+                    }
                 )
-                return 0
-            else:
-                key = service.propose(args.review_key, kind=args.kind, reason=args.reason)
-        print(json.dumps({"ok": True, "artifact_key": key, "production_activation": False}))
-        return 0
+            )
+            return 0
+        store = PostgresRuntime(
+            engine, "TEST", definitions=frozenset({DEFINITION}), capabilities={OPERATION: cap}
+        )
+        run = args.run_id
+        if args.operation == "submit":
+            command = OperationCommand.model_validate_json(raw)
+            run = store.admit_operation(
+                args.key,
+                DEFINITION,
+                OPERATION,
+                command.model_dump(mode="json"),
+                ExecutionPolicy(
+                    args.max_attempts,
+                    args.elapsed_seconds,
+                    args.lease_seconds,
+                    args.backoff_seconds,
+                ),
+                clock.now(),
+            )
+        if run is None or store.status(run)["definition"] != DEFINITION:
+            raise ValueError("Exact Learning workflow required")
+        if args.operation != "status":
+            runtime = Runtime(store)
+            for _ in range(args.limit):
+                if runtime.tick(run, clock.now(), Event()) is None:
+                    break
+        status = store.status(run)
+        with engine.begin() as connection:
+            results = cap.results(connection, run)
+        print(
+            json.dumps(
+                {"ok": status["state"] == "SUCCEEDED", "workflow": status, "learning": results}
+            )
+        )
+        return 0 if status["state"] == "SUCCEEDED" else 2
     except Exception as exc:
         # Raw DB exceptions and input content may contain secrets; emit category only.
         print(

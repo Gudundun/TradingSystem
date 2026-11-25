@@ -109,6 +109,10 @@ class ReviewArtifacts:
         self.cas, self.clock, self.facts = cas, clock, facts
 
     def declare(self, transaction: object, horizon: EvaluationHorizon) -> str:
+        return self.cas.put_bytes(encoded(self.declaration(transaction, horizon)))
+
+    def declaration(self, transaction: object, horizon: EvaluationHorizon) -> dict[str, Any]:
+        """Prepare the exact receipt; formal Learning publishes its authority separately."""
         now = self.clock.now()
         if now.utcoffset() is None or now > horizon.start_at:
             raise ValueError("Horizon must be declared before observation starts")
@@ -139,19 +143,15 @@ class ReviewArtifacts:
                 or now > previous.start_at
             ):
                 raise ValueError("Horizon revision must preserve case lineage")
-        return self.cas.put_bytes(
-            encoded(
-                {
-                    "kind": "T22_HORIZON_ARTIFACT",
-                    "declared_at": now.isoformat(),
-                    "horizon": horizon.model_dump(mode="json"),
-                    "original_plan": plan,
-                    "initial_state": state,
-                    "baseline_market": market,
-                    "timestamp_assurance": "LOCAL_TEST_CLOCK_ONLY",
-                }
-            )
-        )
+        return {
+            "kind": "T22_HORIZON_ARTIFACT",
+            "declared_at": now.isoformat(),
+            "horizon": horizon.model_dump(mode="json"),
+            "original_plan": plan,
+            "initial_state": state,
+            "baseline_market": market,
+            "timestamp_assurance": "LOCAL_TEST_CLOCK_ONLY",
+        }
 
     def read_horizon(self, key: str) -> EvaluationHorizon:
         receipt = json.loads(self.cas.read(key))
@@ -163,6 +163,9 @@ class ReviewArtifacts:
         return horizon
 
     def review(self, transaction: object, command: ReviewCommand) -> str:
+        return self.cas.put_bytes(encoded(self.review_content(transaction, command)))
+
+    def review_content(self, transaction: object, command: ReviewCommand) -> dict[str, Any]:
         horizon = self.read_horizon(command.horizon_key)
         receipt = json.loads(self.cas.read(command.horizon_key))
         decision = self.facts.decision(transaction, command.decision_ref.model_dump())
@@ -192,7 +195,7 @@ class ReviewArtifacts:
             inputs["booking"] = self.facts.booking(transaction, command.accounting_ref.model_dump())
         result = evaluate(horizon, command, inputs, self.clock.now())
         result["publication_status"] = "LOCAL_CAS_ARTIFACT_ONLY"
-        return self.cas.put_bytes(encoded(result))
+        return result
 
     def read_review(self, key: str) -> dict[str, Any]:
         result: dict[str, Any] = json.loads(self.cas.read(key))

@@ -7,6 +7,8 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, text
 
+from tests.learning_migration_support import LEARNING_TABLES
+
 from tests.t17c_support import cluster, migrate
 from tests.test_research_integration import ResearchHarness
 from tests.test_target_opening_fill_integration import Harness
@@ -26,6 +28,7 @@ ADDITIONS = {
         "reevaluation_routes",
     )
 }
+ADDITIONS |= LEARNING_TABLES
 
 
 ADDITIONS |= {
@@ -101,7 +104,7 @@ def test_old_owner_fill_history_schema_rows_health_and_reentry(
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 114
+                assert len(tables) == 119
                 for schema, name in ADDITIONS:
                     assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (

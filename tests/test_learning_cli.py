@@ -12,7 +12,7 @@ from trading_system.platform.config import Settings
 def test_prod_refused_before_secrets_or_database(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    monkeypatch.setattr("sys.argv", ["learning_cli", "read", "--review-key", "arbitrary"])
+    monkeypatch.setattr("sys.argv", ["learning_cli", "read", "--result-id", "arbitrary"])
     monkeypatch.setattr(
         learning_cli, "load_settings", lambda: Settings(environment=DeploymentEnvironment.PROD)
     )
@@ -28,7 +28,7 @@ def test_prod_refused_before_secrets_or_database(
 
 
 def test_missing_input_refused_before_environment(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("sys.argv", ["learning_cli", "review"])
+    monkeypatch.setattr("sys.argv", ["learning_cli", "submit"])
     with pytest.raises(SystemExit) as exc:
         learning_cli.main()
     assert exc.value.code == 2
