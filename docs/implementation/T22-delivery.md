@@ -89,3 +89,7 @@ ResearchQuality、DecisionQuality、ActionQuality、ResourceEfficiency 分开。
 下一可见成果：主线程读取固定提交及完整 base→HEAD 差异后，开展独立 Standards/Spec，明确上述正式发布缺口与真实 PG 验证的处置。质量、人工反馈、授权分开；本候选无独立 PASS、CI、Premerge、Ready 或 Merge 声明。
 
 实际时间：平台开始运行 2026-11-25 06:24:47 UTC，首次收尾实查 06:39 UTC，约 15 分钟，此后仍有检查/交付工作，最终总耗时以平台完成回执为准。模型 Token 和计费 UNKNOWN；没有业务外部 provider/付费调用，不将此误写为 agent 推理零费用。用户实际使用价值未验证。
+
+## R1 时间边界返修
+
+固定 `dd5df85ee3635951066db63323397349a3c7dfd7` 的独立 Standards／Spec 均 FAIL，同一 P1：旧观察已开始时，已提前受理的修订仍可能通过新版延后后的截止。受理快照重建现从权威前版推导原版和新版开始时间的较早者，发布和权威回读共用该截止。集成用例同时覆盖原开始时间和推迟后的新版开始时间，拒绝后确认没有 Result、Publication、Outbox 或新 Horizon 登记，且旧版完整回读。全库 Ruff／mypy 通过，11 项 PostgreSQL 用例仅收集，动态 NOTRUN；原双轴 FAIL 保留。

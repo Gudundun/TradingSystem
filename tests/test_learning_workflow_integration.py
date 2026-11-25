@@ -374,13 +374,17 @@ def test_existing_foreign_run_plan_fill_and_booking_are_rejected(
             )
 
 
+@pytest.mark.parametrize("delay_start", [False, True])
 def test_horizon_admission_does_not_allow_late_publication(
     existing_research: ResearchHarness,
     monkeypatch: pytest.MonkeyPatch,
+    delay_start: bool,
 ) -> None:
     s = Scenario(existing_research, monkeypatch)
     revised = deepcopy(s.declaration["horizon"])
     revised.update(version=2, supersedes_key=s.declared["body"]["horizon_key"])
+    if delay_start:
+        revised["start_at"] = (s.ledger.execution.target + timedelta(minutes=5)).isoformat()
     command = operation("DECLARE", horizon=revised, predecessor_ref=s.declared["result_ref"])
     run = s.admit(command)
     claim = s.store.claim(run, s.h.clock.now())
@@ -389,13 +393,18 @@ def test_horizon_admission_does_not_allow_late_publication(
     with pytest.raises(ValueError, match="publication after observation"):
         s.store.publish(claim, s.h.clock.now())
     with s.h.engine.connect() as c:
-        assert (
-            c.scalar(
-                text("SELECT count(*) FROM learning.results WHERE id=:id"),
-                {"id": command["operation_id"]},
+        for table, column in (
+            ("results", "id"),
+            ("publications", "result_id"),
+            ("outbox", "result_id"),
+        ):
+            assert (
+                c.scalar(
+                    text(f"SELECT count(*) FROM learning.{table} WHERE {column}=:id"),
+                    {"id": command["operation_id"]},
+                )
+                == 0
             )
-            == 0
-        )
         assert (
             c.scalar(
                 text("SELECT count(*) FROM learning.horizons WHERE horizon_id=:id"),
@@ -403,6 +412,8 @@ def test_horizon_admission_does_not_allow_late_publication(
             )
             == 1
         )
+
+    assert s.cap.result(s.declared["result_ref"]) == s.declared
 
 
 def test_publication_rolls_back_outbox_failure_then_recovers_lost_completion(

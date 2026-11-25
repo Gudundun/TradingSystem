@@ -154,7 +154,9 @@ class LearningStore:
         )
         return {"learning_input_ref": {"object_id": command.operation_id, "version": "1"}}
 
-    def _load(self, c: Connection, inputs: dict[str, Any]) -> dict[str, Any]:
+    def _load(
+        self, c: Connection, inputs: dict[str, Any]
+    ) -> tuple[dict[str, Any], datetime | None]:
         if set(inputs) != {"learning_input_ref"}:
             raise ValueError("Exact frozen Learning input reference required")
         ref = AssessmentRef.model_validate(inputs["learning_input_ref"])
@@ -178,6 +180,7 @@ class LearningStore:
         ):
             raise IntegrityError("Learning frozen input identity/hash mismatch")
         body = frozen["body"]
+        declaration_deadline = command.horizon.start_at if command.horizon else None
         if command.kind == "REVIEW":
             assert command.review is not None and command.horizon_ref is not None
             declared = self.read_in(c, command.horizon_ref.model_dump())
@@ -228,6 +231,7 @@ class LearningStore:
                     <= old.start_at
                 ):
                     raise IntegrityError("Learning predecessor authority/lineage mismatch")
+                declaration_deadline = min(command.horizon.start_at, old.start_at)
         else:
             assert command.source_review_ref is not None
             source = self.read_in(c, command.source_review_ref.model_dump())
@@ -248,11 +252,11 @@ class LearningStore:
                 or instant(source["generated_at"]) > instant(frozen["frozen_at"])
             ):
                 raise IntegrityError("Learning ChangeProposal source mismatch")
-        return frozen
+        return frozen, declaration_deadline
 
     def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
         c = cast(Connection, transaction)
-        frozen = self._load(c, inputs)
+        frozen, _ = self._load(c, inputs)
         command = parse(frozen["command"])
         published = c.scalar(
             text("SELECT id FROM learning.results WHERE id=:id"), {"id": command.operation_id}
@@ -304,12 +308,12 @@ class LearningStore:
         # fences the lease again after this entire transaction-local method.
         for table in ("results", "publications", "outbox", "horizons"):
             c.execute(text(f"LOCK TABLE learning.{table} IN ROW EXCLUSIVE MODE"))
-        frozen = self._load(c, inputs)
+        frozen, deadline = self._load(c, inputs)
         command = parse(frozen["command"])
         generated = self._now(c)
         if generated < instant(frozen["frozen_at"]):
             raise ValueError("Publication cannot precede frozen inputs")
-        if command.horizon is not None and generated > command.horizon.start_at:
+        if deadline is not None and generated > deadline:
             raise ValueError("Horizon publication after observation start refused")
         content = self._content(frozen, claim.run_id, claim.request_id, claim.attempt_id, generated)
         c.execute(
@@ -366,7 +370,7 @@ class LearningStore:
             .mappings()
             .one()
         )
-        frozen = self._load(c, {"learning_input_ref": exact.model_dump()})
+        frozen, deadline = self._load(c, {"learning_input_ref": exact.model_dump()})
         expected = self._content(
             frozen, row["run_id"], row["request_id"], row["attempt_id"], row["generated_at"]
         )
@@ -408,7 +412,7 @@ class LearningStore:
         ):
             raise IntegrityError("Learning publication/Owner provenance mismatch")
         if command.horizon is not None:
-            if row["generated_at"] > command.horizon.start_at:
+            if deadline is None or row["generated_at"] > deadline:
                 raise IntegrityError("Authoritative horizon was published after observation began")
             registered = (
                 c.execute(
