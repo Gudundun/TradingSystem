@@ -6,8 +6,8 @@ from threading import Event
 import pytest
 from sqlalchemy import text
 
-from tests.learning_migration_support import LEARNING_TABLES
-from tests.t17c_support import cluster, migrate
+from tests.learning_migration_support import LEARNING_TABLES, learning_ci_cluster
+from tests.t17c_support import migrate
 from tests.test_approval_wait_migration import snapshot
 from trading_system.platform.config import load_settings
 from trading_system.platform.database import BOOTSTRAP_REVISION, SCHEMAS, open_engine
@@ -23,7 +23,7 @@ pytestmark = pytest.mark.integration
 def test_learning_migration_preserves_existing_tables_and_completed_workflow(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    with cluster("0023_fill_delivery") as env:
+    with learning_ci_cluster("0023_fill_delivery") as env:
         for key, value in env.items():
             if key.startswith("TS_"):
                 monkeypatch.setenv(key, value)

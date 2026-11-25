@@ -40,6 +40,6 @@ PROPOSE 只接受 REMOVE/MERGE/SIMPLIFY/REVERT/INVESTIGATE，引用正式 Review
 uv run --locked pytest tests/test_learning_review.py tests/test_learning_cli.py tests/test_learning_workflow_contracts.py tests/test_architecture.py -q
 ```
 
-标准 CI 复用估值测试已有的隔离 TEST 数据库夹具。各领域 Owner 在隔离库中生成完整事实链，由 `tests/test_learning_workflow_integration.py` 验证，无需外供案例。隔离让不同套件可以独立为固定文档身份提交各自的合成 PDF。本地缺少获准运行资源时只收集用例。
+标准 GitHub Actions 的 T22 测试使用明确设置的外置 `RUNNER_TEMP`，通过项目现有 `--test-only` 入口创建隔离 TEST 库。各领域 Owner 在隔离库中生成完整事实链，无需外供案例。Linux GitHub Actions 以外的环境会在建库前跳过这组 T22 集成和迁移用例。
 
 旧 `test_learning_owner_integration.py` 仅保留 artifact 阶段可选外供案例检查，不作为正式发布验收。`tests/test_learning_migration.py` 复用既有 CI fixture 检查升级保全；本地未获资源确认时，不运行会 provision 的 fixture。

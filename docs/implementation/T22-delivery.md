@@ -99,3 +99,7 @@ ResearchQuality、DecisionQuality、ActionQuality、ResourceEfficiency 分开。
 固定候选 `42dc449b6ce5bab0b2b6daa872e4f92cc21a4133` 的 [quality](https://github.com/Gudundun/TradingSystem/actions/runs/45611242556/job/139195011849) 在首个 T22 HUMAN 用例初始化时报错并提前退出，共 530 passed、1 failed、1 skipped。此前的 T03 用例已在共享 TEST 库为同一文档身份登记另一套合成 PDF。估值测试链试图提交不同字节，证据 Owner 按契约拒绝。该次运行未执行后续 T22 集成用例。
 
 T22 改用估值测试已有的模块级隔离 TEST 夹具及其迁移流程，继续通过原 Owner 生成证据并验证精确迁移版本。返修的真实 PostgreSQL 验证以新提交的标准 CI 为准。
+
+提交 `4a416664f856d882616a5c8013e66e9c105ec5b1` 的 [quality](https://github.com/Gudundun/TradingSystem/actions/runs/45613011374/job/139201126570) 记录 1699 项通过、3 项跳过，10 项正式 T22 集成和 1 项迁移均已执行。独立 Standards 复核随后发现，估值夹具在缺少 `RUNNER_TEMP` 时会落到用户目录并建立 DEV、TEST 两库，记录 FAIL（P2）。
+
+修订改用项目已有的 TEST-only 资源入口，引入同一个 T22 CI 入口供正式集成和迁移保全测试使用。只在标准 Linux GitHub Actions 启用，建库前校验外置 `RUNNER_TEMP`，保留证据隔离与 Owner 正式链。新候选的实际 PostgreSQL 验证待标准 CI。
