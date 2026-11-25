@@ -85,8 +85,10 @@ CAS 每次写：同一许可 Connection → 固定 CAS 控制锁文件的 OS 独
 为避免“OPEN 已提交，应用随后硬退出，下一次自动接着跑”，v2 在同一 gate/事件中增加最小运行会话语义，不新增表或调度框架：
 
 1. 每个顶层可写应用命令组取得独占的本资源生命周期 OS 锁；同一时刻只允许一个命令组，组内子进程仍各自使用上述事务/CAS 守卫。该限制是当前个人使用最小范围，不能据此取消并发故障测试。
-2. 根进程持生命周期锁，在 OPEN 时打开本资源的专用 APP 会话记录连接。首次业务副作用前，用该连接的短事务写入持久 ACTIVE 与开始事件，绑定 nonce、根进程实际身份、开始时 OPEN epoch、资源代际及该认证 backend 身份。连接由根进程独占，存活至正常结束；两个短事务之间保持 idle 且无业务事务、DB 屏障或 CAS 锁。开始必须从无未完成会话条件更新；历史 ACTIVE/未知不继承、不覆盖。业务许可同时匹配当前 ACTIVE nonce、实际进程组与存活根进程。
-3. 正常结束先等全部组内写者、事务、文件 finally 完成，根进程仍持生命周期锁，并用原有已认证连接原子记录 `CLEAN/COMPLETED`＋结束事件。门行条件更新核对相同代际、nonce、实际根身份、backend 及原 OPEN epoch。允许当前仍为该 OPEN epoch，或当前为由该 epoch 直接进入的 CLOSING，并核对匹配的关闭事件与当前 epoch。该短事务只记录本会话结束。NOLOGIN 后只使用原 backend，不重连、不借用他人连接。确认提交后关闭记录连接，再释放生命周期锁。连接失效或提交无法确认时按未知退出处理，保留持久事实，由 operator 只读核对；禁止覆盖 ACTIVE 或声称正常完成。
+2. 根进程持生命周期锁，先按下一段完成只读启动资格核对；仅在 OPEN 时打开本资源的专用 APP 会话记录连接。首次业务副作用前，用该连接的短事务写入持久 ACTIVE 与开始事件，绑定 nonce、根进程实际身份、开始时 OPEN epoch、资源代际及该认证 backend 身份。连接由根进程独占，存活至正常结束；两个短事务之间保持 idle 且无业务事务、DB 屏障或 CAS 锁。开始必须从已核验的 NONE/CLEAN 条件更新；同一事务锁定门行后复核相同状态、版本、资源代际、epoch、上一会话及其完成证据，读写之间发生变更即拒绝。历史 ACTIVE/未知不继承、不覆盖。业务许可同时匹配当前 ACTIVE nonce、实际进程组与存活根进程。
+3. 正常结束先等全部组内写者、事务、文件 finally 完成，并确认不存在未决提交、未登记写者或不确定的业务副作用。根进程仍持生命周期锁，并用原有已认证连接原子记录 `CLEAN/COMPLETED`＋结束事件。门行条件更新核对相同代际、nonce、实际根身份、backend 及原 OPEN epoch。允许当前仍为该 OPEN epoch，或当前为由该 epoch 直接进入的 CLOSING，并核对匹配的关闭事件与当前 epoch。该短事务只记录本会话结束。NOLOGIN 后只使用原 backend，不重连、不借用他人连接。正常结束的完成点是 PostgreSQL 对 CLEAN/COMPLETED 与匹配结束事件的同一持久提交。收到成功响应后关闭记录连接，再释放生命周期锁。连接失效或未收到提交结果时，调用方回报响应未知，不能自行宣布成功或重做结束操作；只读读取者取得持久证据后判定数据库实际结果。调用者是否收到响应仅是传输状态，不作为新的提交条件。
+
+随后启动在持有生命周期锁且任何业务写入前，使用实际 observer 权限只读核对当前 gate、上一会话、开始/结束事件及已登记根进程组和 backend 均已结束。正常完成须同一 nonce、根身份、backend、资源代际和起始 epoch 的唯一 CLEAN/COMPLETED 与匹配结束事件，并可验证当前 OPEN 的版本和发布事件连续关系。初始 NONE 只接受经验证的安装来源，RECONCILED 只接受匹配 operator 核验事件及其后新 release。响应缺失但持久结束证据完整且确认无残留写者的，记录为已核实提交与原调用响应未知；随后可按普通 OPEN 准入，不补造正常响应。查不到完整一致的证据、前次仍 ACTIVE、终态不可读或旧写者仍存活均拒绝。operator 可用同一只读证据查实际结果；只有未完成或无法核实才按异常处置，业务不以重试确认提交。
 4. 硬退出可能留下原始门行 OPEN，但 ACTIVE 未完成标记仍在；这时**有效准入为 CLOSED/BLOCKED**，不是可用 OPEN。新的 APP 进程只读拒绝，无权抹去标记。operator 重新取得锁、确认旧进程组与 backend 均结束，先持久关闭再完整核验；CLEAN/ACTIVE 字段不成为第二个开门权威。
 5. 活着的旧文件进程继续持 OS 锁时，新的 close 不能完成；仅允许结束其已登记清理，不允许启动新的业务阶段。未知子进程不由自动重派发解决。正常应用不能脱离登记进程组启动后台写者。
 
@@ -113,7 +115,9 @@ CAS 每次写：同一许可 Connection → 固定 CAS 控制锁文件的 OS 独
 | OPEN＋授权消费事务回滚/提交之前退出 | 原非 OPEN、授权未消费或结果未知 | 不写成功回执；按 operation 读持久事实，禁止盲重放 |
 | OPEN＋事件＋授权消费已提交、响应丢失 | OPEN、持久已消费结果 | 同 operation 仅查询原结果；不再消费、不触发业务；授权重放拒绝 |
 | release 成功后、首次 APP 命令之前退出 | OPEN、无业务会话或结果未知 | 独立启动仍核版本/资源/验证摘要；释放没有创建业务效果 |
-| APP 已登记 ACTIVE 后硬退出（含业务提交已成/响应丢失） | OPEN 或非 OPEN、ACTIVE/未知业务提交 | 下次有效准入关闭；先 DB/CAS/Owner/在途核验，再新授权；不自动 recover/补 ack |
+| APP 会话结束事务未提交或无法证实完成 | OPEN 或非 OPEN、ACTIVE 或结果未知 | 下次有效准入关闭；先 DB/CAS/Owner/在途核验，再新授权；不自动 recover/补 ack |
+| APP CLEAN 与结束事件已提交，响应丢失后根进程退出 | OPEN 或非 OPEN，持久 CLEAN/COMPLETED | 下次启动必须只读证明匹配的提交、已退出的写者和当前 OPEN 发布资格；保留原响应未知。证据不足或非 OPEN 时拒绝，不重做结束 |
+| APP CLEAN 与结束事件已提交且响应已确认后退出 | OPEN 或非 OPEN，持久 CLEAN/COMPLETED | 同样只读验证持久记录、旧写者退出与当前 OPEN 资格；确认响应不替代证据 |
 | 正常 CLEAN 后新运行/电脑长时间离线 | OPEN 或主动 CLOSED | 重新核身份、manifest、有效验证基线及 freshness；过期/偏差即闭门，不补造历史 as-of |
 
 释放只能在 READY 且无未完成会话、无未知写者时，由 operator 验证一次性授权：版本、环境、精确资源代际、epoch、operation、release/manifest hash、完整验证证据 hash、实际 principal、有效期、authorization_id。先在非 OPEN 状态恢复必要 APP 登录并实查；随后**同一事务**条件更新 OPEN、追加事件、消费授权并保存可查询结果。失败不得提前消费或记录成功；验证依据在签发与消费处都要核对，不接受 caller 注册“已通过”。
@@ -178,7 +182,7 @@ CAS 每次写：同一许可 Connection → 固定 CAS 控制锁文件的 OS 独
 | B09 | 成员检查修复；完整 PG 部分/NOTRUN | V09 真实非终态完整成员与 Owner 版本目录；缺项/未知拒绝，检查本身无业务副作用 |
 | B10 | 新空目标整链/持续隔离未完成 | V10 真实联合恢复、合法目标预拒绝、0023/0024/v2 支持目录、A 默认不放宽；v2 协作式隔离单列 |
 | B11 | issuer/check 离线；真实释放矩阵 NOTRUN | V11 实际 principal/epoch/代际/hash/有效期/一次性授权；§6 OPEN 前后、回滚、消费及丢响应全真 PG/进程 |
-| B12 | 静态/只读部分；真实释放未补 | V12 release/status 不产生 claim/recover/delivery/ack/授权；运行会话 CLEAN/ACTIVE 正常与故障边界；活动命令组遇正常 close，真实 NOLOGIN 后原连接仍能完成窄记录，维护随后提交 CLOSED。错 epoch/nonce/backend、记录连接丢失及重复尝试均不得确认第二个结束或获得新业务准入 |
+| B12 | 静态/只读部分；真实释放未补 | V12 release/status 不产生 claim/recover/delivery/ack/授权；运行会话 CLEAN/ACTIVE 正常与故障边界；活动命令组遇正常 close，真实 NOLOGIN 后原连接仍能完成窄记录，维护随后提交 CLOSED。分别验证结束未提交、提交后丢响应和确认后退出时的启动资格；错 epoch/nonce/backend、缺匹配事件、残留写者或重复结束尝试均不得确认第二个结束或跳过准入 |
 | B13 | 边界部分；持续权限未验/非硬配额 | V13 资源资格/预算、秘密卫生、链接/身份预拒绝；不作同用户强隔离及硬配额声明 |
 | B14 | 本地固定 SHA；DEV/Linux 等 NOTRUN | V14 固定候选静态/架构、受影响回归、A 不放宽、Windows 真进程；Linux 适用分支与 exact-head CI 分别记录 |
 
@@ -192,7 +196,7 @@ CAS 每次写：同一许可 Connection → 固定 CAS 控制锁文件的 OS 独
 
 第二阶段才是**实施及验收**：以已通过的契约为基准，列精确代码/DDL/测试路径和旧 B 复用差异、运行会话落库方案、支持矩阵及资源资格；仅在已有授权覆盖时实施。代码、真 PG/进程测试、独立实现审核、exact-head CI、Premerge/Ready、Merge、实际研究使用分别记录；缺一项不借另一项背书。新资源/管理员/账户/ACL/费用/PROD 仍未批准，不因契约通过自动启动。
 
-审计事实只追加：关闭/阶段开始结束/验证失败/解除/授权消费/会话开始结束/异常接续均绑定版本及资源。受控恢复改变基础设施代际，不改变业务 Owner；DB 事件与外部回执的引用不一致或缺失即未知。只读核对不能产生业务事实。任何 Ledger/State、CAS/Evidence、Policy/授权、Current State、freshness 或 schema/runtime 关键未知均拒绝行动；允许的非行动研究降级必须显示缺口，不能绕过存储维护门写 Authority。
+审计事实只追加：关闭/阶段开始结束/验证失败/解除/授权消费/会话开始结束/异常接续均绑定版本及资源。受控恢复改变基础设施代际，不改变业务 Owner；DB 事件与契约要求存在的外部证据引用不一致或缺失即未知。APP 会话正常结束以 §5.1 的持久门行和结束事件证明，调用方传输回执单独记录，不替代数据库事实。只读核对不能产生业务事实。任何 Ledger/State、CAS/Evidence、Policy/授权、Current State、freshness 或 schema/runtime 关键未知均拒绝行动；允许的非行动研究降级必须显示缺口，不能绕过存储维护门写 Authority。
 
 本轮实际绑定：cwd/Git root `C:/Users/tanghulu/.t3/worktrees/TradingSystem/t3-0f748b3a-71bdd43355979d09`；branch `t3/t18-maintenance-contract`；common Git dir `E:/ChatGPT/_Projects/TradingSystem/.git`。初始 clean HEAD `ba3856753e96d9f878e5bdfa0a29d9144ad733ee`；指定 `aee7c272ca5a1419cebaca109e20e5d06724bb41` 已在本地，确认祖先关系后仅本任务分支 fast-forward 至它。平台 cwd 未通过 cd 冒充，原 main 未移动；base/merge-base 为 `aee7c272`，本任务差异仅本文件。提交 SHA 由交付回执报告，避免在本文件内自引用。
 
