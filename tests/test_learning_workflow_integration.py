@@ -1,11 +1,10 @@
-"""Formal T22 on the standard CI TEST database; no provision/migration fixture.
+"""Formal T22 on the isolated TEST database provided by the valuation fixture.
 
 All business facts are produced through the original Owner workflows. Controlled
 TEST observation clocks match T14/T16's convention, not a Strict PIT claim.
-Run only against an already authorized, migrated TEST environment.
+Use the repository standard CI fixture to provision and migrate the TEST database.
 """
 
-from collections.abc import Iterator
 from copy import deepcopy
 from datetime import UTC, datetime, timedelta
 from fractions import Fraction
@@ -24,15 +23,13 @@ from tests.test_market_reference import values
 from tests.test_portfolio_ledger_integration import LedgerHarness
 from tests.test_portfolio_ledger_integration import command as booking_command
 from tests.test_research_integration import BUDGET, ResearchHarness
+from tests.test_valuation_integration import research as research
+from tests.test_valuation_integration import valuation_env as valuation_env
 from trading_system.de.market_contracts import DEFINITION as MARKET_DEFINITION
 from trading_system.de.market_contracts import OPERATION as MARKET_OPERATION
 from trading_system.learning.infrastructure import OwnerFacts
 from trading_system.learning.publication.infrastructure import LearningStore
 from trading_system.learning.workflow_contracts import DEFINITION, MIGRATION, OPERATION, parse
-from trading_system.platform.cas import LocalCAS
-from trading_system.platform.config import load_settings
-from trading_system.platform.database import open_engine, verify_database
-from trading_system.platform.secrets import EnvironmentSecrets
 from trading_system.workflow.application import Runtime
 from trading_system.workflow.contracts import ExecutionPolicy, LeaseLost, WorkflowConflict
 from trading_system.workflow.infrastructure import PostgresRuntime
@@ -58,19 +55,12 @@ def operation(kind: str, **fields: Any) -> dict[str, Any]:
 
 
 @pytest.fixture
-def existing_research() -> Iterator[ResearchHarness]:
-    # CI's with_local_env.py injects this environment. Never fall back to DEV,
-    # an external case, an auto-provisioner or a connection inferred from a port.
-    settings = load_settings()
-    assert settings.environment.value == "TEST"
-    engine = open_engine(settings, EnvironmentSecrets())
-    try:
-        with engine.connect() as c:
-            verify_database(c, settings)
-            assert c.scalar(text("SELECT version_num FROM alembic_version")) == MIGRATION
-        yield ResearchHarness(engine, LocalCAS(settings.storage_path / "objects"))
-    finally:
-        engine.dispose()
+def existing_research(research: ResearchHarness) -> ResearchHarness:
+    # T03 and the valuation PDF use the same immutable document identity with
+    # different bytes. Keep the valuation chain separate from the shared suite DB.
+    with research.engine.connect() as c:
+        assert c.scalar(text("SELECT version_num FROM alembic_version")) == MIGRATION
+    return research
 
 
 class Scenario:

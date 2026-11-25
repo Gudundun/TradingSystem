@@ -93,3 +93,9 @@ ResearchQuality、DecisionQuality、ActionQuality、ResourceEfficiency 分开。
 ## R1 时间边界返修
 
 固定 `dd5df85ee3635951066db63323397349a3c7dfd7` 的独立 Standards／Spec 均 FAIL，同一 P1：旧观察已开始时，已提前受理的修订仍可能通过新版延后后的截止。受理快照重建现从权威前版推导原版和新版开始时间的较早者，发布和权威回读共用该截止。集成用例同时覆盖原开始时间和推迟后的新版开始时间，拒绝后确认没有 Result、Publication、Outbox 或新 Horizon 登记，且旧版完整回读。全库 Ruff／mypy 通过，11 项 PostgreSQL 用例仅收集，动态 NOTRUN；原双轴 FAIL 保留。
+
+## 首轮标准 CI 与测试夹具隔离
+
+固定候选 `42dc449b6ce5bab0b2b6daa872e4f92cc21a4133` 的 [quality](https://github.com/Gudundun/TradingSystem/actions/runs/45611242556/job/139195011849) 在首个 T22 HUMAN 用例初始化时报错并提前退出，共 530 passed、1 failed、1 skipped。此前的 T03 用例已在共享 TEST 库为同一文档身份登记另一套合成 PDF。估值测试链试图提交不同字节，证据 Owner 按契约拒绝。该次运行未执行后续 T22 集成用例。
+
+T22 改用估值测试已有的模块级隔离 TEST 夹具及其迁移流程，继续通过原 Owner 生成证据并验证精确迁移版本。返修的真实 PostgreSQL 验证以新提交的标准 CI 为准。

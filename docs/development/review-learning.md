@@ -40,6 +40,6 @@ PROPOSE 只接受 REMOVE/MERGE/SIMPLIFY/REVERT/INVESTIGATE，引用正式 Review
 uv run --locked pytest tests/test_learning_review.py tests/test_learning_cli.py tests/test_learning_workflow_contracts.py tests/test_architecture.py -q
 ```
 
-上述安全测试不证明正式 PG 全链。标准 CI 在现有 TEST PG 上自行生成完整 Owner 事实链并运行 `tests/test_learning_workflow_integration.py`，无需外供预建案例。该文件自身不 provision 或迁移。本地动态 NOTRUN，不自行启动新 PG cluster。
+标准 CI 复用估值测试已有的隔离 TEST 数据库夹具。各领域 Owner 在隔离库中生成完整事实链，由 `tests/test_learning_workflow_integration.py` 验证，无需外供案例。隔离让不同套件可以独立为固定文档身份提交各自的合成 PDF。本地缺少获准运行资源时只收集用例。
 
 旧 `test_learning_owner_integration.py` 仅保留 artifact 阶段可选外供案例检查，不作为正式发布验收。`tests/test_learning_migration.py` 复用既有 CI fixture 检查升级保全；本地未获资源确认时，不运行会 provision 的 fixture。
