@@ -1,0 +1,204 @@
+# T18 个人维护 v2：实施映射与分包候选
+
+日期：2026-11-25。映射版本：`t18.personal-implementation-map@1`。状态：**MAPPING_CANDIDATE / CODE_NOT_STARTED / RESOURCE_UNQUALIFIED**。本文件承接固定契约，不修改契约，也不是独立审查或实施验收。
+
+## 1. 固定输入、实际绑定与本轮边界
+
+规范基准为 `7508409eaf89ca21f7181180bb0d20583753d222` 的 [T18 v2 契约](T18-personal-maintenance-v2.md)，尤其 §4–§10。已回读 [R3 独立双轴原始回执](t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/thread:delegated-task:command%3Amcp%3Ab6819c1e-a767-4931-893b-80d0eb448ef4%3Adelegate-task%3Ats-formal-20261125-t18-contract-audit-r3)：Standards=PASS，Spec=PASS，范围仅为该 SHA 的静态设计；R1、R2 的 FAIL 与 F1/F2 历史保留。契约末尾原“待审”段是当时交付快照，本映射引用真实回执，不原位改写快照。
+
+本轮授权来自[正式工程总调度](t3-thread://v2/37ccf30f-321a-441e-b13c-5cb64d355e13/31bae53c-d4d2-46db-8353-d3afeb2f9a2c)：原契约作者准备最小可编码、可独审的映射，只新增本文件并作一个本地提交。正式用户集中授权仍是上位范围，资源/费用/PROD 等限制不变。无关联 Issue，不另建台账，不派子任务。
+
+实际 cwd/Git root：`C:/Users/tanghulu/.t3/worktrees/TradingSystem/t3-0f748b3a-71bdd43355979d09`；branch：`t3/t18-maintenance-contract`；起始 HEAD/base：`7508409eaf89ca21f7181180bb0d20583753d222`，clean。工程基础代码来自 `aee7c272ca5a1419cebaca109e20e5d06724bb41`，其后本分支仅有契约文档提交。common Git dir 为 `E:/ChatGPT/_Projects/TradingSystem/.git`；不改变原 main。交付提交另报 SHA，避免文档自引用。
+
+只读核验的旧 B 为 `D:/TradingSystem_Development/T18-B-release-gate-20261109`，clean HEAD `689c0d4c7881ad05e46acbf52ea4260bab206372`；冻结契约为 `d715445d08dde9359d67285864e226ab9045c682:docs/implementation/T18-B-release-gate.md`。它是独立 clone，**只作代码/失败证据来源，不接管其进程、数据库、账户、权限或 runtime**。本工作树没有其维护模块/0024，原 B 未在远端的状态按本次派单输入处理，本轮未向远端查询或写入。
+
+同时读取 [正式不变量](../../invariants.md)、[实施入口](README.md)、[IP-6D](sources/ip-6d-final-spec-user-20261021.md) §4.35–4.42/§5.10、[IP-6E](sources/ip-6e-ticket-breakdown-user-20261022.md) T18、[T18-A](T18-A-backup-restore.md)。本轮不编码/实作 DDL、不连接 PG、不启动/创建环境、不读密钥、不改系统账户/ACL、不付费、不 Push/PR/Merge；PROD 禁止。
+
+## 2. 最小闭环与分包门槛
+
+先把版本/身份/状态与摘要做成离线可审的纯契约，再落实 DB 权限与运行会话，最后接全写入口及恢复链。这样可先交付小包，而无需用未核准目标验证。仅有 P0 不能开门，P1 不能单独宣称产品受保护；完整准入等待 P2/P3 及对应独审。下列是**未来路径候选上限**，不是本轮写入白名单；映射独审后由总调度按已有授权接续。
+
+| 包 | 精确路径 | 交付及进入下一包的门槛 |
+|---|---|---|
+| P0 离线契约最小初包 | 新 `src/trading_system/platform/maintenance_contracts.py`、`src/trading_system/platform/release_manifest.py`、`src/trading_system/platform/maintenance_io.py`；新 `tests/test_t18p_contracts.py`、`tests/test_t18p_manifest.py`、`tests/test_t18p_locks.py` | 闭集 DTO/状态/身份/授权引用、规范化摘要、无副作用清单比对、固定锁实现；无 engine/角色/DDL/应用入口接线。仅受批准测试 scratch 可做 OS 锁小测试，未获 scratch 则只做纯内存测试。固定 SHA 自检＋独审，不冒称真实组合或 PG 证据 |
+| P1 DB 及会话原语 | 新 `src/trading_system/platform/maintenance_gate.py`、`src/trading_system/platform/maintenance_session.py`；新 `migrations/versions/t18_personal_maintenance_v2.py`；新 `tests/test_t18p_schema.py`、`tests/test_t18p_session.py`、`tests/t18p_support.py`、`tests/t18p_worker.py` | §3 的单头父版本先明确，§4–§6 的 SQL/权限候选独审后才生成/运行 DDL；真实测试另需资源批准。门、两表、窄函数及 begin/end/observer/运维路径形成固定候选，单测不替代真 PG |
+| P2 守卫与受管入口 | 新 `src/trading_system/platform/guarded_cas.py`、`src/trading_system/release_cli.py`、`tests/test_t18p_gate.py`、`tests/test_t18p_process.py`；修改 §7 所列现有文件 | P1 语义/权限通过；所有真实写构造点与事务同连接接入，close/release 和 F1/F2 全路径可测试。未接完前禁止对长期数据开启 v2；资源不足不运行 PG 场景 |
+| P3 联合恢复与版本桥 | 修改 `src/trading_system/platform/recovery.py`、`src/trading_system/platform/recovery_contracts.py`、`src/trading_system/recovery_cli.py`；新 `tests/test_t18p_recovery.py`；按需修改 `tests/t18p_support.py`、`tests/t18p_worker.py` | §8 支持矩阵、两端角色与目标资格先审；真实 DB+CAS 备份→新空目标恢复→独立只读验证；A 原默认行为不放宽。无目标即 BLOCKED，不降低 backup_required |
+| P4 集成与交付 | 修改 `.github/workflows/t01-quality.yml`、`tests/conftest.py`、`tests/test_postgres.py`、`tests/test_architecture.py`；新 `docs/development/personal-maintenance-test.md`；更新本映射的交付段 | 单一候选树、P0–P3 关键测试、独立实现两轴；标准 CI 精确绑定该 head。远端操作须本包实际授权，本子任务不执行；Merge 仍另授 |
+
+每包只在原作者目录写入，先固定输入 SHA、路径差异和已满足门槛。新的主线/T20 改动进入后先检查受影响路径，不机械重测全库；接口/DDL/恢复支持发生实质改变则补相关审核。设计 PASS 不提前填任何 V 项 PASS。
+
+## 3. 迁移命名与 T20 单头整合
+
+本地基础头是 `0023_fill_delivery`；旧 B 的 `0024_maintenance_gate` 是历史私有分支版本，不能作为本次已安装前置，也不能把 T20 的新迁移碰巧编号 0024 当成维护表。DDL 候选文件使用无数字路径 `migrations/versions/t18_personal_maintenance_v2.py`，其 `revision` 和 `down_revision` 在合流前由总调度锁定，本文分别记 `R18` 与 `H`，**不是可执行版本字符串**。
+
+推荐最小整合：T20 与 T18 的获准候选确定顺序后，T18 新迁移接在包含 T20 的单一头 H 之后；若集成选择 T18 在前，则由 T20 作者将其未发布/未部署迁移接在 R18 后。只由各自唯一作者改各自新文件，不改历史 0001–0023，不直接编辑 T20 文件、不自动移动已部署 revision。出现已部署多头则停止相依 DDL，另给显式 merge/兼容计划，不暗中重命名历史。
+
+DDL 开始前的整合回执必须给出：两个候选完整 SHA、迁移文件 hash、有序 revision/parent 清单、唯一最终头 `F`、empty→F 与 supported previous→F 的路径、各业务表/两控制表归属。无 DB 的图检查可用 Alembic ScriptDirectory 读取文件，不连接环境；任何引入 env.py/Secrets 的命令不算离线。仅有编号相同、文件名或表数相同不能认定兼容。
+
+契约 §8 的 empty/0023→旧 0024 是语义候选，不是新部署 revision。实施支持目录须把这些场景对应为 empty/0023→F 的实际链，并分别验证 T20 历史语义；F 若加入其他未核组件则不自动受支持。旧 B 现存 0024 资源只读留证，不列 v2 原地升级路径；不导入其 gate/OPEN/epoch。
+
+`migrations/env.py` 将接收经身份核验且绑定 operation/阶段/迁移链的专用 Connection；裸 caller Connection/环境 skip 值不构成授权。普通 APP 启动不迁移。DEV 现有 bootstrap 与 A 固定 0023 采用独立已核入口，不能把 v2 缺门解释为可写 legacy。`BOOTSTRAP_REVISION`、支持目录和 profile 必须按实际 F 分别定义，禁止全局把 A 的 `SCHEMA_REVISION` 改 F。
+
+## 4. 两张语义表：字段、约束与事件归属
+
+复用旧 B 的表名/责任，**新候选数据库中创建** `platform.maintenance_gate` 与 `platform.maintenance_events`；本工作树当前不存在它们。不会向旧实例 ALTER，也不增加第三张会话表/授权表。以下为待独审 DDL 说明，无 SQL 已执行。
+
+### 4.1 maintenance_gate 单例
+
+| 字段 | 类型/空值候选 | 约束与负责接口 |
+|---|---|---|
+| gate_id | smallint，非空，主键 | 只能为 1；缺行/多行运行期拒绝，DELETE/TRUNCATE 拒绝 |
+| gate_contract/state | text，非空 | 固定 `t18.personal-maintenance@2`；状态闭集 OPEN/CLOSING/CLOSED/MIGRATING/VERIFYING/READY_TO_RELEASE |
+| epoch | bigint，非空 | >=0；初始 0；每次状态转换严格 +1，expected state/epoch/incarnation 条件更新；会话开始/结束不增加 gate epoch |
+| resource_incarnation | text，非空 | 非空、创建链绑定；正常生命周期不改，恢复新资源新建，不在旧行换身份 |
+| database_identity/cluster_identity/cas_root_identity | 各为 jsonb 闭集对象，非空 | DB 名＋OID、cluster system_identifier＋data_directory/loopback endpoint、CAS 真实路径/平台文件身份＋nonce；组成契约 resource_identity，禁止 caller 仅报字符串通过；不能直接复用旧 B 将三者序列化为 text 的比较代码 |
+| operation_id/from_release_hash/to_release_hash | UUID/text；初装可空 | maintenance operation 必需；摘要非空时 64 位小写十六进制；OPEN 对应已验证 release；不把 code SHA 混作 manifest hash |
+| last_verified_hash | text；初装可空 | READY/OPEN 必需且来源为真实验证签发链；session 函数无权改 |
+| runtime_session | jsonb，非空 | 闭集见下段；UNKNOWN/缺键拒绝，不用 NULL 等同 CLEAN |
+| reason/actor/updated_at | text/text/timestamptz | actor、时间非空，由受控入口采集；actor 不是人的批准签名 |
+
+`runtime_session` 精确键为契约的 `{nonce,root_process_identity,backend_identity,start_epoch,state,outcome,verification_hash}`。NONE 仅初装，身份/nonce/start_epoch/outcome/hash 为 null；ACTIVE 的 nonce、根身份、backend 身份、start_epoch 非空，outcome/hash 为 null；CLEAN 保留同一身份与 nonce，outcome=COMPLETED 时不伪填验证 hash，outcome=RECONCILED 时 hash 必需且匹配 operator 事件。root 身份含 PID、进程启动时间、实际 Windows principal、已登记子进程/执行代码摘要；backend 身份由数据库采集 PID、backend_start、session_user、DB/cluster 绑定，不接受调用方覆盖。
+
+DDL 的 JSON 形状检查只承担闭集/类型/空值组合；跨表唯一结束、原始证据、进程存活等由窄函数与应用观察器共同校验。SQL 无法证明 Windows 根进程实际身份或生命周期锁持有；受信 wrapper 用 OS 实测证明，未知拒绝，不声称抗同用户恶意伪造。不可用 JSON 自述替代实测。
+
+### 4.2 maintenance_events 追加事实
+
+保留旧 B 的 `event_seq` identity PK、唯一 `event_id`、`operation_id`、`authorization_id`、`from_state/to_state`、`expected_epoch/actual_epoch`、`resource_incarnation`、`evidence_sha256/log_sha256`、`result/error_category`、`actor/reason/recorded_at`、`prev_event_hash/event_hash`；新增 `gate_contract`、`event_kind`、`session_nonce/root_process_identity/backend_identity/session_start_epoch` 的有类型成员。event_seq/epoch 为 bigint，身份/动作/结果等为 text，进程/backend 为闭集 jsonb，recorded_at 为 timestamptz。operation_id/event_id 非空且按 UUID 文本校验；authorization_id 只在相关授权动作非空，hash 非空时校验 64 位小写十六进制；prev_event_hash 仅首事件可空。session 专有成员仅相关事件非空，其他事件显式 null。session 事件与 gate 字段不得只靠自由 reason 字符串关联。
+
+event_kind 闭集：INSTALL、STATE_TRANSITION、SESSION_BEGIN、SESSION_END、SESSION_RECONCILED、REJECTION。result 沿用 APPLIED/REJECTED/UNKNOWN；拒绝记录不是成功状态转移。SESSION_BEGIN/END 的 from/to state 与 epoch 相等；STATE_TRANSITION 的 actual_epoch=expected_epoch+1。CLOSING 事件保留 from OPEN epoch，permit 与 end 只接受该直接关系，不接受“任意相邻 epoch”。
+
+约束候选：成功 SESSION_BEGIN、SESSION_END 各自按 `(incarnation,session_nonce,event_kind)` 唯一；RECONCILED 也必须唯一并与 END 互斥，由锁定 gate 的同事务核验；释放成功的 authorization_id 唯一，拒绝/未知不消费授权。事件 UPDATE/DELETE/TRUNCATE 均拒绝，sequence 不给 APP/recorder/observer；数据库重启造成 sequence 间隙不表示事件遗失，不要求序号连续。hash 链用于损坏检测，不声称抵抗 owner。
+
+所有状态/会话更改与对应 APPLIED 事件在**同一数据库事务**提交；缺事件即不构成终态。DB 时间记录在事务内；外部命令回执独立记“响应未知”，不得反过来决定数据库提交结果。若记录拒绝须新短事务，不在已回滚事务中声称拒绝日志已持久；写拒绝失败单独报告 UNKNOWN。
+
+## 5. 连接、实际数据库权限与窄函数
+
+建议复用 APP `ts_test`；新增逻辑角色别名 `GATE_OWNER/RECORDER/OBSERVER/OPERATOR` 分别拟名 `t18p_gate_owner/t18p_session/t18p_observer/t18p_operator`，最终名字绑定获准资源包。本节是权限候选，不批准创建 DB 角色或修改既有资源。Windows 仍单用户，不创建系统账户。
+
+| 连接类别与实际 SQL 身份 | 允许权限 | 明确拒绝 |
+|---|---|---|
+| 普通 APP：ts_test | 原有 Owner 业务权限；SELECT 两门表；正常事务许可所需只读 SQL | 两控制表直接 INSERT/UPDATE/DELETE/TRUNCATE、sequence、CREATE/替换维护函数、SET ROLE operator/owner/recorder；不持运维凭证 |
+| 根进程专用 APP 记录连接：t18p_session | CONNECT、USAGE platform、仅 EXECUTE `session_begin_v2` / `session_end_v2`；同 backend 跨两个短事务保持 idle | 业务表读写、普通业务许可、CAS/发布、两控制表直接写、SESSION_RECONCILED、release；不得继承 ts_test 权限 |
+| observer：t18p_observer | CONNECT、USAGE 指定 schema；SELECT 门/事件及已列明的兼容/完整性输入；读注册 backend 状态的窄投影 | 一切业务/控制写、session 函数、CREATE/TEMP、recover、探针；读不到关键身份字段即未知 |
+| operator：t18p_operator | 两表 SELECT、gate 条件 UPDATE/初始化 INSERT、events INSERT、相应 sequence USAGE；明确只读完整性目录；操作能力由受控 CLI 再核 | 不授业务 DML；events UPDATE/DELETE/TRUNCATE 不授；不默认给 DB owner/CREATEROLE/跨库角色能力 |
+| NOLOGIN gate owner：t18p_gate_owner | 维护表/函数所有者，供固定函数执行；不可被 APP/recorder/observer SET ROLE | 无可登录凭据，不让其成为通用业务连接 |
+| provision/恢复控制：独立获准身份 | 仅授权资源的创建、精确 DDL/role 安装、APP/recorder LOGIN↔NOLOGIN、pg_restore 阶段 | 不经 open_engine 变普通 APP；不授给 operator 全局 CREATEROLE 来解决关登录；不读/使用旧 admin Secret |
+
+记录连接属于 APP 信任域但权限单独隔离，这不是把普通 APP 连接标一个布尔值。它只能预先在 OPEN 打开；记录 backend 登录后由根进程独占。关闭时 APP 和 RECORDER 均 NOLOGIN，已存在的记录 backend 可完成窄结束，断开则不得重连。会话记录连接不挂普通业务 before-SQL guard，凭 ACL/窄函数限定能力，不提供通用 unguarded engine 工厂。
+
+两函数使用 SECURITY DEFINER（由固定所有者执行的数据库函数），固定安全 search_path、对象全限定、无动态 SQL，PUBLIC 的默认 EXECUTE 撤销，仅向 RECORDER 授 EXECUTE。禁止 PUBLIC/APP 在可搜索 schema CREATE、禁止临时对象遮蔽；函数所有者与部署权限核验进入 V02/V07。begin/end 不接受任意表名、SQL、角色或目标状态；身份取 `session_user`、`pg_backend_pid()` 与当前 backend_start，不能只比较调用方参数；SECURITY DEFINER 内 current_user 是函数 owner，不能误当认证主体。
+
+`session_begin_v2(expected_identity,expected_epoch,previous_evidence,nonce,root_identity)`：锁 gate 行，复核 NONE/CLEAN 与事件、版本/发布/代际及读写间未变；仅 OPEN，写 ACTIVE＋BEGIN。`session_end_v2(expected_identity,start_epoch,nonce,root_identity)`：同认证 backend、同 nonce/根、当前仍原 OPEN 或直接匹配 CLOSING，写 CLEAN/COMPLETED＋END；既有完成则拒绝再次 END，不以重试查结果。不得调用业务许可或在此函数更改 gate 状态/epoch/验证 hash。operator 的 RECONCILED 路径独立，须 CLOSED、验证 hash、原身份及旧写者结束证明；再新授权 release。
+
+observer 的输入包括 workflow.runs/requests/attempts、结果/发布/投递/ack、各 Owner 的版本/Policy/引用/重建输入；以 §8 的显式只读接口目录展开 GRANT，不授 `SELECT ALL TABLES` 或默认未来对象权限。注册 backend 的退出判定须 PID＋backend_start＋DB/cluster；不能只比较 PID/应用名。不显示查询文本/连接串。若系统视图在该身份下遮蔽字段，必须 BLOCKED；资源包可申请仅对 NOLOGIN gate owner 的必要统计读取能力及只返回注册 backend 的窄函数，须先审/授权，不能默认授 observer `pg_monitor` 或 superuser。此权限可行性当前未运行验证。
+
+业务 ts_test 的历史 DB owner 不在本包静默重建；表级 ACL 可拒绝正常 DML，但不承诺阻止其恶意 DDL。须核角色成员、对象 owner、默认 ACL 以及 session_user/current_user；所有业务正例用 APP，记录正例用 RECORDER。用 provision 连接跑绿不算。gate owner 不给 APP 继承，即便同 Windows 用户可读所有凭据，v2 也只承诺受信程序遵守协议。
+
+## 6. 并发次序、调用路径与证据
+
+`maintenance_session.py` 负责生命周期/连接编排及 OS 观察；`maintenance_gate.py` 负责持久 gate、SQL 函数调用、事务许可、状态/授权；`maintenance_io.py` 负责固定锁/创建身份/受限回执读写。不得把 CLI 导入平台模块，不把内存 token 注册表当持久事实。
+
+| 阶段 | 次序与连接 | 必须记录/观察 |
+|---|---|---|
+| 启动观察 | 根持资源生命周期 OS 锁 → observer 只读前次会话/事件与旧根/子进程/backend 退出 → 关闭 observer | 前次终态证明、当前 OPEN 版本/发布关系、真实 OS/SQL 观察；不能用成功响应替代终态 |
+| 开始会话 | 仅 OPEN 打开独立 RECORDER → begin 短事务锁 gate 重核 → ACTIVE/BEGIN 同提交 → 记录连接 idle | start_epoch、实际 backend 身份、nonce、根/代码身份；读后变更拒绝，不把旧观察当冻结事实 |
+| 正常业务 | 生命周期锁在外；每事务 DB shared advisory → 锁后独立 SELECT → Owner 锁/SQL；CAS 同 Connection → CAS OS 锁 → 完整文件生命周期 | 真 READ COMMITTED、实际事务/锁、同资源/nonce；记录连接不占业务屏障，不全 CLI 持 DB shared session 锁 |
+| 开始关闭 | operator 单执行者锁 → 独立短事务 CLOSING/事件持久 → 释放该事务/行锁 → provision 窄阶段 NOLOGIN APP/RECORDER | from_epoch/operation/角色实查；新业务许可拒绝；旧许可同事务可结束 |
+| 排空/窄结束 | operator 不持 DB 独占/CAS 等生命周期锁；APP 组等全部业务提交/文件 finally/子进程结束 → 原 RECORDER end 短事务 → 持久 CLEAN/END → 断记录连接 → 放生命周期锁 | F1：NOLOGIN 后原 backend 结束可达，无新业务准入；连接断开/未知业务副作用不能写正常 CLEAN |
+| 关闭完成 | operator 得生命周期锁 → DB exclusive 屏障 → CAS OS 锁 → 核确切连接/prepared/身份 → CLOSED/事件提交 | backend 已断而 writer 存活时不能 CLOSED；未知连接不按角色整体豁免、不批量 kill |
+| 维护/释放 | CLOSED 后受控 backup/DDL/verify；READY 恢复必要 LOGIN 并核 → OPEN/事件/授权消费同事务 | 不运行 recover/resume/deliver/ack；未知提交只读查 operation，不盲重复 release |
+| 结束响应丢失 | 原响应 UNKNOWN；随后启动仍持生命周期锁，用 observer 读取持久 CLEAN/END 与旧写者退出，begin 原子复核 | F2 三分：未提交→阻断；已提交/响应丢失→证据充分可普通准入；已确认→同样核证据；不制造第二 END |
+
+begin/end 锁 gate 行只在短事务内；close 绝不能持 gate 行锁等生命周期释放。operator 独占屏障不能在 end 之前取得，否则会反向堵塞。observer/RECORDER 的连接 PID 按阶段逐个登记，不按角色整体豁免，也不保留多余 observer 跨越 A `_stop_write`。
+
+业务 guard 在 CLOSING 只接受本次 from OPEN epoch 已获的**同连接/同事务**许可；新事务、savepoint 回滚已丢锁、连接池复用均不能继承 Connection.info。必须核真实 pg_locks/事务身份及 matching 关闭事件。根死亡后不开始新事务/发布阶段，旧文件进程的 finally 仍保持 CAS 锁。锁文件固定在 CAS 外，生命周期/运维/CAS 三把锁用途不同，禁止替换/重建锁路径；重入限定线程/进程，不把 fork 继承句柄当新进程已获许可。
+
+最小实现默认单根进程；必须使用写子进程的测试/命令，在 BEGIN 前预建尚未执行业务的 worker 并登记其 PID/启动时点/执行身份，BEGIN 后不动态增加未登记写者。登记目录作为开始事件所引用的闭集证据，与 root 身份绑定；每个 worker 仍有自身 DB/CAS 许可。结束及下一次启动逐一核退出，不以根进程退出推导全部子进程已退出。需要运行中动态扩展进程树时，先补持久登记协议映射并独审，不临时加通用进程调度器。
+
+审计权威归属：DB 只认同事务的 gate/事件；OS 观察证明进程/锁/文件；Owner 证明业务 Authority 与重建；恢复回执证明实际集合/阶段；测试父进程证明触达故障边界。调用回执只证明调用/传输，不代替任何一项。持久证据充分且原响应丢失，保留两种事实，不把传输 UNKNOWN 覆盖数据库终态。
+
+## 7. 既有代码接入的精确范围与旧 B 处置
+
+P2 的现有路径候选如下，修改仅限资源注入、同事务许可/CAS 和运行会话包装，不改领域算法、Owner 或金融语义：
+
+- 平台/接线：`src/trading_system/platform/database.py`、`src/trading_system/platform/config.py`、`src/trading_system/platform/cas.py`、`src/trading_system/platform/health.py`、`src/trading_system/cli.py`、`src/trading_system/workflow/entrypoint.py`、`src/trading_system/workflow/infrastructure.py`、`migrations/env.py`。
+- CLI：`src/trading_system/accounting_cli.py`、`approval_cli.py`、`execution_cli.py`、`fill_cli.py`、`fill_delivery_cli.py`、`financial_cli.py`、`market_cli.py`、`model_cli.py`、`portfolio_cli.py`、`reevaluation_cli.py`、`replanning_cli.py`、`research_cli.py`、`thesis_cli.py`（后续文件名均在同一 `src/trading_system/` 目录）。包括无 CAS 的 portfolio 命令；名字含 status 的入口按真实副作用分类。
+- Owner 内 CAS 实写：`src/trading_system/approval/infrastructure.py`、`src/trading_system/decision/infrastructure.py`、`src/trading_system/governance/infrastructure.py`、`src/trading_system/model/infrastructure.py`、`src/trading_system/pcr/infrastructure.py`、`src/trading_system/research/infrastructure.py`、`src/trading_system/thesis/infrastructure.py`、`src/trading_system/thesis/valuation_store/infrastructure.py`。其他仅接收 CAS、无 put 的适配器继续通过构造注入受管 CAS；若实查新 put 出现，先补路径映射。
+- provision 边界：`scripts/provision_postgres.py`、`scripts/with_local_env.py`、新 `scripts/bootstrap_personal_maintenance_test.py`。普通脚本不默认创建 v2 环境，不从文件存在推断获准。现有 Windows provision 会执行 icacls，不能原样运行满足本轮禁止 ACL 的约束；未来需另核必要凭据保护/资源授权，未核前不运行。
+
+P4 受影响迁移回归路径精确为：`tests/test_approval_wait_migration.py`、`tests/test_fill_delivery_migration.py`、`tests/test_nonzero_planning_migration.py`、`tests/test_pcr_migration.py`、`tests/test_portfolio_accounting_migration.py`、`tests/test_reevaluation_migration.py`。保留各自历史 revision 断言；新增最终头 F 的断言，不把原 114 改成盲目 116。T18 增量仅两控制表，T20 的业务增量单列。现有 `tests/test_market_integration.py`、`tests/test_local_operator.py` 按组合影响复用，不为形式重复全量。
+
+| 只读复用来源 | 可迁移的实现/案例 | 明确拒绝继承的路径/声明 |
+|---|---|---|
+| 旧 B `release_manifest.py` | 闭集 Pydantic 模型、canonical/combination、实际目录比对、非终态成员检查 | 旧 `TARGET_REVISION=0024`、旧契约默认、空目录当完整、hash 自洽当实际组合、未核历史读取者权限 |
+| 旧 B `maintenance_gate.py` | READ COMMITTED、锁后新 SQL、真实许可锁检查、事件链、一次性授权与签发/消费两处核验 | 整包复制巨型模块；公开任意登记/“注册已通过”；内存 authority 代替持久消费；OPEN 提交前取消/消费；替身 transition 冒充真 PG |
+| 旧 B `guarded_cas.py` / `maintenance_io.py` | 固定资源上下文、同连接 put、OS 锁全 finally、路径/nonce/预算校验；重入/fork 拒绝案例 | 默认 allow、任意 alternative lock/root、父进程锁继承即许可、清理吞原异常、失联仍发布；v2 不移植持续 ACL/S4U 依赖 |
+| 旧 B `release_cli.py` / 0024 | close/verify/release 的阶段经验；两表责任与历史不可删规则 | 将旧角色 owner/宽 schema CREATE/旧 bootstrap 授权原样安装；旧 OPEN 配新资源；假定旧 0024 已部署；旧资源借用 |
+| 旧 B tests | `test_t18b_manifest.py`、`test_t18b_gate.py`、`test_t18b_process.py` 的适用反例和 A 不放宽案例 | 原 114 passed/41 skipped 当新通过；无限假流/未达边界的异常当正证；脏 SHA 标 clean；transition 替身支撑释放/提交矩阵 |
+| 本树 T18-A | `recovery.py/contracts.py` 的原生 archive、引用闭包、schema/稳定内容/序列/权限、Owner rebuild；`tests/test_t18a_contracts.py`、`tests/test_t18a_backup_restore.py`、`tests/test_t18a_process_recovery.py` | 改 A 全局 profile/revision/根/端口/摘要；A finally 撤销 v2 外层控制；A PASS 推出 v2 已恢复 |
+
+原 B 在 `2170d90…` 两轴 FAIL，后续静态修复和 `689c0d4` 局部证据仍不是完整独立通过。尤其 B03–B06、B10–B12 的真实并发/故障/恢复链继续有缺口；任何搬用代码须记录源 SHA＋实际差异、按 V 项重新取证。R1 的 F1 排空死锁和 R2 的 F2 丢响应判定也不得在实现中回归。本文不裁定旧实现的新漏洞、不复现利用、不覆盖旧红证据。
+
+## 8. 联合恢复接口与版本目录
+
+当前 A 接口为 `backup(run_dir,set_id,...)`、`restore(run_dir,set_id,case_id,...)`、`verify(run_dir,set_id,case_id,...)`，返回原版本文档；其内部 `reference_closure`、`validate_cas_contents`、`owner_rebuild`、`validate_owner_history` 是复用点，现有 A 的外部 API/默认语义不变。P3 只增加闭集个人 profile 适配，不让 env/path/dict 成为任意恢复能力。
+
+候选 v2 内部接口为 `backup_personal(context,set_id)`、`restore_personal(context,set_id,target_admission)`、`verify_personal(context,set_id,target_admission)`，放现有 recovery.py；context 是经过创建链、角色、版本、预算与 CLOSED/operation 核验的不可任意构造能力，含已核连接/协调锁和精确 profile。CLI 不接收 caller supplied PASS；读取同一 operation 的实际回执。正常恢复 API 不含 recover/resume/delivery/ack，故障边界只在测试 worker。
+
+| 文档/版本 | 来源与兼容规则 | 支持状态 |
+|---|---|---|
+| `t18a.recovery-set@1`、`t18a.creation-intent@1`、`t18a.creation@1`、`t18a.restore-receipt@1`、`t18a.verify-receipt@1` | 原 A，固定 0023/profile；原摘要与原字节不加默认字段 | 仅继承 A 原限定证据，不扩大 |
+| `t18.personal-maintenance@2` / `t18.personal-release@2` | 固定契约；运行组合含最终迁移链 F、T20 等实际组件 | 静态契约已过 R3；实现 NOTRUN |
+| `t18p.recovery-profile@1` | 新的闭集资源/profile：批准根/端口/预算/角色、source/target 支持目录、协作式锁语义 | 候选，未获准具体实例；不映射旧 B 资源 |
+| `t18p.recovery-set@1`、`t18p.creation@1`、`t18p.restore-receipt@1`、`t18p.verify-receipt@1` | 建议新 DTO 分支，复用字段算法但显式含 gate_contract/profile/迁移链 hash/Authority 目录版本/协调证据；版本结构由 P3 独审 | NOT_IMPLEMENTED；不能以读取 A JSON 后补字段冒充新集合 |
+| `t18p.recovery-compatibility@1` | 独立 sidecar 引用原集合 hash/code/source/schema、目标 F/新代际与实际验证；不改原集合 | 候选；仅有完整真实链才可签发 |
+
+支持目录逐项记录：source schema/代码/Authority 目录版本、backup adapter 版本、target 初始 empty 资格、restore 后原 schema、随后受控迁移到 F、工具链、gate 版本/代际和新核验。empty→F 不需要数据备份，仅在确实无 Authority 时；0023→F 必须有匹配资源和静止边界的预备份。F→clean F 需要新 adapter 的真恢复正例；不支持时明确 BLOCKED，而非把 0023 的演练当 F 的备份能力。含 T20 Authority 的集合必须增加其精确引用/Owner 重建目录，不知道结构就拒绝，不能只验 T18 两表。
+
+backup 全程持 v2 外层协调，A helper 不能释放他人持有的锁/撤销运维控制；A 默认 ACL 分支继续原契约，新 profile 不调用其持续 OS 隔离作为 v2 必备证据。数据库 dump/copy、完整 CAS 及引用闭包来自同一静止边界。restore 只进合法新空目标，单事务、遇错终止，角色定义先按获准目录准备；不可忽略原 archive 角色引用错误。
+
+恢复后原 gate/事件按恢复事实保留，旧 OPEN 不授新资源权限。先由外部 intent/NOLOGIN/协调锁阻断，独立验证原集合，再通过显式新代际配对的受控迁移建立新资源 CLOSED；记录旧→新身份及重建证据，不覆写旧业务事实或复用授权。两表原事件历史的表示/序号如何保存必须在 P3 给出明确恢复映射并审查；未形成可验证映射前不接受该版本恢复目标。永久丢失的 Authority 不由“新 incarnation”掩盖。
+
+版本引用无环：Release 引用 RecoverySet hash；独立验证引用二者；gate/release 授权引用验证 hash。Manifest 的实际采集目录包含代码/tree/dirty、schema+完整迁移链、contracts、workflows/capabilities、prompts、routing、policy refs、非秘密 config、资源、toolchain/lockfile；所有目录与实际加载实现比较。新字段未知/未核不 N/A，不保存连接串、秘密值或其 hash。
+
+## 9. V01–V14 逐项测试与最小资源门
+
+所有新 V 项当前 **NOTRUN**。各文件负责的断言如下；单元替身与真 PG/进程结果分开，不能将不同 SHA 的成功相加。
+
+| 项 | 路径及分包 | 必须证明 | 最小条件 |
+|---|---|---|---|
+| V01 | P0 `test_t18p_contracts.py` / `test_t18p_manifest.py` | canonical/hash、闭集/版本/秘密/N/A；P2 真组合补实际目录核验 | 纯内存先行；实际组合需获准 observer |
+| V02 | P1 `test_t18p_schema.py`；P3 `test_t18p_recovery.py` | empty/previous→F、默认 CLOSED、两表/函数/ACL、真实 APP 与 provision 分离、历史语义 | 单头 F＋获准专用 source；完整恢复另需新空 target |
+| V03 | P2 `test_t18p_gate.py` / `test_t18p_process.py` | 真事务 barrier、锁后新快照、旧许可完成、新许可拒绝、savepoint/跨连接拒绝 | 一个专用 PG、多独立 backend；不必第二集群 |
+| V04 | P2 同上＋`test_t18p_locks.py` | CLI 预上传、Owner 同连接、全 finally、关闭竞争无死锁 | 一个专用 PG＋CAS，多进程可观察边界 |
+| V05 | P2 `test_t18p_process.py` | backend 失效而 writer 活着，CLOSED 必须等待文件锁/清理 | 专用 PG，父进程仅终止核身份的自有测试 backend/worker |
+| V06 | P2/P3 `test_t18p_process.py` | 契约 §6 全崩溃矩阵，初装/DDL/维护/响应两侧 | 自有新资源、边界标记；失败不可复位冒称新空 |
+| V07 | P1/P2 `test_t18p_schema.py` / `test_t18p_session.py` | 各实际角色权限、错身份/缺门/旧资源/prepared/未知写者目标拒绝，错误资源零副作用 | 真 APP/RECORDER/observer/operator 连接；负例用新合成身份，不触碰旧资源 |
+| V08 | P2/P3 `test_t18p_gate.py` / `test_t18p_recovery.py` | WAITING/RUNNING/未知提交/未complete/未ack 原事实，非终态不隐式推进 | 正式 Owner 合成建样；不手写 Fill/Ledger/State |
+| V09 | P0 `test_t18p_manifest.py`；P2 `test_t18p_gate.py` | 非终态所有成员/Owner 版本及兼容缺项拒绝 | 先纯目录；真实历史对应源资源再补 |
+| V10 | P3 `test_t18p_recovery.py`＋原 A 三套件适用回归 | DB+CAS→真空目标→完整性/Owner rebuild→独立验证；A 默认未放宽、不支持 F 拒绝 | 至少 source＋一个合格新空 target，需物理独立性/介质证据另列 |
+| V11 | P2 `test_t18p_gate.py` / `test_t18p_process.py` | 授权错绑/重放/过期、权限恢复中断、OPEN 前后事务/丢响应真结果 | 专用 PG＋真实角色；不能 monkeypatch transition 代替提交 |
+| V12 | P1 `test_t18p_session.py`；P2 `test_t18p_process.py` | NOLOGIN 后原 backend 窄 END；三种结束结果；observer 启动重核/BEGIN 原子复核、重复 END/错身份/残留写者拒绝；release 无业务效果 | 专用 PG＋生命周期/CAS 锁、根/子进程及 observer 身份可核 |
+| V13 | P0 contracts/locks；P1 support；P3 recovery | 链接/身份/预算先拒绝、Secret 不外泄、原错误＋清理错误保留；不承诺硬配额/同用户强隔离 | 受批准 scratch/容量；任何 runtime 写前有具体授权 |
+| V14 | P4 architecture/现有迁移回归与标准 CI | 确切 head、单头 F、DEV/A 不放宽、Windows 实测与 Linux 适用分支分列 | 现有批准标准 runner；无 CI 便记 NOTRUN，不能借旧 main 绿 |
+
+`tests/t18p_support.py` 只接收已批准的资源计划；不会默认 provision 或 import 时创建目录/启动 PG。`tests/t18p_worker.py` 仅有闭集测试动作与父进程校验的边界，不在 runtime 放产品实现。只终止能证明属于该轮的新 worker/backend，不对未知会话批量 terminate；失败现场保留。
+
+每个实际运行保留契约/映射/代码 SHA、dirty、完整迁移链与目录 hash、命令/起止/exit、operation/epoch/nonce、实际 SQL 身份和角色权限、cluster/DB/CAS/进程身份、触达边界及预期错误、批前后容量、原日志/证据 hash、fresh/reused/notrun。机密载体不进入 Git，日志只输出非秘密身份。原调用的“响应未知”单列；父进程与 observer 的持久查询是不同证据来源。
+
+## 10. 资源资格、可先行项与当前阻塞
+
+本轮只读源码/文档/Git 对象，没有扫描凭证、连接/启动 PG 或核准任何目标。原 B 8/8 集群、2 live、63281/63282、6 GiB/5 GiB 属历史授权边界，**本映射不继承为新的可用额度，也不重置累计值**；旧资源不接管。当前所有候选 source/target、端口、目录、DB 角色、介质和可用空间为 UNQUALIFIED。
+
+P0 纯契约可不依赖运行数据库；实际 OS 锁文件测试仍需经批准的外部 scratch 及字节预算，不能顺手用系统 Temp 绕过限制。P1/P2 真 PG 最少一个全新专用 TEST source＋CAS、必要分离 DB 角色、多个 backend/worker；P3 真恢复最少再有一个明确获准且从未承载应用对象的新空 target＋新 CAS。source/target 串行使用可减少并发，但不把不同 DB 名冒充不同合法资源身份。
+
+最低资源申请须列：新根/精确端口及冲突处理、创建证明、source/target revision 与角色、OS 普通用户可用工具链、Secret 保护方式、DB/CAS/archive/WAL/日志及失败残留保守预算、累计集群数/并发/停止线、实际盘余量和独立介质。禁止先创建后补授权。若现有工具必须 ACL 或提升权限才能保护凭据，则报告具体必要差异，不暗中运行原 provision。预算未知不能用压缩 dump 大小估算全部空间；无硬配额不承诺增长硬界。失败目标不清理/重置，额外目标也须在预算和创建数授权内。
+
+当前最多三个阻塞/未决：
+
+1. **本映射尚待独立审查。** 特别是 RECORDER 窄函数/observer backend 可见性、两表约束及权限候选；契约 R3 PASS 不覆盖本映射或未来 SQL。无必要设计阻塞后，P0 才可作为最小编码包接续。
+2. **T20 合流的具体 H/R18/F 尚未固定。** 不需要用户选择任意编号；由总调度与各迁移唯一作者核对实际候选后冻结单头链，P1 DDL 受此门约束，P0 不受影响。恢复后门历史保存/新代际配对的具体 SQL 映射属于 P3 必审项。
+3. **真实 PG/恢复资源及角色权限可行性未核准。** 真 PG 与 V10 BLOCKED；只读文件证据不使目标合格。需要资源时提交最小具体申请，期间可继续已审 P0 和独立无资源工作；不请求重复采用既定单用户方向。
+
+本轮新增可用成果是一份能分包编码/审核的精确实施映射，没有新增运行能力。实际自检与提交 SHA 由交付回执报告；代码/DDL/测试/恢复/CI 全部未运行，未远端写入。耗时、token、实际费用无完整计量，UNKNOWN；未调用付费业务服务。下一个可见成果为绑定本映射完整 SHA 的独审结果及获准 P0；T18-C/D、PROD 与 T19 正式依赖解除仍待各自门槛。
