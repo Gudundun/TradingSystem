@@ -56,7 +56,7 @@
 
 APP 只能读门、写各自 Owner 数据，不拥有门状态/授权消费能力，不继承 operator/provision 凭证。observer 真只读。operator 管理门、窄迁移及一次性解除；provision 仅在已授权的目标创建/角色准备阶段使用，不能成为普通 APP 工厂默认身份。所有正常 engine/CAS 构造点纳管；`workflow-status` 若会 recover、health 若会写探针，均作为写入口。
 
-§5.1 的正常会话开始/结束通过窄 gate 记录接口申请，APP 不直接 UPDATE 控制表；该接口只能在既有 OPEN 和精确资源/生命周期锁/nonce/进程条件下进行 NONE/CLEAN→ACTIVE 或本会话 ACTIVE→CLEAN/COMPLETED，不能改 state/epoch/release/验证摘要、进行 RECONCILED 或消费释放授权。其身份与权限在实施映射中独立验证；不能为此向 APP 发 operator 凭证。异常处置及 release 始终只由 operator 进行。
+§5.1 的会话开始与结束通过同一条预先认证、专用于会话记录的 APP 连接调用窄 gate 接口。APP 不直接 UPDATE 控制表。开始 NONE/CLEAN→ACTIVE 仅允许在 OPEN；结束仅允许在原 OPEN 或本会话匹配的 CLOSING 中将 ACTIVE→CLEAN/COMPLETED。连接不能取得新业务许可、执行发布、变更 state/epoch/release/验证摘要、进行 RECONCILED 或消费释放授权。其实际 SQL 身份与权限在实施映射中独立验证；异常处置及 release 始终只由 operator 进行。
 
 APP 验收须使用真实 APP 凭证，分别核实际 SQL 身份、角色成员、门写入拒绝与业务准入；不能用 provision 连接把业务正例跑绿。bootstrap/restore/verify 同样核各自真实身份。现有 `ts_test` 的 DB owner 历史不在本文静默改造；若该角色可改变 schema/对象，本版本仅声称防应用误用，必须记录该限制，不声称对恶意 owner 强制隔离。
 
@@ -72,7 +72,7 @@ APP 验收须使用真实 APP 凭证，分别核实际 SQL 身份、角色成员
 
 CAS 每次写：同一许可 Connection → 固定 CAS 控制锁文件的 OS 独占锁 → 再核连接及上下文 → 首次 mkdir/临时写/fsync/发布/校验/finally 清理 → 释放 OS 锁 → 结束许可事务。Owner 事务内不得另开连接；CLI 预上传使用独立短许可事务；不可用整条 CLI 的 DB 共享 session 锁造成后续维护死锁。backend 消失但文件进程仍活时，OS 锁必须阻止维护宣称 CLOSED；不得以 DB 已排空推定文件结束。
 
-运维单执行者先取得 operator 控制锁；短事务提交 `CLOSING`＋事件，再关闭所有已登记 APP 登录，核 SET ROLE 关系及现有会话/事务/prepared transaction，然后按 DB 独占屏障 → CAS OS 写锁顺序排空。屏障使用已核 operator 连接，不另开会与自己冲突的连接。若有未知写者/失联进程/超时，保持 CLOSING/BLOCKED，不批量 kill。
+运维单执行者先取得 operator 控制锁；短事务提交 `CLOSING`＋事件，再关闭所有已登记 APP 登录，核 SET ROLE 关系及现有会话/事务/prepared transaction。已登记的会话记录连接属于排空中的已知参与者，允许按 §5.1 完成并退出。依 §5.1 等生命周期释放和应用组退出，再按 DB 独占屏障 → CAS OS 写锁顺序确认排空。屏障使用已核 operator 连接，不另开会与自己冲突的连接。若有未知写者/失联进程/超时，保持 CLOSING/BLOCKED，不批量 kill。
 
 在排空、角色拒写、身份、DB/CAS 屏障同时有效时提交 `CLOSED`＋事件，这才是关闭完成点。关机、复制原件、运行备份/迁移等离线处理必须发生在该持久提交之后；只停止 GUI、仅 NOLOGIN、仅写文件标记均不成立。关闭提交未知时先只读查询，不进入离线处理。自然断电无法预先关闭，按 §6 异常恢复处理，不能追认“已安全关闭”。
 
@@ -85,14 +85,14 @@ CAS 每次写：同一许可 Connection → 固定 CAS 控制锁文件的 OS 独
 为避免“OPEN 已提交，应用随后硬退出，下一次自动接着跑”，v2 在同一 gate/事件中增加最小运行会话语义，不新增表或调度框架：
 
 1. 每个顶层可写应用命令组取得独占的本资源生命周期 OS 锁；同一时刻只允许一个命令组，组内子进程仍各自使用上述事务/CAS 守卫。该限制是当前个人使用最小范围，不能据此取消并发故障测试。
-2. 首次副作用前，短事务写入持久 `runtime_session={nonce, root_process_identity, state:ACTIVE}` 与开始事件。必须从“无未完成会话”条件更新；历史 ACTIVE/未知不能被新进程继承、覆盖或因 lease 超时视为干净。许可同时匹配当前 ACTIVE nonce、实际进程组与存活根进程；根身份不明/已退出，禁止开始新事务或新 CAS 发布。
-3. 正常结束先等全部组内写者、事务、文件 finally 完成，再原子记录 `CLEAN`＋结束事件，最后释放生命周期锁。不能先标 CLEAN 再等子进程。正常退出仅结束本次命令，不自动恢复别的任务。
+2. 根进程持生命周期锁，在 OPEN 时打开本资源的专用 APP 会话记录连接。首次业务副作用前，用该连接的短事务写入持久 ACTIVE 与开始事件，绑定 nonce、根进程实际身份、开始时 OPEN epoch、资源代际及该认证 backend 身份。连接由根进程独占，存活至正常结束；两个短事务之间保持 idle 且无业务事务、DB 屏障或 CAS 锁。开始必须从无未完成会话条件更新；历史 ACTIVE/未知不继承、不覆盖。业务许可同时匹配当前 ACTIVE nonce、实际进程组与存活根进程。
+3. 正常结束先等全部组内写者、事务、文件 finally 完成，根进程仍持生命周期锁，并用原有已认证连接原子记录 `CLEAN/COMPLETED`＋结束事件。门行条件更新核对相同代际、nonce、实际根身份、backend 及原 OPEN epoch。允许当前仍为该 OPEN epoch，或当前为由该 epoch 直接进入的 CLOSING，并核对匹配的关闭事件与当前 epoch。该短事务只记录本会话结束。NOLOGIN 后只使用原 backend，不重连、不借用他人连接。确认提交后关闭记录连接，再释放生命周期锁。连接失效或提交无法确认时按未知退出处理，保留持久事实，由 operator 只读核对；禁止覆盖 ACTIVE 或声称正常完成。
 4. 硬退出可能留下原始门行 OPEN，但 ACTIVE 未完成标记仍在；这时**有效准入为 CLOSED/BLOCKED**，不是可用 OPEN。新的 APP 进程只读拒绝，无权抹去标记。operator 重新取得锁、确认旧进程组与 backend 均结束，先持久关闭再完整核验；CLEAN/ACTIVE 字段不成为第二个开门权威。
 5. 活着的旧文件进程继续持 OS 锁时，新的 close 不能完成；仅允许结束其已登记清理，不允许启动新的业务阶段。未知子进程不由自动重派发解决。正常应用不能脱离登记进程组启动后台写者。
 
-`runtime_session` 为闭集对象 `{nonce, root_process_identity, state, outcome, verification_hash}`：state 仅 NONE/ACTIVE/CLEAN，NONE 只用于初始安装；ACTIVE 必须有新 nonce 和根进程 PID/启动时点/执行身份，不能覆盖另一个 ACTIVE；正常 CLEAN 的 outcome 为 COMPLETED。异常 ACTIVE 只能由 operator 在持久关闭、旧写者确认结束、DB/CAS/Owner/在途核验完成后条件更新为 CLEAN/outcome=RECONCILED，并引用验证 hash 及追加异常处置事件；这是“异常已解释”，不把历史标成正常完成，也不改变业务 Attempt/未知提交。其后仍需新的显式 release 授权。所有会话更新核同一代际/epoch/nonce并同事务写事件；nonce 不跨运行复用。
+`runtime_session` 为闭集对象 `{nonce, root_process_identity, backend_identity, start_epoch, state, outcome, verification_hash}`：state 仅 NONE/ACTIVE/CLEAN，NONE 只用于初始安装；ACTIVE 必须有新 nonce 和根进程 PID/启动时点/执行身份，不能覆盖另一个 ACTIVE；正常 CLEAN 的 outcome 为 COMPLETED。异常 ACTIVE 只能由 operator 在持久关闭、旧写者确认结束、DB/CAS/Owner/在途核验完成后条件更新为 CLEAN/outcome=RECONCILED，并引用验证 hash 及追加异常处置事件；这是“异常已解释”，不把历史标成正常完成，也不改变业务 Attempt/未知提交。其后仍需新的显式 release 授权。所有会话更新核同一代际/epoch/nonce并同事务写事件；nonce 不跨运行复用。
 
-生命周期锁是独立于 CAS 写锁的单命令组串行锁。operator 先持久 CLOSING，**不持 DB 独占屏障或 CAS 锁等待生命周期锁**，确认应用组退出后才按 DB→CAS 屏障顺序完成关闭；应用不能等 operator 同时持有的反向锁。只读查状态不取得生命周期写锁。会话字段只补足 OPEN 后硬退出的持久证据，不代替既有门/epoch/DB 许可；两表字段/约束的具体 DDL 属实施映射，不得改上述语义。不能拿内存变量、进程锁自动释放或 PID 存在作为替代。无法可靠证明这些条件时保持阻塞，不能删去此项来声称默认关闭。
+生命周期锁是独立于 CAS 写锁的单命令组串行锁。operator 先持久 CLOSING，**释放记录 CLOSING 的事务与行锁，不持 DB 独占屏障或 CAS 锁等待生命周期锁**，确认应用组退出后才按 DB→CAS 屏障顺序完成关闭；应用不能等 operator 同时持有的反向锁。只读查状态不取得生命周期写锁。会话字段只补足 OPEN 后硬退出的持久证据，不代替既有门/epoch/DB 许可；两表字段/约束的具体 DDL 属实施映射，不得改上述语义。不能拿内存变量、进程锁自动释放或 PID 存在作为替代。无法可靠证明这些条件时保持阻塞，不能删去此项来声称默认关闭。
 
 ## 6. 崩溃与释放边界矩阵
 
@@ -102,7 +102,7 @@ CAS 每次写：同一许可 Connection → 固定 CAS 控制锁文件的 OS 独
 |---|---|---|
 | 首次 bootstrap 表不存在/intent 未完成 | 外部安装 intent 或未登记资源 | 无表一律拒绝 APP；核创建链与授权后继续，不自动建表 |
 | CLOSING 提交之前退出 | 旧 OPEN 或未知、未完成运行会话 | 不能声称关闭；新 APP 拒绝脏会话，operator 先持久闭门 |
-| CLOSING 已提交、旧许可仍工作 | CLOSING | 拒绝新许可；旧事务可结束；DB＋CAS 尚未排空不得备份/DDL |
+| CLOSING 已提交、旧许可仍工作 | CLOSING | 拒绝新许可；旧事务和文件清理完成后，既有 APP 记录连接可提交匹配的 CLEAN/COMPLETED 并退出；DB＋CAS 尚未排空不得备份/DDL |
 | backend 断开而文件进程存活 | 非 OPEN / ACTIVE、CAS 锁仍被占用 | 等实际写者退出及核验；不因 DB 锁释放宣称 CLOSED |
 | CLOSED 已提交、离线处理之前/期间退出 | CLOSED、NOLOGIN 保留，OS 锁可能释放 | 不承诺持续 OS 拒写；接续重取锁、核字节/引用及原件集合 |
 | DB dump/CAS copy/completion 发布前退出 | 非 OPEN、不完整 RecoverySet | 不发布完成标志、不作为可恢复备份；原现场保留 |
@@ -169,8 +169,8 @@ CAS 每次写：同一许可 Connection → 固定 CAS 控制锁文件的 OS 独
 |---|---|---|
 | B01 | 离线部分；实际组合部分/NOTRUN | V01 保留完整清单；真实加载目录、未知/N/A/缺项拒绝、canonical/hash/秘密边界 |
 | B02 | 安装与完整恢复链未补齐 | V02 两条明确迁移路径、初始 CLOSED/版本、APP/provision 实际身份与历史语义/序列/权限/CAS 保持 |
-| B03 | PG 拒绝部分；并发正例 NOTRUN | V03 真 READ COMMITTED 事务：旧许可完成、新事务拒绝、锁后新 SQL、跨事务/连接拒绝 |
-| B04 | 结构及局部测试；真实竞争未完成 | V04 CLI 预上传、Owner 同连接 put、全 finally 与关闭竞争；无自死锁 |
+| B03 | PG 拒绝部分；并发正例 NOTRUN | V03 真 READ COMMITTED 事务：旧许可完成、新业务事务拒绝、锁后新 SQL、跨事务/连接拒绝，与已有记录连接的窄结束操作相互独立 |
+| B04 | 结构及局部测试；真实竞争未完成 | V04 CLI 预上传、Owner 同连接 put、全 finally 与关闭竞争，先清理再记录 CLEAN；无自死锁 |
 | B05 | 精确故障窗口 NOTRUN | V05 backend 已断而文件进程仍活，OS 锁阻止 CLOSED；根进程/子进程异常不产生新写阶段 |
 | B06 | 硬退出矩阵 NOTRUN；持续隔离缺失 | V06 按 §6 全矩阵验证持久非 OPEN/脏会话默认拒绝；持续 OS 拒写是**明确降低**，旧 FAIL/NOTRUN 不改 N/A |
 | B07 | 部分 PG 拒绝；完整矩阵 NOTRUN | V07 未知/prepared/旧写者、错 DB/CAS/nonce/契约、APP 改门等在目标副作用前拒绝 |
@@ -178,7 +178,7 @@ CAS 每次写：同一许可 Connection → 固定 CAS 控制锁文件的 OS 独
 | B09 | 成员检查修复；完整 PG 部分/NOTRUN | V09 真实非终态完整成员与 Owner 版本目录；缺项/未知拒绝，检查本身无业务副作用 |
 | B10 | 新空目标整链/持续隔离未完成 | V10 真实联合恢复、合法目标预拒绝、0023/0024/v2 支持目录、A 默认不放宽；v2 协作式隔离单列 |
 | B11 | issuer/check 离线；真实释放矩阵 NOTRUN | V11 实际 principal/epoch/代际/hash/有效期/一次性授权；§6 OPEN 前后、回滚、消费及丢响应全真 PG/进程 |
-| B12 | 静态/只读部分；真实释放未补 | V12 release/status 不产生 claim/recover/delivery/ack/授权；运行会话 CLEAN/ACTIVE 正常与故障边界 |
+| B12 | 静态/只读部分；真实释放未补 | V12 release/status 不产生 claim/recover/delivery/ack/授权；运行会话 CLEAN/ACTIVE 正常与故障边界；活动命令组遇正常 close，真实 NOLOGIN 后原连接仍能完成窄记录，维护随后提交 CLOSED。错 epoch/nonce/backend、记录连接丢失及重复尝试均不得确认第二个结束或获得新业务准入 |
 | B13 | 边界部分；持续权限未验/非硬配额 | V13 资源资格/预算、秘密卫生、链接/身份预拒绝；不作同用户强隔离及硬配额声明 |
 | B14 | 本地固定 SHA；DEV/Linux 等 NOTRUN | V14 固定候选静态/架构、受影响回归、A 不放宽、Windows 真进程；Linux 适用分支与 exact-head CI 分别记录 |
 
