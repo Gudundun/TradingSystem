@@ -55,3 +55,9 @@ system monitoring-status --producer-registry <producer.json> --run-id <Main-run>
 | 独立验收／CI | 本实现固定候选尚未独审；没有 Push／PR，exact-head CI、Premerge、Ready、Merge 均未建立。T15 PostgreSQL 回归、T18-A 联合备份恢复需标准 CI 实跑。 |
 
 实际耗时、Token 和费用没有完整可靠计量，均为 UNKNOWN；未调用付费 provider 或使用真实输入。最多三个主要限制：真实 PostgreSQL 动态证明仍缺；固定候选两轴独审和 exact-head CI 仍缺；T18-A 恢复仍只支持 0023，不能将其历史通过外推为 T20 0024 恢复通过。下一个可见成果应是最终 SHA 的独立审查及标准 CI 回执，本写入任务到此收尾，不自动启动下游票或远端操作。
+
+## R1 实现审核与最小修订
+
+固定 `2066ef6807c56a03ad7d89e52d4e81437885b7d9` 的独立 Standards／Spec 均 FAIL，指向同一 P2。Market Owner 将 PostgreSQL 的原件可得时刻直接按会话时区序列化，历史快照在换时区后因此误判为完整性错误。修订只在正式重读时核对同一时刻并保留原发布时的字符串，继续核对完整内容、摘要、object ID 与发布记录。冻结、落库与原有历史无需重写。既有失败保持历史记录。
+
+本地全库 Ruff／格式／mypy 通过，定向 170 项测试通过。15 项 Market/T20 PostgreSQL 读取、并发恢复与迁移用例收集完成，包括 UTC→Asia/Shanghai 与反向两项新增 Market 读取回归；真实 PG 未运行。新候选以 Git 实际 HEAD 为准，继续独审与精确 CI。

@@ -412,6 +412,17 @@ class MarketCapability:
         content = row["content"]
         command = FreezeMarket.model_validate(content["input"])
         expected = self._freeze_content(c, command, row["created_at"])
+        # timestamptz preserves the instant; the driver renders it in the reader's
+        # session zone. Preserve each published spelling only after proving the instant.
+        try:
+            for rebuilt, stored in zip(expected["members"], content["members"], strict=True):
+                recorded = datetime.fromisoformat(stored["system_available_at"])
+                actual = datetime.fromisoformat(rebuilt["system_available_at"])
+                if recorded.utcoffset() is None or recorded != actual:
+                    raise ValueError("Market member availability changed")
+                rebuilt["system_available_at"] = stored["system_available_at"]
+        except (KeyError, TypeError, ValueError) as exc:
+            raise IntegrityError("MarketSnapshot replay mismatch") from exc
         if (
             row["version"] != 1
             or row["owner"] != "de"
