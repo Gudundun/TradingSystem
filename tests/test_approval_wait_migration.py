@@ -7,6 +7,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, text
 
+from tests.learning_migration_support import LEARNING_TABLES
 from tests.t20_schema import ADDITIONS as T20_ADDITIONS
 from tests.test_approval_integration import Harness
 from tests.test_market_integration import migrate
@@ -21,6 +22,7 @@ pytestmark = pytest.mark.integration
 ADDITIONS = {("approval", "wait_requests"), ("approval", "wait_closures")}
 
 ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
+ADDITIONS |= LEARNING_TABLES
 
 
 ADDITIONS |= T20_ADDITIONS
@@ -101,7 +103,7 @@ def test_110_table_schema_rows_history_reentry_health(monkeypatch: pytest.Monkey
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 120
+                assert len(tables) == 125
                 for schema, name in ADDITIONS:
                     assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (

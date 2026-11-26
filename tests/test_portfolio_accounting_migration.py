@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 from sqlalchemy import Connection, text
 
+from tests.learning_migration_support import LEARNING_TABLES
 from tests.t17c_support import cluster, migrate
 from tests.t20_schema import ADDITIONS as T20_ADDITIONS
 from tests.test_research_integration import ResearchHarness
@@ -27,6 +28,7 @@ ADDITIONS.add(("portfolio", "planning_snapshots"))
 ADDITIONS |= {("approval", "wait_requests"), ("approval", "wait_closures")}
 
 ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
+ADDITIONS |= LEARNING_TABLES
 
 
 ADDITIONS |= T20_ADDITIONS
@@ -119,7 +121,7 @@ def test_t15_complete_schema_rowhash_positive_fill_reentry_health(
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 120
+                assert len(tables) == 125
                 for schema, name in ADDITIONS:
                     assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (
