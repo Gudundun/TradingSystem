@@ -284,6 +284,90 @@ def test_stale_conflict_cannot_replace_waiting(same_input: bool) -> None:
     recover.assert_not_called()
 
 
+@pytest.mark.parametrize("phase", ["lookup", "submit", "lookup-error", None])
+@pytest.mark.parametrize("concurrent_tick", [False, True], ids=["new-disposition", "new-tick"])
+def test_frozen_intent_rechecks_before_submit_and_after_reply(
+    phase: str | None, concurrent_tick: bool
+) -> None:
+    scheduler, store = setup()
+    command = {"trigger_ref": {"object_id": "test-trigger"}}
+    budget = ExecutionPolicy(1, 60, 15, 0)
+    deadline = AT + timedelta(hours=1)
+    tick = {
+        "kind": "TICK",
+        "event_id": 20,
+        "logical_date": None,
+        "payload": {"tick_at": AT.isoformat()},
+    }
+    events = [
+        tick,
+        {
+            "kind": "INTENT",
+            "event_id": 21,
+            "logical_date": OPEN,
+            "payload": {
+                "command": command,
+                "budget": asdict(budget),
+                "admit_before": deadline.isoformat(),
+            },
+        },
+    ]
+    store.events.return_value = events
+
+    def advance_schedule() -> None:
+        events.append(
+            {**tick, "event_id": 22}
+            if concurrent_tick
+            else {
+                "kind": "DISPOSITION",
+                "event_id": 22,
+                "logical_date": OPEN,
+                "payload": {"status": "WAITING", "run_id": "existing-run"},
+            }
+        )
+
+    def lookup(*args: object) -> IntakeLookup:
+        if phase in {"lookup", "lookup-error"}:
+            advance_schedule()
+        if phase == "lookup-error":
+            raise OSError("evidence temporarily unavailable")
+        return IntakeLookup(None, AT)
+
+    def submit(*args: object, **kwargs: object) -> str:
+        if phase == "submit":
+            advance_schedule()
+        return "existing-run"
+
+    period = ScheduledPeriod("due", OPEN, "OPEN", AT, deadline, deadline)
+    with (
+        patch.object(scheduler, "_verify_item", return_value=("test-trigger", deadline)),
+        patch.object(scheduler.main, "lookup", side_effect=lookup),
+        patch.object(scheduler.main, "submit", side_effect=submit) as submit_call,
+        patch.object(
+            scheduler.main,
+            "recover_scheduled",
+            return_value={
+                "decision_workflow": None,
+                "workflow": {"state": "WAITING"},
+                "business_completed": False,
+            },
+        ) as recover,
+    ):
+        result = scheduler._process(definition(), period, AT, None, budget, 1, None, 20)
+
+    if phase in {"lookup", "lookup-error"}:
+        submit_call.assert_not_called()
+    else:
+        submit_call.assert_called_once_with(command, budget, admit_before=deadline)
+    if phase is None:
+        recover.assert_called_once_with("existing-run", command, budget, 1)
+        assert result["status"] == "WAITING"
+    else:
+        recover.assert_not_called()
+        store.append.assert_not_called()
+        assert result["reason"] == "RECHECK_REQUIRED"
+
+
 def test_escaped_secret_is_checked_before_persistence() -> None:
     scheduler, store = setup()
     with pytest.raises(ValueError, match="Sensitive scheduling content refused"):

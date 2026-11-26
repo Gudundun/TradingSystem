@@ -719,7 +719,13 @@ class Scheduler:
                 and previous["kind"] == "CLAIM"
                 and (lookup is None or lookup.run_id != previous["payload"]["run_id"])
             ):
-                return self._result(definition, period, "BLOCKED", reason="CLAIMED_RUN_UNCONFIRMED")
+                return self._result(
+                    definition,
+                    period,
+                    "BLOCKED",
+                    reason="CLAIMED_RUN_UNCONFIRMED",
+                    write_guard=observed_guard,
+                )
             if lookup is not None and lookup.run_id is not None and command is not None:
                 assert verified is not None
                 if (
@@ -754,7 +760,13 @@ class Scheduler:
                     matched_disposition=prior_id,
                 )
             if prior is not None and prior["payload"]["status"] == "CONFLICT":
-                return self._result(definition, period, "BLOCKED", reason="CONFLICT_UNCONFIRMED")
+                return self._result(
+                    definition,
+                    period,
+                    "BLOCKED",
+                    reason="CONFLICT_UNCONFIRMED",
+                    write_guard=observed_guard,
+                )
             if command is None:
                 if missed and policy == "SKIP":
                     return self._result(
@@ -764,7 +776,13 @@ class Scheduler:
                         reason="NO_LOCAL_INTENT",
                         write_guard=observed_guard,
                     )
-                return self._result(definition, period, "BLOCKED", reason="CAUSE_UNKNOWN")
+                return self._result(
+                    definition,
+                    period,
+                    "BLOCKED",
+                    reason="CAUSE_UNKNOWN",
+                    write_guard=observed_guard,
+                )
             assert lookup is not None and verified is not None
             trigger_id, trigger_expires_at = verified
             comparison = {
@@ -788,7 +806,13 @@ class Scheduler:
                             },
                             day=period.day,
                         )
-                    return self._result(definition, period, "BLOCKED", reason="ABSENT_AFTER_WINDOW")
+                    return self._result(
+                        definition,
+                        period,
+                        "BLOCKED",
+                        reason="ABSENT_AFTER_WINDOW",
+                        write_guard=observed_guard,
+                    )
                 status = "SKIPPED_POLICY" if policy == "SKIP" else "RECONCILED_NO_ADMISSION"
                 return self._result(
                     definition, period, status, comparison=comparison, write_guard=observed_guard
@@ -818,15 +842,20 @@ class Scheduler:
             )
             if lookup.checked_at >= min(deadline, trigger_expires_at):
                 if previous is not None:
-                    return self._result(definition, period, "BLOCKED", reason="EXPIRED_INTENT")
+                    return self._result(
+                        definition,
+                        period,
+                        "BLOCKED",
+                        reason="EXPIRED_INTENT",
+                        write_guard=observed_guard,
+                    )
                 return self._result(
                     definition, period, "EXPIRED", comparison=comparison, write_guard=observed_guard
                 )
             with self.store.engine.begin() as c:
                 self.monitoring.eligible(c, command["trigger_ref"])
             if (
-                previous is None
-                and self._reserve(
+                self._reserve(
                     definition,
                     period,
                     trigger_id,
@@ -847,15 +876,49 @@ class Scheduler:
                     write_guard=observed_guard,
                 )
             run = self.main.submit(command, budget, admit_before=deadline)
+            if (
+                self._reserve(
+                    definition,
+                    period,
+                    trigger_id,
+                    command,
+                    budget,
+                    deadline,
+                    batch,
+                    tick_id,
+                    observed_disposition=prior_id,
+                    matched_run=run,
+                )
+                is None
+            ):
+                return self._result(
+                    definition,
+                    period,
+                    "BLOCKED",
+                    reason="CONCURRENT_SELECTION",
+                    write_guard=observed_guard,
+                )
             return self._advance(definition, period, run, command, budget, steps)
         except WorkflowConflict:
             return self._result(
                 definition, period, "CONFLICT", reason="INTAKE_MISMATCH", write_guard=observed_guard
             )
         except AdmissionExpired:
-            return self._result(definition, period, "BLOCKED", reason="ADMISSION_DEADLINE")
+            return self._result(
+                definition,
+                period,
+                "BLOCKED",
+                reason="ADMISSION_DEADLINE",
+                write_guard=observed_guard,
+            )
         except ValueError, OSError, DBAPIError, NoResultFound:
-            return self._result(definition, period, "BLOCKED", reason="EVIDENCE_UNCONFIRMED")
+            return self._result(
+                definition,
+                period,
+                "BLOCKED",
+                reason="EVIDENCE_UNCONFIRMED",
+                write_guard=observed_guard,
+            )
 
     def _advance(
         self,
