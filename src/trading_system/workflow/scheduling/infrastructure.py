@@ -589,6 +589,7 @@ class Scheduler:
         batch: int | None,
         tick_id: int,
         *,
+        observed_disposition: int | None = None,
         matched_run: str | None = None,
     ) -> dict[str, Any] | None:
         intent = {
@@ -598,6 +599,15 @@ class Scheduler:
         }
         with self.store.locked(definition.schedule_id) as c:
             events = self.store.events(c, definition)
+            latest = _by_day(events, period.day, "DISPOSITION")
+            disposition = None if latest is None else latest["payload"]["status"]
+            if (
+                not self._current_tick(c, events, tick_id)
+                or (None if latest is None else latest["event_id"]) != observed_disposition
+                or disposition in _FINAL
+                or (matched_run is None and disposition == "CONFLICT")
+            ):
+                return None
             previous = _work_event(events, period.day)
             if previous is not None:
                 saved = previous["payload"]
@@ -608,13 +618,6 @@ class Scheduler:
                 ):
                     raise WorkflowConflict("Schedule intent content conflict")
                 return cast(dict[str, Any], saved)
-            disposition = _current_disposition(events, period.day)
-            if (
-                not self._current_tick(c, events, tick_id)
-                or disposition in _FINAL
-                or (matched_run is None and disposition == "CONFLICT")
-            ):
-                return None
             if (
                 matched_run is None
                 and batch is not None
@@ -723,12 +726,17 @@ class Scheduler:
                         period.catch_up_deadline,
                         batch,
                         tick_id,
+                        observed_disposition=prior_id,
                         matched_run=lookup.run_id,
                     )
                     is None
                 ):
                     return self._result(
-                        definition, period, "BLOCKED", reason="CONCURRENT_SELECTION"
+                        definition,
+                        period,
+                        "BLOCKED",
+                        reason="CONCURRENT_SELECTION",
+                        write_guard=observed_guard,
                     )
                 return self._advance(
                     definition,
@@ -813,11 +821,25 @@ class Scheduler:
             if (
                 previous is None
                 and self._reserve(
-                    definition, period, trigger_id, command, budget, deadline, batch, tick_id
+                    definition,
+                    period,
+                    trigger_id,
+                    command,
+                    budget,
+                    deadline,
+                    batch,
+                    tick_id,
+                    observed_disposition=prior_id,
                 )
                 is None
             ):
-                return self._result(definition, period, "BLOCKED", reason="CONCURRENT_SELECTION")
+                return self._result(
+                    definition,
+                    period,
+                    "BLOCKED",
+                    reason="CONCURRENT_SELECTION",
+                    write_guard=observed_guard,
+                )
             run = self.main.submit(command, budget, admit_before=deadline)
             return self._advance(definition, period, run, command, budget, steps)
         except WorkflowConflict:

@@ -1,5 +1,6 @@
 """Fast tests for the locking decisions used by the scheduler adapter."""
 
+from dataclasses import asdict
 from datetime import UTC, datetime, timedelta
 from unittest.mock import MagicMock, patch
 
@@ -173,6 +174,67 @@ def test_only_a_match_for_the_current_conflict_can_record_progress(matched: bool
     else:
         assert result["status"] == "CONFLICT"
         store.append.assert_not_called()
+
+
+@pytest.mark.parametrize("kind", ["INTENT", "CLAIM"])
+@pytest.mark.parametrize("change", ["tick", "disposition", None])
+def test_existing_run_is_rechecked_before_recovery(kind: str, change: str | None) -> None:
+    scheduler, store = setup()
+    command = {"trigger_ref": {"object_id": "test-trigger"}}
+    budget = ExecutionPolicy(1, 60, 15, 0)
+    run = "existing-run"
+    saved: dict[str, object] = {"command": command, "budget": asdict(budget)}
+    if kind == "CLAIM":
+        saved["run_id"] = run
+    tick = {
+        "kind": "TICK",
+        "event_id": 20,
+        "payload": {"tick_at": AT.isoformat()},
+        "logical_date": None,
+    }
+    conflict = {
+        "kind": "DISPOSITION",
+        "event_id": 22,
+        "logical_date": OPEN,
+        "payload": {"status": "CONFLICT", "reason": "FROZEN_INPUT"},
+    }
+    events = [
+        tick,
+        {"kind": kind, "event_id": 21, "logical_date": OPEN, "payload": saved},
+        conflict,
+    ]
+    store.events.return_value = events
+
+    def lookup(*args: object) -> IntakeLookup:
+        if change == "tick":
+            events.append({**tick, "event_id": 23})
+        elif change == "disposition":
+            events.append({**conflict, "event_id": 23})
+        return IntakeLookup(run, AT)
+
+    period = ScheduledPeriod("missed", OPEN, "OPEN", AT, AT, AT)
+    with (
+        patch.object(scheduler, "_verify_item", return_value=("test-trigger", AT)),
+        patch.object(scheduler.main, "lookup", side_effect=lookup),
+        patch.object(
+            scheduler.main,
+            "recover_scheduled",
+            return_value={
+                "decision_workflow": None,
+                "workflow": {"state": "WAITING"},
+                "business_completed": False,
+            },
+        ) as recover,
+    ):
+        result = scheduler._process(definition(), period, AT, None, budget, 1, None, 20)
+
+    if change is None:
+        recover.assert_called_once_with(run, command, budget, 1)
+        assert result["status"] == "WAITING"
+    else:
+        recover.assert_not_called()
+        store.append.assert_not_called()
+        assert result["status"] == "CONFLICT"
 
 
 def test_escaped_secret_is_checked_before_persistence() -> None:
