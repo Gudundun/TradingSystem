@@ -15,7 +15,14 @@ from sqlalchemy import Connection, Engine, RowMapping, text
 
 from trading_system.platform import test_operation
 from trading_system.workflow.application import AdmissionFreeze, LocalCapability
-from trading_system.workflow.contracts import Claim, ExecutionPolicy, LeaseLost, WorkflowConflict
+from trading_system.workflow.contracts import (
+    AdmissionExpired,
+    Claim,
+    ExecutionPolicy,
+    IntakeLookup,
+    LeaseLost,
+    WorkflowConflict,
+)
 
 DEFINITION = "t02.local-square@1"
 OPERATIONS = frozenset({"test.seed@1", "test.square@1"})
@@ -32,6 +39,28 @@ def _history(c: Connection, entity: str, state: str, reason: str, now: datetime)
         VALUES (:entity,:state,:reason,:now)"""),
         {"entity": entity, "state": state, "reason": reason, "now": now},
     )
+
+
+def _database_now(c: Connection) -> datetime:
+    return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+
+
+def _lock_intake(c: Connection, intake_key: str) -> None:
+    c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 7))"), {"key": intake_key})
+
+
+def _matching_intake(c: Connection, intake_key: str, specification: dict[str, Any]) -> str | None:
+    old = (
+        c.execute(text("SELECT * FROM workflow.runs WHERE intake_key=:key"), {"key": intake_key})
+        .mappings()
+        .one_or_none()
+    )
+    if old is None:
+        return None
+    stored = old["specification"]
+    if stored.get("admission_specification", stored) != specification:
+        raise WorkflowConflict("Intake identity content conflict")
+    return str(old["id"])
 
 
 class PostgresRuntime:
@@ -67,7 +96,7 @@ class PostgresRuntime:
         if self.fixed_test_time:
             return requested
         # Server wall clock read AFTER lock acquisition: lock waits cannot extend a lease.
-        return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+        return _database_now(c)
 
     def admit(self, intake_key: str, value: int, policy: ExecutionPolicy, now: datetime) -> str:
         if not intake_key or len(intake_key) > 200 or abs(value) > 1_000_000:
@@ -90,7 +119,60 @@ class PostgresRuntime:
         now: datetime,
         *,
         admission: AdmissionFreeze | None = None,
+        admit_before: datetime | None = None,
     ) -> str:
+        specification = self._operation_specification(
+            intake_key, definition, operation, inputs, policy
+        )
+        capability = self.capabilities[operation]
+        if admit_before is not None and (
+            self.environment != "TEST"
+            or operation != "main.monitoring-reevaluation@1"
+            or not isinstance(capability, AdmissionFreeze)
+            or admit_before.utcoffset() is None
+        ):
+            raise ValueError(
+                "An aware admission deadline requires the registered TEST Monitoring owner"
+            )
+        if isinstance(capability, AdmissionFreeze):
+            if admission is not None and admission is not capability:
+                raise ValueError("Cannot replace the registered owner admission adapter")
+            admission = capability
+        return self._admit(
+            intake_key, specification, policy, now, (operation,), admission, admit_before
+        )
+
+    def lookup_operation(
+        self,
+        intake_key: str,
+        definition: str,
+        operation: str,
+        inputs: dict[str, Any],
+        policy: ExecutionPolicy,
+    ) -> IntakeLookup:
+        specification = self._operation_specification(
+            intake_key, definition, operation, inputs, policy
+        )
+        with self.engine.begin() as c:
+            _lock_intake(c, intake_key)
+            run_id = _matching_intake(c, intake_key, specification)
+            if run_id is not None:
+                operations = c.scalars(
+                    text("SELECT operation FROM workflow.requests WHERE run_id=:run ORDER BY step"),
+                    {"run": run_id},
+                ).all()
+                if tuple(operations) != (operation,):
+                    raise WorkflowConflict("Intake operation conflict")
+            return IntakeLookup(run_id, _database_now(c))
+
+    def _operation_specification(
+        self,
+        intake_key: str,
+        definition: str,
+        operation: str,
+        inputs: dict[str, Any],
+        policy: ExecutionPolicy,
+    ) -> dict[str, Any]:
         if (
             not intake_key
             or len(intake_key) > 200
@@ -99,7 +181,6 @@ class PostgresRuntime:
             or self.capabilities[operation].definition != definition
         ):
             raise ValueError("Unregistered local operation or invalid intake key")
-        capability = self.capabilities[operation]
         if operation in {"main.monitoring-reevaluation@1", "main.monitored-decision@1"}:
             ref = inputs.get(
                 "trigger_ref" if operation == "main.monitoring-reevaluation@1" else "main_ref"
@@ -109,18 +190,13 @@ class PostgresRuntime:
                 "monitoring:" + str(ref.get("object_id")) + ":" + stage
             ):
                 raise ValueError("Monitoring requires the exact fixed causal intake key")
-        if isinstance(capability, AdmissionFreeze):
-            if admission is not None and admission is not capability:
-                raise ValueError("Cannot replace the registered owner admission adapter")
-            admission = capability
-        specification = {
+        return {
             "value": 0,
             "policy": asdict(policy),
             "environment": self.environment,
             "definition": definition,
             "inputs": inputs,
         }
-        return self._admit(intake_key, specification, policy, now, (operation,), admission)
 
     def _admit(
         self,
@@ -130,6 +206,7 @@ class PostgresRuntime:
         now: datetime,
         operations: tuple[str, ...],
         admission: AdmissionFreeze | None = None,
+        admit_before: datetime | None = None,
     ) -> str:
         # Monitoring identities are a closed causal namespace. Even a runtime
         # composed only with the ordinary Decision Owner cannot preempt them.
@@ -143,22 +220,10 @@ class PostgresRuntime:
             # Serialize duplicate intake before resolving any mutable owner head.
             # Every admission follows intake -> owner locks; activation takes no
             # workflow locks. Repeated intake preserves its original frozen world.
-            c.execute(
-                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 7))"),
-                {"key": intake_key},
-            )
-            old = (
-                c.execute(
-                    text("SELECT * FROM workflow.runs WHERE intake_key=:key"), {"key": intake_key}
-                )
-                .mappings()
-                .one_or_none()
-            )
-            if old is not None:
-                stored = old["specification"]
-                if stored.get("admission_specification", stored) != specification:
-                    raise WorkflowConflict("Intake identity content conflict")
-                return str(old["id"])
+            _lock_intake(c, intake_key)
+            existing_run = _matching_intake(c, intake_key, specification)
+            if existing_run is not None:
+                return existing_run
             if admission is not None:
                 specification = {
                     **specification,
@@ -167,6 +232,8 @@ class PostgresRuntime:
                 }
             encoded = json.dumps(specification, sort_keys=True)
             now = self._time(c, now)
+            if admit_before is not None and _database_now(c) >= admit_before:
+                raise AdmissionExpired("Monitoring admission deadline elapsed")
             inserted = c.scalar(
                 text("""INSERT INTO workflow.runs
                 (id,intake_key,definition,specification,state,created_at,deadline)

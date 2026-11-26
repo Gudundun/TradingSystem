@@ -37,7 +37,7 @@ from trading_system.monitoring.contracts import ProducerRegistry
 from trading_system.monitoring.infrastructure import MonitoringStore
 from trading_system.monitoring_cli import MonitoringRunner
 from trading_system.workflow.application import Runtime
-from trading_system.workflow.contracts import WorkflowConflict
+from trading_system.workflow.contracts import AdmissionExpired, WorkflowConflict
 from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.monitoring.infrastructure import (
     CHILD_OPERATION,
@@ -396,6 +396,43 @@ def test_atomic_freeze_rollback_reserved_identity_and_causal_conflicts(
             is None
         )
     assert h.runner.advance(run, BUDGET, 2)["business_completed"]
+
+
+def test_deadline_rolls_back_new_intake_but_allows_exact_existing_intake(
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = Harness(research, monkeypatch)
+    absent = h.runner.lookup(h.command, BUDGET)
+    assert absent.run_id is None
+    assert absent.checked_at.utcoffset() is not None
+    with pytest.raises(AdmissionExpired):
+        h.runner.submit(h.command, BUDGET, admit_before=absent.checked_at)
+    assert h.runner.lookup(h.command, BUDGET).run_id is None
+    with research.engine.connect() as c:
+        identity = h.trigger["trigger_ref"]["object_id"]
+        assert (
+            c.scalar(
+                text("SELECT id FROM workflow.monitoring_inputs WHERE id=:id"), {"id": identity}
+            )
+            is None
+        )
+        assert (
+            c.scalar(
+                text(
+                    "SELECT id FROM workflow.requests WHERE specification #>> "
+                    "'{inputs,monitoring_ref,object_id}' = :id"
+                ),
+                {"id": identity},
+            )
+            is None
+        )
+    run = h.runner.submit(h.command, BUDGET)
+    assert h.runner.lookup(h.command, BUDGET).run_id == run
+    assert h.runner.submit(h.command, BUDGET, admit_before=absent.checked_at) == run
+    other = deepcopy(h.command)
+    other["decision"]["declaration"]["business_reason"] = "different original command"
+    with pytest.raises(WorkflowConflict):
+        h.runner.lookup(other, BUDGET)
 
 
 def test_evidence_refetch_conflict_bad_price_pit_late_publication_and_registry_conflict(

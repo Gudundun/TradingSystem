@@ -34,6 +34,18 @@ class Claim:
     lease_until: datetime
 
 
+@dataclass(frozen=True)
+class IntakeLookup:
+    """Observation made while holding the exact intake lock."""
+
+    run_id: str | None
+    checked_at: datetime
+
+
+class AdmissionExpired(ValueError):
+    """The absolute deadline elapsed before a new run could be admitted."""
+
+
 class WorkflowConflict(ValueError):
     """A stable identity was reused with different immutable content."""
 

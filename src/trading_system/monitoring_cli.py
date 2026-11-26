@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from datetime import datetime
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -31,7 +32,7 @@ from trading_system.research.infrastructure import ResearchStore
 from trading_system.thesis.infrastructure import ThesisStore
 from trading_system.thesis.valuation_store.infrastructure import ValuationStore
 from trading_system.workflow.application import Runtime
-from trading_system.workflow.contracts import ExecutionPolicy
+from trading_system.workflow.contracts import ExecutionPolicy, IntakeLookup
 from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.monitoring.infrastructure import (
     CHILD_OPERATION,
@@ -53,7 +54,13 @@ class MonitoringRunner:
             capabilities={OPERATION: main, CHILD_OPERATION: MonitoredDecision(main)},
         )
 
-    def submit(self, command: dict[str, Any], budget: ExecutionPolicy) -> str:
+    def submit(
+        self,
+        command: dict[str, Any],
+        budget: ExecutionPolicy,
+        *,
+        admit_before: datetime | None = None,
+    ) -> str:
         parsed = self.main._parse(command)
         return self.runtime.admit_operation(
             intake(parsed.trigger_ref.object_id, "MAIN"),
@@ -62,6 +69,13 @@ class MonitoringRunner:
             command,
             budget,
             self.clock.now(),
+            admit_before=admit_before,
+        )
+
+    def lookup(self, command: dict[str, Any], budget: ExecutionPolicy) -> IntakeLookup:
+        parsed = self.main._parse(command)
+        return self.runtime.lookup_operation(
+            intake(parsed.trigger_ref.object_id, "MAIN"), DEFINITION, OPERATION, command, budget
         )
 
     def run_observation(
