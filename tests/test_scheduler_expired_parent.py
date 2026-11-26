@@ -129,8 +129,9 @@ def test_startup_cli_reopens_a_due_closed_period(
         )
 
 
+@pytest.mark.parametrize("late", [False, True], ids=["on-time", "catch-up"])
 def test_open_startup_recovers_committed_main_run_in_a_new_process(
-    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, late: bool
 ) -> None:
     venue = ZoneInfo("Asia/Shanghai")
     now = datetime.now(venue)
@@ -143,7 +144,8 @@ def test_open_startup_recovers_committed_main_run_in_a_new_process(
     h = Harness(research, monkeypatch, last_session=now.date())
     due = datetime.now(venue) + timedelta(seconds=20)
     schedule = definition(
-        schedule_id="test-byd-open-process-recovery",
+        schedule_id="test-byd-open-process-" + ("catch-up" if late else "on-time"),
+        on_time_seconds=3 if late else 60,
         first_date=due.date(),
         last_date=due.date(),
         local_due_time=due.time(),
@@ -206,11 +208,13 @@ def test_open_startup_recovers_committed_main_run_in_a_new_process(
 
     payload = schedule.model_dump(mode="json")
     assert call("register", {"definition": payload})["version"] == 1
+    normal_deadline = due + timedelta(seconds=schedule.on_time_seconds)
+    dispatch_at = normal_deadline if late else due
     with research.engine.connect() as c:
         c.execute(
             text("""SELECT pg_sleep(GREATEST(0,
                  extract(epoch FROM CAST(:due AS timestamptz)-clock_timestamp()))+0.05)"""),
-            {"due": due},
+            {"due": dispatch_at},
         )
     call(
         "tick",
@@ -219,6 +223,15 @@ def test_open_startup_recovers_committed_main_run_in_a_new_process(
     )
     run = h.runner.lookup(h.command, budget).run_id
     assert run is not None
+    with research.engine.connect() as c:
+        admitted_at = c.execute(
+            text("SELECT created_at FROM workflow.runs WHERE id=:id"), {"id": run}
+        ).scalar_one()
+    if late:
+        assert normal_deadline <= admitted_at < due + timedelta(seconds=schedule.catch_up_seconds)
+    else:
+        assert due <= admitted_at < normal_deadline
+    assert admitted_at < datetime.fromisoformat(h.trigger["expires_at"])
     parent = h.runner.runtime.status(run)
     assert parent["state"] == "PENDING"
     assert parent["requests"][0]["state"] == "READY"
