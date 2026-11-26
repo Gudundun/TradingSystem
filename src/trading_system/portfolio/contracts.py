@@ -1,7 +1,7 @@
 """Portfolio-owned, closed Genesis contracts. State version zero is an integer."""
 
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
@@ -11,6 +11,12 @@ OPERATION = "portfolio.genesis"
 DEFINITION = "portfolio.genesis@1"
 CONTRACT = "portfolio.genesis@1"
 REDUCER = "portfolio.genesis.reducer@1"
+
+
+class MonitoringStateReader(Protocol):
+    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+    def fence(self, transaction: object, ref: dict[str, Any]) -> None: ...
+    def assert_planning_current(self, transaction: object, ref: dict[str, Any]) -> None: ...
 
 
 class StrictRecord(BaseModel):

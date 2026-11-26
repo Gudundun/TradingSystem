@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.exc import DBAPIError
 
 from tests.t17c_support import cluster, migrate
+from tests.t20_schema import ADDITIONS as T20_ADDITIONS
 from tests.test_approval_wait_migration import snapshot
 from tests.test_portfolio_ledger_integration import LedgerHarness, command
 from tests.test_research_integration import ResearchHarness
@@ -20,6 +21,9 @@ from trading_system.workflow.fill_delivery.infrastructure import FillDeliverySto
 
 pytestmark = pytest.mark.integration
 ADDITIONS = {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks")}
+
+
+ADDITIONS |= T20_ADDITIONS
 
 
 def test_112_table_schema_rows_economics_reentry_health(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -55,7 +59,7 @@ def test_112_table_schema_rows_economics_reentry_health(monkeypatch: pytest.Monk
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 114
+                assert len(tables) == 120
                 for schema, name in ADDITIONS:
                     assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (

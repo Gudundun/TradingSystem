@@ -11,6 +11,7 @@ from sqlalchemy import Connection, Engine, text
 from trading_system.decision.application import check_expiry, evaluate
 from trading_system.decision.contracts import DEFINITION, DecisionCommand, DecisionReader
 from trading_system.platform.cas import IntegrityError, LocalCAS
+from trading_system.platform.clock import verified_timestamp
 from trading_system.platform.secrets import SecretRedactor
 from trading_system.thesis.contracts import AssessmentRef, PolicyReader
 from trading_system.workflow.contracts import Claim
@@ -77,6 +78,12 @@ class DecisionStore:
         policy = self.policies.research_policy(
             c, thesis["policy"]["evaluation_ref"]["object_id"], historical=historical
         )
+        policy = {
+            **policy,
+            "evaluated_at": verified_timestamp(
+                thesis["policy"]["evaluated_at"], policy["evaluated_at"]
+            ),
+        }
         evaluate(command, thesis, valuation, policy)
         frozen = {
             "command": command.model_dump(mode="json"),
@@ -90,6 +97,12 @@ class DecisionStore:
         return frozen
 
     def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        if str(inputs.get("decision_id", "")).startswith("monitoring-decision:"):
+            raise ValueError("Reserved Monitoring Decision requires Main admission")
+        return self._freeze(transaction, inputs)
+
+    def _freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        """Owner freeze shared with the explicitly registered Main causal adapter."""
         c = cast(Connection, transaction)
         command = parse(inputs)
         c.execute(text("LOCK TABLE decision.snapshots IN ROW EXCLUSIVE MODE"))
@@ -108,6 +121,12 @@ class DecisionStore:
             },
         )
         return {"input_snapshot_ref": {"object_id": identity, "version": "1"}}
+
+    def freeze_monitoring(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        """Registered Main adapter supplies its checked cause in this same transaction."""
+        if not str(inputs.get("decision_id", "")).startswith("monitoring-decision:"):
+            raise ValueError("Exact reserved Monitoring Decision identity required")
+        return self._freeze(transaction, inputs)
 
     def _load(
         self, c: Connection, inputs: dict[str, Any], *, historical: bool = False
@@ -266,6 +285,9 @@ class DecisionStore:
             str(row["request_id"]),
             str(row["attempt_id"]),
             row["generated_at"],
+        )
+        expected["generated_at"] = verified_timestamp(
+            row["content"].get("generated_at"), row["generated_at"]
         )
         proposal = c.scalar(
             text("SELECT content FROM decision.proposals WHERE decision_id=:id"), {"id": identity}

@@ -22,6 +22,7 @@ from trading_system.de.market_contracts import (
 )
 from trading_system.de.verified_contracts import ExactRef
 from trading_system.platform.cas import IntegrityError, LocalCAS
+from trading_system.platform.clock import verified_timestamp
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 
@@ -412,6 +413,15 @@ class MarketCapability:
         content = row["content"]
         command = FreezeMarket.model_validate(content["input"])
         expected = self._freeze_content(c, command, row["created_at"])
+        # timestamptz preserves the instant; the driver renders it in the reader's
+        # session zone. Preserve each published spelling only after proving the instant.
+        try:
+            for rebuilt, stored in zip(expected["members"], content["members"], strict=True):
+                rebuilt["system_available_at"] = verified_timestamp(
+                    stored["system_available_at"], rebuilt["system_available_at"]
+                )
+        except (KeyError, TypeError, ValueError) as exc:
+            raise IntegrityError("MarketSnapshot replay mismatch") from exc
         if (
             row["version"] != 1
             or row["owner"] != "de"
