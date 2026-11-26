@@ -44,20 +44,22 @@ IP-6D §4.30 规定 Monitoring 负责 Observation → Condition → Trigger，OS
 | 策略 | 遗漏周期的持久结果与继续规则 |
 | --- | --- |
 | `SKIP` | 已确认为 OPEN 且对账确认无既有意向或业务的遗漏周期记 `SKIPPED_POLICY`，不会由调度创建新 Main run。无工作项时处置只说明本计划范围内无既有意向。已确认或疑似进行中的周期先按原记录对账，不能以跳过覆盖。 |
-| `RUN_LATEST` | 在本次数据库时间固定的遗漏范围内，按日期从新到旧选唯一最新合格周期。资格包括 OPEN、时间窗口、已证明的 exact Trigger 及可接受的 T20 当前前置条件。更新的日期若未能证明是否合格，保留阻塞并暂不选旧日期。选择与旧 OPEN 周期的 `SKIPPED_SUPERSEDED` 处置同一计划事务提交。已知 CLOSED、EXPIRED 等保留原因；日历缺口、在途及已有业务继续保留其独立状态，不被 supersede。选择后 T20 可能因竞争或实际过期拒绝，原选择仍可查，同一固定批次不改选。同批已处置日期永远不因下一次小额度 tick 重选。 |
-| `RUN_ALL` | 按逻辑日期从早到晚，逐个按原资格执行。确认 CLOSED、EXPIRED、已发布或权威拒绝且确认无上游未知提交后可越过该日期。首个待确认、提交未知或尚未完成的业务周期停住本计划新的派发，重启先从该点复读。超过每次 tick 额度，未处理日期保留到下次，不算跳过。 |
-| `RECONCILE` | 对账已知意向、Main intake、已有尝试及正式发布。已发布回读原 ref；匹配的已受理父 run 可走原 T20 续接，包括其已确定的 child 路由。只有调度意向且确认父 run 尚未提交时报告无已准入业务，不创建新的遗漏周期父 run。无意向且无可核业务的遗漏周期记 `RECONCILED_NO_ADMISSION` 或具体未知。无工作项而无法定位业务因果时仅能证明本计划尚无本地意向。 |
+| `RUN_LATEST` | 每个计划版本最多有一个未结遗漏批次。首次分段扫描前在计划事务内持久化批次标识、数据库采样时刻、当时已经进入遗漏窗口的日期范围和扫描前沿。批次标识由计划版本和已保留的批次序号确定。启动先恢复最早未结批次；新增遗漏日期留待下一批。按批内日期从新到旧检查最新合格项。未确定的更新日期保持阻塞，同时不得选更早日期。候选选择和 `SKIPPED_SUPERSEDED` 在同一计划事务提交；只覆盖同批更早、已证实 OPEN、无意向且无独立阻塞或终态的日期。选择一旦提交，复用原意向；后来过期或 Owner 拒绝也不重选。 |
+| `RUN_ALL` | 从早到晚推进。只有明确 CLOSED、EXPIRED、已完成、权威拒绝，或下述已证实终态失败且无待确认提交时才可越过。首个需重试、子运行资格待判或提交未知的周期阻止后续新派发。超出额度的日期保留待处理。 |
+| `RECONCILE` | 按精确工作项对账已有意向、父 run 和正式发布。有可验证工作项但无本地意向时，可以只读识别完全匹配的手工 T20 run。已发布回读原 ref；匹配的已受理父 run 可按原 T20 续接。只有意向且固定 intake 未见提交时，保存查询时刻与无已提交证据，后续仍可复读；本策略不会为遗漏周期新建父 run。连因果也无法定位时，只能报告本地无意向，业务结果为未知。 |
 
-先对账受影响的已有周期，再决定新工作。所有策略检查本计划有限日期全集；`RUN_LATEST` 的选择不得拿逐批 dispatch 额度截断搜索范围。T21 首包允许在一个有限计划锁事务中计算最多 3,700 天的日历分类，Owner 资格检查只针对需要定位的候选，超出调用处理额度时继续保存已证实的不可逆排除事实和原批次边界，未确认者在下一次复查。候选选择提交前重检可能变化的资格，不以旧的预检通过作为授权。正常周期和遗漏周期分别显示原因；在 `RUN_ALL` 下，正常周期也不能越过尚未解决的更早日期。
+先核对已有周期，再决定新工作。计划事务可以计算有限日历区间并保存批次定义、已确认事实和扫描进度。获取 intake 锁的对账在计划写事务和持有任何 Owner 锁的事务之外完成；预检后的写入须重取计划锁并验证原意向版本与批次标识。Owner 预检不能充当业务准入。选择搜索覆盖完整固定批次，每次扫描额度只限制进度；可变化的结论在选择前重验。
 
 ## 4. 权威输入和中断协议
 
-1. **先确认工作项，再持久化意向。** Scheduler 经 `TriggerReader.read_in` 取得正式 T20 Trigger 并校验精确规则、组合、日历 ref、两会话、当前会话等于周期日、Observation 时序及证据边界。现行 Trigger 返回 observation_id 及证据，但不返回观察命令和 observed_at；其正式读回已重建并校验观察和发布先后。若需将原 cutoff 与 observed_at 显示为周期审计输出，沿 Monitoring Owner 新增窄只读投影，复用同一次重建。行情截止、requested as-of、快照发布和组合 State 均保留原值；Portfolio 现有 State 投影的 as_of 来自原 Ledger event recorded_at，V0 来自已核验的 Genesis 发布事实。快照和 State 绝不从当前版本替换。按 `eligible` 做当前资格预检。缺工作项、上游晚到、日历不完整、权限和完整性不明分别记原因。缺 Trigger 的输入不能推断条件 FALSE 或 `NO_ACTION`。明显的晚发布时间、错误日历或错误组合在该次依赖写入之前拒绝。对于未知（例如访问失败）保持阻塞。较晚送达的工作项只有在证明正式 Trigger 已在逻辑时点前发布时才可能通过 PIT 条件。
+1. **验证历史与命令后先对账。** Scheduler 从 `TriggerReader.read_in` 核验精确规则、组合、日历、会话、原 Observation 和当时可得性，必要时由 Monitoring 提供同一次重建上的只读时点投影。先用现有命令契约解析和规范化，复用已有敏感内容拒绝检查。意向、其他事件和 CLI 输出均不保留被拒绝的原文、秘密或未过滤异常。对通过校验的工作项按其固定 intake 对账，在检查当前资格前识别已提交的完全匹配父 run。匹配后沿原历史因果读回；冲突保留，暂不可证明时记录 UNKNOWN。只有锁内查询为 ABSENT 且策略允许新的受理时才作当前 `eligible` 预检。缺工作项、晚到证据和错绑保留各自原因，不能推定条件 FALSE 或 NO_ACTION。
 2. **持久意向与 Main 发布之间允许断电。** 在短计划事务中用计划级事务锁、日期归属及唯一约束冻结一次意向，保存原 T20 命令、`ExecutionPolicy`、预期保留 intake、版本/摘要及实际时点。保证一个 Trigger 的精确 ref 至多被一个调度周期认领，其他计划冲突时拒绝。计划事务提交后才调用 T20。调度身份和 T20 intake 各有用途，Main 的 key 仍为 `monitoring:<Trigger object_id>:MAIN`，Decision 仍用其既有子因果键。手工 T20 与定时入口可碰到同一个因果，只有经 T02 验证完全匹配的已冻输入及技术预算才可认领原 run，否则显式冲突。无匹配不得先写一个业务成功或重新生成技术身份。
-3. **已提交与无提交要有不同证据。** 在 T02 保留 intake 锁的同一语义下提供窄只读 lookup，返回 `ABSENT`、匹配 run 或冲突，比较完整 admission specification、定义、operation、环境、预算和预期因果。现行 `status(run_id)` 没有此能力。查询失败、尚不可确认或仍可能有相同 intake 的调用在途时保留待对账，尤其不可将一次无行查询当成永久失败。对于政策允许继续的已冻意向，可以用完全相同的命令和 intake 安全重试 `admit_operation`。T02 对同 key 先比较原已提交 specification，再进行任何新的资格检查。若已提交，读回原 run 即使当前日期已超窗口。若尚未提交，只允许在原持久绝对截止前且满足原守卫的同一意向。需新建父 run 时，在 intake 锁及 Owner freeze 的锁等待之后、写入 run 前，用实际数据库时间重验该意向的绝对准入窗口；此调度时限守卫只适用新准入，复用原 run 时绕过该新准入检查。实现可用 T02 新受理前的可选事务校验，随后仍调用注册的 `MonitoringMain.freeze`，保持原命令和 specification；失败回滚，禁止替换注册 Owner。调度侧在再次取计划锁后追加精确回执，重复回执不能改变语义。执行前进与恢复均经注册的 T20 组装及 T02 claim、发布、Outbox、completion 和 lease；调度锁不得跨 T20 事务，恢复只作用于目标 parent/child。当前 Runtime.tick 内调用无 run_id 的 recover，局部能力组装可能将其他 run 标为 HANDLER_UNAVAILABLE。T21 必须用 T02 已有 PostgresRuntime.recover(now, run_id=...)，并在调用链上提供定向版本的 tick/advance，保持其他入口现行行为并测试旁路 run 无变化。
+3. **新准入在 Owner freeze 之后判断截止。** T02 提供窄只读的加锁 lookup，对固定 key 比较完整 admission specification、定义、operation、环境、预算和预期因果。锁内 ABSENT 只证明该查询时刻无已提交 run；手工入口随后仍可提交，后续须重新对账并保留原处置时间。新受理的唯一顺序是锁定 intake → 匹配既有 specification 就返回原 run → 仅新建分支执行已注册的 Owner freeze → 同一事务读取数据库实际时间并核验 `now < frozen_admission_deadline` → 插入 run/request。跨过截止则整笔回滚，包括 freeze 的 `monitoring_inputs`。截止后原 run 仍可按精确因果识别及续接；不得从原截止派生新预算。调度侧重取计划锁后追加回执，计划锁不跨 T20 事务，任何持有 Owner 锁的事务都不得获取 intake 锁。T21 使用定向 `recover(now, run_id=...)` 及对应的 parent/child tick，保留其他入口现行行为。
 4. **T20 才决定业务准入和完成。** Main parent 的新受理和发布重验 Trigger 当前资格与 Decision 有效期。监测 Decision child 的资格线性化点为持有现行 Portfolio fence 的同一事务提交 child run 与新 Decision 输入：检查已发布的同一 Main 原因，复核当前 State、实际数据库时钟和 Trigger 时效，调用普通 Decision Owner freeze。Scheduler 的预检不授予资格。T20 在原 Observation 用实际观察时间检查收盘年龄与规则有效期；现有 Trigger 的新准入检查原证据和当前 State、规则截止及 Decision 有效期。几天前的收盘未经原时点证明、已过期或 State 已换头时，按具体状态阻塞/拒绝，绝不调大 `max_age_seconds`、延长期限或倒拨时钟。child 已原子提交后，由 Decision 的自身期限和证据规则继续，原 Trigger 后来过期仍可历史核验。只有 `MonitoringRunner.status` 通过 T20 因果链读回已发布的匹配 Decision 时才能标记 `COMPLETED / NO_ACTION`；Main 父 run 成功、OUTBOX 存在、恢复被唤醒及 worker 成功退出各有独立意义。
 
 实施时以 T02 自身处理并发和业务去重。对于两个 worker 同时采用同一冻结意向，两个提交均受相同 intake 锁与最新实际守卫约束；不建立调度执行租约。对由于管线发生并发而失去明确结果的拒绝，随后在精确 intake 上复读并保留歧义，直到取得权威结果。已开启日期的未知原因及确认过程保留追加历史。
+
+失败映射使用精确父／子 run 的权威状态。已证实 `TERMINAL_FAILURE` 且无待确认提交或相依发布缺口时，记录运行引用、失败阶段和原因，允许 RUN_ALL 推进；仍可重试、已发布父结果而 child 资格待判，或提交未知时，各自续接或保持阻塞。顶层 PENDING 不能掩盖已证实的子运行终态。只有精确读回 Decision 发布才可记 COMPLETED / NO_ACTION。
 
 代码依据：[T02 准入／恢复／状态](../../src/trading_system/workflow/infrastructure.py)、[AdmissionFreeze 与 Runtime](../../src/trading_system/workflow/application.py)、[T20 Observe／Trigger/eligible](../../src/trading_system/monitoring/infrastructure.py)、[Portfolio read/fence](../../src/trading_system/portfolio/infrastructure.py)、[MonitoringMain／MonitoredDecision](../../src/trading_system/workflow/monitoring/infrastructure.py)、[MonitoringRunner 和 CLI](../../src/trading_system/monitoring_cli.py)。
 
@@ -76,7 +78,9 @@ IP-6D §4.30 规定 Monitoring 负责 Observation → Condition → Trigger，OS
 
 正式持久验收需在已授权 TEST PostgreSQL 中以正常 CLI 和跨进程故障点实跑。纯逻辑测试、收集测试和设计审查各自留证。资源授权见后续实施回执，本次没有运行产品测试、启动 PostgreSQL 或执行迁移。依据：[统一迁移](../../migrations/versions/0025_learning_review.py)、[BOOTSTRAP_REVISION](../../src/trading_system/platform/database.py)、[现有 T20 集成测试](../../tests/test_monitoring_integration.py)。
 
+R1 验收补充：A 验证小额度扫描、重启及新日期进入下一批后原批选择一致；B 验证同批最多一次选择和派发、Owner 锁等待跨截止时 `monitoring_inputs`／run／request 净新增为零、截止后原 run 可读、敏感内容在调度落盘和 CLI 均未留下原文，以及两日场景中首日终态失败可越过、提交未知不可越过；C 经正常 CLI 重启扫描多个逻辑日，至少读回旧日过期或阻塞以及原因果续接。多个日期均合格的阳性仍有独立证据要求。
+
 ## 6. 需要决定的范围
 
 1. **采用首包“调度已发布的明确 Trigger”。** 当前切片能证明调度、补跑和 Main 受理；如果验收期待定时首次采集并生成 Observation，需另定当期证据如何由 Owner 决议、操作员声明来源及可延后的时效。这里采用保守 PIT 上限和在原有效期内续接。需要精确交易时段、旧日历缺口的回补裁决或超期历史 Replay 时，须先给出相应 Owner 证据与契约；日粒度及现行 T20 时效下保持相依路径阻塞。
-2. **授予产品写入和 TEST 运行资源。** 包 A 可作为下一实施授权的首个写入和纯测试包；包 B/C/D 以当前 TEST 数据库、受支持的现有 CI 或明确获准测试设施为前提。后续固定候选独立审查应检查新增 Main 新受理事务校验是否保护过期边界、使用原 intake 的对账是否会错认其他 run、单一迁移是否保持旧版本。T23 的 OS 安装、唤醒及 PROD Shadow 验收保持独立。
+2. **实施与资源。** 现有正式工程授权覆盖 T21 本地产品代码、纯测试和标准 CI。包 B/C/D 的真实 PostgreSQL 用例仍须使用受支持的现有 CI 或明确获准测试设施。T23 的 OS 安装、唤醒及 PROD Shadow 验收保持独立。
