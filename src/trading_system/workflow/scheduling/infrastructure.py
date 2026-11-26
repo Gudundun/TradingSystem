@@ -40,6 +40,7 @@ class SchedulePortfolio(Protocol):
 
 class ScheduledMain(Protocol):
     def lookup(self, command: dict[str, Any], budget: ExecutionPolicy) -> IntakeLookup: ...
+    def status(self, run: str) -> dict[str, Any]: ...
     def submit(
         self,
         command: dict[str, Any],
@@ -90,6 +91,18 @@ def _work_event(events: list[dict[str, Any]], day: date) -> dict[str, Any] | Non
         ),
         None,
     )
+
+
+def _publication_refs(result: dict[str, Any]) -> dict[str, Any]:
+    refs = {}
+    main = result["main"]
+    if main is not None:
+        refs["monitoring_ref"] = main["monitoring_ref"]
+        refs["main_completion_id"] = main["completion_id"]
+    decision = result["decision"]
+    if decision is not None and result["business_completed"]:
+        refs["decision_ref"] = decision["decision_ref"]
+    return refs
 
 
 class ScheduleStore:
@@ -417,6 +430,8 @@ class Scheduler:
                 "run_id": lookup.run_id,
                 "checked_at": lookup.checked_at.isoformat(),
             }
+            if lookup.run_id is not None:
+                observed.update(_publication_refs(self.main.status(lookup.run_id)))
         except WorkflowConflict:
             observed = {"status": "CONFLICT"}
         except ValueError, OSError, DBAPIError, NoResultFound:
@@ -535,7 +550,7 @@ class Scheduler:
         period: ScheduledPeriod,
         status: str,
         *,
-        supersede_guard: tuple[int, int, int | None] | None = None,
+        write_guard: tuple[int, int | None, int | None] | None = None,
         **detail: Any,
     ) -> dict[str, Any]:
         body = {"status": status, **detail}
@@ -544,12 +559,18 @@ class Scheduler:
             latest = _by_day(events, period.day, "DISPOSITION")
             if latest is not None and latest["payload"]["status"] in _FINAL:
                 body = latest["payload"]
-            elif supersede_guard is not None and (
-                not self._current_tick(c, events, supersede_guard[0])
-                or (None if latest is None else latest["event_id"]) != supersede_guard[2]
-                or (latest is not None and latest["payload"]["status"] == "CONFLICT")
-                or not any(
-                    e["event_id"] == supersede_guard[1] and e["kind"] == "INTENT" for e in events
+            elif write_guard is not None and (
+                not self._current_tick(c, events, write_guard[0])
+                or (None if latest is None else latest["event_id"]) != write_guard[2]
+                or (
+                    write_guard[1] is not None
+                    and (
+                        (latest is not None and latest["payload"]["status"] == "CONFLICT")
+                        or not any(
+                            e["event_id"] == write_guard[1] and e["kind"] == "INTENT"
+                            for e in events
+                        )
+                    )
                 )
             ):
                 body = {"status": "BLOCKED", "reason": "RECHECK_REQUIRED"}
@@ -667,10 +688,17 @@ class Scheduler:
                     "reason": "STALE_TICK",
                 }
         previous = _work_event(events, period.day)
+        prior = _by_day(events, period.day, "DISPOSITION")
+        prior_id = None if prior is None else prior["event_id"]
+        observed_guard = (tick_id, None, prior_id)
         if period.calendar_status != "OPEN":
             status = "CLOSED" if period.calendar_status == "CLOSED" else "BLOCKED"
             return self._result(
-                definition, period, status, reason="CALENDAR_" + period.calendar_status
+                definition,
+                period,
+                status,
+                reason="CALENDAR_" + period.calendar_status,
+                write_guard=observed_guard,
             )
         missed = period.timing(actual) != "ON_TIME"
         policy = definition.catch_up_policy
@@ -714,7 +742,11 @@ class Scheduler:
             if command is None:
                 if missed and policy == "SKIP":
                     return self._result(
-                        definition, period, "SKIPPED_POLICY", reason="NO_LOCAL_INTENT"
+                        definition,
+                        period,
+                        "SKIPPED_POLICY",
+                        reason="NO_LOCAL_INTENT",
+                        write_guard=observed_guard,
                     )
                 return self._result(definition, period, "BLOCKED", reason="CAUSE_UNKNOWN")
             assert lookup is not None and verified is not None
@@ -742,24 +774,24 @@ class Scheduler:
                         )
                     return self._result(definition, period, "BLOCKED", reason="ABSENT_AFTER_WINDOW")
                 status = "SKIPPED_POLICY" if policy == "SKIP" else "RECONCILED_NO_ADMISSION"
-                return self._result(definition, period, status, comparison=comparison)
+                return self._result(
+                    definition, period, status, comparison=comparison, write_guard=observed_guard
+                )
             selected = (
                 next((e for e in events if e["kind"] == "INTENT" and e["batch_id"] == batch), None)
                 if batch is not None
                 else None
             )
             if previous is None and selected is not None and selected["logical_date"] != period.day:
-                prior = _by_day(events, period.day, "DISPOSITION")
+                if prior is not None and prior["payload"]["status"] == "BLOCKED":
+                    with self.store.engine.begin() as c:
+                        self.monitoring.eligible(c, command["trigger_ref"])
                 return self._result(
                     definition,
                     period,
                     "SKIPPED_SUPERSEDED",
                     comparison=comparison,
-                    supersede_guard=(
-                        tick_id,
-                        selected["event_id"],
-                        None if prior is None else prior["event_id"],
-                    ),
+                    write_guard=(tick_id, selected["event_id"], prior_id),
                 )
             deadline = (
                 datetime.fromisoformat(previous["payload"]["admit_before"])
@@ -771,7 +803,9 @@ class Scheduler:
             if lookup.checked_at >= min(deadline, trigger_expires_at):
                 if previous is not None:
                     return self._result(definition, period, "BLOCKED", reason="EXPIRED_INTENT")
-                return self._result(definition, period, "EXPIRED", comparison=comparison)
+                return self._result(
+                    definition, period, "EXPIRED", comparison=comparison, write_guard=observed_guard
+                )
             with self.store.engine.begin() as c:
                 self.monitoring.eligible(c, command["trigger_ref"])
             if (
@@ -809,9 +843,7 @@ class Scheduler:
                 "COMPLETED",
                 run_id=run,
                 outcome="NO_ACTION",
-                monitoring_ref=result["main"]["monitoring_ref"],
-                main_completion_id=result["main"]["completion_id"],
-                decision_ref=result["decision"]["decision_ref"],
+                **_publication_refs(result),
             )
         failed = next(
             (
