@@ -284,7 +284,8 @@ def monitoring_command(args: argparse.Namespace, parser: argparse.ArgumentParser
         )
         if args.command == "scheduler-tick":
             result = _schedule_command(
-                args, Scheduler(ScheduleStore(engine), markets, monitoring, runner, redactor)
+                args,
+                Scheduler(ScheduleStore(engine), markets, monitoring, runner, redactor, portfolio),
             )
             print(json.dumps(result))
             return 0

@@ -1,25 +1,132 @@
 """Scheduler-specific recovery against the real T20 Owner chain and TEST database."""
 
+import json
+import subprocess
+import sys
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from threading import Event
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import event, text
 
+from tests.learning_migration_support import learning_ci_cluster
 from tests.test_monitoring_integration import Harness
 from tests.test_research_integration import BUDGET, ResearchHarness
+from tests.test_scheduler_periods import definition
 from tests.test_valuation_integration import research as research
-from tests.test_valuation_integration import valuation_env as valuation_env
+from trading_system.de.application import ExactRef
 from trading_system.monitoring_cli import MonitoringRunner
 from trading_system.platform.cas import IntegrityError
 from trading_system.workflow.contracts import ExpiredMonitoringParent, LeaseLost, WorkflowConflict
 from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.monitoring.infrastructure import MonitoringMain
+from trading_system.workflow.scheduler import ScheduleRuleRef
 
 pytestmark = pytest.mark.integration
+
+
+@pytest.fixture(scope="module")
+def valuation_env() -> Iterator[dict[str, str]]:
+    # The imported research fixture consumes this dedicated TEST-only runtime.
+    with learning_ci_cluster() as environment:
+        yield environment
+
+
+def test_startup_cli_reopens_a_due_closed_period(
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    h = Harness(research, monkeypatch)
+    venue = ZoneInfo("Asia/Shanghai")
+    first = datetime.now(venue).date()
+    last = first + timedelta(days=1)
+    calendar = h.mh.record("CALENDAR").data.model_dump(mode="json")
+    calendar.update(
+        start=first.isoformat(),
+        end=last.isoformat(),
+        sessions=[{"day": d.isoformat(), "status": "CLOSED"} for d in (first, last)],
+    )
+    ref = h.mh.ingest(h.mh.record("CALENDAR", data=calendar))
+    due = datetime.now(venue) + timedelta(seconds=12)
+    schedule = definition(
+        first_date=due.date(),
+        last_date=due.date(),
+        local_due_time=due.time(),
+        venue=calendar["venue"],
+        calendar_ref=ExactRef.model_validate(ref),
+        portfolio_id=h.ledger.identity,
+        rule_ref=ScheduleRuleRef.model_validate(h.registry.rules[0].ref()),
+    )
+    registry = tmp_path / "producer.json"
+    registry.write_text(h.registry.model_dump_json(), encoding="utf-8")
+    command = tmp_path / "schedule.json"
+
+    def call(mode: str, payload: dict[str, Any], *options: str) -> dict[str, Any]:
+        command.write_text(json.dumps(payload), encoding="utf-8")
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from trading_system.cli import main; raise SystemExit(main())",
+                "scheduler-tick",
+                "--scheduler-mode",
+                mode,
+                "--command-file",
+                str(command),
+                "--producer-registry",
+                str(registry),
+                *options,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
+        )
+        assert result.returncode == 0
+        response: dict[str, Any] = json.loads(result.stdout)
+        return response
+
+    assert call("register", {"definition": schedule.model_dump(mode="json")})["version"] == 1
+    with research.engine.connect() as c:
+        c.execute(
+            text("""SELECT pg_sleep(GREATEST(0,
+                 extract(epoch FROM CAST(:due AS timestamptz)-clock_timestamp()))+0.05)"""),
+            {"due": due},
+        )
+    options = (
+        "--limit",
+        "1",
+        "--scheduler-steps",
+        "2",
+        "--max-attempts",
+        "1",
+        "--elapsed-seconds",
+        "60",
+        "--lease-seconds",
+        "15",
+        "--backoff-seconds",
+        "0",
+    )
+    work: dict[str, Any] = {"schedule_id": schedule.schedule_id, "work": {}}
+    first_tick = call("startup", work, *options)["versions"][0]
+    assert first_tick["periods"][0]["status"] == "CLOSED"
+    assert first_tick["pending_dates"] == []
+    repeated = call("startup", work, *options)["versions"][0]
+    assert repeated["processed"] == 0
+    with research.engine.connect() as c:
+        assert (
+            c.scalar(
+                text("""SELECT count(*) FROM workflow.schedule_events
+            WHERE schedule_id=:id AND kind='DISPOSITION'"""),
+                {"id": schedule.schedule_id},
+            )
+            == 1
+        )
 
 
 def setup(

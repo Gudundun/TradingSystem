@@ -34,6 +34,10 @@ class ScheduleMonitoring(Protocol):
     def eligible(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
 
 
+class SchedulePortfolio(Protocol):
+    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
 class ScheduledMain(Protocol):
     def lookup(self, command: dict[str, Any], budget: ExecutionPolicy) -> IntakeLookup: ...
     def submit(
@@ -202,9 +206,11 @@ class Scheduler:
         monitoring: ScheduleMonitoring,
         main: ScheduledMain,
         redactor: SecretRedactor,
+        portfolio: SchedulePortfolio,
     ) -> None:
         self.store, self.markets, self.monitoring = store, markets, monitoring
         self.main, self.redactor = main, redactor
+        self.portfolio = portfolio
 
     def _calendar(
         self, c: Connection, definition: ScheduleDefinition
@@ -228,6 +234,13 @@ class Scheduler:
         self._check_text(definition.model_dump(mode="json"))
         with self.store.locked(definition.schedule_id) as c:
             _, available = self._calendar(c, definition)
+            genesis = self.portfolio.read(c, {"object_id": definition.portfolio_id, "version": 0})
+            if (
+                genesis["portfolio_run_id"] != definition.portfolio_id
+                or genesis["environment"] != definition.environment
+                or genesis["portfolio_mode"] != definition.portfolio_mode
+            ):
+                raise ValueError("Schedule Portfolio identity mismatch")
             if available > definition.due_at(definition.first_date):
                 raise ValueError("Schedule calendar was unavailable at its first due time")
             return self.store.register(c, definition)
