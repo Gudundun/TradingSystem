@@ -29,10 +29,10 @@ from trading_system.de.market_contracts import DEFINITION as MARKET_DEFINITION
 from trading_system.de.market_contracts import OPERATION as MARKET_OPERATION
 from trading_system.learning.infrastructure import OwnerFacts
 from trading_system.learning.publication.infrastructure import LearningStore
-from trading_system.learning.workflow_contracts import DEFINITION, MIGRATION, OPERATION, parse
+from trading_system.learning.workflow_contracts import DEFINITION, OPERATION, parse
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.config import load_settings
-from trading_system.platform.database import open_engine, verify_database
+from trading_system.platform.database import BOOTSTRAP_REVISION, open_engine, verify_database
 from trading_system.platform.secrets import EnvironmentSecrets
 from trading_system.workflow.application import Runtime
 from trading_system.workflow.contracts import ExecutionPolicy, LeaseLost, WorkflowConflict
@@ -79,7 +79,7 @@ def existing_research(
     try:
         with engine.connect() as c:
             verify_database(c, settings)
-            assert c.scalar(text("SELECT version_num FROM alembic_version")) == MIGRATION
+            assert c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
         yield ResearchHarness(engine, LocalCAS(settings.storage_path / "objects"))
     finally:
         engine.dispose()

@@ -435,6 +435,51 @@ def test_deadline_rolls_back_new_intake_but_allows_exact_existing_intake(
         h.runner.lookup(other, BUDGET)
 
 
+def test_owner_lock_wait_cannot_extend_scheduler_admission_deadline(
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = Harness(research, monkeypatch)
+    identity = h.trigger["trigger_ref"]["object_id"]
+    reached = Event()
+
+    def waiting(
+        c: Connection, cursor: Any, statement: str, params: Any, context: Any, many: bool
+    ) -> None:
+        if "pg_advisory_xact_lock" in statement and ",26)" in statement:
+            reached.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with research.engine.begin() as holder:
+            holder.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:id,26))"), {"id": identity}
+            )
+            deadline = holder.execute(
+                text("SELECT clock_timestamp() + interval '5 seconds'")
+            ).scalar_one()
+            event.listen(research.engine, "before_cursor_execute", waiting)
+            try:
+                pending = pool.submit(h.runner.submit, h.command, BUDGET, admit_before=deadline)
+                assert reached.wait(15)
+                assert not pending.done()
+                holder.execute(
+                    text("""SELECT pg_sleep(GREATEST(0,
+                    extract(epoch FROM CAST(:deadline AS timestamptz)-clock_timestamp()))+0.05)"""),
+                    {"deadline": deadline},
+                )
+            finally:
+                event.remove(research.engine, "before_cursor_execute", waiting)
+        with pytest.raises(AdmissionExpired):
+            pending.result(timeout=15)
+    assert h.runner.lookup(h.command, BUDGET).run_id is None
+    with research.engine.connect() as c:
+        assert (
+            c.scalar(
+                text("SELECT id FROM workflow.monitoring_inputs WHERE id=:id"), {"id": identity}
+            )
+            is None
+        )
+
+
 def test_evidence_refetch_conflict_bad_price_pit_late_publication_and_registry_conflict(
     research: ResearchHarness,
     monkeypatch: pytest.MonkeyPatch,

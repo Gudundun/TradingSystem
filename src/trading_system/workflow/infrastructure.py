@@ -8,25 +8,32 @@ No external effect is inferred absent.
 import json
 from dataclasses import asdict
 from datetime import datetime, timedelta
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 from sqlalchemy import Connection, Engine, RowMapping, text
+from sqlalchemy.exc import SQLAlchemyError
 
 from trading_system.platform import test_operation
+from trading_system.platform.cas import IntegrityError
 from trading_system.workflow.application import AdmissionFreeze, LocalCapability
 from trading_system.workflow.contracts import (
     AdmissionExpired,
     Claim,
     ExecutionPolicy,
+    ExpiredMonitoringParent,
     IntakeLookup,
     LeaseLost,
+    MonitoringParentRecovery,
     WorkflowConflict,
 )
 
 DEFINITION = "t02.local-square@1"
 OPERATIONS = frozenset({"test.seed@1", "test.square@1"})
 TERMINAL = frozenset({"SUCCEEDED", "TERMINAL_FAILURE", "CANCELLED", "OBSOLETE"})
+MONITORING_PARENT = "main.monitoring-reevaluation@1"
+ACTIVE_ATTEMPTS = frozenset({"CREATED", "DISPATCHED", "RUNNING", "RECONCILING"})
+MONITORING_TRIGGER_EXPIRED = "MONITORING_TRIGGER_EXPIRED"
 
 
 def _one(c: Connection, sql: str, **params: Any) -> RowMapping:
@@ -127,7 +134,7 @@ class PostgresRuntime:
         capability = self.capabilities[operation]
         if admit_before is not None and (
             self.environment != "TEST"
-            or operation != "main.monitoring-reevaluation@1"
+            or operation != MONITORING_PARENT
             or not isinstance(capability, AdmissionFreeze)
             or admit_before.utcoffset() is None
         ):
@@ -181,11 +188,9 @@ class PostgresRuntime:
             or self.capabilities[operation].definition != definition
         ):
             raise ValueError("Unregistered local operation or invalid intake key")
-        if operation in {"main.monitoring-reevaluation@1", "main.monitored-decision@1"}:
-            ref = inputs.get(
-                "trigger_ref" if operation == "main.monitoring-reevaluation@1" else "main_ref"
-            )
-            stage = "MAIN" if operation == "main.monitoring-reevaluation@1" else "DECISION"
+        if operation in {MONITORING_PARENT, "main.monitored-decision@1"}:
+            ref = inputs.get("trigger_ref" if operation == MONITORING_PARENT else "main_ref")
+            stage = "MAIN" if operation == MONITORING_PARENT else "DECISION"
             if not isinstance(ref, dict) or intake_key != (
                 "monitoring:" + str(ref.get("object_id")) + ":" + stage
             ):
@@ -211,7 +216,7 @@ class PostgresRuntime:
         # Monitoring identities are a closed causal namespace. Even a runtime
         # composed only with the ordinary Decision Owner cannot preempt them.
         if intake_key.startswith("monitoring:") and operations not in {
-            ("main.monitoring-reevaluation@1",),
+            (MONITORING_PARENT,),
             ("main.monitored-decision@1",),
         }:
             raise ValueError("Reserved Monitoring intake requires its registered adapter")
@@ -350,7 +355,30 @@ class PostgresRuntime:
         )
         _history(c, str(request["id"]), state, reason, now)
 
-    def _refresh(self, c: Connection, run: RowMapping, now: datetime) -> None:
+    def _timeout_attempt(self, c: Connection, attempt_id: str, now: datetime) -> None:
+        c.execute(
+            text("UPDATE workflow.attempts SET state='RECONCILING' WHERE id=:id"),
+            {"id": attempt_id},
+        )
+        _history(c, attempt_id, "RECONCILING", "LEASE_EXPIRED", now)
+        # The original run lock fences the old worker until this disposition commits.
+        c.execute(
+            text("""UPDATE workflow.attempts SET state='TIMED_OUT',
+            failure_class='CONFIRMED_NO_LOCAL_PUBLICATION' WHERE id=:id"""),
+            {"id": attempt_id},
+        )
+
+    def _terminal_request(self, c: Connection, request_id: str, reason: str, now: datetime) -> None:
+        c.execute(
+            text("""UPDATE workflow.requests SET state='TERMINAL_FAILURE',
+            retry_at=NULL WHERE id=:id"""),
+            {"id": request_id},
+        )
+        _history(c, request_id, "TERMINAL_FAILURE", reason, now)
+
+    def _refresh(
+        self, c: Connection, run: RowMapping, now: datetime, *, reason: str = "COMPLETION_CONTRACT"
+    ) -> None:
         # Published result refs, not upstream success alone, satisfy dependencies.
         producers = (
             c.execute(
@@ -404,26 +432,140 @@ class PostgresRuntime:
                 text("UPDATE workflow.runs SET state=:state WHERE id=:id"),
                 {"state": state, "id": run["id"]},
             )
-            _history(c, str(run["id"]), state, "COMPLETION_CONTRACT", now)
+            _history(c, str(run["id"]), state, reason, now)
 
-    def recover(self, now: datetime, *, run_id: str | None = None) -> list[str]:
+    def _recover_monitoring_parent(
+        self,
+        c: Connection,
+        run: RowMapping,
+        target: ExpiredMonitoringParent,
+        capability: MonitoringParentRecovery,
+    ) -> Literal["CONTINUE", "HANDLED", "WAIT"]:
+        """Use this only inside recovery, while the selected parent run row stays locked."""
+        request = _one(c, "SELECT * FROM workflow.requests WHERE run_id=:id", id=target.run_id)
+        if (
+            request["operation"] != MONITORING_PARENT
+            or request["step"] != 0
+            or request["specification"] != run["specification"]
+        ):
+            raise IntegrityError("Monitoring parent request mismatch")
+        attempts = (
+            c.execute(
+                text("SELECT * FROM workflow.attempts WHERE request_id=:id ORDER BY ordinal"),
+                {"id": request["id"]},
+            )
+            .mappings()
+            .all()
+        )
+        active = next((a for a in attempts if a["state"] in ACTIVE_ATTEMPTS), None)
+        publication = capability.publication(
+            c, str(request["completion_id"]), attempt_id=None if active is None else active["id"]
+        )
+        if (
+            request["state"] not in {"READY", "RUNNING", "RETRYABLE_FAILURE"}
+            or (request["state"] == "RUNNING") != (active is not None)
+            or request["attempts"] != len(attempts)
+            or any(
+                a["ordinal"] != ordinal
+                or (a is active and ordinal != len(attempts))
+                or (
+                    a is not active
+                    and (a["state"], a["failure_class"])
+                    not in {
+                        ("FAILED", "TECHNICAL_FAILURE"),
+                        ("TIMED_OUT", "CONFIRMED_NO_LOCAL_PUBLICATION"),
+                    }
+                )
+                for ordinal, a in enumerate(attempts, start=1)
+            )
+        ):
+            raise IntegrityError("Monitoring parent attempt history is unresolved")
+        if publication is not None:
+            if active is None:
+                raise IntegrityError("Monitoring parent publication has no active attempt")
+            actual = _database_now(c)
+            self._finish(c, request, str(active["id"]), publication, actual)
+            self._refresh(c, run, actual)
+        else:
+            expiry = capability.parent_expires_at(
+                c,
+                request["specification"]["inputs"],
+                target.command,
+                str(request["completion_id"]),
+                str(request["id"]),
+                target.run_id,
+            )
+            # The historical source read can wait for Owner locks.
+            actual = _database_now(c)
+            if actual < expiry:
+                return "CONTINUE"
+            if active is not None:
+                if actual < active["lease_until"]:
+                    return "WAIT"
+                attempt_id = str(active["id"])
+                self._timeout_attempt(c, attempt_id, actual)
+                _history(c, attempt_id, "TIMED_OUT", "CONFIRMED_NO_LOCAL_PUBLICATION", actual)
+            self._terminal_request(c, str(request["id"]), MONITORING_TRIGGER_EXPIRED, actual)
+            self._refresh(c, run, actual, reason=MONITORING_TRIGGER_EXPIRED)
+        c.execute(
+            text("UPDATE workflow.runs SET blocked_reason=NULL WHERE id=:id"),
+            {"id": target.run_id},
+        )
+        return "HANDLED"
+
+    def recover(
+        self,
+        now: datetime,
+        *,
+        run_id: str | None = None,
+        expired_parent: ExpiredMonitoringParent | None = None,
+    ) -> list[str]:
         blocked: list[str] = []
+        parent_capability = self.capabilities.get(MONITORING_PARENT)
+        if expired_parent is not None and (
+            not run_id
+            or run_id != expired_parent.run_id
+            or self.environment != "TEST"
+            or self.fixed_test_time
+            or not isinstance(parent_capability, MonitoringParentRecovery)
+        ):
+            raise ValueError(
+                "Exact targeted recovery requires the registered TEST Monitoring owner"
+            )
         with self.engine.begin() as c:
             runs = (
                 c.execute(
                     text("""SELECT * FROM workflow.runs
-                WHERE state NOT IN ('SUCCEEDED','TERMINAL_FAILURE','CANCELLED','OBSOLETE')
+                WHERE (:targeted_parent OR
+                  state NOT IN ('SUCCEEDED','TERMINAL_FAILURE','CANCELLED','OBSOLETE'))
                 AND (CAST(:run AS text) IS NULL OR id=:run)
                 ORDER BY id FOR UPDATE SKIP LOCKED"""),
-                    {"run": run_id},
+                    {"run": run_id, "targeted_parent": expired_parent is not None},
                 )
                 .mappings()
                 .all()
             )
+            if expired_parent is not None and not runs:
+                return [expired_parent.run_id]
             for run in runs:
                 now = self._time(c, now)
                 if run["specification"]["environment"] != self.environment:
                     raise ValueError("Execution environment mismatch")
+                if expired_parent is not None:
+                    expected = self._operation_specification(
+                        run["intake_key"],
+                        MONITORING_PARENT,
+                        MONITORING_PARENT,
+                        expired_parent.command,
+                        expired_parent.budget,
+                    )
+                    if (
+                        run["definition"] != MONITORING_PARENT
+                        or run["specification"].get("admission_specification") != expected
+                    ):
+                        raise WorkflowConflict("Monitoring parent recovery target mismatch")
+                    if run["state"] in TERMINAL:
+                        continue
                 if not self._available(c, run):
                     c.execute(
                         text(
@@ -435,6 +577,20 @@ class PostgresRuntime:
                     blocked.append(str(run["id"]))
                     continue
                 try:
+                    if expired_parent is not None:
+                        assert isinstance(parent_capability, MonitoringParentRecovery)
+                        with c.begin_nested():
+                            try:
+                                recovery = self._recover_monitoring_parent(
+                                    c, run, expired_parent, parent_capability
+                                )
+                            except (KeyError, TypeError, SQLAlchemyError) as exc:
+                                raise IntegrityError("Unable to verify Monitoring parent") from exc
+                        if recovery == "WAIT":
+                            blocked.append(str(run["id"]))
+                        if recovery != "CONTINUE":
+                            continue
+                        now = self._time(c, now)
                     items = (
                         c.execute(
                             text("SELECT * FROM workflow.requests WHERE run_id=:id"),
@@ -486,20 +642,8 @@ class PostgresRuntime:
                         if publication is not None:
                             self._finish(c, request, str(active["id"]), str(publication), now)
                         elif active["lease_until"] <= now:
-                            c.execute(
-                                text(
-                                    "UPDATE workflow.attempts SET state='RECONCILING' WHERE id=:id"
-                                ),
-                                {"id": active["id"]},
-                            )
-                            _history(c, str(active["id"]), "RECONCILING", "LEASE_EXPIRED", now)
                             # Only these registered local-transaction operations can prove absence.
-                            # The run lock fences every writer, so a late worker cannot publish.
-                            c.execute(
-                                text("""UPDATE workflow.attempts SET state='TIMED_OUT',
-                                failure_class='CONFIRMED_NO_LOCAL_PUBLICATION' WHERE id=:id"""),
-                                {"id": active["id"]},
-                            )
+                            self._timeout_attempt(c, str(active["id"]), now)
                             self._retry(
                                 c,
                                 run,
@@ -509,12 +653,7 @@ class PostgresRuntime:
                                 "CONFIRMED_NO_LOCAL_PUBLICATION",
                             )
                     elif now >= run["deadline"]:
-                        c.execute(
-                            text("""UPDATE workflow.requests SET state='TERMINAL_FAILURE',
-                            retry_at=NULL WHERE id=:id"""),
-                            {"id": request["id"]},
-                        )
-                        _history(c, str(request["id"]), "TERMINAL_FAILURE", "ELAPSED_BUDGET", now)
+                        self._terminal_request(c, str(request["id"]), "ELAPSED_BUDGET", now)
                     elif request["state"] == "RETRYABLE_FAILURE" and request["retry_at"] <= now:
                         c.execute(
                             text(
@@ -742,10 +881,20 @@ class PostgresRuntime:
                 .mappings()
                 .all()
             )
-            return {
+            result = {
                 "run_id": run_id,
                 "state": run["state"],
                 "definition": run["definition"],
                 "blocked_reason": run["blocked_reason"],
                 "requests": [dict(r) for r in requests],
             }
+            if run["definition"] == MONITORING_PARENT and run["state"] == "TERMINAL_FAILURE":
+                reason = c.scalar(
+                    text("""SELECT reason FROM workflow.transitions
+                    WHERE entity_id=:id AND state='TERMINAL_FAILURE'
+                    ORDER BY sequence DESC LIMIT 1"""),
+                    {"id": run_id},
+                )
+                if reason == MONITORING_TRIGGER_EXPIRED:
+                    result["terminal_reason"] = reason
+            return result

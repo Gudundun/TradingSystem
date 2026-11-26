@@ -10,6 +10,7 @@ from trading_system.decision.contracts import DecisionCommand, MonitoredDecision
 from trading_system.monitoring.contracts import Record, TriggerReader, digest, encoded
 from trading_system.platform.cas import IntegrityError
 from trading_system.platform.secrets import SecretRedactor
+from trading_system.portfolio.contracts import MonitoringStateReader
 from trading_system.thesis.contracts import AssessmentRef
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
@@ -49,9 +50,12 @@ class MonitoringMain:
         monitoring: TriggerReader,
         decisions: MonitoredDecisionOwner,
         redactor: SecretRedactor,
+        *,
+        portfolio: MonitoringStateReader | None = None,
     ) -> None:
         self.monitoring, self.decisions, self.engine = monitoring, decisions, engine
         self.redactor = redactor
+        self.portfolio = portfolio
 
     def _parse(self, inputs: dict[str, Any]) -> MonitoringReevaluation:
         command = MonitoringReevaluation.model_validate_json(encoded(inputs))
@@ -100,7 +104,9 @@ class MonitoringMain:
         )
         return {"monitoring_ref": command.trigger_ref.model_dump()}
 
-    def _load(self, c: Connection, inputs: dict[str, Any]) -> dict[str, Any]:
+    def _load(
+        self, c: Connection, inputs: dict[str, Any], *, lock_portfolio: bool = False
+    ) -> dict[str, Any]:
         if set(inputs) != {"monitoring_ref"}:
             raise ValueError("Exact Main Monitoring reference required")
         ref = AssessmentRef.model_validate(inputs["monitoring_ref"])
@@ -113,6 +119,10 @@ class MonitoringMain:
         )
         body = checked(row)
         command = self._parse(body["command"])
+        if lock_portfolio:
+            if self.portfolio is None:
+                raise IntegrityError("Portfolio fence required for Main parent expiry")
+            self.portfolio.fence(c, body["trigger"]["evidence"]["state"]["state_ref"])
         if (
             command.trigger_ref != ref
             or row["decision_id"] != command.decision.decision_id
@@ -120,6 +130,37 @@ class MonitoringMain:
         ):
             raise IntegrityError("Main Monitoring frozen source mismatch")
         return body
+
+    def parent_expires_at(
+        self,
+        transaction: object,
+        inputs: dict[str, Any],
+        command: dict[str, Any],
+        completion_id: str,
+        request_id: str,
+        run_id: str,
+    ) -> datetime:
+        """Verify the frozen historical cause while holding the corresponding Portfolio fence."""
+        c = cast(Connection, transaction)
+        body = self._load(c, inputs, lock_portfolio=True)
+        if self._parse(command).model_dump(mode="json") != body["command"]:
+            raise IntegrityError("Main Monitoring admission source mismatch")
+        if c.scalar(
+            text("""SELECT EXISTS (SELECT 1 FROM workflow.monitoring_requests
+              WHERE id=:id OR request_id=:request OR run_id=:run)
+            OR EXISTS (SELECT 1 FROM workflow.monitoring_outbox WHERE id=:completion)"""),
+            {
+                "id": body["command"]["trigger_ref"]["object_id"],
+                "completion": completion_id,
+                "request": request_id,
+                "run": run_id,
+            },
+        ):
+            raise IntegrityError("Main Monitoring publication identity mismatch")
+        expiry = datetime.fromisoformat(body["trigger"]["expires_at"])
+        if expiry.utcoffset() is None:
+            raise IntegrityError("Main Monitoring expiry must be timezone aware")
+        return expiry
 
     def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
         c = cast(Connection, transaction)
@@ -220,14 +261,18 @@ class MonitoringMain:
             raise IntegrityError("Main Monitoring publication causal mismatch")
         return {**expected, **frozen}
 
-    def publication(self, transaction: object, completion_id: str) -> str | None:
+    def publication(
+        self, transaction: object, completion_id: str, *, attempt_id: str | None = None
+    ) -> str | None:
         c = cast(Connection, transaction)
         identity = c.scalar(
             text("SELECT id FROM workflow.monitoring_requests WHERE completion_id=:id"),
             {"id": completion_id},
         )
         if identity is not None:
-            self.read_in(c, str(identity))
+            record = self.read_in(c, str(identity))
+            if attempt_id is not None and record["attempt_id"] != attempt_id:
+                raise IntegrityError("Main Monitoring publication attempt mismatch")
         return None if identity is None else str(identity)
 
     def child_inputs(self, c: Connection, identity: str) -> dict[str, Any]:

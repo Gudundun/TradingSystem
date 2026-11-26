@@ -95,7 +95,7 @@ with e.connect() as c:
  "AND NOT (table_schema='workflow' AND table_name IN "
  "('reevaluation_inputs','reevaluations','reevaluation_outbox',"
  "'reevaluation_routes','monitoring_inputs','monitoring_requests',"
- "'monitoring_outbox')) ORDER BY 1,2")).all()
+ "'monitoring_outbox','schedule_definitions','schedule_events')) ORDER BY 1,2")).all()
  print(c.execute(text("SELECT table_schema,table_name,column_name,data_type FROM "
  "information_schema.columns WHERE table_schema IN ('workflow','de','platform','model') "
  "AND NOT (table_schema='platform' AND table_name IN "
@@ -105,7 +105,7 @@ with e.connect() as c:
  "AND NOT (table_schema='workflow' AND table_name IN "
  "('reevaluation_inputs','reevaluations','reevaluation_outbox',"
  "'reevaluation_routes','monitoring_inputs','monitoring_requests',"
- "'monitoring_outbox')) ORDER BY 1,2,3")).all())
+ "'monitoring_outbox','schedule_definitions','schedule_events')) ORDER BY 1,2,3")).all())
  for s,t in tables:
   rows=c.execute(text('SELECT row_to_json(t)::text FROM '+s+'.'+t+' t')).scalars()
   print(s+'.'+t,hashlib.sha256(json.dumps(sorted(rows)).encode()).hexdigest())

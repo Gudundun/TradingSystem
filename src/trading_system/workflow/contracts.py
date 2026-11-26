@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
+from typing import Any, Protocol, runtime_checkable
 
 
 @dataclass(frozen=True)
@@ -40,6 +41,34 @@ class IntakeLookup:
 
     run_id: str | None
     checked_at: datetime
+
+
+@dataclass(frozen=True)
+class ExpiredMonitoringParent:
+    """Exact original Main admission selected for scheduler recovery."""
+
+    run_id: str
+    command: dict[str, Any]
+    budget: ExecutionPolicy
+
+
+@runtime_checkable
+class MonitoringParentRecovery(Protocol):
+    """The registered Main owner's publication and historical expiry checks."""
+
+    def publication(
+        self, transaction: object, completion_id: str, *, attempt_id: str | None = None
+    ) -> str | None: ...
+
+    def parent_expires_at(
+        self,
+        transaction: object,
+        inputs: dict[str, Any],
+        command: dict[str, Any],
+        completion_id: str,
+        request_id: str,
+        run_id: str,
+    ) -> datetime: ...
 
 
 class AdmissionExpired(ValueError):

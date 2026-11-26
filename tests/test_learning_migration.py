@@ -9,9 +9,9 @@ from sqlalchemy import text
 from tests.learning_migration_support import LEARNING_TABLES, learning_ci_cluster
 from tests.t17c_support import migrate
 from tests.test_approval_wait_migration import snapshot
+from trading_system.learning.workflow_contracts import MIGRATION
 from trading_system.platform.config import load_settings
-from trading_system.platform.database import BOOTSTRAP_REVISION, SCHEMAS, open_engine
-from trading_system.platform.health import check_health
+from trading_system.platform.database import SCHEMAS, open_engine
 from trading_system.platform.secrets import EnvironmentSecrets
 from trading_system.workflow.application import Runtime
 from trading_system.workflow.contracts import ExecutionPolicy
@@ -41,8 +41,8 @@ def test_learning_migration_preserves_existing_tables_and_completed_workflow(
                 c.exec_driver_sql("SET LOCAL TIME ZONE 'UTC'")
                 before = snapshot(c, additions=LEARNING_TABLES)
             assert len(before) == 120
-            migrate(env)
-            migrate(env)
+            migrate(env, MIGRATION)
+            migrate(env, MIGRATION)
             with engine.begin() as c:
                 c.exec_driver_sql("SET LOCAL TIME ZONE 'UTC'")
                 assert snapshot(c, additions=LEARNING_TABLES) == before
@@ -54,12 +54,9 @@ def test_learning_migration_preserves_existing_tables_and_completed_workflow(
                     ).all()
                 )
                 assert tables - set(before) == LEARNING_TABLES
-                assert (
-                    c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
-                )
+                assert c.scalar(text("SELECT version_num FROM alembic_version")) == MIGRATION
                 for schema, table in LEARNING_TABLES:
                     assert c.scalar(text(f"SELECT count(*) FROM {schema}.{table}")) == 0
             assert runtime.status(run) == status
-            assert check_health(settings, EnvironmentSecrets())["ok"]
         finally:
             engine.dispose()

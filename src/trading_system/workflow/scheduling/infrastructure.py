@@ -1,0 +1,698 @@
+"""Main-owned storage for immutable schedule definitions and decisions."""
+
+import json
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import asdict
+from datetime import UTC, date, datetime, timedelta
+from typing import Any, Protocol, cast
+
+from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import DBAPIError, NoResultFound
+
+from trading_system.de.application import TradingCalendar
+from trading_system.monitoring.contracts import MonitoringSpec
+from trading_system.platform.secrets import SecretRedactor
+from trading_system.workflow.contracts import (
+    AdmissionExpired,
+    ExecutionPolicy,
+    IntakeLookup,
+    WorkflowConflict,
+)
+from trading_system.workflow.scheduler import ScheduleDefinition, ScheduledPeriod
+
+
+class MarketCalendarReader(Protocol):
+    def read_calendar(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class ScheduleMonitoring(Protocol):
+    def rule(self, ref: dict[str, str]) -> MonitoringSpec: ...
+    def read_schedule_evidence(
+        self, transaction: object, ref: dict[str, Any]
+    ) -> dict[str, Any]: ...
+    def eligible(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class ScheduledMain(Protocol):
+    def lookup(self, command: dict[str, Any], budget: ExecutionPolicy) -> IntakeLookup: ...
+    def submit(
+        self,
+        command: dict[str, Any],
+        budget: ExecutionPolicy,
+        *,
+        admit_before: datetime | None = None,
+    ) -> str: ...
+    def recover_scheduled(
+        self,
+        run: str,
+        command: dict[str, Any],
+        budget: ExecutionPolicy,
+        steps: int,
+    ) -> dict[str, Any]: ...
+
+
+_FINAL = frozenset(
+    {
+        "CLOSED",
+        "EXPIRED",
+        "COMPLETED",
+        "TERMINAL_FAILURE",
+        "SKIPPED_POLICY",
+        "SKIPPED_SUPERSEDED",
+        "RECONCILED_NO_ADMISSION",
+    }
+)
+
+
+def _by_day(events: list[dict[str, Any]], day: date, kind: str) -> dict[str, Any] | None:
+    return next(
+        (e for e in reversed(events) if e["logical_date"] == day and e["kind"] == kind),
+        None,
+    )
+
+
+def _current_disposition(events: list[dict[str, Any]], day: date) -> str | None:
+    event = _by_day(events, day, "DISPOSITION")
+    return None if event is None else str(event["payload"]["status"])
+
+
+class ScheduleStore:
+    def __init__(self, engine: Engine) -> None:
+        self.engine = engine
+        with engine.connect() as c:
+            identity = c.execute(text("SELECT current_database(), current_user")).one()
+            if identity != ("ai_investment_test", "ts_test"):
+                raise ValueError("Scheduler requires the TEST runtime identity")
+
+    @contextmanager
+    def locked(self, schedule_id: str) -> Iterator[Connection]:
+        with self.engine.begin() as c:
+            c.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:id, 46))"),
+                {"id": schedule_id},
+            )
+            yield c
+
+    @staticmethod
+    def now(c: Connection) -> datetime:
+        return cast(datetime, c.scalar(text("SELECT clock_timestamp()"))).astimezone(UTC)
+
+    @staticmethod
+    def definitions(c: Connection, schedule_id: str) -> list[tuple[ScheduleDefinition, datetime]]:
+        rows = c.execute(
+            text("""SELECT * FROM workflow.schedule_definitions
+            WHERE schedule_id=:id ORDER BY first_date, version"""),
+            {"id": schedule_id},
+        ).mappings()
+        result = []
+        for row in rows:
+            definition = ScheduleDefinition.model_validate_json(json.dumps(row["definition"]))
+            if (
+                definition.content_hash() != row["content_hash"]
+                or definition.schedule_id != row["schedule_id"]
+                or definition.version != row["version"]
+                or definition.first_date != row["first_date"]
+                or definition.last_date != row["last_date"]
+            ):
+                raise WorkflowConflict("Schedule definition integrity mismatch")
+            result.append((definition, row["registered_at"].astimezone(UTC)))
+        return result
+
+    def register(self, c: Connection, definition: ScheduleDefinition) -> datetime:
+        for existing, registered in self.definitions(c, definition.schedule_id):
+            if existing.version == definition.version:
+                if existing != definition:
+                    raise WorkflowConflict("Schedule version content conflict")
+                return registered
+            if (
+                existing.version >= definition.version
+                or existing.last_date >= definition.first_date
+                or (existing.portfolio_id, existing.instrument, existing.venue)
+                != (definition.portfolio_id, definition.instrument, definition.venue)
+            ):
+                raise WorkflowConflict("Schedule version is not a future segment of this series")
+        actual = self.now(c)
+        if actual >= definition.due_at(definition.first_date):
+            raise ValueError("Schedule registration must precede its first logical time")
+        c.execute(
+            text("""INSERT INTO workflow.schedule_definitions
+            (schedule_id,version,first_date,last_date,definition,content_hash,registered_at)
+            VALUES (:id,:version,:first,:last,CAST(:data AS jsonb),:hash,:at)"""),
+            {
+                "id": definition.schedule_id,
+                "version": definition.version,
+                "first": definition.first_date,
+                "last": definition.last_date,
+                "data": definition.model_dump_json(),
+                "hash": definition.content_hash(),
+                "at": actual,
+            },
+        )
+        return actual
+
+    @staticmethod
+    def events(c: Connection, definition: ScheduleDefinition) -> list[dict[str, Any]]:
+        return [
+            dict(row)
+            for row in c.execute(
+                text("""SELECT * FROM workflow.schedule_events
+                WHERE schedule_id=:id AND version=:version ORDER BY event_id"""),
+                {"id": definition.schedule_id, "version": definition.version},
+            ).mappings()
+        ]
+
+    def append(
+        self,
+        c: Connection,
+        definition: ScheduleDefinition,
+        kind: str,
+        payload: dict[str, Any],
+        *,
+        day: date | None = None,
+        batch_id: int | None = None,
+        trigger_id: str | None = None,
+    ) -> int:
+        return cast(
+            int,
+            c.scalar(
+                text("""INSERT INTO workflow.schedule_events
+                (schedule_id,version,logical_date,kind,batch_id,trigger_id,payload,recorded_at)
+                VALUES (:id,:version,:day,:kind,:batch_id,:trigger,CAST(:payload AS jsonb),:at)
+                RETURNING event_id"""),
+                {
+                    "id": definition.schedule_id,
+                    "version": definition.version,
+                    "day": day,
+                    "kind": kind,
+                    "batch_id": batch_id,
+                    "trigger": trigger_id,
+                    "payload": json.dumps(payload, allow_nan=False),
+                    "at": self.now(c),
+                },
+            ),
+        )
+
+
+class Scheduler:
+    def __init__(
+        self,
+        store: ScheduleStore,
+        markets: MarketCalendarReader,
+        monitoring: ScheduleMonitoring,
+        main: ScheduledMain,
+        redactor: SecretRedactor,
+    ) -> None:
+        self.store, self.markets, self.monitoring = store, markets, monitoring
+        self.main, self.redactor = main, redactor
+
+    def _calendar(
+        self, c: Connection, definition: ScheduleDefinition
+    ) -> tuple[TradingCalendar, datetime]:
+        ref = definition.calendar_ref.model_dump(mode="json")
+        fact = self.markets.read_calendar(c, ref)
+        calendar = TradingCalendar.model_validate(fact["calendar"])
+        rule = self.monitoring.rule(definition.rule_ref.model_dump())
+        if (
+            fact["calendar_ref"] != ref
+            or calendar.venue != definition.venue
+            or calendar.timezone != definition.timezone
+            or definition.venue != "SYNTHETIC"
+            or rule.portfolio_id != definition.portfolio_id
+            or rule.instrument != definition.instrument
+        ):
+            raise ValueError("Schedule does not bind the exact TEST calendar and Producer rule")
+        return calendar, datetime.fromisoformat(fact["system_available_at"])
+
+    def register(self, definition: ScheduleDefinition) -> datetime:
+        self._check_text(definition.model_dump(mode="json"))
+        with self.store.locked(definition.schedule_id) as c:
+            _, available = self._calendar(c, definition)
+            if available > definition.due_at(definition.first_date):
+                raise ValueError("Schedule calendar was unavailable at its first due time")
+            return self.store.register(c, definition)
+
+    def startup(
+        self,
+        schedule_id: str,
+        items: dict[date, dict[str, Any]],
+        budget: ExecutionPolicy,
+        *,
+        limit: int,
+        steps: int,
+    ) -> dict[str, Any]:
+        if limit < 1 or steps < 1:
+            raise ValueError("Positive scheduling and execution limits required")
+        with self.store.locked(schedule_id) as c:
+            definitions = self.store.definitions(c, schedule_id)
+        if not definitions:
+            raise ValueError("Schedule is not registered")
+        results: list[dict[str, Any]] = []
+        remaining = limit
+        for index, (definition, _) in enumerate(definitions):
+            if not remaining or (
+                results
+                and results[-1]["pending_dates"]
+                and (
+                    definition.catch_up_policy == "RUN_ALL"
+                    or definitions[index - 1][0].catch_up_policy == "RUN_ALL"
+                )
+            ):
+                break
+            result = self.tick(definition, items, budget, limit=remaining, steps=steps)
+            results.append(result)
+            remaining -= result["processed"]
+        return {
+            "versions": results,
+            "pending_versions": [d.version for d, _ in definitions[len(results) :]],
+        }
+
+    def tick(
+        self,
+        definition: ScheduleDefinition,
+        items: dict[date, dict[str, Any]],
+        budget: ExecutionPolicy,
+        *,
+        limit: int,
+        steps: int,
+    ) -> dict[str, Any]:
+        if limit < 1 or steps < 1:
+            raise ValueError("Positive scheduling and execution limits required")
+        for command in items.values():
+            self._check_text(command)
+        with self.store.locked(definition.schedule_id) as c:
+            registered = next(
+                (
+                    at
+                    for saved, at in self.store.definitions(c, definition.schedule_id)
+                    if saved == definition
+                ),
+                None,
+            )
+            if registered is None:
+                raise ValueError("Exact registered schedule version required")
+            calendar, available = self._calendar(c, definition)
+            events = self.store.events(c, definition)
+            actual = self.store.now(c)
+            last = next((e for e in reversed(events) if e["kind"] == "TICK"), None)
+            if last is not None and actual < datetime.fromisoformat(last["payload"]["tick_at"]):
+                raise ValueError("Schedule database time moved backwards")
+            self.store.append(c, definition, "TICK", {"tick_at": actual.isoformat()})
+        periods = [
+            definition.period(definition.first_date + timedelta(days=offset), calendar)
+            for offset in range((definition.last_date - definition.first_date).days + 1)
+        ]
+        due = [
+            period
+            for period in periods
+            if period.due_at <= actual and _current_disposition(events, period.day) not in _FINAL
+        ]
+        if any(max(registered, available) > period.due_at for period in due):
+            raise ValueError("Historical schedule calendar cannot be proven")
+        batch = None
+        if definition.catch_up_policy == "RUN_LATEST":
+            batch, due = self._latest_order(definition, due, actual)
+        results = []
+        for period in due[:limit]:
+            result = self._process(
+                definition, period, actual, items.get(period.day), budget, steps, batch
+            )
+            results.append(result)
+            if definition.catch_up_policy == "RUN_ALL" and result["status"] not in _FINAL:
+                break
+            if batch is not None and result["status"] in {"BLOCKED", "CONFLICT"}:
+                break
+        with self.store.locked(definition.schedule_id) as c:
+            events = self.store.events(c, definition)
+            if batch is not None:
+                self._close_batch(c, definition, events, batch)
+        return {
+            "schedule_id": definition.schedule_id,
+            "version": definition.version,
+            "tick_at": actual.isoformat(),
+            "dispatch_status": "UNKNOWN",
+            "processed": len(results),
+            "periods": results,
+            "pending_dates": [
+                p.day.isoformat()
+                for p in periods
+                if p.due_at <= actual and _current_disposition(events, p.day) not in _FINAL
+            ],
+        }
+
+    def _check_text(self, value: dict[str, Any]) -> None:
+        raw = json.dumps(value, allow_nan=False, ensure_ascii=False)
+        if self.redactor.redact(raw) != raw:
+            raise ValueError("Sensitive scheduling content refused")
+
+    def reconcile(self, definition: ScheduleDefinition, period_key: str) -> dict[str, Any]:
+        """Recheck a closed disposition without authorizing execution."""
+        with self.store.locked(definition.schedule_id) as c:
+            if not any(
+                d == definition for d, _ in self.store.definitions(c, definition.schedule_id)
+            ):
+                raise ValueError("Exact registered schedule version required")
+            calendar, _ = self._calendar(c, definition)
+            events = self.store.events(c, definition)
+        period = next(
+            (
+                p
+                for offset in range((definition.last_date - definition.first_date).days + 1)
+                if (
+                    p := definition.period(definition.first_date + timedelta(days=offset), calendar)
+                ).key
+                == period_key
+            ),
+            None,
+        )
+        if period is None:
+            raise ValueError("Unknown schedule period")
+        event = _by_day(events, period.day, "DISPOSITION")
+        if event is None:
+            raise ValueError("No prior schedule disposition")
+        saved = event["payload"].get("comparison")
+        if saved is None:
+            return {"period_key": period_key, "status": "CAUSE_UNKNOWN"}
+        command = saved["command"]
+        budget = ExecutionPolicy(**saved["budget"])
+        try:
+            self._verify_item(definition, period, command)
+            lookup = self.main.lookup(command, budget)
+            observed = {
+                "status": "ABSENT_AT_CHECK" if lookup.run_id is None else "MATCHED",
+                "run_id": lookup.run_id,
+                "checked_at": lookup.checked_at.isoformat(),
+            }
+        except WorkflowConflict:
+            observed = {"status": "CONFLICT"}
+        except ValueError, OSError, DBAPIError, NoResultFound:
+            return {"period_key": period_key, "status": "EVIDENCE_UNCONFIRMED"}
+        with self.store.locked(definition.schedule_id) as c:
+            self.store.append(
+                c,
+                definition,
+                "RECEIPT",
+                {"original_event_id": event["event_id"], **observed},
+                day=period.day,
+            )
+        return {"period_key": period_key, **observed}
+
+    def _latest_order(
+        self,
+        definition: ScheduleDefinition,
+        due: list[ScheduledPeriod],
+        actual: datetime,
+    ) -> tuple[int | None, list[ScheduledPeriod]]:
+        with self.store.locked(definition.schedule_id) as c:
+            events = self.store.events(c, definition)
+            closed = {e["batch_id"] for e in events if e["kind"] == "BATCH_CLOSE"}
+            assigned = {e["logical_date"] for e in events if e["kind"] == "BATCH_DATE"}
+            batch = next(
+                (
+                    e["event_id"]
+                    for e in events
+                    if e["kind"] == "BATCH_OPEN" and e["event_id"] not in closed
+                ),
+                None,
+            )
+            if batch is None:
+                missed = [
+                    p
+                    for p in due
+                    if p.day not in assigned
+                    and p.timing(actual) in {"MISSED", "EXPIRED"}
+                    and _current_disposition(events, p.day) not in _FINAL
+                ]
+                if missed:
+                    batch = self.store.append(
+                        c, definition, "BATCH_OPEN", {"tick_at": actual.isoformat()}
+                    )
+                    for p in missed:
+                        self.store.append(
+                            c, definition, "BATCH_DATE", {}, day=p.day, batch_id=batch
+                        )
+                    pending = [
+                        p for p in due if p.day in assigned and _by_day(events, p.day, "INTENT")
+                    ]
+                    return batch, pending + list(reversed(missed))
+                return None, [
+                    p for p in due if p.day not in assigned or _by_day(events, p.day, "INTENT")
+                ]
+            dates = {
+                e["logical_date"]
+                for e in events
+                if e["kind"] == "BATCH_DATE" and e["batch_id"] == batch
+            }
+            pending = [p for p in due if p.day not in dates and _by_day(events, p.day, "INTENT")]
+            return batch, pending + [p for p in reversed(due) if p.day in dates]
+
+    def _close_batch(
+        self,
+        c: Connection,
+        definition: ScheduleDefinition,
+        events: list[dict[str, Any]],
+        batch: int,
+    ) -> None:
+        if any(e["kind"] == "BATCH_CLOSE" and e["batch_id"] == batch for e in events):
+            return
+        members = [
+            e["logical_date"]
+            for e in events
+            if e["kind"] == "BATCH_DATE" and e["batch_id"] == batch
+        ]
+        selected = next(
+            (e["logical_date"] for e in events if e["kind"] == "INTENT" and e["batch_id"] == batch),
+            None,
+        )
+        if all(day == selected or _current_disposition(events, day) in _FINAL for day in members):
+            self.store.append(
+                c,
+                definition,
+                "BATCH_CLOSE",
+                {"reason": "SELECTED" if selected is not None else "NO_ELIGIBLE_PERIOD"},
+                batch_id=batch,
+            )
+
+    def _verify_item(
+        self, definition: ScheduleDefinition, period: ScheduledPeriod, command: dict[str, Any]
+    ) -> tuple[str, datetime]:
+        self._check_text(command)
+        ref = command.get("trigger_ref")
+        if not isinstance(ref, dict):
+            raise ValueError("Exact scheduled Trigger reference required")
+        with self.store.engine.connect() as c:
+            facts = self.monitoring.read_schedule_evidence(c, ref)
+        trigger = facts["trigger"]
+        if (
+            trigger["trigger_ref"] != ref
+            or trigger["rule_ref"] != definition.rule_ref.model_dump()
+            or facts["calendar_ref"] != definition.calendar_ref.model_dump()
+            or facts["trade_date"] != period.day.isoformat()
+            or not datetime.fromisoformat(facts["cutoff_at"])
+            <= datetime.fromisoformat(facts["observed_at"])
+            <= datetime.fromisoformat(trigger["published_at"])
+            <= period.due_at
+        ):
+            raise ValueError("Scheduled Trigger does not match the period and historical evidence")
+        return str(ref["object_id"]), datetime.fromisoformat(trigger["expires_at"])
+
+    def _result(
+        self,
+        definition: ScheduleDefinition,
+        period: ScheduledPeriod,
+        status: str,
+        **detail: Any,
+    ) -> dict[str, Any]:
+        body = {"status": status, **detail}
+        with self.store.locked(definition.schedule_id) as c:
+            events = self.store.events(c, definition)
+            latest = _by_day(events, period.day, "DISPOSITION")
+            if latest is not None and latest["payload"]["status"] in _FINAL:
+                body = latest["payload"]
+            elif (
+                status
+                in {"EXPIRED", "SKIPPED_POLICY", "SKIPPED_SUPERSEDED", "RECONCILED_NO_ADMISSION"}
+                and _by_day(events, period.day, "INTENT") is not None
+            ):
+                body = {"status": "BLOCKED", "reason": "EXISTING_INTENT"}
+            elif latest is None or latest["payload"] != body:
+                self.store.append(c, definition, "DISPOSITION", body, day=period.day)
+        return {
+            "day": period.day.isoformat(),
+            "period_key": period.key,
+            "due_at": period.due_at.isoformat(),
+            **{k: v for k, v in body.items() if k != "comparison"},
+        }
+
+    def _reserve(
+        self,
+        definition: ScheduleDefinition,
+        period: ScheduledPeriod,
+        trigger_id: str,
+        command: dict[str, Any],
+        budget: ExecutionPolicy,
+        deadline: datetime,
+        batch: int | None,
+    ) -> dict[str, Any] | None:
+        intent = {
+            "command": command,
+            "budget": asdict(budget),
+            "admit_before": deadline.isoformat(),
+        }
+        with self.store.locked(definition.schedule_id) as c:
+            events = self.store.events(c, definition)
+            previous = _by_day(events, period.day, "INTENT")
+            if previous is not None:
+                if previous["payload"] != intent:
+                    raise WorkflowConflict("Schedule intent content conflict")
+                return intent
+            if _current_disposition(events, period.day) in _FINAL:
+                return None
+            if batch is not None and (
+                not any(
+                    e["kind"] == "BATCH_DATE"
+                    and e["batch_id"] == batch
+                    and e["logical_date"] == period.day
+                    for e in events
+                )
+                or any(
+                    e["batch_id"] == batch and e["kind"] in {"INTENT", "BATCH_CLOSE"}
+                    for e in events
+                )
+            ):
+                return None
+            if definition.catch_up_policy == "RUN_ALL":
+                # Earlier dates must have a durable final disposition before
+                # this transaction can authorize a new later intent.
+                for offset in range((period.day - definition.first_date).days):
+                    earlier = definition.first_date + timedelta(days=offset)
+                    if _current_disposition(events, earlier) not in _FINAL:
+                        return None
+            self.store.append(
+                c,
+                definition,
+                "INTENT",
+                intent,
+                day=period.day,
+                batch_id=batch,
+                trigger_id=trigger_id,
+            )
+        return intent
+
+    def _process(
+        self,
+        definition: ScheduleDefinition,
+        period: ScheduledPeriod,
+        actual: datetime,
+        command: dict[str, Any] | None,
+        budget: ExecutionPolicy,
+        steps: int,
+        batch: int | None,
+    ) -> dict[str, Any]:
+        with self.store.locked(definition.schedule_id) as c:
+            events = self.store.events(c, definition)
+        previous = _by_day(events, period.day, "INTENT")
+        if period.calendar_status != "OPEN":
+            status = "CLOSED" if period.calendar_status == "CLOSED" else "BLOCKED"
+            return self._result(
+                definition, period, status, reason="CALENDAR_" + period.calendar_status
+            )
+        missed = period.timing(actual) != "ON_TIME"
+        policy = definition.catch_up_policy
+        if previous is not None:
+            intent = previous["payload"]
+            if command is not None and (
+                command != intent["command"] or asdict(budget) != intent["budget"]
+            ):
+                return self._result(definition, period, "CONFLICT", reason="FROZEN_INPUT")
+            command = intent["command"]
+            budget = ExecutionPolicy(**intent["budget"])
+        try:
+            verified = None if command is None else self._verify_item(definition, period, command)
+            lookup = None if command is None else self.main.lookup(command, budget)
+            if lookup is not None and lookup.run_id is not None and command is not None:
+                return self._advance(definition, period, lookup.run_id, command, budget, steps)
+            if command is None:
+                if missed and policy == "SKIP":
+                    return self._result(
+                        definition, period, "SKIPPED_POLICY", reason="NO_LOCAL_INTENT"
+                    )
+                return self._result(definition, period, "BLOCKED", reason="CAUSE_UNKNOWN")
+            assert lookup is not None and verified is not None
+            trigger_id, trigger_expires_at = verified
+            comparison = {
+                "command": command,
+                "budget": asdict(budget),
+                "trigger_id": trigger_id,
+                "intake": "monitoring:" + trigger_id + ":MAIN",
+                "checked_at": lookup.checked_at.isoformat(),
+            }
+            if missed and policy in {"SKIP", "RECONCILE"}:
+                status = "SKIPPED_POLICY" if policy == "SKIP" else "RECONCILED_NO_ADMISSION"
+                return self._result(definition, period, status, comparison=comparison)
+            selected = (
+                next((e for e in events if e["kind"] == "INTENT" and e["batch_id"] == batch), None)
+                if batch is not None
+                else None
+            )
+            if previous is None and selected is not None and selected["logical_date"] != period.day:
+                return self._result(definition, period, "SKIPPED_SUPERSEDED", comparison=comparison)
+            deadline = (
+                datetime.fromisoformat(previous["payload"]["admit_before"])
+                if previous is not None
+                else period.normal_deadline
+                if policy in {"SKIP", "RECONCILE"}
+                else period.catch_up_deadline
+            )
+            if lookup.checked_at >= min(deadline, trigger_expires_at):
+                if previous is not None:
+                    return self._result(definition, period, "BLOCKED", reason="EXPIRED_INTENT")
+                return self._result(definition, period, "EXPIRED", comparison=comparison)
+            with self.store.engine.begin() as c:
+                self.monitoring.eligible(c, command["trigger_ref"])
+            if (
+                previous is None
+                and self._reserve(definition, period, trigger_id, command, budget, deadline, batch)
+                is None
+            ):
+                return self._result(definition, period, "BLOCKED", reason="CONCURRENT_SELECTION")
+            run = self.main.submit(command, budget, admit_before=deadline)
+            return self._advance(definition, period, run, command, budget, steps)
+        except WorkflowConflict:
+            return self._result(definition, period, "CONFLICT", reason="INTAKE_MISMATCH")
+        except AdmissionExpired:
+            return self._result(definition, period, "BLOCKED", reason="ADMISSION_DEADLINE")
+        except ValueError, OSError, DBAPIError, NoResultFound:
+            return self._result(definition, period, "BLOCKED", reason="EVIDENCE_UNCONFIRMED")
+
+    def _advance(
+        self,
+        definition: ScheduleDefinition,
+        period: ScheduledPeriod,
+        run: str,
+        command: dict[str, Any],
+        budget: ExecutionPolicy,
+        steps: int,
+    ) -> dict[str, Any]:
+        result = self.main.recover_scheduled(run, command, budget, steps)
+        child = result["decision_workflow"]
+        if result["business_completed"] and result["business_outcome"] == "NO_ACTION":
+            return self._result(definition, period, "COMPLETED", run_id=run, outcome="NO_ACTION")
+        failed = next(
+            (
+                item
+                for item in (result["workflow"], child)
+                if item is not None and item["state"] == "TERMINAL_FAILURE"
+            ),
+            None,
+        )
+        if failed is not None and all(r["result_ref"] is None for r in failed["requests"]):
+            return self._result(
+                definition,
+                period,
+                "TERMINAL_FAILURE",
+                run_id=run,
+                failed_run=failed["run_id"],
+                reason=failed.get("terminal_reason") or "WORKFLOW_TERMINAL_FAILURE",
+            )
+        return self._result(definition, period, "WAITING", run_id=run)

@@ -21,6 +21,7 @@ def main() -> int:
             "monitoring-submit",
             "monitoring-status",
             "monitoring-resume",
+            "scheduler-tick",
             "reevaluation-submit",
             "reevaluation-status",
             "reevaluation-resume",
@@ -119,6 +120,8 @@ def main() -> int:
     parser.add_argument("--usage-basis")
     parser.add_argument("--command-file")
     parser.add_argument("--producer-registry")
+    parser.add_argument("--scheduler-mode", choices=["register", "tick", "startup", "reconcile"])
+    parser.add_argument("--scheduler-steps", type=int)
     parser.add_argument("--availability-basis")
     parser.add_argument("--run-dir")
     parser.add_argument("--set-id")
@@ -127,7 +130,7 @@ def main() -> int:
     parser.add_argument("--pg-bin")
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
-    if args.command.startswith("monitoring-"):
+    if args.command.startswith("monitoring-") or args.command == "scheduler-tick":
         from trading_system.monitoring_cli import monitoring_command
 
         return monitoring_command(args, parser)
