@@ -26,6 +26,7 @@ from trading_system.portfolio.projection import (
     rebuild,
     replacements,
 )
+from trading_system.thesis.contracts import AssessmentRef
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 
@@ -664,6 +665,18 @@ class AccountingStore:
     def result(self, identity: str) -> dict[str, Any]:
         with self.engine.begin() as c:
             return self.result_in(c, identity)
+
+    def review_receipt(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        """Read-only exact booked Fill receipt for T22; no current trading eligibility."""
+        exact = AssessmentRef.model_validate(ref)
+        if exact.version != "1":
+            raise ValueError("Exact accounting receipt version 1 required")
+        c = cast(Connection, transaction)
+        result = self.result_in(c, exact.object_id)
+        frozen = self._load(c, {"accounting_ref": exact.model_dump()}, published=True)
+        if frozen["command"]["kind"] != "BOOK_FILL":
+            raise ValueError("Review requires a BOOK_FILL receipt")
+        return {**result, "fill_ref": frozen["command"]["fill_ref"]}
 
     def delivery_command(
         self, transaction: object, fill_ref: dict[str, Any], command_id: str

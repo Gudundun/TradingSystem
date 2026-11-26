@@ -10,8 +10,7 @@ from tests.t17c_support import cluster, migrate
 from tests.t20_schema import ADDITIONS
 from tests.test_approval_wait_migration import snapshot
 from trading_system.platform.config import load_settings
-from trading_system.platform.database import BOOTSTRAP_REVISION, SCHEMAS, open_engine
-from trading_system.platform.health import check_health
+from trading_system.platform.database import SCHEMAS, open_engine
 from trading_system.platform.secrets import EnvironmentSecrets
 from trading_system.workflow.application import Runtime
 from trading_system.workflow.contracts import ExecutionPolicy
@@ -41,8 +40,9 @@ def test_0024_exact_additions_preserve_114_tables_and_runtime(
                 c.exec_driver_sql("SET LOCAL TIME ZONE 'UTC'")
                 before = snapshot(c, additions=ADDITIONS)
             assert len(before) == 114
-            migrate(env)
-            migrate(env)
+            revision = "0024_monitoring_reevaluation"
+            migrate(env, revision)
+            migrate(env, revision)
             with engine.begin() as c:
                 c.exec_driver_sql("SET LOCAL TIME ZONE 'UTC'")
                 assert snapshot(c, additions=ADDITIONS) == before
@@ -54,12 +54,9 @@ def test_0024_exact_additions_preserve_114_tables_and_runtime(
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert (
-                    c.scalar(text("SELECT version_num FROM alembic_version")) == BOOTSTRAP_REVISION
-                )
+                assert c.scalar(text("SELECT version_num FROM alembic_version")) == revision
                 for schema, table in ADDITIONS:
                     assert c.scalar(text(f"SELECT count(*) FROM {schema}.{table}")) == 0
             assert runtime.status(run) == status
-            assert check_health(settings, EnvironmentSecrets())["ok"]
         finally:
             engine.dispose()
