@@ -101,7 +101,9 @@ class MonitoringRunner:
         )
         return {**observed, **self.advance(run, budget, limit)}
 
-    def advance(self, run: str, budget: ExecutionPolicy, limit: int) -> dict[str, Any]:
+    def advance(
+        self, run: str, budget: ExecutionPolicy, limit: int, *, targeted_recovery: bool = False
+    ) -> dict[str, Any]:
         if limit < 1 or self.runtime.status(run)["definition"] != DEFINITION:
             raise ValueError("Explicit Monitoring run and positive limit required")
         remaining = limit
@@ -121,7 +123,12 @@ class MonitoringRunner:
                 )
             while remaining > 0 and self.runtime.status(child)["state"] != "SUCCEEDED":
                 remaining -= 1
-                if Runtime(self.runtime).tick(child, self.clock.now(), Event()) is None:
+                if (
+                    Runtime(self.runtime).tick(
+                        child, self.clock.now(), Event(), targeted_recovery=targeted_recovery
+                    )
+                    is None
+                ):
                     break
             if self.runtime.status(child)["state"] != "SUCCEEDED":
                 break
