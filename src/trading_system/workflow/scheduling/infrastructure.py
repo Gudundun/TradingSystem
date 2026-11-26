@@ -540,12 +540,14 @@ class Scheduler:
         *,
         write_guard: tuple[int, int | None, int | None] | None = None,
         matched_disposition: int | None = None,
+        absence_receipt: dict[str, Any] | None = None,
         **detail: Any,
     ) -> dict[str, Any]:
         body = {"status": status, **detail}
         with self.store.locked(definition.schedule_id) as c:
             events = self.store.events(c, definition)
             latest = _by_day(events, period.day, "DISPOSITION")
+            work = _work_event(events, period.day)
             if latest is not None and latest["payload"]["status"] in _FINAL:
                 body = latest["payload"]
             elif (
@@ -554,7 +556,9 @@ class Scheduler:
                 and latest["event_id"] != matched_disposition
             ):
                 body = latest["payload"]
-            elif status in _ABSENCE_TERMINAL and write_guard is None:
+            elif (
+                status in _ABSENCE_TERMINAL or absence_receipt is not None
+            ) and write_guard is None:
                 body = {"status": "BLOCKED", "reason": "RECHECK_REQUIRED"}
             elif write_guard is not None and (
                 not self._current_tick(c, events, write_guard[0])
@@ -567,10 +571,19 @@ class Scheduler:
                 )
             ):
                 body = {"status": "BLOCKED", "reason": "RECHECK_REQUIRED"}
-            elif status in _ABSENCE_TERMINAL and _work_event(events, period.day) is not None:
+            elif status in _ABSENCE_TERMINAL and work is not None:
                 body = {"status": "BLOCKED", "reason": "EXISTING_INTENT"}
-            elif latest is None or latest["payload"] != body:
-                self.store.append(c, definition, "DISPOSITION", body, day=period.day)
+            elif absence_receipt is not None and (
+                work is None
+                or work["kind"] != "INTENT"
+                or work["event_id"] != absence_receipt["intent_event_id"]
+            ):
+                body = {"status": "BLOCKED", "reason": "RECHECK_REQUIRED"}
+            else:
+                if absence_receipt is not None:
+                    self.store.append(c, definition, "RECEIPT", absence_receipt, day=period.day)
+                if latest is None or latest["payload"] != body:
+                    self.store.append(c, definition, "DISPOSITION", body, day=period.day)
         return {
             "day": period.day.isoformat(),
             "period_key": period.key,
@@ -757,6 +770,7 @@ class Scheduler:
                     command,
                     budget,
                     steps,
+                    write_guard=observed_guard,
                     matched_disposition=prior_id,
                 )
             if prior is not None and prior["payload"]["status"] == "CONFLICT":
@@ -794,24 +808,17 @@ class Scheduler:
             }
             if missed and policy in {"SKIP", "RECONCILE"}:
                 if previous is not None:
-                    with self.store.locked(definition.schedule_id) as c:
-                        self.store.append(
-                            c,
-                            definition,
-                            "RECEIPT",
-                            {
-                                "status": "ABSENT_AT_CHECK",
-                                "intent_event_id": previous["event_id"],
-                                "checked_at": lookup.checked_at.isoformat(),
-                            },
-                            day=period.day,
-                        )
                     return self._result(
                         definition,
                         period,
                         "BLOCKED",
                         reason="ABSENT_AFTER_WINDOW",
                         write_guard=observed_guard,
+                        absence_receipt={
+                            "status": "ABSENT_AT_CHECK",
+                            "intent_event_id": previous["event_id"],
+                            "checked_at": lookup.checked_at.isoformat(),
+                        },
                     )
                 status = "SKIPPED_POLICY" if policy == "SKIP" else "RECONCILED_NO_ADMISSION"
                 return self._result(
@@ -898,7 +905,9 @@ class Scheduler:
                     reason="CONCURRENT_SELECTION",
                     write_guard=observed_guard,
                 )
-            return self._advance(definition, period, run, command, budget, steps)
+            return self._advance(
+                definition, period, run, command, budget, steps, write_guard=observed_guard
+            )
         except WorkflowConflict:
             return self._result(
                 definition, period, "CONFLICT", reason="INTAKE_MISMATCH", write_guard=observed_guard
@@ -929,6 +938,7 @@ class Scheduler:
         budget: ExecutionPolicy,
         steps: int,
         *,
+        write_guard: tuple[int, int | None, int | None],
         matched_disposition: int | None = None,
     ) -> dict[str, Any]:
         result = self.main.recover_scheduled(run, command, budget, steps)
@@ -962,5 +972,10 @@ class Scheduler:
                 reason=failed.get("terminal_reason") or "WORKFLOW_TERMINAL_FAILURE",
             )
         return self._result(
-            definition, period, "WAITING", matched_disposition=matched_disposition, run_id=run
+            definition,
+            period,
+            "WAITING",
+            write_guard=write_guard,
+            matched_disposition=matched_disposition,
+            run_id=run,
         )

@@ -284,7 +284,7 @@ def test_stale_conflict_cannot_replace_waiting(same_input: bool) -> None:
     recover.assert_not_called()
 
 
-@pytest.mark.parametrize("phase", ["lookup", "submit", "lookup-error", None])
+@pytest.mark.parametrize("phase", ["lookup", "submit", "lookup-error", "recover", None])
 @pytest.mark.parametrize("concurrent_tick", [False, True], ids=["new-disposition", "new-tick"])
 def test_frozen_intent_rechecks_before_submit_and_after_reply(
     phase: str | None, concurrent_tick: bool
@@ -338,6 +338,15 @@ def test_frozen_intent_rechecks_before_submit_and_after_reply(
             advance_schedule()
         return "existing-run"
 
+    def recover_run(*args: object) -> dict[str, object]:
+        if phase == "recover":
+            advance_schedule()
+        return {
+            "decision_workflow": None,
+            "workflow": {"state": "WAITING"},
+            "business_completed": False,
+        }
+
     period = ScheduledPeriod("due", OPEN, "OPEN", AT, deadline, deadline)
     with (
         patch.object(scheduler, "_verify_item", return_value=("test-trigger", deadline)),
@@ -346,11 +355,7 @@ def test_frozen_intent_rechecks_before_submit_and_after_reply(
         patch.object(
             scheduler.main,
             "recover_scheduled",
-            return_value={
-                "decision_workflow": None,
-                "workflow": {"state": "WAITING"},
-                "business_completed": False,
-            },
+            side_effect=recover_run,
         ) as recover,
     ):
         result = scheduler._process(definition(), period, AT, None, budget, 1, None, 20)
@@ -359,13 +364,72 @@ def test_frozen_intent_rechecks_before_submit_and_after_reply(
         submit_call.assert_not_called()
     else:
         submit_call.assert_called_once_with(command, budget, admit_before=deadline)
-    if phase is None:
+    if phase in {None, "recover"}:
         recover.assert_called_once_with("existing-run", command, budget, 1)
-        assert result["status"] == "WAITING"
     else:
         recover.assert_not_called()
+    if phase is None:
+        assert result["status"] == "WAITING"
+    else:
         store.append.assert_not_called()
         assert result["reason"] == "RECHECK_REQUIRED"
+
+
+@pytest.mark.parametrize("policy", ["SKIP", "RECONCILE"])
+@pytest.mark.parametrize("changed", [None, "disposition", "intent"])
+def test_absence_receipt_rechecks_observation_before_append(
+    policy: str, changed: str | None
+) -> None:
+    scheduler, store = setup()
+    command = {"trigger_ref": {"object_id": "test-trigger"}}
+    budget = ExecutionPolicy(1, 60, 15, 0)
+    initial = [
+        {
+            "kind": "TICK",
+            "event_id": 20,
+            "logical_date": None,
+            "payload": {"tick_at": AT.isoformat()},
+        },
+        {
+            "kind": "INTENT",
+            "event_id": 21,
+            "logical_date": OPEN,
+            "payload": {"command": command, "budget": asdict(budget)},
+        },
+    ]
+    current = list(initial)
+    if changed == "disposition":
+        current.append(
+            {
+                "kind": "DISPOSITION",
+                "event_id": 22,
+                "logical_date": OPEN,
+                "payload": {"status": "WAITING", "run_id": "existing-run"},
+            }
+        )
+    elif changed == "intent":
+        current.append({**initial[1], "event_id": 22})
+    store.events.side_effect = [initial, current]
+    period = ScheduledPeriod("missed", OPEN, "OPEN", AT, AT, AT + timedelta(hours=1))
+    with (
+        patch.object(scheduler, "_verify_item", return_value=("test-trigger", AT)),
+        patch.object(scheduler.main, "lookup", return_value=IntakeLookup(None, AT)),
+    ):
+        result = scheduler._process(
+            definition(catch_up_policy=policy), period, AT, None, budget, 1, None, 20
+        )
+    if changed is None:
+        assert result["reason"] == "ABSENT_AFTER_WINDOW"
+        receipt, disposition = store.append.call_args_list
+        assert receipt.args[0] is disposition.args[0]
+        assert receipt.args[2:4] == (
+            "RECEIPT",
+            {"status": "ABSENT_AT_CHECK", "intent_event_id": 21, "checked_at": AT.isoformat()},
+        )
+        assert disposition.args[2] == "DISPOSITION"
+    else:
+        assert result["reason"] == "RECHECK_REQUIRED"
+        store.append.assert_not_called()
 
 
 def test_escaped_secret_is_checked_before_persistence() -> None:
