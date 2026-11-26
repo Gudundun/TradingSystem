@@ -7,7 +7,12 @@ from pydantic import ValidationError
 
 from trading_system.de.market_contracts import Session, TradingCalendar
 from trading_system.de.verified_contracts import ExactRef
-from trading_system.workflow.scheduler import ScheduleDefinition, ScheduleRuleRef
+from trading_system.workflow.scheduler import (
+    PeriodEvidence,
+    ScheduleDefinition,
+    ScheduleRuleRef,
+    select_admission,
+)
 
 OPEN = date(2026, 11, 20)
 CLOSED = date(2026, 11, 21)
@@ -107,3 +112,50 @@ def test_half_open_actual_clock_windows(calendar: TradingCalendar) -> None:
 def test_invalid_schedule_definition_rejected(changes: dict[str, object]) -> None:
     with pytest.raises(ValidationError):
         definition(**changes)
+
+
+def test_run_all_does_not_pass_an_unknown_earlier_period(calendar: TradingCalendar) -> None:
+    schedule = definition()
+    earlier = schedule.period(OPEN, calendar)
+    later = schedule.period(
+        CLOSED,
+        calendar.model_copy(
+            update={
+                "sessions": (Session(day=OPEN, status="OPEN"), Session(day=CLOSED, status="OPEN")),
+            }
+        ),
+    )
+    actual_at = later.due_at
+    assert earlier.timing(actual_at) == "EXPIRED"
+    assert later.timing(actual_at) == "ON_TIME"
+    ready = PeriodEvidence(later, "ELIGIBLE")
+    assert (
+        select_admission("RUN_ALL", [ready, PeriodEvidence(earlier, "UNRESOLVED")]).blocked_by
+        == earlier
+    )
+    assert (
+        select_admission("RUN_ALL", [ready, PeriodEvidence(earlier, "SETTLED")]).candidate == later
+    )
+
+
+def test_run_latest_does_not_pick_an_older_date_while_newer_is_unproven(
+    calendar: TradingCalendar,
+) -> None:
+    schedule = definition()
+    earlier = schedule.period(OPEN, calendar)
+    later = schedule.period(UNKNOWN, calendar)
+    closed = schedule.period(CLOSED, calendar)
+    ready = PeriodEvidence(earlier, "ELIGIBLE")
+    assert (
+        select_admission("RUN_LATEST", [ready, PeriodEvidence(later, "UNRESOLVED")]).blocked_by
+        == later
+    )
+    assert (
+        select_admission("RUN_LATEST", [ready, PeriodEvidence(closed, "SETTLED")]).candidate
+        == earlier
+    )
+    assert select_admission("RUN_LATEST", [PeriodEvidence(closed, "SETTLED")]).candidate is None
+    with pytest.raises(ValueError, match="only once"):
+        select_admission("RUN_ALL", [ready, ready])
+    with pytest.raises(ValueError, match="open trading date"):
+        select_admission("RUN_LATEST", [PeriodEvidence(later, "ELIGIBLE")])

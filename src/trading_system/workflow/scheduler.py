@@ -1,5 +1,6 @@
-"""Pure T21 schedule definitions and calendar periods."""
+"""Pure T21 schedule definitions, calendar periods and admission ordering."""
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Literal, Self
@@ -12,6 +13,7 @@ from trading_system.monitoring.contracts import digest
 
 CatchUpPolicy = Literal["SKIP", "RUN_LATEST", "RUN_ALL", "RECONCILE"]
 Timing = Literal["NOT_DUE", "ON_TIME", "MISSED", "EXPIRED"]
+AdmissionEvidence = Literal["ELIGIBLE", "SETTLED", "UNRESOLVED"]
 
 _MAX_CALENDAR_DAYS = 3700
 
@@ -103,3 +105,39 @@ class ScheduledPeriod:
         if actual < self.catch_up_deadline:
             return "MISSED"
         return "EXPIRED"
+
+
+@dataclass(frozen=True)
+class PeriodEvidence:
+    """A period and the caller's verified disposition for the current scan."""
+
+    period: ScheduledPeriod
+    disposition: AdmissionEvidence
+
+
+@dataclass(frozen=True)
+class AdmissionSelection:
+    candidate: ScheduledPeriod | None = None
+    blocked_by: ScheduledPeriod | None = None
+
+
+def select_admission(
+    policy: Literal["RUN_ALL", "RUN_LATEST"],
+    periods: Sequence[PeriodEvidence],
+) -> AdmissionSelection:
+    """Choose one date from a scan before separately committing the intent.
+
+    RUN_ALL supplies all due dates across windows. RUN_LATEST supplies the
+    dates assigned to the active batch, including its unscanned dates.
+    """
+    if len({item.period.day for item in periods}) != len(periods):
+        raise ValueError("Each logical date can appear only once in a schedule scan")
+    ordered = sorted(periods, key=lambda item: item.period.day, reverse=policy == "RUN_LATEST")
+    for item in ordered:
+        if item.disposition == "UNRESOLVED":
+            return AdmissionSelection(blocked_by=item.period)
+        if item.disposition == "ELIGIBLE":
+            if item.period.calendar_status != "OPEN":
+                raise ValueError("Admission requires an open trading date")
+            return AdmissionSelection(candidate=item.period)
+    return AdmissionSelection()
