@@ -9,7 +9,7 @@ from pydantic import SecretStr
 from tests.test_scheduler_periods import CLOSED, OPEN, definition
 from trading_system.de.market_contracts import Session, TradingCalendar
 from trading_system.platform.secrets import SecretRedactor
-from trading_system.workflow.contracts import ExecutionPolicy, IntakeLookup
+from trading_system.workflow.contracts import ExecutionPolicy, IntakeLookup, WorkflowConflict
 from trading_system.workflow.scheduler import ScheduledPeriod
 from trading_system.workflow.scheduling.infrastructure import Scheduler
 
@@ -81,7 +81,7 @@ def test_stale_absence_cannot_supersede_a_newly_recorded_conflict() -> None:
     result = scheduler._result(
         definition(), period, "SKIPPED_SUPERSEDED", write_guard=(20, 21, None)
     )
-    assert result["reason"] == "RECHECK_REQUIRED"
+    assert result["status"] == "CONFLICT"
     store.append.assert_not_called()
 
 
@@ -108,8 +108,71 @@ def test_current_absence_cannot_close_an_unresolved_conflict(status: str) -> Non
     period = ScheduledPeriod("older", OPEN, "OPEN", AT, AT, AT)
     selection = 21 if status == "SKIPPED_SUPERSEDED" else None
     result = scheduler._result(definition(), period, status, write_guard=(20, selection, 22))
-    assert result["reason"] == "RECHECK_REQUIRED"
+    assert result["status"] == "CONFLICT"
     store.append.assert_not_called()
+
+
+def test_skip_preserves_conflict_across_failed_evidence_and_missing_work() -> None:
+    scheduler, store = setup()
+    events: list[dict[str, object]] = []
+    store.events.return_value = events
+
+    def append(
+        connection: object, schedule: object, kind: str, payload: object, *, day: object
+    ) -> None:
+        events.append(
+            {"kind": kind, "event_id": len(events) + 1, "logical_date": day, "payload": payload}
+        )
+
+    store.append.side_effect = append
+    schedule = definition(catch_up_policy="SKIP")
+    period = ScheduledPeriod("missed", OPEN, "OPEN", AT, AT, AT)
+    command: dict[str, object] = {"trigger_ref": {"object_id": "test-trigger"}}
+    budget = ExecutionPolicy(1, 60, 15, 0)
+
+    def tick(work: dict[str, object] | None) -> dict[str, object]:
+        append(None, schedule, "TICK", {"tick_at": AT.isoformat()}, day=None)
+        return scheduler._process(schedule, period, AT, work, budget, 1, None, len(events))
+
+    with (
+        patch.object(
+            scheduler,
+            "_verify_item",
+            side_effect=[("test-trigger", AT + timedelta(hours=1)), ValueError("unknown evidence")],
+        ),
+        patch.object(scheduler.main, "lookup", side_effect=WorkflowConflict("different intake")),
+    ):
+        conflict = tick(command)
+        assert conflict["status"] == "CONFLICT"
+        assert tick(command) == conflict
+        assert tick(None) == conflict
+
+    assert [event["payload"] for event in events if event["kind"] == "DISPOSITION"] == [
+        {"status": "CONFLICT", "reason": "INTAKE_MISMATCH"}
+    ]
+
+
+@pytest.mark.parametrize("matched", [False, True])
+def test_only_a_match_for_the_current_conflict_can_record_progress(matched: bool) -> None:
+    scheduler, store = setup()
+    store.events.return_value = [
+        {
+            "kind": "DISPOSITION",
+            "event_id": 22,
+            "logical_date": OPEN,
+            "payload": {"status": "CONFLICT", "reason": "INTAKE_MISMATCH"},
+        }
+    ]
+    period = ScheduledPeriod("missed", OPEN, "OPEN", AT, AT, AT)
+    result = scheduler._result(
+        definition(), period, "WAITING", matched_disposition=22 if matched else 21, run_id="run"
+    )
+    if matched:
+        assert result["status"] == "WAITING"
+        store.append.assert_called_once()
+    else:
+        assert result["status"] == "CONFLICT"
+        store.append.assert_not_called()
 
 
 def test_escaped_secret_is_checked_before_persistence() -> None:

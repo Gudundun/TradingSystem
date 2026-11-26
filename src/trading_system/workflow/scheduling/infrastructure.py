@@ -539,6 +539,7 @@ class Scheduler:
         status: str,
         *,
         write_guard: tuple[int, int | None, int | None] | None = None,
+        matched_disposition: int | None = None,
         **detail: Any,
     ) -> dict[str, Any]:
         body = {"status": status, **detail}
@@ -547,10 +548,13 @@ class Scheduler:
             latest = _by_day(events, period.day, "DISPOSITION")
             if latest is not None and latest["payload"]["status"] in _FINAL:
                 body = latest["payload"]
-            elif status in _ABSENCE_TERMINAL and (
-                write_guard is None
-                or (latest is not None and latest["payload"]["status"] == "CONFLICT")
+            elif (
+                latest is not None
+                and latest["payload"]["status"] == "CONFLICT"
+                and latest["event_id"] != matched_disposition
             ):
+                body = latest["payload"]
+            elif status in _ABSENCE_TERMINAL and write_guard is None:
                 body = {"status": "BLOCKED", "reason": "RECHECK_REQUIRED"}
             elif write_guard is not None and (
                 not self._current_tick(c, events, write_guard[0])
@@ -604,8 +608,11 @@ class Scheduler:
                 ):
                     raise WorkflowConflict("Schedule intent content conflict")
                 return cast(dict[str, Any], saved)
-            if not self._current_tick(c, events, tick_id) or (
-                _current_disposition(events, period.day) in _FINAL
+            disposition = _current_disposition(events, period.day)
+            if (
+                not self._current_tick(c, events, tick_id)
+                or disposition in _FINAL
+                or (matched_run is None and disposition == "CONFLICT")
             ):
                 return None
             if (
@@ -723,7 +730,17 @@ class Scheduler:
                     return self._result(
                         definition, period, "BLOCKED", reason="CONCURRENT_SELECTION"
                     )
-                return self._advance(definition, period, lookup.run_id, command, budget, steps)
+                return self._advance(
+                    definition,
+                    period,
+                    lookup.run_id,
+                    command,
+                    budget,
+                    steps,
+                    matched_disposition=prior_id,
+                )
+            if prior is not None and prior["payload"]["status"] == "CONFLICT":
+                return self._result(definition, period, "BLOCKED", reason="CONFLICT_UNCONFIRMED")
             if command is None:
                 if missed and policy == "SKIP":
                     return self._result(
@@ -818,6 +835,8 @@ class Scheduler:
         command: dict[str, Any],
         budget: ExecutionPolicy,
         steps: int,
+        *,
+        matched_disposition: int | None = None,
     ) -> dict[str, Any]:
         result = self.main.recover_scheduled(run, command, budget, steps)
         child = result["decision_workflow"]
@@ -826,6 +845,7 @@ class Scheduler:
                 definition,
                 period,
                 "COMPLETED",
+                matched_disposition=matched_disposition,
                 run_id=run,
                 outcome="NO_ACTION",
                 **_publication_refs(result),
@@ -843,8 +863,11 @@ class Scheduler:
                 definition,
                 period,
                 "TERMINAL_FAILURE",
+                matched_disposition=matched_disposition,
                 run_id=run,
                 failed_run=failed["run_id"],
                 reason=failed.get("terminal_reason") or "WORKFLOW_TERMINAL_FAILURE",
             )
-        return self._result(definition, period, "WAITING", run_id=run)
+        return self._result(
+            definition, period, "WAITING", matched_disposition=matched_disposition, run_id=run
+        )
