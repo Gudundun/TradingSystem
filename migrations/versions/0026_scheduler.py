@@ -26,7 +26,7 @@ def upgrade() -> None:
         version integer NOT NULL,
         logical_date date,
         kind text NOT NULL CHECK (kind IN (
-            'TICK','BATCH_OPEN','BATCH_DATE','BATCH_CLOSE','INTENT','RECEIPT','DISPOSITION'
+            'TICK','BATCH_OPEN','BATCH_DATE','BATCH_CLOSE','INTENT','CLAIM','RECEIPT','DISPOSITION'
         )),
         batch_id bigint REFERENCES workflow.schedule_events(event_id),
         trigger_id text,
@@ -34,17 +34,17 @@ def upgrade() -> None:
         recorded_at timestamptz NOT NULL,
         FOREIGN KEY (schedule_id, version)
             REFERENCES workflow.schedule_definitions(schedule_id, version),
-        CHECK ((kind IN ('BATCH_DATE','INTENT','RECEIPT','DISPOSITION')) =
+        CHECK ((kind IN ('BATCH_DATE','INTENT','CLAIM','RECEIPT','DISPOSITION')) =
             (logical_date IS NOT NULL)),
-        CHECK (kind <> 'INTENT' OR trigger_id IS NOT NULL),
+        CHECK (kind NOT IN ('INTENT','CLAIM') OR trigger_id IS NOT NULL),
         CHECK (kind NOT IN ('BATCH_DATE','BATCH_CLOSE') OR batch_id IS NOT NULL)
     );
     CREATE INDEX schedule_event_scope
         ON workflow.schedule_events (schedule_id, version, event_id);
     CREATE UNIQUE INDEX schedule_date_intent
-        ON workflow.schedule_events (schedule_id, logical_date) WHERE kind='INTENT';
+        ON workflow.schedule_events (schedule_id, logical_date) WHERE kind IN ('INTENT','CLAIM');
     CREATE UNIQUE INDEX schedule_trigger_intent
-        ON workflow.schedule_events (trigger_id) WHERE kind='INTENT';
+        ON workflow.schedule_events (trigger_id) WHERE kind IN ('INTENT','CLAIM');
     CREATE UNIQUE INDEX schedule_date_batch
         ON workflow.schedule_events (schedule_id, logical_date) WHERE kind='BATCH_DATE';
     CREATE UNIQUE INDEX schedule_batch_selection

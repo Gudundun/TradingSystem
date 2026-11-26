@@ -89,8 +89,13 @@ class MonitoringMain:
             text("SELECT id FROM workflow.monitoring_inputs WHERE id=:id"), {"id": identity}
         ):
             raise WorkflowConflict("MonitoringTrigger already has a Main request")
+        actual = now(c)
+        if actual >= min(
+            datetime.fromisoformat(trigger["expires_at"]), command.decision.expires_at
+        ):
+            raise ValueError("Trigger or Decision expired before Main admission")
         body = {"command": command.model_dump(mode="json"), "trigger": trigger}
-        if self.redactor.redact(encoded(body)) != encoded(body):
+        if self.redactor.redact(body) != body:
             raise ValueError("Secret material refused")
         c.execute(
             text("""INSERT INTO workflow.monitoring_inputs VALUES

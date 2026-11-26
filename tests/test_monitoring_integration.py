@@ -435,8 +435,9 @@ def test_deadline_rolls_back_new_intake_but_allows_exact_existing_intake(
         h.runner.lookup(other, BUDGET)
 
 
+@pytest.mark.parametrize("business_deadline", [False, True])
 def test_owner_lock_wait_cannot_extend_scheduler_admission_deadline(
-    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, business_deadline: bool
 ) -> None:
     h = Harness(research, monkeypatch)
     identity = h.trigger["trigger_ref"]["object_id"]
@@ -456,9 +457,16 @@ def test_owner_lock_wait_cannot_extend_scheduler_admission_deadline(
             deadline = holder.execute(
                 text("SELECT clock_timestamp() + interval '5 seconds'")
             ).scalar_one()
+            if business_deadline:
+                h.command["decision"]["expires_at"] = deadline.isoformat()
             event.listen(research.engine, "before_cursor_execute", waiting)
             try:
-                pending = pool.submit(h.runner.submit, h.command, BUDGET, admit_before=deadline)
+                pending = pool.submit(
+                    h.runner.submit,
+                    h.command,
+                    BUDGET,
+                    admit_before=deadline + timedelta(minutes=1) if business_deadline else deadline,
+                )
                 assert reached.wait(15)
                 assert not pending.done()
                 holder.execute(
@@ -468,7 +476,8 @@ def test_owner_lock_wait_cannot_extend_scheduler_admission_deadline(
                 )
             finally:
                 event.remove(research.engine, "before_cursor_execute", waiting)
-        with pytest.raises(AdmissionExpired):
+        expected = ValueError if business_deadline else AdmissionExpired
+        with pytest.raises(expected, match="expired|deadline elapsed"):
             pending.result(timeout=15)
     assert h.runner.lookup(h.command, BUDGET).run_id is None
     with research.engine.connect() as c:
