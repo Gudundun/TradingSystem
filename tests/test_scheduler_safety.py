@@ -237,6 +237,53 @@ def test_existing_run_is_rechecked_before_recovery(kind: str, change: str | None
         assert result["status"] == "CONFLICT"
 
 
+@pytest.mark.parametrize("same_input", [False, True], ids=["frozen-input", "intake"])
+def test_stale_conflict_cannot_replace_waiting(same_input: bool) -> None:
+    scheduler, store = setup()
+    command = {"trigger_ref": {"object_id": "test-trigger"}}
+    budget = ExecutionPolicy(1, 60, 15, 0)
+    initial = [
+        {
+            "kind": "TICK",
+            "event_id": 20,
+            "logical_date": None,
+            "payload": {"tick_at": AT.isoformat()},
+        },
+        {
+            "kind": "INTENT",
+            "event_id": 21,
+            "logical_date": OPEN,
+            "payload": {"command": command, "budget": asdict(budget)},
+        },
+        {
+            "kind": "DISPOSITION",
+            "event_id": 22,
+            "logical_date": OPEN,
+            "payload": {"status": "CONFLICT"},
+        },
+    ]
+    waiting = {
+        "kind": "DISPOSITION",
+        "event_id": 23,
+        "logical_date": OPEN,
+        "payload": {"status": "WAITING", "run_id": "existing-run"},
+    }
+    store.events.side_effect = [initial, [*initial, waiting]]
+    period = ScheduledPeriod("missed", OPEN, "OPEN", AT, AT, AT)
+    with (
+        patch.object(scheduler, "_verify_item", return_value=("test-trigger", AT)),
+        patch.object(scheduler.main, "lookup", side_effect=WorkflowConflict("intake mismatch")),
+        patch.object(scheduler.main, "recover_scheduled") as recover,
+    ):
+        result = scheduler._process(
+            definition(), period, AT, command if same_input else {}, budget, 1, None, 20
+        )
+
+    assert result["reason"] == "RECHECK_REQUIRED"
+    store.append.assert_not_called()
+    recover.assert_not_called()
+
+
 def test_escaped_secret_is_checked_before_persistence() -> None:
     scheduler, store = setup()
     with pytest.raises(ValueError, match="Sensitive scheduling content refused"):

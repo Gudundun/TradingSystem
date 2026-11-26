@@ -702,7 +702,13 @@ class Scheduler:
             if command is not None and (
                 command != intent["command"] or asdict(budget) != intent["budget"]
             ):
-                return self._result(definition, period, "CONFLICT", reason="FROZEN_INPUT")
+                return self._result(
+                    definition,
+                    period,
+                    "CONFLICT",
+                    reason="FROZEN_INPUT",
+                    write_guard=observed_guard,
+                )
             command = intent["command"]
             budget = ExecutionPolicy(**intent["budget"])
         try:
@@ -843,7 +849,9 @@ class Scheduler:
             run = self.main.submit(command, budget, admit_before=deadline)
             return self._advance(definition, period, run, command, budget, steps)
         except WorkflowConflict:
-            return self._result(definition, period, "CONFLICT", reason="INTAKE_MISMATCH")
+            return self._result(
+                definition, period, "CONFLICT", reason="INTAKE_MISMATCH", write_guard=observed_guard
+            )
         except AdmissionExpired:
             return self._result(definition, period, "BLOCKED", reason="ADMISSION_DEADLINE")
         except ValueError, OSError, DBAPIError, NoResultFound:
