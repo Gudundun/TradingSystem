@@ -9,7 +9,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
@@ -57,6 +57,7 @@ class Harness:
         ttl: int = 86400,
         *,
         necessity: str = "NOT_REQUIRED",
+        last_session: date | None = None,
     ) -> None:
         self.h = h
         self.ledger = LedgerHarness(h, patch)
@@ -79,17 +80,28 @@ class Harness:
         instrument_ref = mh.ingest(mh.record("INSTRUMENT", data=instrument))
         calendar = mh.record("CALENDAR").data.model_dump(mode="json")
         calendar["sessions"][1]["status"] = "OPEN"
+        close_at = "15:00:00"
+        sessions = ("2024-01-06", "2024-01-07")
+        if last_session is not None:
+            sessions = ((last_session - timedelta(days=1)).isoformat(), last_session.isoformat())
+            close_at = "00:00:00"
+            calendar.update(
+                start=sessions[0],
+                end=sessions[1],
+                sessions=[{"day": day, "status": "OPEN"} for day in sessions],
+            )
         calendar_ref = mh.ingest(mh.record("CALENDAR", data=calendar))
         self.refs = []
         self.market_commands = []
-        for day, close in (("2024-01-06", "12"), ("2024-01-07", "11.5")):
+        for day, close in zip(sessions, ("12", "11.5"), strict=True):
+            market_at = datetime.fromisoformat(f"{day}T{close_at}+08:00")
             bar = mh.record("DAILY_BAR").data.model_dump(mode="json")
-            bar.update(trade_date=day, market_at=day + "T15:00:00+08:00", close=close)
+            bar.update(trade_date=day, market_at=market_at.isoformat(), close=close)
             provenance = mh.record("DAILY_BAR").provenance.model_dump(mode="json")
             provenance.update(
-                published_at=day + "T15:00:00+08:00",
-                available_at=day + "T15:01:00+08:00",
-                first_observed_at=day + "T15:02:00+08:00",
+                published_at=market_at.isoformat(),
+                available_at=(market_at + timedelta(minutes=1)).isoformat(),
+                first_observed_at=(market_at + timedelta(minutes=2)).isoformat(),
             )
             bar_ref = mh.ingest(mh.record("DAILY_BAR", data=bar, provenance=provenance))
             at = mh.now().isoformat()
@@ -111,6 +123,7 @@ class Harness:
         self.mh = mh
         value = rule_value(self.ledger.identity)
         value["rule_id"] = str(uuid4())
+        value["session_close"] = close_at
         value["expires_at"] = (datetime.now(UTC) + timedelta(seconds=ttl)).isoformat()
         self.registry = ProducerRegistry.model_validate_json(
             json.dumps(

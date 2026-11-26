@@ -129,6 +129,117 @@ def test_startup_cli_reopens_a_due_closed_period(
         )
 
 
+def test_open_startup_recovers_committed_main_run_in_a_new_process(
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    venue = ZoneInfo("Asia/Shanghai")
+    now = datetime.now(venue)
+    if now.hour == 0 and now.minute < 3 or now.hour == 23 and now.minute == 59:
+        pytest.skip("Synthetic session needs a stable local date and published closing evidence")
+    h = Harness(research, monkeypatch, last_session=now.date())
+    due = datetime.now(venue) + timedelta(seconds=20)
+    schedule = definition(
+        schedule_id="test-byd-open-process-recovery",
+        first_date=due.date(),
+        last_date=due.date(),
+        local_due_time=due.time(),
+        venue=h.mh.record("CALENDAR").data.model_dump(mode="json")["venue"],
+        calendar_ref=ExactRef.model_validate(h.market_commands[-1]["calendar_ref"]),
+        portfolio_id=h.ledger.identity,
+        rule_ref=ScheduleRuleRef.model_validate(h.registry.rules[0].ref()),
+    )
+    registry = tmp_path / "producer.json"
+    registry.write_text(h.registry.model_dump_json(), encoding="utf-8")
+    command = tmp_path / "schedule.json"
+    options = [
+        "--limit",
+        "1",
+        "--scheduler-steps",
+        "4",
+        "--max-attempts",
+        "2",
+        "--elapsed-seconds",
+        "180",
+        "--lease-seconds",
+        "30",
+        "--backoff-seconds",
+        "0",
+    ]
+    budget = replace(
+        BUDGET, max_attempts=2, elapsed_seconds=180, lease_seconds=30, backoff_seconds=0
+    )
+
+    def call(mode: str, payload: dict[str, Any], *, interrupt: bool = False) -> dict[str, Any]:
+        command.write_text(json.dumps(payload), encoding="utf-8")
+        script = "from trading_system.cli import main; raise SystemExit(main())"
+        if interrupt:
+            script = (
+                "import os; from trading_system.monitoring_cli import MonitoringRunner; "
+                "MonitoringRunner.recover_scheduled = lambda *args, **kwargs: os._exit(77); "
+                + script
+            )
+        process = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                script,
+                "scheduler-tick",
+                "--scheduler-mode",
+                mode,
+                "--command-file",
+                str(command),
+                "--producer-registry",
+                str(registry),
+                *options,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=45,
+        )
+        assert process.returncode == (77 if interrupt else 0), process.stdout
+        return {} if interrupt else dict(json.loads(process.stdout))
+
+    payload = schedule.model_dump(mode="json")
+    assert call("register", {"definition": payload})["version"] == 1
+    with research.engine.connect() as c:
+        c.execute(
+            text("""SELECT pg_sleep(GREATEST(0,
+                 extract(epoch FROM CAST(:due AS timestamptz)-clock_timestamp()))+0.05)"""),
+            {"due": due},
+        )
+    call(
+        "tick",
+        {"definition": payload, "work": {due.date().isoformat(): h.command}},
+        interrupt=True,
+    )
+    run = h.runner.lookup(h.command, budget).run_id
+    assert run is not None
+    parent = h.runner.runtime.status(run)
+    assert parent["state"] == "PENDING"
+    assert parent["requests"][0]["state"] == "READY"
+    work = {"schedule_id": schedule.schedule_id, "work": {}}
+    period = call("startup", work)["versions"][0]["periods"][0]
+    assert period["status"] == "COMPLETED"
+    assert period["run_id"] == run
+    authority = h.runner.status(run)
+    assert period["monitoring_ref"] == authority["main"]["monitoring_ref"]
+    assert period["main_completion_id"] == authority["main"]["completion_id"]
+    assert period["decision_ref"] == authority["decision"]["decision_ref"]
+    receipt = call("reconcile", {"definition": payload, "period_key": period["period_key"]})
+    for key in ("run_id", "monitoring_ref", "main_completion_id", "decision_ref"):
+        assert receipt[key] == period[key]
+    with research.engine.connect() as c:
+        origin = c.execute(
+            text("""SELECT event_id, kind FROM workflow.schedule_events
+                     WHERE schedule_id=:id AND kind IN ('CLAIM','INTENT') ORDER BY event_id"""),
+            {"id": schedule.schedule_id},
+        ).one()
+    assert origin.kind == "INTENT"
+    assert receipt["original_event_id"] == origin.event_id
+    assert call("startup", work)["versions"][0]["processed"] == 0
+
+
 def setup(
     research: ResearchHarness, patch: pytest.MonkeyPatch, *, lease_seconds: float = 2
 ) -> tuple[Harness, MonitoringRunner, ExpiredMonitoringParent]:
