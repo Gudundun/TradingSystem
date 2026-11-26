@@ -1,0 +1,20 @@
+All checks passed!
+276 files already formatted
+Success: no issues found in 275 source files
+........................................................................ [ 44%]
+........................................................................ [ 88%]
+...................                                                      [100%]
+163 passed, 19 deselected in 1.73s
+tests/test_learning_workflow_integration.py::test_real_owner_chain_idempotent_admission_publication_and_proposal[HUMAN]
+tests/test_learning_workflow_integration.py::test_real_owner_chain_idempotent_admission_publication_and_proposal[AUTO]
+tests/test_learning_workflow_integration.py::test_bad_fill_and_horizon_binding_leave_no_authority
+tests/test_learning_workflow_integration.py::test_formal_no_action_is_decision_only_even_when_run_has_a_fill
+tests/test_learning_workflow_integration.py::test_existing_foreign_run_plan_fill_and_booking_are_rejected
+tests/test_learning_workflow_integration.py::test_horizon_admission_does_not_allow_late_publication
+tests/test_learning_workflow_integration.py::test_publication_rolls_back_outbox_failure_then_recovers_lost_completion
+tests/test_learning_workflow_integration.py::test_lease_loss_before_publication_does_not_create_result
+tests/test_learning_workflow_integration.py::test_learning_history_rejects_update_and_delete
+tests/test_learning_migration.py::test_learning_migration_preserves_existing_tables_and_completed_workflow
+
+10 tests collected in 0.93s
+0024_t22_learning_candidate (head)
