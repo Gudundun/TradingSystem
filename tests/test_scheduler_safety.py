@@ -85,6 +85,33 @@ def test_stale_absence_cannot_supersede_a_newly_recorded_conflict() -> None:
     store.append.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "status", ["EXPIRED", "SKIPPED_POLICY", "SKIPPED_SUPERSEDED", "RECONCILED_NO_ADMISSION"]
+)
+def test_current_absence_cannot_close_an_unresolved_conflict(status: str) -> None:
+    scheduler, store = setup()
+    store.events.return_value = [
+        {
+            "kind": "TICK",
+            "event_id": 20,
+            "logical_date": None,
+            "payload": {"tick_at": AT.isoformat()},
+        },
+        {"kind": "INTENT", "event_id": 21, "logical_date": CLOSED},
+        {
+            "kind": "DISPOSITION",
+            "event_id": 22,
+            "logical_date": OPEN,
+            "payload": {"status": "CONFLICT"},
+        },
+    ]
+    period = ScheduledPeriod("older", OPEN, "OPEN", AT, AT, AT)
+    selection = 21 if status == "SKIPPED_SUPERSEDED" else None
+    result = scheduler._result(definition(), period, status, write_guard=(20, selection, 22))
+    assert result["reason"] == "RECHECK_REQUIRED"
+    store.append.assert_not_called()
+
+
 def test_escaped_secret_is_checked_before_persistence() -> None:
     scheduler, store = setup()
     with pytest.raises(ValueError, match="Sensitive scheduling content refused"):
@@ -201,4 +228,7 @@ def test_closed_period_reconcile_reports_exact_published_references() -> None:
     assert result["monitoring_ref"] == parent_ref
     status.assert_called_once_with("existing-run")
     recover.assert_not_called()
-    assert store.append.call_args.args[3]["original_event_id"] == 9
+    assert result["original_event_id"] == 9
+    assert store.append.call_args.args[3] == {
+        key: value for key, value in result.items() if key != "period_key"
+    }

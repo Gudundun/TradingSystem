@@ -57,17 +57,10 @@ class ScheduledMain(Protocol):
     ) -> dict[str, Any]: ...
 
 
-_FINAL = frozenset(
-    {
-        "CLOSED",
-        "EXPIRED",
-        "COMPLETED",
-        "TERMINAL_FAILURE",
-        "SKIPPED_POLICY",
-        "SKIPPED_SUPERSEDED",
-        "RECONCILED_NO_ADMISSION",
-    }
+_ABSENCE_TERMINAL = frozenset(
+    {"EXPIRED", "SKIPPED_POLICY", "SKIPPED_SUPERSEDED", "RECONCILED_NO_ADMISSION"}
 )
+_FINAL = _ABSENCE_TERMINAL | {"CLOSED", "COMPLETED", "TERMINAL_FAILURE"}
 
 
 def _by_day(events: list[dict[str, Any]], day: date, kind: str) -> dict[str, Any] | None:
@@ -436,15 +429,10 @@ class Scheduler:
             observed = {"status": "CONFLICT"}
         except ValueError, OSError, DBAPIError, NoResultFound:
             return {"period_key": period_key, "status": "EVIDENCE_UNCONFIRMED"}
+        receipt = {"original_event_id": event["event_id"], **observed}
         with self.store.locked(definition.schedule_id) as c:
-            self.store.append(
-                c,
-                definition,
-                "RECEIPT",
-                {"original_event_id": event["event_id"], **observed},
-                day=period.day,
-            )
-        return {"period_key": period_key, **observed}
+            self.store.append(c, definition, "RECEIPT", receipt, day=period.day)
+        return {"period_key": period_key, **receipt}
 
     def _latest_order(
         self,
@@ -559,26 +547,23 @@ class Scheduler:
             latest = _by_day(events, period.day, "DISPOSITION")
             if latest is not None and latest["payload"]["status"] in _FINAL:
                 body = latest["payload"]
+            elif status in _ABSENCE_TERMINAL and (
+                write_guard is None
+                or (latest is not None and latest["payload"]["status"] == "CONFLICT")
+            ):
+                body = {"status": "BLOCKED", "reason": "RECHECK_REQUIRED"}
             elif write_guard is not None and (
                 not self._current_tick(c, events, write_guard[0])
                 or (None if latest is None else latest["event_id"]) != write_guard[2]
                 or (
                     write_guard[1] is not None
-                    and (
-                        (latest is not None and latest["payload"]["status"] == "CONFLICT")
-                        or not any(
-                            e["event_id"] == write_guard[1] and e["kind"] == "INTENT"
-                            for e in events
-                        )
+                    and not any(
+                        e["event_id"] == write_guard[1] and e["kind"] == "INTENT" for e in events
                     )
                 )
             ):
                 body = {"status": "BLOCKED", "reason": "RECHECK_REQUIRED"}
-            elif (
-                status
-                in {"EXPIRED", "SKIPPED_POLICY", "SKIPPED_SUPERSEDED", "RECONCILED_NO_ADMISSION"}
-                and _work_event(events, period.day) is not None
-            ):
+            elif status in _ABSENCE_TERMINAL and _work_event(events, period.day) is not None:
                 body = {"status": "BLOCKED", "reason": "EXISTING_INTENT"}
             elif latest is None or latest["payload"] != body:
                 self.store.append(c, definition, "DISPOSITION", body, day=period.day)
