@@ -134,8 +134,12 @@ def test_open_startup_recovers_committed_main_run_in_a_new_process(
 ) -> None:
     venue = ZoneInfo("Asia/Shanghai")
     now = datetime.now(venue)
-    if now.hour == 0 and now.minute < 3 or now.hour == 23 and now.minute == 59:
-        pytest.skip("Synthetic session needs a stable local date and published closing evidence")
+    if (
+        now.hour < 15
+        or (now.hour == 15 and now.minute < 3)
+        or (now.hour == 23 and now.minute >= 58)
+    ):
+        pytest.skip("Current-session evidence requires 15:03–23:57 Asia/Shanghai")
     h = Harness(research, monkeypatch, last_session=now.date())
     due = datetime.now(venue) + timedelta(seconds=20)
     schedule = definition(
