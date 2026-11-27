@@ -1,6 +1,7 @@
 """Scheduler-specific recovery against the real T20 Owner chain and TEST database."""
 
 import json
+import os
 import subprocess
 import sys
 from collections.abc import Iterator
@@ -129,11 +130,27 @@ def test_startup_cli_reopens_a_due_closed_period(
         )
 
 
-@pytest.mark.parametrize("scenario", ["on-time", "catch-up", "expired", "overnight-expired"])
+@pytest.mark.parametrize(
+    "scenario", ["on-time", "catch-up", "expired", "overnight-expired", "overnight-resume"]
+)
 def test_open_cli_admission_and_startup(
     research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scenario: str
 ) -> None:
     venue = ZoneInfo("Asia/Shanghai")
+    overnight = scenario.startswith("overnight-")
+    if overnight and (entry := os.environ.get("TS_T21_OVERNIGHT_ENTRY")):
+        requested = datetime.fromisoformat(entry)
+        assert requested.utcoffset() is not None
+        requested = requested.astimezone(venue)
+        assert (requested.hour, requested.minute) == (23, 54)
+        with research.engine.connect() as c:
+            actual = c.execute(text("SELECT clock_timestamp()")).scalar_one()
+            assert timedelta(minutes=-3) < requested - actual <= timedelta(minutes=25)
+            c.execute(
+                text("""SELECT pg_sleep(GREATEST(0,
+                    extract(epoch FROM CAST(:entry AS timestamptz)-clock_timestamp()))+0.1)"""),
+                {"entry": requested},
+            )
     now = datetime.now(venue)
     if (
         now.hour < 15
@@ -141,7 +158,6 @@ def test_open_cli_admission_and_startup(
         or (now.hour == 23 and now.minute >= 58)
     ):
         pytest.skip("Current-session evidence requires 15:03–23:57 Asia/Shanghai")
-    overnight = scenario == "overnight-expired"
     if overnight and (now.hour != 23 or now.minute < 54):
         pytest.skip("Overnight evidence requires a real 23:54–23:57 Asia/Shanghai start")
     expired = scenario in {"expired", "overnight-expired"}
@@ -150,7 +166,7 @@ def test_open_cli_admission_and_startup(
     assert due.date() == now.date(), "Fixture setup passed the original session date"
     schedule = definition(
         schedule_id=f"test-byd-open-process-{scenario}",
-        on_time_seconds=60 if scenario == "on-time" else 3,
+        on_time_seconds=3 if scenario == "catch-up" or expired else 60,
         catch_up_seconds=5 if expired else 3600,
         first_date=due.date(),
         last_date=due.date(),
@@ -163,6 +179,7 @@ def test_open_cli_admission_and_startup(
     registry = tmp_path / "producer.json"
     registry.write_text(h.registry.model_dump_json(), encoding="utf-8")
     command = tmp_path / "schedule.json"
+    elapsed_seconds = 900 if overnight else 180
     options = [
         "--limit",
         "2" if overnight else "1",
@@ -171,14 +188,14 @@ def test_open_cli_admission_and_startup(
         "--max-attempts",
         "2",
         "--elapsed-seconds",
-        "180",
+        str(elapsed_seconds),
         "--lease-seconds",
         "30",
         "--backoff-seconds",
         "0",
     ]
     budget = replace(
-        BUDGET, max_attempts=2, elapsed_seconds=180, lease_seconds=30, backoff_seconds=0
+        BUDGET, max_attempts=2, elapsed_seconds=elapsed_seconds, lease_seconds=30, backoff_seconds=0
     )
 
     def call(mode: str, payload: dict[str, Any], *, interrupt: bool = False) -> dict[str, Any]:
@@ -241,14 +258,19 @@ def test_open_cli_admission_and_startup(
         "catch-up": normal_deadline,
         "expired": catch_up_deadline,
         "overnight-expired": next_due,
+        "overnight-resume": due,
     }[scenario]
+
+    def wait_until(instant: datetime) -> None:
+        with research.engine.connect() as c:
+            c.execute(
+                text("""SELECT pg_sleep(GREATEST(0,
+                    extract(epoch FROM CAST(:due AS timestamptz)-clock_timestamp()))+0.05)"""),
+                {"due": instant},
+            )
+
     assert dispatch_at is not None
-    with research.engine.connect() as c:
-        c.execute(
-            text("""SELECT pg_sleep(GREATEST(0,
-                 extract(epoch FROM CAST(:due AS timestamptz)-clock_timestamp()))+0.05)"""),
-            {"due": dispatch_at},
-        )
+    wait_until(dispatch_at)
     submitted_work = {due.date().isoformat(): h.command}
     if expired:
         counts = text("""SELECT
@@ -312,7 +334,18 @@ def test_open_cli_admission_and_startup(
     assert parent["state"] == "PENDING"
     assert parent["requests"][0]["state"] == "READY"
     work = {"schedule_id": schedule.schedule_id, "work": {}}
-    period = call("startup", work)["versions"][0]["periods"][0]
+    if overnight:
+        assert next_due is not None
+        assert admitted_at.astimezone(venue).date() == due.date()
+        wait_until(next_due)
+    versions = call("startup", work)["versions"]
+    period = versions[0]["periods"][0]
+    if overnight:
+        assert next_due is not None
+        assert datetime.fromisoformat(versions[0]["tick_at"]) >= next_due
+        assert len(versions) == 2
+        assert versions[1]["periods"][0]["day"] == next_due.date().isoformat()
+        assert versions[1]["periods"][0]["status"] == "CLOSED"
     assert period["status"] == "COMPLETED"
     assert period["run_id"] == run
     authority = h.runner.status(run)
