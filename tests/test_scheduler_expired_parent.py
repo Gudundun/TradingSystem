@@ -129,7 +129,7 @@ def test_startup_cli_reopens_a_due_closed_period(
         )
 
 
-@pytest.mark.parametrize("scenario", ["on-time", "catch-up", "expired"])
+@pytest.mark.parametrize("scenario", ["on-time", "catch-up", "expired", "overnight-expired"])
 def test_open_cli_admission_and_startup(
     research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scenario: str
 ) -> None:
@@ -141,12 +141,16 @@ def test_open_cli_admission_and_startup(
         or (now.hour == 23 and now.minute >= 58)
     ):
         pytest.skip("Current-session evidence requires 15:03–23:57 Asia/Shanghai")
+    overnight = scenario == "overnight-expired"
+    if overnight and (now.hour != 23 or now.minute < 54):
+        pytest.skip("Overnight evidence requires a real 23:54–23:57 Asia/Shanghai start")
+    expired = scenario in {"expired", "overnight-expired"}
     h = Harness(research, monkeypatch, last_session=now.date())
     due = datetime.now(venue) + timedelta(seconds=20)
     schedule = definition(
         schedule_id=f"test-byd-open-process-{scenario}",
         on_time_seconds=60 if scenario == "on-time" else 3,
-        catch_up_seconds=5 if scenario == "expired" else 3600,
+        catch_up_seconds=5 if expired else 3600,
         first_date=due.date(),
         last_date=due.date(),
         local_due_time=due.time(),
@@ -160,7 +164,7 @@ def test_open_cli_admission_and_startup(
     command = tmp_path / "schedule.json"
     options = [
         "--limit",
-        "1",
+        "2" if overnight else "1",
         "--scheduler-steps",
         "4",
         "--max-attempts",
@@ -209,13 +213,35 @@ def test_open_cli_admission_and_startup(
 
     payload = schedule.model_dump(mode="json")
     assert call("register", {"definition": payload})["version"] == 1
+    next_due = None
+    if overnight:
+        next_due = due.replace(hour=0, minute=0, second=15, microsecond=0) + timedelta(days=1)
+        calendar = h.mh.record("CALENDAR").data.model_dump(mode="json")
+        day = next_due.date().isoformat()
+        calendar.update(start=day, end=day, sessions=[{"day": day, "status": "CLOSED"}])
+        next_calendar = h.mh.ingest(h.mh.record("CALENDAR", data=calendar))
+        next_schedule = definition(
+            **{
+                **schedule.model_dump(),
+                "version": 2,
+                "first_date": next_due.date(),
+                "last_date": next_due.date(),
+                "local_due_time": next_due.time(),
+                "calendar_ref": ExactRef.model_validate(next_calendar),
+            }
+        )
+        assert (
+            call("register", {"definition": next_schedule.model_dump(mode="json")})["version"] == 2
+        )
     normal_deadline = due + timedelta(seconds=schedule.on_time_seconds)
     catch_up_deadline = due + timedelta(seconds=schedule.catch_up_seconds)
     dispatch_at = {
         "on-time": due,
         "catch-up": normal_deadline,
         "expired": catch_up_deadline,
+        "overnight-expired": next_due,
     }[scenario]
+    assert dispatch_at is not None
     with research.engine.connect() as c:
         c.execute(
             text("""SELECT pg_sleep(GREATEST(0,
@@ -223,7 +249,7 @@ def test_open_cli_admission_and_startup(
             {"due": dispatch_at},
         )
     submitted_work = {due.date().isoformat(): h.command}
-    if scenario == "expired":
+    if expired:
         counts = text("""SELECT
             (SELECT count(*) FROM workflow.runs),
             (SELECT count(*) FROM workflow.requests),
@@ -240,10 +266,19 @@ def test_open_cli_admission_and_startup(
         assert h.runner.lookup(h.command, budget).run_id is None
 
         startup = {"schedule_id": schedule.schedule_id, "work": submitted_work}
-        response = call("startup", startup)["versions"][0]
+        versions = call("startup", startup)["versions"]
+        response = versions[0]
         tick_at = datetime.fromisoformat(response["tick_at"])
+        if overnight:
+            assert next_due is not None
+            assert tick_at >= next_due
+            assert tick_at.astimezone(venue).date() > due.date()
+            assert len(versions) == 2
+            assert versions[1]["periods"][0]["day"] == next_due.date().isoformat()
+            assert versions[1]["periods"][0]["status"] == "CLOSED"
         assert catch_up_deadline <= tick_at < datetime.fromisoformat(h.trigger["expires_at"])
         period = response["periods"][0]
+        assert period["day"] == due.date().isoformat()
         assert period["status"] == "EXPIRED"
         receipt = call("reconcile", {"definition": payload, "period_key": period["period_key"]})
         assert receipt["status"] == "ABSENT_AT_CHECK"
