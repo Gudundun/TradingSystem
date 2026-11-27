@@ -13,8 +13,8 @@ from trading_system.kernel.primitives import DeploymentEnvironment
 from trading_system.platform.config import Settings
 
 
-@pytest.mark.parametrize("environment", [DeploymentEnvironment.DEV, DeploymentEnvironment.PROD])
-def test_scheduler_startup_refuses_non_test_before_runtime_access(
+@pytest.mark.parametrize("environment", list(DeploymentEnvironment))
+def test_scheduler_startup_checks_environment_before_runtime_access(
     environment: DeploymentEnvironment,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -38,8 +38,18 @@ def test_scheduler_startup_refuses_non_test_before_runtime_access(
     command.write_text(
         json.dumps({"schedule_id": "synthetic-schedule", "work": {}}), encoding="utf-8"
     )
+    monkeypatch.setenv("TS_DB_PORT", "0")
+    settings = Settings(
+        environment=environment,
+        db_host="127.0.0.1",
+        db_port=55432,
+        storage_root=tmp_path,
+    )
+    assert settings.environment is environment
+    load_settings = MagicMock(return_value=settings)
     open_engine, secrets = MagicMock(), MagicMock()
-    monkeypatch.setattr(monitoring_cli, "load_settings", lambda: Settings(environment=environment))
+    secrets.get.side_effect = RuntimeError("Synthetic first resource boundary")
+    monkeypatch.setattr(monitoring_cli, "load_settings", load_settings)
     monkeypatch.setattr(monitoring_cli, "open_engine", open_engine)
     monkeypatch.setattr(monitoring_cli, "EnvironmentSecrets", lambda: secrets)
     monkeypatch.setattr(
@@ -63,5 +73,9 @@ def test_scheduler_startup_refuses_non_test_before_runtime_access(
         "ok": False,
         "failure_category": "SCHEDULER_COMMAND_FAILED",
     }
+    load_settings.assert_called_once_with()
     open_engine.assert_not_called()
-    secrets.get.assert_not_called()
+    if environment is DeploymentEnvironment.TEST:
+        secrets.get.assert_called_once_with("TS_DB_PASSWORD")
+    else:
+        secrets.get.assert_not_called()
