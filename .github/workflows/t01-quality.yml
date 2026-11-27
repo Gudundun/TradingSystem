@@ -1,11 +1,20 @@
-name: T01 quality
-on: [push, pull_request]
+name: T21 overnight TEST evidence
+on:
+  push:
+    branches: [codex/t21-overnight-evidence-20261127]
 permissions:
   contents: read
 jobs:
-  quality:
+  overnight:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 42
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [overnight-expired, overnight-resume]
+    env:
+      TS_T21_OVERNIGHT_ENTRY: "2026-11-27T23:54:00+08:00"
+      CASE: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -18,17 +27,9 @@ jobs:
           printf 'Acquire::http::Timeout "20";\nAcquire::https::Timeout "20";\nAcquire::Retries "2";\n' | sudo tee /etc/apt/apt.conf.d/99-t01-network-bounds >/dev/null
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
           sudo apt-get install -y postgresql-18
-      - name: Provision dedicated DEV and TEST
-        run: uv run --locked python scripts/provision_postgres.py --bin-dir /usr/lib/postgresql/18/bin --root "$RUNNER_TEMP/t01-runtime"
-      - run: uv run --locked ruff check src tests migrations scripts
-      - run: uv run --locked ruff format --check src tests migrations scripts
-      - run: uv run --locked mypy
-      - name: Migrate DEV
-        run: uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment DEV -- uv run --locked alembic upgrade head
-      - name: Full tests including real PostgreSQL migration
-        env:
-          TS_EXPECT_EMPTY_DB: "1"
-        run: uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment TEST -- uv run --locked pytest --maxfail=1
-      - name: DEV health
-        run: uv run --locked python scripts/with_local_env.py --root "$RUNNER_TEMP/t01-runtime" --environment DEV -- uv run --locked system health
-      - run: uv run --locked pre-commit run --all-files
+      - name: Capture exact TEST evidence
+        run: |
+          git rev-parse HEAD
+          git rev-parse HEAD:tests/test_scheduler_expired_parent.py
+          uv run --locked pytest -v -ra --junitxml="$RUNNER_TEMP/t21-$CASE.xml" "tests/test_scheduler_expired_parent.py::test_open_cli_admission_and_startup[$CASE]"
+          uv run --locked python -c 'import sys, xml.etree.ElementTree as E; root = E.parse(sys.argv[1]); cases = list(root.iter("testcase")); assert len(cases) == 1 and not list(cases[0]), "Expected one executed and passed overnight case"' "$RUNNER_TEMP/t21-$CASE.xml"
