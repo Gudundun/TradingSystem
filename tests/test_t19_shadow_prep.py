@@ -56,7 +56,14 @@ def test_owner_readbacks_link_verified_evidence_to_the_booked_human_shadow_fill(
 
         assert thesis["context_ref"] == assessment["context_ref"]
         assert thesis["evidence_refs"] == assessment["evidence_refs"] == [member["ref"]]
-        assert assessment["claims"]
+        assert [
+            (claim["evidence"]["field"], claim["evidence"]["slot"], claim["evidence"]["value"])
+            for claim in assessment["claims"]
+        ] == [
+            ("net_profit", "current", "10.00"),
+            ("currency", "value", "CNY"),
+        ]
+        assert assessment["unknowns"] == []
         for claim in assessment["claims"]:
             citation = claim["evidence"]
             assert citation["evidence_ref"] == member["ref"]
