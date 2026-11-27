@@ -147,6 +147,7 @@ def test_open_cli_admission_and_startup(
     expired = scenario in {"expired", "overnight-expired"}
     h = Harness(research, monkeypatch, last_session=now.date())
     due = datetime.now(venue) + timedelta(seconds=20)
+    assert due.date() == now.date(), "Fixture setup passed the original session date"
     schedule = definition(
         schedule_id=f"test-byd-open-process-{scenario}",
         on_time_seconds=60 if scenario == "on-time" else 3,
@@ -254,6 +255,7 @@ def test_open_cli_admission_and_startup(
             (SELECT count(*) FROM workflow.runs),
             (SELECT count(*) FROM workflow.requests),
             (SELECT count(*) FROM workflow.monitoring_inputs),
+            (SELECT count(*) FROM decision.results),
             (SELECT count(*) FROM pcr.plans),
             (SELECT count(*) FROM approval.decisions),
             (SELECT count(*) FROM approval.envelopes),
