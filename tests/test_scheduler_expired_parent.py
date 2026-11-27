@@ -129,9 +129,9 @@ def test_startup_cli_reopens_a_due_closed_period(
         )
 
 
-@pytest.mark.parametrize("late", [False, True], ids=["on-time", "catch-up"])
-def test_open_startup_recovers_committed_main_run_in_a_new_process(
-    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, late: bool
+@pytest.mark.parametrize("scenario", ["on-time", "catch-up", "expired"])
+def test_open_cli_admission_and_startup(
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, scenario: str
 ) -> None:
     venue = ZoneInfo("Asia/Shanghai")
     now = datetime.now(venue)
@@ -144,8 +144,9 @@ def test_open_startup_recovers_committed_main_run_in_a_new_process(
     h = Harness(research, monkeypatch, last_session=now.date())
     due = datetime.now(venue) + timedelta(seconds=20)
     schedule = definition(
-        schedule_id="test-byd-open-process-" + ("catch-up" if late else "on-time"),
-        on_time_seconds=3 if late else 60,
+        schedule_id=f"test-byd-open-process-{scenario}",
+        on_time_seconds=60 if scenario == "on-time" else 3,
+        catch_up_seconds=5 if scenario == "expired" else 3600,
         first_date=due.date(),
         last_date=due.date(),
         local_due_time=due.time(),
@@ -209,26 +210,64 @@ def test_open_startup_recovers_committed_main_run_in_a_new_process(
     payload = schedule.model_dump(mode="json")
     assert call("register", {"definition": payload})["version"] == 1
     normal_deadline = due + timedelta(seconds=schedule.on_time_seconds)
-    dispatch_at = normal_deadline if late else due
+    catch_up_deadline = due + timedelta(seconds=schedule.catch_up_seconds)
+    dispatch_at = {
+        "on-time": due,
+        "catch-up": normal_deadline,
+        "expired": catch_up_deadline,
+    }[scenario]
     with research.engine.connect() as c:
         c.execute(
             text("""SELECT pg_sleep(GREATEST(0,
                  extract(epoch FROM CAST(:due AS timestamptz)-clock_timestamp()))+0.05)"""),
             {"due": dispatch_at},
         )
-    call(
-        "tick",
-        {"definition": payload, "work": {due.date().isoformat(): h.command}},
-        interrupt=True,
-    )
+    submitted_work = {due.date().isoformat(): h.command}
+    if scenario == "expired":
+        counts = text("""SELECT
+            (SELECT count(*) FROM workflow.runs),
+            (SELECT count(*) FROM workflow.requests),
+            (SELECT count(*) FROM workflow.monitoring_inputs),
+            (SELECT count(*) FROM pcr.plans),
+            (SELECT count(*) FROM approval.decisions),
+            (SELECT count(*) FROM approval.envelopes),
+            (SELECT count(*) FROM execution.assessments),
+            (SELECT count(*) FROM execution.fills),
+            (SELECT count(*) FROM portfolio.accounting_events),
+            (SELECT count(*) FROM portfolio.accounting_states)""")
+        with research.engine.connect() as c:
+            before = c.execute(counts).one()
+        assert h.runner.lookup(h.command, budget).run_id is None
+
+        startup = {"schedule_id": schedule.schedule_id, "work": submitted_work}
+        response = call("startup", startup)["versions"][0]
+        tick_at = datetime.fromisoformat(response["tick_at"])
+        assert catch_up_deadline <= tick_at < datetime.fromisoformat(h.trigger["expires_at"])
+        period = response["periods"][0]
+        assert period["status"] == "EXPIRED"
+        receipt = call("reconcile", {"definition": payload, "period_key": period["period_key"]})
+        assert receipt["status"] == "ABSENT_AT_CHECK"
+        assert receipt["run_id"] is None
+        assert (
+            call("startup", {"schedule_id": schedule.schedule_id, "work": {}})["versions"][0][
+                "processed"
+            ]
+            == 0
+        )
+        assert h.runner.lookup(h.command, budget).run_id is None
+        with research.engine.connect() as c:
+            assert c.execute(counts).one() == before
+        return
+
+    call("tick", {"definition": payload, "work": submitted_work}, interrupt=True)
     run = h.runner.lookup(h.command, budget).run_id
     assert run is not None
     with research.engine.connect() as c:
         admitted_at = c.execute(
             text("SELECT created_at FROM workflow.runs WHERE id=:id"), {"id": run}
         ).scalar_one()
-    if late:
-        assert normal_deadline <= admitted_at < due + timedelta(seconds=schedule.catch_up_seconds)
+    if scenario == "catch-up":
+        assert normal_deadline <= admitted_at < catch_up_deadline
     else:
         assert due <= admitted_at < normal_deadline
     assert admitted_at < datetime.fromisoformat(h.trigger["expires_at"])
