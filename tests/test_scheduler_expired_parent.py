@@ -138,14 +138,17 @@ def test_open_cli_admission_and_startup(
 ) -> None:
     venue = ZoneInfo("Asia/Shanghai")
     overnight = scenario.startswith("overnight-")
+    requested = None
     if overnight and (entry := os.environ.get("TS_T21_OVERNIGHT_ENTRY")):
         requested = datetime.fromisoformat(entry)
         assert requested.utcoffset() is not None
         requested = requested.astimezone(venue)
-        assert (requested.hour, requested.minute) == (23, 54)
+        assert (requested.hour, requested.minute) == (23, 55)
         with research.engine.connect() as c:
             actual = c.execute(text("SELECT clock_timestamp()")).scalar_one()
-            assert timedelta(minutes=-3) < requested - actual <= timedelta(minutes=25)
+            assert abs(actual - datetime.now(UTC)) < timedelta(seconds=3)
+            assert timedelta(0) < requested - actual <= timedelta(minutes=5)
+            print(f"Simulated TEST PostgreSQL preflight: {actual.isoformat()}")
             c.execute(
                 text("""SELECT pg_sleep(GREATEST(0,
                     extract(epoch FROM CAST(:entry AS timestamptz)-clock_timestamp()))+0.1)"""),
@@ -234,6 +237,9 @@ def test_open_cli_admission_and_startup(
     next_due = None
     if overnight:
         next_due = due.replace(hour=0, minute=0, second=15, microsecond=0) + timedelta(days=1)
+        if requested is not None:
+            assert due.date() == requested.date()
+            next_due = next_due.replace(minute=1, second=0)
         calendar = h.mh.record("CALENDAR").data.model_dump(mode="json")
         day = next_due.date().isoformat()
         calendar.update(start=day, end=day, sessions=[{"day": day, "status": "CLOSED"}])
@@ -296,6 +302,7 @@ def test_open_cli_admission_and_startup(
         if overnight:
             assert next_due is not None
             assert tick_at >= next_due
+            print(f"Overnight expiry: old due={due.isoformat()}, scanned={tick_at.isoformat()}")
             assert tick_at.astimezone(venue).date() > due.date()
             assert len(versions) == 2
             assert versions[1]["periods"][0]["day"] == next_due.date().isoformat()
@@ -342,7 +349,12 @@ def test_open_cli_admission_and_startup(
     period = versions[0]["periods"][0]
     if overnight:
         assert next_due is not None
-        assert datetime.fromisoformat(versions[0]["tick_at"]) >= next_due
+        resumed_at = datetime.fromisoformat(versions[0]["tick_at"])
+        assert resumed_at >= next_due
+        print(
+            f"Overnight resume: admitted={admitted_at.isoformat()}, "
+            f"resumed={resumed_at.isoformat()}"
+        )
         assert len(versions) == 2
         assert versions[1]["periods"][0]["day"] == next_due.date().isoformat()
         assert versions[1]["periods"][0]["status"] == "CLOSED"

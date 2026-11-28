@@ -1,7 +1,7 @@
-name: T21 overnight TEST evidence
+name: T21 virtual overnight TEST evidence
 on:
   push:
-    branches: [codex/t21-overnight-evidence-20261127]
+    branches: [codex/t21-virtual-overnight-evidence-20261128]
 permissions:
   contents: read
 jobs:
@@ -13,7 +13,7 @@ jobs:
       matrix:
         scenario: [overnight-expired, overnight-resume]
     env:
-      TS_T21_OVERNIGHT_ENTRY: "2026-11-27T23:54:00+08:00"
+      TS_T21_OVERNIGHT_ENTRY: "2026-11-27T23:55:00+08:00"
       CASE: ${{ matrix.scenario }}
     steps:
       - uses: actions/checkout@v4
@@ -26,10 +26,17 @@ jobs:
         run: |
           printf 'Acquire::http::Timeout "20";\nAcquire::https::Timeout "20";\nAcquire::Retries "2";\n' | sudo tee /etc/apt/apt.conf.d/99-t01-network-bounds >/dev/null
           sudo /usr/share/postgresql-common/pgdg/apt.postgresql.org.sh -y
-          sudo apt-get install -y postgresql-18
-      - name: Capture exact TEST evidence
+          sudo apt-get install -y postgresql-18 libfaketime
+      - name: Capture exact TEST evidence with a process-local clock
         run: |
           git rev-parse HEAD
           git rev-parse HEAD:tests/test_scheduler_expired_parent.py
-          uv run --locked pytest -v -ra --junitxml="$RUNNER_TEMP/t21-$CASE.xml" "tests/test_scheduler_expired_parent.py::test_open_cli_admission_and_startup[$CASE]"
+          library="$(dpkg -L libfaketime | awk '/[\/]libfaketimeMT\.so\.1$/ {print}')"
+          test -f "$library"
+          actual="$(date -u +%s)"
+          target="$(date -u -d '2026-11-27T23:50:00+08:00' +%s)"
+          offset="$(printf '%+ds' "$((target - actual))")"
+          printf 'Runner real UTC: %s; TEST clock offset: %s\n' "$(date -u -Iseconds)" "$offset"
+          env LD_PRELOAD="$library" FAKETIME="$offset" FAKETIME_DONT_FAKE_MONOTONIC=1 NO_FAKE_STAT=1 \
+            .venv/bin/python -m pytest -v -ra -s --junitxml="$RUNNER_TEMP/t21-$CASE.xml" "tests/test_scheduler_expired_parent.py::test_open_cli_admission_and_startup[$CASE]"
           uv run --locked python -c 'import sys, xml.etree.ElementTree as E; root = E.parse(sys.argv[1]); cases = list(root.iter("testcase")); assert len(cases) == 1 and not list(cases[0]), "Expected one executed and passed overnight case"' "$RUNNER_TEMP/t21-$CASE.xml"
