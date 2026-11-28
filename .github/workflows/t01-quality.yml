@@ -31,12 +31,12 @@ jobs:
         run: |
           git rev-parse HEAD
           git rev-parse HEAD:tests/test_scheduler_expired_parent.py
-          library="$(dpkg -L libfaketime | awk '/[\/]libfaketimeMT\.so\.1$/ {print}')"
+          library="$(dpkg -L libfaketime | awk '/[\/]libfaketime\.so\.1$/ {print}')"
           test -f "$library"
           actual="$(date -u +%s)"
           target="$(date -u -d '2026-11-27T23:50:00+08:00' +%s)"
           offset="$(printf '%+ds' "$((target - actual))")"
           printf 'Runner real UTC: %s; TEST clock offset: %s\n' "$(date -u -Iseconds)" "$offset"
-          env LD_PRELOAD="$library" FAKETIME="$offset" FAKETIME_DONT_FAKE_MONOTONIC=1 NO_FAKE_STAT=1 \
+          env LD_PRELOAD="$library" FAKETIME="$offset" FAKETIME_DISABLE_SHM=1 FAKETIME_DONT_FAKE_MONOTONIC=1 NO_FAKE_STAT=1 \
             .venv/bin/python -m pytest -v -ra -s --junitxml="$RUNNER_TEMP/t21-$CASE.xml" "tests/test_scheduler_expired_parent.py::test_open_cli_admission_and_startup[$CASE]"
           uv run --locked python -c 'import sys, xml.etree.ElementTree as E; root = E.parse(sys.argv[1]); cases = list(root.iter("testcase")); assert len(cases) == 1 and not list(cases[0]), "Expected one executed and passed overnight case"' "$RUNNER_TEMP/t21-$CASE.xml"
