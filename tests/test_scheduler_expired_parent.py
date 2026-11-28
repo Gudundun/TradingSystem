@@ -39,24 +39,35 @@ def valuation_env() -> Iterator[dict[str, str]]:
         yield environment
 
 
-def test_startup_cli_reopens_a_due_closed_period(
-    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("offline", [False, True], ids=["real-clock", "multi-day-offline"])
+def test_startup_cli_reopens_due_periods(
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, offline: bool
 ) -> None:
     h = Harness(research, monkeypatch)
     venue = ZoneInfo("Asia/Shanghai")
     first = datetime.now(venue).date()
+    if offline:
+        first += timedelta(days=1)
     last = first + timedelta(days=1)
     calendar = h.mh.record("CALENDAR").data.model_dump(mode="json")
     calendar.update(
         start=first.isoformat(),
         end=last.isoformat(),
-        sessions=[{"day": d.isoformat(), "status": "CLOSED"} for d in (first, last)],
+        sessions=[
+            {"day": first.isoformat(), "status": "CLOSED"},
+            {"day": last.isoformat(), "status": "OPEN" if offline else "CLOSED"},
+        ],
     )
     ref = h.mh.ingest(h.mh.record("CALENDAR", data=calendar))
     due = datetime.now(venue) + timedelta(seconds=12)
+    if offline:
+        due = datetime.combine(first, due.timetz())
+    gap = last + timedelta(days=1)
     schedule = definition(
+        schedule_id="test-offline-calendar" if offline else "test-byd-daily",
         first_date=due.date(),
-        last_date=due.date(),
+        last_date=gap if offline else due.date(),
+        catch_up_policy="SKIP" if offline else "RUN_ALL",
         local_due_time=due.time(),
         venue=calendar["venue"],
         calendar_ref=ExactRef.model_validate(ref),
@@ -69,11 +80,21 @@ def test_startup_cli_reopens_a_due_closed_period(
 
     def call(mode: str, payload: dict[str, Any], *options: str) -> dict[str, Any]:
         command.write_text(json.dumps(payload), encoding="utf-8")
+        script = "from trading_system.cli import main; raise SystemExit(main())"
+        if offline and mode == "startup":
+            scan_at = schedule.due_at(gap) + timedelta(days=10)
+            # Change only the scheduler's scan clock in this isolated child process.
+            script = (
+                "from datetime import datetime; "
+                "from trading_system.workflow.scheduling.infrastructure import ScheduleStore; "
+                f"ScheduleStore.now = staticmethod(lambda connection: "
+                f"datetime.fromisoformat({scan_at.isoformat()!r})); " + script
+            )
         result = subprocess.run(
             [
                 sys.executable,
                 "-c",
-                "from trading_system.cli import main; raise SystemExit(main())",
+                script,
                 "scheduler-tick",
                 "--scheduler-mode",
                 mode,
@@ -93,15 +114,16 @@ def test_startup_cli_reopens_a_due_closed_period(
         return response
 
     assert call("register", {"definition": schedule.model_dump(mode="json")})["version"] == 1
-    with research.engine.connect() as c:
-        c.execute(
-            text("""SELECT pg_sleep(GREATEST(0,
-                 extract(epoch FROM CAST(:due AS timestamptz)-clock_timestamp()))+0.05)"""),
-            {"due": due},
-        )
+    if not offline:
+        with research.engine.connect() as c:
+            c.execute(
+                text("""SELECT pg_sleep(GREATEST(0,
+                     extract(epoch FROM CAST(:due AS timestamptz)-clock_timestamp()))+0.05)"""),
+                {"due": due},
+            )
     options = (
         "--limit",
-        "1",
+        "3" if offline else "1",
         "--scheduler-steps",
         "2",
         "--max-attempts",
@@ -114,7 +136,32 @@ def test_startup_cli_reopens_a_due_closed_period(
         "0",
     )
     work: dict[str, Any] = {"schedule_id": schedule.schedule_id, "work": {}}
+    with research.engine.connect() as c:
+        runs_before = c.scalar(text("SELECT count(*) FROM workflow.runs"))
     first_tick = call("startup", work, *options)["versions"][0]
+    if offline:
+        expected = [
+            (first.isoformat(), "CLOSED", "CALENDAR_CLOSED"),
+            (last.isoformat(), "SKIPPED_POLICY", "NO_LOCAL_INTENT"),
+            (gap.isoformat(), "BLOCKED", "CALENDAR_UNKNOWN"),
+        ]
+        assert [(p["day"], p["status"], p["reason"]) for p in first_tick["periods"]] == expected
+        assert first_tick["pending_dates"] == [gap.isoformat()]
+        repeated = call("startup", work, *options)["versions"][0]
+        assert [(p["day"], p["status"], p["reason"]) for p in repeated["periods"]] == expected[-1:]
+        assert repeated["pending_dates"] == first_tick["pending_dates"]
+        with research.engine.connect() as c:
+            assert c.scalar(text("SELECT count(*) FROM workflow.runs")) == runs_before
+            assert (
+                c.scalar(
+                    text("""SELECT count(*) FROM workflow.schedule_events
+                    WHERE schedule_id=:id AND kind IN ('INTENT','CLAIM')"""),
+                    {"id": schedule.schedule_id},
+                )
+                == 0
+            )
+        return
+
     assert first_tick["periods"][0]["status"] == "CLOSED"
     assert first_tick["pending_dates"] == []
     repeated = call("startup", work, *options)["versions"][0]
