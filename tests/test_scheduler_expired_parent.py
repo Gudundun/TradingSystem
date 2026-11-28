@@ -78,12 +78,14 @@ def test_startup_cli_reopens_due_periods(
     registry.write_text(h.registry.model_dump_json(), encoding="utf-8")
     command = tmp_path / "schedule.json"
 
+    scan_at = schedule.due_at(gap) + timedelta(days=10)
+
     def call(mode: str, payload: dict[str, Any], *options: str) -> dict[str, Any]:
         command.write_text(json.dumps(payload), encoding="utf-8")
         script = "from trading_system.cli import main; raise SystemExit(main())"
         if offline and mode == "startup":
-            scan_at = schedule.due_at(gap) + timedelta(days=10)
-            # Change only the scheduler's scan clock in this isolated child process.
+            # This isolated startup uses synthetic scan and schedule-event times.
+            # Registration, the PostgreSQL clock, and all Owner clocks remain real.
             script = (
                 "from datetime import datetime; "
                 "from trading_system.workflow.scheduling.infrastructure import ScheduleStore; "
@@ -146,12 +148,22 @@ def test_startup_cli_reopens_due_periods(
             (gap.isoformat(), "BLOCKED", "CALENDAR_UNKNOWN"),
         ]
         assert [(p["day"], p["status"], p["reason"]) for p in first_tick["periods"]] == expected
+        assert datetime.fromisoformat(first_tick["tick_at"]) == scan_at
         assert first_tick["pending_dates"] == [gap.isoformat()]
         repeated = call("startup", work, *options)["versions"][0]
         assert [(p["day"], p["status"], p["reason"]) for p in repeated["periods"]] == expected[-1:]
         assert repeated["pending_dates"] == first_tick["pending_dates"]
+        assert repeated["periods"][0]["period_key"] == first_tick["periods"][-1]["period_key"]
         with research.engine.connect() as c:
             assert c.scalar(text("SELECT count(*) FROM workflow.runs")) == runs_before
+            closed = c.execute(
+                text("""SELECT logical_date, count(*) FROM workflow.schedule_events
+                    WHERE schedule_id=:id AND kind='DISPOSITION'
+                        AND logical_date IN (:closed, :skipped)
+                    GROUP BY logical_date ORDER BY logical_date"""),
+                {"id": schedule.schedule_id, "closed": first, "skipped": last},
+            ).all()
+            assert closed == [(first, 1), (last, 1)]
             assert (
                 c.scalar(
                     text("""SELECT count(*) FROM workflow.schedule_events
