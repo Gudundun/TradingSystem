@@ -107,8 +107,14 @@ def test_original_byd_cause_survives_late_close_correction(
     assert corrected_ref == {**original_ref, "version": "2"}
 
     # A new request cannot use the correction with the old information cutoff.
-    rejected = market.admit({**original_input, "bar_ref": corrected_ref})
-    assert rejected in market.store.recover(market.now())
+    old_cutoff_with_correction = {**original_input, "bar_ref": corrected_ref}
+    with (
+        research.engine.begin() as c,
+        pytest.raises(ValueError, match="Unknown or future availability at cutoff"),
+    ):
+        market.cap.validate(c, old_cutoff_with_correction)
+    rejected = market.admit(old_cutoff_with_correction)
+    assert rejected in market.store.recover(market.now(), run_id=rejected)
     assert market.cap.inspect(research.engine, rejected)["results"] == []
 
     corrected_cutoff = market.now()
