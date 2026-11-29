@@ -22,16 +22,40 @@ class LockBusy(RuntimeError):
     """A cooperating process owns the requested lock."""
 
 
-class FileIdentity(MaintenanceValue):
+class FileNode(MaintenanceValue):
     device: int
     node: int
+
+    @classmethod
+    def from_stat(cls, info: os.stat_result) -> FileNode:
+        if info.st_ino == 0:
+            raise ValueError("Maintenance control path has no stable file identity")
+        return cls(device=info.st_dev, node=info.st_ino)
+
+
+class FileIdentity(FileNode):
     incarnation: Nonce
+
+
+class ControlIdentity(MaintenanceValue):
+    root: FileIdentity
+    lifecycle: FileNode
+    operator: FileNode
+    cas: FileNode
 
 
 class FileReceipt(MaintenanceValue):
     root: FileIdentity
     operation: Nonce
     evidence_sha256: Hash
+
+
+def _is_absent(path: Path) -> bool:
+    try:
+        path.lstat()
+    except FileNotFoundError:
+        return True
+    return False
 
 
 def _reparse(info: os.stat_result) -> bool:
@@ -95,10 +119,8 @@ class MaintenanceFiles:
 
     @staticmethod
     def observe_root(root: Path, incarnation: str) -> FileIdentity:
-        found = _checked_root(root)
-        if found.st_ino == 0:
-            raise ValueError("Maintenance control root has no stable file identity")
-        return FileIdentity(device=found.st_dev, node=found.st_ino, incarnation=incarnation)
+        found = FileNode.from_stat(_checked_root(root))
+        return FileIdentity(device=found.device, node=found.node, incarnation=incarnation)
 
     def _check_root(self) -> None:
         if self.observe_root(self.root, self.expected.incarnation) != self.expected:
@@ -106,7 +128,7 @@ class MaintenanceFiles:
 
     def _open(self, path: Path, flags: int) -> int:
         self._check_root()
-        if path.exists() or path.is_symlink():
+        if not _is_absent(path):
             info = path.lstat()
             if _reparse(info) or not stat.S_ISREG(info.st_mode) or path.stat().st_nlink != 1:
                 raise ValueError("Unsafe maintenance control file")
@@ -122,13 +144,15 @@ class MaintenanceFiles:
         return descriptor
 
     @contextmanager
-    def lock(self, kind: LockKind) -> Iterator[None]:
-        # Keep the fixed inode after release. Closing the descriptor releases the OS lock.
+    def lock(self, kind: LockKind, identity_digest: str) -> Iterator[None]:
+        identity = self.verify_identity(identity_digest)
+        expected_node: FileNode = getattr(identity, kind)
         path = self.root / _LOCKS[kind]
-        descriptor = self._open(path, os.O_CREAT | os.O_RDWR)
+        descriptor = self._open(path, os.O_RDWR)
         try:
-            if _check_file(path, descriptor).st_size:
-                raise ValueError("Maintenance lock file must be empty")
+            actual = _check_file(path, descriptor)
+            if actual.st_size or FileNode.from_stat(actual) != expected_node:
+                raise ValueError("Maintenance lock file does not match its creation identity")
             _take_lock(descriptor)
             _check_file(path, descriptor)
             self._check_root()
@@ -136,21 +160,46 @@ class MaintenanceFiles:
         finally:
             os.close(descriptor)
 
+    def _create_lock(self, kind: LockKind) -> FileNode:
+        path = self.root / _LOCKS[kind]
+        descriptor = self._open(path, os.O_CREAT | os.O_EXCL | os.O_RDWR)
+        try:
+            return FileNode.from_stat(_check_file(path, descriptor))
+        finally:
+            os.close(descriptor)
+
     def create_identity(self) -> str:
-        return self._publish(self.root / "identity.json", self.expected)
+        self._check_root()
+        target = self.root / "identity.json"
+        if any(
+            not _is_absent(path) for path in [target, *(self.root / n for n in _LOCKS.values())]
+        ):
+            raise FileExistsError("Maintenance control files already exist")
+        # An incomplete initialization is retained and requires explicit reconciliation.
+        identity = ControlIdentity(
+            root=self.expected,
+            lifecycle=self._create_lock("lifecycle"),
+            operator=self._create_lock("operator"),
+            cas=self._create_lock("cas"),
+        )
+        return self._publish(target, identity)
 
-    def verify_identity(self, digest: str) -> None:
+    def verify_identity(self, digest: str) -> ControlIdentity:
         data = self._read(self.root / "identity.json", digest)
-        if FileIdentity.model_validate_json(data) != self.expected:
+        identity = ControlIdentity.model_validate_json(data)
+        if identity.root != self.expected:
             raise ValueError("Maintenance identity record does not match the bound root")
+        return identity
 
-    def create_receipt(self, receipt: FileReceipt) -> str:
+    def create_receipt(self, receipt: FileReceipt, identity_digest: str) -> str:
+        self.verify_identity(identity_digest)
         receipt = FileReceipt.model_validate(receipt.model_dump())
         if receipt.root != self.expected:
             raise ValueError("Maintenance receipt does not match the bound root")
         return self._publish(self.root / f"receipt-{receipt.operation}.json", receipt)
 
-    def read_receipt(self, operation: str, digest: str) -> FileReceipt:
+    def read_receipt(self, operation: str, digest: str, identity_digest: str) -> FileReceipt:
+        self.verify_identity(identity_digest)
         # Validate the operation identifier before deriving a path.
         if str(UUID(operation)) != operation:
             raise ValueError("Invalid maintenance operation identifier")
@@ -182,11 +231,11 @@ class MaintenanceFiles:
                 os.fsync(stream.fileno())
             self._check_root()
             os.link(temporary, path)
-        except Exception as error:
+        except BaseException as error:
             try:
                 temporary.unlink()
             except OSError as cleanup:
-                raise ExceptionGroup(
+                raise BaseExceptionGroup(
                     "Maintenance publication and cleanup failed", [error, cleanup]
                 ) from None
             raise

@@ -48,42 +48,65 @@ def test_identity_receipts_are_bound_and_never_replaced(files: MaintenanceFiles)
         operation=str(uuid4()),
         evidence_sha256=hashlib.sha256(b"synthetic evidence").hexdigest(),
     )
-    digest = files.create_receipt(receipt)
+    digest = files.create_receipt(receipt, identity)
     with pytest.raises(FileExistsError):
-        files.create_receipt(receipt)
-    assert files.read_receipt(receipt.operation, digest) == receipt
+        files.create_receipt(receipt, identity)
+    assert files.read_receipt(receipt.operation, digest, identity) == receipt
     with pytest.raises(ValueError, match="digest mismatch"):
-        files.read_receipt(receipt.operation, "0" * 64)
+        files.read_receipt(receipt.operation, "0" * 64, identity)
     with pytest.raises(ValueError):
-        files.read_receipt("../identity.json", digest)
+        files.read_receipt("../identity.json", digest, identity)
     wrong_root = files.expected.model_copy(update={"incarnation": str(uuid4())})
     with pytest.raises(ValueError, match="bound root"):
-        files.create_receipt(receipt.model_copy(update={"root": wrong_root}))
+        files.create_receipt(receipt.model_copy(update={"root": wrong_root}), identity)
     with pytest.raises(ValidationError):
-        files.create_receipt(receipt.model_copy(update={"operation": "../other/receipt"}))
-    assert len(list(files.root.iterdir())) == 2
+        files.create_receipt(receipt.model_copy(update={"operation": "../other/receipt"}), identity)
+    assert len(list(files.root.iterdir())) == 5
 
 
-def test_record_size_rejection_creates_no_files(
+def test_oversized_identity_stays_unpublished_and_requires_reconciliation(
     files: MaintenanceFiles, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(maintenance_io, "_RECORD_LIMIT", 8)
     with pytest.raises(ValueError, match="size bound"):
         files.create_identity()
-    assert list(files.root.iterdir()) == []
+    assert not (files.root / "identity.json").exists()
+    assert not list(files.root.glob("*.pending"))
+    with pytest.raises(FileExistsError):
+        files.create_identity()
+
+
+def test_interrupted_publication_cleans_its_temporary_file(
+    files: MaintenanceFiles, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    identity = files.create_identity()
+    receipt = FileReceipt(root=files.expected, operation=str(uuid4()), evidence_sha256="1" * 64)
+    before = set(files.root.iterdir())
+
+    def interrupt(*args: object) -> None:
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(os, "link", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        files.create_receipt(receipt, identity)
+    assert set(files.root.iterdir()) == before
 
 
 def test_hardlink_control_file_is_rejected_without_mutating_source(files: MaintenanceFiles) -> None:
+    identity = files.create_identity()
+    (files.root / "cas.lock").unlink()
     source = files.root / "sentinel"
     source.write_bytes(b"synthetic sentinel")
     os.link(source, files.root / "cas.lock")
     with pytest.raises(ValueError, match="Unsafe maintenance control file"):
-        with files.lock("cas"):
+        with files.lock("cas", identity):
             pytest.fail("hardlinked control file acquired")
     assert source.read_bytes() == b"synthetic sentinel"
 
 
 def test_links_are_rejected_where_user_may_create_them(files: MaintenanceFiles) -> None:
+    identity = files.create_identity()
+    (files.root / "cas.lock").unlink()
     source = files.root / "sentinel"
     source.write_bytes(b"synthetic sentinel")
     link = files.root / "cas.lock"
@@ -94,7 +117,7 @@ def test_links_are_rejected_where_user_may_create_them(files: MaintenanceFiles) 
             pytest.skip("Current Windows user cannot create symbolic links")
         raise
     with pytest.raises(ValueError, match="Unsafe maintenance control file"):
-        with files.lock("cas"):
+        with files.lock("cas", identity):
             pytest.fail("linked control file acquired")
     assert source.read_bytes() == b"synthetic sentinel"
 
@@ -120,10 +143,27 @@ def test_reparse_directory_cannot_bind_control_root(files: MaintenanceFiles) -> 
         target.rmdir()
 
 
+def test_lock_does_not_recreate_or_accept_replaced_inode(files: MaintenanceFiles) -> None:
+    identity = files.create_identity()
+    path = files.root / "operator.lock"
+    path.rename(files.root / "previous.lock")
+    with pytest.raises(FileNotFoundError):
+        with files.lock("operator", identity):
+            pytest.fail("missing lock was recreated")
+    assert not path.exists()
+
+    path.touch()
+    with pytest.raises(ValueError, match="creation identity"):
+        with files.lock("operator", identity):
+            pytest.fail("replacement lock acquired")
+    assert not os.path.samestat(path.stat(), (files.root / "previous.lock").stat())
+
+
 @pytest.mark.parametrize("kind", ("lifecycle", "operator", "cas"))
 def test_lock_has_exclusive_ownership_and_releases_after_hard_exit(
     files: MaintenanceFiles, kind: LockKind
 ) -> None:
+    identity = files.create_identity()
     program = """
 import os
 import sys
@@ -131,21 +171,23 @@ from pathlib import Path
 from trading_system.platform.maintenance_io import FileIdentity, MaintenanceFiles
 
 files = MaintenanceFiles(Path(sys.argv[1]), FileIdentity.model_validate_json(sys.argv[2]))
-with files.lock(sys.argv[3]):
+with files.lock(sys.argv[3], sys.argv[4]):
     print(os.getpid(), flush=True)
     sys.stdin.buffer.read(1)
     os._exit(77)
 """
     with subprocess.Popen(
         [
-            sys.executable,
+            getattr(sys, "_base_executable", sys.executable),
             "-B",
             "-c",
             program,
             str(files.root),
             files.expected.model_dump_json(),
             kind,
+            identity,
         ],
+        env={**os.environ, "PYTHONPATH": os.pathsep.join(os.path.abspath(p) for p in sys.path)},
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -161,8 +203,7 @@ with files.lock(sys.argv[3]):
                     if not worker:
                         _, stderr = child.communicate(timeout=10)
                         pytest.fail(stderr or "Worker exited before taking the lock")
-                    # Windows venv executables can launch the interpreter through a redirector.
-                    assert worker.isdecimal() and int(worker) != os.getpid()
+                    assert worker == str(child.pid)
                 except BaseException:
                     if child.stdin is not None:
                         child.stdin.close()
@@ -171,15 +212,20 @@ with files.lock(sys.argv[3]):
                     raise
             assert child.poll() is None
             with pytest.raises(LockBusy):
-                with files.lock(kind):
+                with files.lock(kind, identity):
                     pytest.fail("competing process acquired an owned lock")
             before = (files.root / f"{kind}.lock").stat()
             _, stderr = child.communicate(input="x", timeout=10)
             assert child.returncode == 77, stderr
         finally:
             if child.poll() is None:
-                child.kill()
-                child.wait(timeout=10)
+                if child.stdin is not None and not child.stdin.closed:
+                    child.stdin.close()
+                try:
+                    child.wait(timeout=10)
+                except subprocess.TimeoutExpired:
+                    child.kill()
+                    child.wait(timeout=10)
 
-    with files.lock(kind):
+    with files.lock(kind, identity):
         assert os.path.samestat(before, (files.root / f"{kind}.lock").stat())
