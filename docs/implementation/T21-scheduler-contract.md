@@ -31,7 +31,7 @@ IP-6D §4.30 规定 Monitoring 负责 Observation → Condition → Trigger，OS
 | `tick_at`、Owner 实际时间 | `tick_at` 从 PostgreSQL `clock_timestamp()` 在取计划锁后采样，实际派发若有平台证据另记。观察、Trigger 发布、Main 和 child 准入、业务发布保留各 Owner 的实际时间。恢复和每次新的资格检查读取实际数据库时钟。 |
 | `due_at` 上限与 Observation cutoff | 对本周期使用原 Observation 的 PIT cutoff，要求 cutoff ≤ 原 observed_at ≤ 原 Trigger published_at ≤ due_at。保留精确引用中的实际可得和发布时间。此限制证明一次已存在的合成触发适用于逻辑周期。随后的 Decision 是实际时点开展的重评，适用自己的 Policy、Thesis、证据及 expiry。 |
 
-只接受带时区的时间，身份和比较用 UTC 瞬间。计划锁内记录最后接受的数据库采样时间。发现逆跳先拒绝该计划的新处置、意向及派发，待实际时间追平后由下一次 tick 再对账。系统时区和数据库会话时区变化应得到同一结果。单一数据库时钟无法自证向前漂移，首包依赖授权 TEST 时钟，正向跳变仍受固定窗口与 T20 资格限制。可控时钟只用于纯测试；持久集成用实际数据库时钟及相对日期夹具。
+只接受带时区的时间，身份和比较用 UTC 瞬间。计划锁内记录最后接受的数据库采样时间。发现逆跳先拒绝该计划的新处置、意向及派发，待实际时间追平后由下一次 tick 再对账。系统时区和数据库会话时区变化应得到同一结果。单一数据库时钟无法自证向前漂移，首包依赖授权 TEST 时钟，正向跳变仍受固定窗口与 T20 资格限制。纯测试可用可控时钟。持久集成的时间权威为数据库；真实锁等待后的截止、回滚、租约及 PIT 时间证明须使用未偏移的数据库时钟。包 C 中旧期过期拒绝和已提交运行跨日续接，可采用已批准的组合证据：独立 TEST PostgreSQL 与 CLI 使用统一墙钟偏移的实际跨日事务，并以白天未偏移的 PostgreSQL 回归验证真实锁后时序。详见本契约的专项证据记录。
 
 代码依据：[T05 值与日历](../../src/trading_system/de/market_contracts.py)、[T05 权威读口](../../src/trading_system/de/market/infrastructure.py#L447)、[T20 Observation 验证](../../src/trading_system/monitoring/application.py)、[T02 时钟及准入](../../src/trading_system/workflow/infrastructure.py#L65)。
 
@@ -90,3 +90,16 @@ IP-6D §4.30 规定 Monitoring 负责 Observation → Condition → Trigger，OS
 
 1. **采用首包“调度已发布的明确 Trigger”。** 当前切片能证明调度、补跑和 Main 受理；如果验收期待定时首次采集并生成 Observation，需另定当期证据如何由 Owner 决议、操作员声明来源及可延后的时效。这里采用保守 PIT 上限和在原有效期内续接。需要精确交易时段、旧日历缺口的回补裁决或超期历史 Replay 时，须先给出相应 Owner 证据与契约；日粒度及现行 T20 时效下保持相依路径阻塞。
 2. **实施与资源。** 现有正式工程授权覆盖 T21 本地产品代码、纯测试和标准 CI。包 B/C/D 的真实 PostgreSQL 用例仍须使用受支持的现有 CI 或明确获准测试设施。T23 的 OS 安装、唤醒及 PROD Shadow 验收保持独立。
+
+## 跨日专项的组合验收证据
+
+按用户直接授权，包 C 的两条跨日业务路径采信独立 TEST PostgreSQL 上的模拟跨日实跑，配合白天未偏移的数据库时钟回归。方案只在隔离 CI 测试进程中统一调整墙钟视图，时间按实际速率推进；使用实际 Market、Monitoring、Main、Decision Owner、数据库事务和跨进程 CLI。没有倒填业务记录。两个用例都须执行并通过，跳过或建库失败不得认定。
+
+| 证据 | 固定对象与结论 |
+| --- | --- |
+| 旧周期过期、新周期休市及零业务新增 | 证据提交 `5b4e7ce5268762f9be947317d351418129df40c5` 的 [过期作业](https://github.com/Gudundun/TradingSystem/actions/runs/46097321067/job/140831561682)，1 通过，0 跳过 |
+| 已提交运行跨日续接 | 同一证据提交的 [续接作业](https://github.com/Gudundun/TradingSystem/actions/runs/46097321067/job/140831561776)，1 通过，0 跳过。同一父运行、原意向和业务发布引用，重启去重 |
+| 实际时间与锁后守卫 | 产品代码候选 `9af9a0eb0494af9ac5e576065cb991268617f0f8` 的 [白天标准 CI](https://github.com/Gudundun/TradingSystem/actions/runs/45963576906)，1808 通过、5 跳过，调度恢复 12 项和 Monitoring 15 项实跑；维护原真实锁、租约、时间边界和 PIT 取证 |
+| 历史限制 | 原自然午夜窗口 `NOTRUN`；[模拟首轮](https://github.com/Gudundun/TradingSystem/actions/runs/46097025161) 仍为建库超时失败；多个合格交易日的阳性补跑 `NOTRUN`，保留为独立覆盖限制 |
+
+两条模拟跨日用例基于上述产品代码候选，证据分支只改一次性 workflow 和测试时间门/诊断。保留实际自然午夜 `NOTRUN`；已经等效验证的两项不再要求个人电脑夜间开机。跨多个合格交易日阳性仍需明确记录，最终合并以完整候选的独立双轴及同 SHA 标准 CI 为准。
