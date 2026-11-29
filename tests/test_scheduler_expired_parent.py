@@ -78,12 +78,12 @@ def test_startup_cli_reopens_due_periods(
     registry.write_text(h.registry.model_dump_json(), encoding="utf-8")
     command = tmp_path / "schedule.json"
 
-    scan_at = schedule.due_at(gap) + timedelta(days=10)
+    scan_at = schedule.due_at(gap) + timedelta(days=10) if offline else None
 
     def call(mode: str, payload: dict[str, Any], *options: str) -> dict[str, Any]:
         command.write_text(json.dumps(payload), encoding="utf-8")
         script = "from trading_system.cli import main; raise SystemExit(main())"
-        if offline and mode == "startup":
+        if scan_at is not None and mode == "startup":
             # This isolated startup uses synthetic scan and schedule-event times.
             # Registration, the PostgreSQL clock, and all Owner clocks remain real.
             script = (
@@ -141,7 +141,7 @@ def test_startup_cli_reopens_due_periods(
     with research.engine.connect() as c:
         runs_before = c.scalar(text("SELECT count(*) FROM workflow.runs"))
     first_tick = call("startup", work, *options)["versions"][0]
-    if offline:
+    if scan_at is not None:
         expected = [
             (first.isoformat(), "CLOSED", "CALENDAR_CLOSED"),
             (last.isoformat(), "SKIPPED_POLICY", "NO_LOCAL_INTENT"),
