@@ -246,3 +246,11 @@ P0 纯契约可不依赖运行数据库；实际 OS 锁文件测试仍需经批�
 ## 13. P0a R2 独审与组合摘要返修
 
 `4c2edf5` R2 Standards PASS_WITH_LIMITS／Spec FAIL。一项 P2：恢复独立验证回执和 N/A 实测依据刷新会误改变同一运行组合。只从组合投影删除 recovery_refs 的 verification 和 not_applicable 的 evidence_hash；完整清单摘要仍覆盖证据，原 RecoverySet 身份、原 manifest、code、schema、源与目标绑定和 N/A 枚举理由仍参与组合比较。复验两类回执刷新不改变组合摘要、改变完整摘要；更换实质 RecoverySet 原 manifest 则改变组合摘要。R1 两项关闭和 R2 FAIL 保留。94 项纯测试、修改两文件 Ruff／格式／mypy 通过；先前另一套 mypy 启动内部错误未作通过证据。动态锁、PG、恢复及 CI 仍 NOTRUN。
+
+### P0b 本地 Windows 锁与文件证据
+
+P0b 按用户本轮直接授权开工。仅使用当前普通 Windows 用户及专用 D:/TradingSystem_Development/T18-P0b-scratch-20261125。执行前检查盘根、父目录及实际目标均无重解析点。每个用例新建并仅清理自身目录，三轮均在确认空目录后移除 scratch 根。锁文件为空；四次小记录尝试每轮最多四个 8 KiB 内容上限，加少量合成标记，三轮累计即使按上界亦少于 100 KiB，低于 16 MiB。上界为应用测试预算，未使用系统硬配额。
+
+新增 maintenance_io 的固定生命周期、运维和 CAS 文件锁、根设备和文件节点绑定、创建一次的身份和回执，以及有界摘要回读。Windows 三把锁分别由独立子进程持有，另一进程确实拒绝，子进程 os._exit 后同一文件重新可锁。回执拒绝重复创建、错根、错摘要和非法路径；硬链接与实际目录联接被拒绝；超大小限制不产生文件。真实符号链接创建获 WinError 1314，跳过，未提升权限。
+
+首轮出错在测试握手把启动进程 PID 与实际执行解释器 PID 当作同一值，记录为 3 failed、96 passed、1 skipped。保留独立进程、管道握手及实际竞争的验证，复测为 100 passed、1 skipped；补上输入重验与大小拒绝后为 101 passed、1 skipped。Ruff 和 mypy 定向通过。Windows 用例不证明 POSIX 分支、突然断电持久性、DB 门/会话、受管资源抗恶意改写或联合恢复。本候选待独立审核。未接 PostgreSQL、系统账户、旧资源及生产环境。
