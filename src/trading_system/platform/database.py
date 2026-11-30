@@ -23,7 +23,22 @@ SCHEMAS = (
 BOOTSTRAP_REVISION = "0023_fill_delivery"
 
 
+class ManagedDatabaseRequiresAdmission(ValueError):
+    """An ordinary application entrance points to a maintained database."""
+
+
 def verify_database(connection: Connection, settings: Settings) -> None:
+    verify_database_identity(connection, settings)
+    if connection.scalar(
+        text("""
+            SELECT to_regclass('platform.maintenance_gate') IS NOT NULL
+                OR to_regclass('platform.maintenance_events') IS NOT NULL
+        """)
+    ):
+        raise ManagedDatabaseRequiresAdmission("Database requires T18 maintenance admission")
+
+
+def verify_database_identity(connection: Connection, settings: Settings) -> None:
     identity = connection.execute(
         text("SELECT current_database(), current_user, current_setting('server_version_num')")
     ).one()

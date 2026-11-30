@@ -6,6 +6,8 @@ No external effect is inferred absent.
 """
 
 import json
+from collections.abc import Callable
+from contextlib import AbstractContextManager
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -42,6 +44,8 @@ class PostgresRuntime:
         definitions: frozenset[str] = frozenset({DEFINITION}),
         fixed_test_time: bool = False,
         capabilities: dict[str, LocalCapability] | None = None,
+        *,
+        write_transaction: Callable[[], AbstractContextManager[Connection]] | None = None,
     ) -> None:
         if environment not in {"DEV", "TEST"}:
             raise ValueError("T02 fixture refuses PROD")
@@ -50,6 +54,7 @@ class PostgresRuntime:
             if identity != (f"ai_investment_{environment.lower()}", f"ts_{environment.lower()}"):
                 raise ValueError("Runtime database identity mismatch")
         self.engine = engine
+        self._write_transaction = write_transaction or engine.begin
         self.environment = environment
         self.definitions = definitions
         self.capabilities = capabilities or {}
@@ -123,7 +128,7 @@ class PostgresRuntime:
         admission: AdmissionFreeze | None = None,
     ) -> str:
         run_id = str(uuid4())
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             # Serialize duplicate intake before resolving any mutable owner head.
             # Every admission follows intake -> owner locks; activation takes no
             # workflow locks. Repeated intake preserves its original frozen world.
@@ -325,7 +330,7 @@ class PostgresRuntime:
 
     def recover(self, now: datetime, *, run_id: str | None = None) -> list[str]:
         blocked: list[str] = []
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             runs = (
                 c.execute(
                     text("""SELECT * FROM workflow.runs
@@ -445,7 +450,7 @@ class PostgresRuntime:
         return blocked
 
     def claim(self, run_id: str, now: datetime) -> Claim | None:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             run = self._run(c, run_id)
             now = self._time(c, now)
             if (
@@ -548,7 +553,7 @@ class PostgresRuntime:
         return request
 
     def renew(self, claim: Claim, now: datetime) -> datetime:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             self._fence(c, claim, now)
             now = self._time(c, now)
             run = self._run(c, claim.run_id)
@@ -564,7 +569,7 @@ class PostgresRuntime:
             return until
 
     def publish(self, claim: Claim, now: datetime) -> str:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             self._run(c, claim.run_id)
             now = self._time(c, now)
             self._fence(c, claim, now)
@@ -585,7 +590,7 @@ class PostgresRuntime:
             )
 
     def complete(self, claim: Claim, now: datetime) -> None:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             run = self._run(c, claim.run_id)
             now = self._time(c, now)
             request = _one(c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id)
@@ -599,7 +604,7 @@ class PostgresRuntime:
             self._refresh(c, run, now)
 
     def fail(self, claim: Claim, now: datetime) -> None:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             self._run(c, claim.run_id)
             now = self._time(c, now)
             request = self._fence(c, claim, now)
@@ -620,7 +625,7 @@ class PostgresRuntime:
     def deliver(self, limit: int, now: datetime, *, acknowledge: bool = True) -> int:
         if limit < 1:
             raise ValueError("Delivery limit must be positive")
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             now = self._time(c, now)
             events = (
                 c.execute(
@@ -639,7 +644,7 @@ class PostgresRuntime:
                 )
         # Deliberate separate delivery acknowledgement boundary: duplicate delivery is safe.
         if acknowledge:
-            with self.engine.begin() as c:
+            with self._write_transaction() as c:
                 for event in events:
                     c.execute(
                         text("UPDATE platform.t02_outbox SET acknowledged=true WHERE id=:id"),

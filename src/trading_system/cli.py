@@ -112,6 +112,7 @@ def main() -> int:
     parser.add_argument("--pdf")
     parser.add_argument("--manifest")
     parser.add_argument("--usage-basis")
+    parser.add_argument("--maintenance-profile")
     parser.add_argument("--command-file")
     parser.add_argument("--availability-basis")
     parser.add_argument("--run-dir")
@@ -121,6 +122,8 @@ def main() -> int:
     parser.add_argument("--pg-bin")
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
+    if args.maintenance_profile and args.command not in {"evidence-submit", "evidence-resume"}:
+        parser.error("Only evidence-submit and evidence-resume support T18 maintenance admission")
     if args.command.startswith("reevaluation-"):
         from trading_system.reevaluation_cli import reevaluation_command
 
@@ -212,13 +215,30 @@ def main() -> int:
 def evidence_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     """Composition root: installs explicit D&E and Workflow infrastructure adapters."""
     import json
+    from collections.abc import Iterator
+    from contextlib import contextmanager
     from pathlib import Path
     from threading import Event
+    from typing import Any
+
+    from sqlalchemy import Connection, text
 
     from trading_system.de.contracts import DEFINITION, OPERATION
-    from trading_system.de.infrastructure import EvidenceCapability, stage
+    from trading_system.de.infrastructure import EvidenceCapability, EvidenceStagingCAS, stage
+    from trading_system.maintenance_evidence import (
+        EvidenceMaintenanceProfile,
+        evidence_write_permit,
+        run_managed_evidence,
+    )
     from trading_system.platform.cas import LocalCAS
-    from trading_system.platform.database import open_engine, verify_database
+    from trading_system.platform.database import (
+        open_engine,
+        verify_database,
+        verify_database_identity,
+    )
+    from trading_system.platform.maintenance_cas import MaintenanceCAS
+    from trading_system.platform.maintenance_io import MaintenanceFiles
+    from trading_system.platform.maintenance_lifecycle import ActiveSession, SessionOutcomeUnknown
     from trading_system.workflow.application import Runtime
     from trading_system.workflow.contracts import ExecutionPolicy
     from trading_system.workflow.infrastructure import DEFINITION as TEST_DEFINITION
@@ -259,51 +279,109 @@ def evidence_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
     try:
         settings = load_settings()
         engine = open_engine(settings, secrets)
-        with engine.connect() as c:
-            verify_database(c, settings)
-        capability = EvidenceCapability(
-            LocalCAS(settings.storage_path / "objects"), settings.environment.value
+        profile_path = getattr(args, "maintenance_profile", None)
+        profile = (
+            EvidenceMaintenanceProfile.model_validate_json(Path(profile_path).read_bytes())
+            if profile_path
+            else None
         )
-        store = PostgresRuntime(
-            engine,
-            settings.environment.value,
-            definitions=frozenset({TEST_DEFINITION, DEFINITION}),
-            capabilities={OPERATION: capability},
-        )
-        if args.command == "evidence-submit":
-            inputs = stage(
-                capability.cas,
-                Path(args.pdf),
-                Path(args.manifest),
-                Path(args.usage_basis),
+        with engine.connect() as connection:
+            if profile is None:
+                verify_database(connection, settings)
+            else:
+                verify_database_identity(connection, settings)
+        app_engine = engine
+
+        def execute(
+            session: ActiveSession | None = None, files: MaintenanceFiles | None = None
+        ) -> dict[str, Any]:
+            nonlocal run_id, runtime
+
+            @contextmanager
+            def transaction() -> Iterator[Connection]:
+                if profile is None or session is None:
+                    raise ValueError("Managed evidence transaction needs a verified session")
+                with evidence_write_permit(app_engine, profile, session) as permit:
+                    yield permit.connection
+
+            capability = EvidenceCapability(
+                LocalCAS(settings.storage_path / "objects"), settings.environment.value
+            )
+            store = PostgresRuntime(
+                app_engine,
                 settings.environment.value,
+                definitions=frozenset({TEST_DEFINITION, DEFINITION}),
+                capabilities={OPERATION: capability},
+                write_transaction=transaction if profile is not None else None,
             )
-            if inputs["submission"]["fixture"] and settings.environment.value != "TEST":
-                raise ValueError("Synthetic evidence is TEST-only")
-            run_id = store.admit_operation(
-                args.key,
-                DEFINITION,
-                OPERATION,
-                inputs,
-                ExecutionPolicy(
-                    args.max_attempts,
-                    args.elapsed_seconds,
-                    args.lease_seconds,
-                    args.backoff_seconds,
-                ),
-                clock.now(),
-            )
-        if args.command != "evidence-status":
-            if store.status(run_id)["definition"] != DEFINITION:
+            if args.command == "evidence-submit":
+
+                def stage_input(cas: EvidenceStagingCAS) -> dict[str, Any]:
+                    return stage(
+                        cas,
+                        Path(args.pdf),
+                        Path(args.manifest),
+                        Path(args.usage_basis),
+                        settings.environment.value,
+                        require_fixture=profile is not None,
+                    )
+
+                if profile is None:
+                    inputs = stage_input(capability.cas)
+                else:
+                    if session is None or files is None:
+                        raise ValueError("Managed evidence staging needs a verified session")
+                    with evidence_write_permit(app_engine, profile, session) as permit:
+                        inputs = stage_input(MaintenanceCAS(files, profile.control_digest, permit))
+                run_id = store.admit_operation(
+                    args.key,
+                    DEFINITION,
+                    OPERATION,
+                    inputs,
+                    ExecutionPolicy(
+                        args.max_attempts,
+                        args.elapsed_seconds,
+                        args.lease_seconds,
+                        args.backoff_seconds,
+                    ),
+                    clock.now(),
+                )
+            if args.command != "evidence-status":
+                if store.status(run_id)["definition"] != DEFINITION:
+                    raise ValueError("Evidence commands require the exact T03 definition")
+                if profile is not None:
+                    with transaction() as connection:
+                        fixture = connection.scalar(
+                            text("""
+                                SELECT specification #>> '{inputs,submission,fixture}'
+                                  FROM workflow.runs WHERE id=:run
+                            """),
+                            {"run": run_id},
+                        )
+                    if fixture != "true":
+                        raise ValueError("Managed evidence recovery requires a synthetic fixture")
+                runtime = Runtime(store)
+                for _ in range(args.limit):
+                    if profile is None:
+                        if runtime.tick(run_id, clock.now(), Event()) is None:
+                            break
+                    else:
+                        store.recover(clock.now(), run_id=run_id)
+                        claim = store.claim(run_id, clock.now())
+                        runtime.active_claim = claim
+                        if claim is None:
+                            break
+                        store.publish(claim, clock.now())
+                        store.complete(claim, clock.now())
+            status = store.status(run_id)
+            if status["definition"] != DEFINITION:
                 raise ValueError("Evidence commands require the exact T03 definition")
-            runtime = Runtime(store)
-            for _ in range(args.limit):
-                if runtime.tick(run_id, clock.now(), Event()) is None:
-                    break
-        status = store.status(run_id)
-        if status["definition"] != DEFINITION:
-            raise ValueError("Evidence commands require the exact T03 definition")
-        output = {**status, **capability.inspect(engine, run_id)}
+            return {**status, **capability.inspect(app_engine, run_id)}
+
+        if profile is None:
+            output = execute()
+        else:
+            output = run_managed_evidence(app_engine, settings, secrets, profile, execute)
         print(json.dumps(output, default=str))
         logger.emit(
             "de",
@@ -312,7 +390,7 @@ def evidence_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
             duration=perf_counter() - started,
             details={"phase": "COMMAND_COMPLETED"},
         )
-        return 0 if status["state"] == "SUCCEEDED" else 2
+        return 0 if output["state"] == "SUCCEEDED" else 2
     except Exception as exc:
         claim = runtime.active_claim if runtime is not None else None
         logger.emit(
@@ -327,7 +405,11 @@ def evidence_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
             failure_category=type(exc).__name__,
             duration=perf_counter() - started,
         )
-        print(json.dumps({"ok": False, "run_id": run_id, "failure_category": type(exc).__name__}))
+        failure = {"ok": False, "run_id": run_id, "failure_category": type(exc).__name__}
+        if isinstance(exc, SessionOutcomeUnknown):
+            failure["maintenance_phase"] = exc.phase
+            failure["maintenance_nonce"] = exc.nonce
+        print(json.dumps(failure))
         return 1
     finally:
         if engine is not None:
