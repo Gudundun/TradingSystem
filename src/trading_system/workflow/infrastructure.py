@@ -185,7 +185,10 @@ class PostgresRuntime:
             )
             if old is not None:
                 stored = old["specification"]
-                if stored.get("admission_specification", stored) != specification:
+                if (
+                    old["definition"] != specification["definition"]
+                    or stored.get("admission_specification", stored) != specification
+                ):
                     raise WorkflowConflict("Intake identity content conflict")
                 return str(old["id"])
             if admission is not None:
@@ -212,7 +215,10 @@ class PostgresRuntime:
             )
             if inserted is None:
                 old = _one(c, "SELECT * FROM workflow.runs WHERE intake_key=:key", key=intake_key)
-                if old["specification"] != specification:
+                if (
+                    old["definition"] != specification["definition"]
+                    or old["specification"] != specification
+                ):
                     raise WorkflowConflict("Intake identity content conflict")
                 return str(old["id"])
             previous = None

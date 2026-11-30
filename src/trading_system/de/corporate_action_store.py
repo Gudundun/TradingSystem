@@ -22,7 +22,8 @@ _ADAPTER = TypeAdapter(CorporateActionRecord)
 _ID = TypeAdapter(SyntheticID)
 
 # Shared by the isolated CI fixture and the later explicitly registered migration.
-CREATE_PUBLICATIONS = """CREATE TABLE de.t24_corporate_action_publications (
+CREATE_PUBLICATIONS = (
+    """CREATE TABLE de.t24_corporate_action_publications (
     id text NOT NULL,
     version integer NOT NULL CHECK (version > 0),
     instrument_id text NOT NULL,
@@ -30,7 +31,17 @@ CREATE_PUBLICATIONS = """CREATE TABLE de.t24_corporate_action_publications (
     content_hash text NOT NULL CHECK (content_hash ~ '^[0-9a-f]{64}$'),
     published_at timestamptz NOT NULL DEFAULT clock_timestamp(),
     PRIMARY KEY (id, version)
-)"""
+)""",
+    """CREATE FUNCTION de.reject_t24_corporate_action_history() RETURNS trigger
+    LANGUAGE plpgsql AS $$
+    BEGIN
+        RAISE EXCEPTION 'Company-action publication history is immutable';
+    END;
+    $$""",
+    """CREATE TRIGGER t24_corporate_action_history
+    BEFORE UPDATE OR DELETE OR TRUNCATE ON de.t24_corporate_action_publications
+    FOR EACH STATEMENT EXECUTE FUNCTION de.reject_t24_corporate_action_history()""",
+)
 
 
 class CalendarReader(Protocol):
@@ -60,10 +71,13 @@ class CorporateActionStore:
 
     @staticmethod
     def require_test(c: Connection) -> None:
+        driver = c.connection.driver_connection
         if (
-            not c.in_transaction()
+            c.dialect.name != "postgresql"
+            or driver is None
+            or driver.autocommit is not False
+            or not c.in_transaction()
             or c.get_isolation_level() != "READ COMMITTED"
-            or c.get_execution_options().get("isolation_level") == "AUTOCOMMIT"
         ):
             raise ValueError("A READ COMMITTED TEST Owner transaction is required")
         row = c.execute(

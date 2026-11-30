@@ -7,7 +7,8 @@ creation or RLS bypass. Installation is explicit and has no runtime side effects
 from sqlalchemy import Connection, text
 
 _TABLES = {
-    "runs": "definition = 'replay.monitoring@1'",
+    "runs": """definition = 'replay.monitoring@1'
+        AND intake_key ~ '^replay:[0-9a-f]{64}$'""",
     "requests": """operation = 'replay.monitoring-calculate@1'
         AND EXISTS (SELECT 1 FROM workflow.runs r WHERE r.id=run_id
             AND r.definition='replay.monitoring@1')""",
@@ -45,6 +46,12 @@ REPLAY_SCHEMA = (
     "GRANT INSERT ON workflow.transitions TO ts_test_replay",
     "GRANT USAGE ON SEQUENCE workflow.transitions_sequence_seq TO ts_test_replay",
     "GRANT SELECT,INSERT ON replay.publications TO ts_test_replay",
+    """ALTER TABLE workflow.runs ADD CONSTRAINT replay_intake_namespace CHECK (
+        CASE WHEN definition = 'replay.monitoring@1'
+            THEN intake_key ~ '^replay:[0-9a-f]{64}$'
+            ELSE intake_key NOT LIKE 'replay:%'
+        END
+    )""",
     *(
         statement
         for table, predicate in _TABLES.items()

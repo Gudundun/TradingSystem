@@ -24,6 +24,7 @@ from tests.test_research_integration import BUDGET, ResearchHarness
 from trading_system.de.application import ExactRef
 from trading_system.monitoring.contracts import ObservationCommand
 from trading_system.monitoring.replay import ReplayCorrection, ReplayRequest, replay
+from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.replay.infrastructure import ReplayCapability, ReplayRunner
 from trading_system.workflow.replay.schema import REPLAY_SCHEMA
 
@@ -275,6 +276,18 @@ def _exercise_formal_replays(
             runner.advance(original_run)
         with pytest.raises(DBAPIError), writer.begin() as c:
             c.execute(text("UPDATE decision.results SET id=id WHERE FALSE"))
+        with pytest.raises(DBAPIError) as rejected, writer.begin() as c:
+            c.execute(
+                text("""INSERT INTO workflow.runs
+                    (id,intake_key,definition,specification,state,created_at,deadline)
+                    VALUES ('isolated-test','ordinary-intake-not-yet-submitted',
+                    'replay.monitoring@1','{}','PENDING',clock_timestamp(),clock_timestamp())""")
+            )
+        assert getattr(rejected.value.orig, "sqlstate", None) == "42501"
+        ordinary = PostgresRuntime(research.engine, "TEST")
+        ordinary_key = "ordinary-intake-not-yet-submitted"
+        ordinary_id = ordinary.admit(ordinary_key, 2, BUDGET, cutoff)
+        assert ordinary.admit(ordinary_key, 2, BUDGET, cutoff) == ordinary_id
 
         first = runner.submit(command, BUDGET)
         assert runner.submit(command, BUDGET) == first

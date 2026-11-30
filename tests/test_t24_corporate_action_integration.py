@@ -9,7 +9,8 @@ from typing import cast
 from uuid import uuid4
 
 import pytest
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, create_engine, text
+from sqlalchemy.exc import DBAPIError
 
 from tests.test_learning_workflow_integration import existing_research as existing_research
 from tests.test_learning_workflow_integration import learning_env as learning_env
@@ -105,7 +106,8 @@ def test_revised_announcement_commits_before_waiting_fill_guard_rechecks(
 
     with engine.begin() as c:
         store.require_test(c)
-        c.execute(text(CREATE_PUBLICATIONS))
+        for statement in CREATE_PUBLICATIONS:
+            c.execute(text(statement))
         assert store.locked_evidence(c, instrument, calendar, FIRST, TARGET).status == "UNKNOWN"
         store.publish(c, original)
         store.publish(c, proof)
@@ -113,6 +115,17 @@ def test_revised_announcement_commits_before_waiting_fill_guard_rechecks(
             store.locked_evidence(c, instrument, calendar, FIRST, TARGET).status == "VERIFIED_NONE"
         )
         guarded(c, "PLAN")
+
+    autocommit = create_engine(engine.url, isolation_level="AUTOCOMMIT", hide_parameters=True)
+    try:
+        with autocommit.begin() as c:
+            with pytest.raises(ValueError, match="READ COMMITTED TEST Owner transaction"):
+                store.require_test(c)
+    finally:
+        autocommit.dispose()
+
+    with pytest.raises(DBAPIError, match="publication history is immutable"), engine.begin() as c:
+        c.execute(text("UPDATE de.t24_corporate_action_publications SET content='{}'::jsonb"))
 
     revised_ref = ExactRef(object_id=original.ref.object_id, version="2")
     revised = original.model_copy(
