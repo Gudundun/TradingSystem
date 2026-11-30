@@ -15,8 +15,9 @@ from tests.test_learning_workflow_integration import existing_research as existi
 from tests.test_learning_workflow_integration import learning_env as learning_env
 from tests.test_monitoring_integration import Harness
 from tests.test_research_integration import BUDGET, ResearchHarness
-from trading_system.monitoring.application import evaluate
+from trading_system.de.application import ExactRef
 from trading_system.monitoring.contracts import ObservationCommand
+from trading_system.monitoring.replay import ReplayCorrection, ReplayRequest, replay
 
 pytestmark = pytest.mark.integration
 
@@ -148,18 +149,46 @@ def test_original_byd_cause_survives_late_close_correction(
         <= corrected_cutoff
     )
 
-    compare_at = market.now()
-    command = ObservationCommand.model_validate_json(
-        json.dumps(
-            {**h.observation, "current": corrected_snapshot, "cutoff_at": compare_at.isoformat()}
-        )
+    original_command = ObservationCommand.model_validate_json(json.dumps(h.observation))
+    rule = h.registry.rules[0]
+    historical = replay(
+        ReplayRequest(
+            mode="ORIGINAL_PIT", original=original_command, original_observed_at=h.observed_at
+        ),
+        rule,
+        prior,
+        original,
+        state,
     )
-    assert evaluate(h.registry.rules[0], command, prior, corrected, state, compare_at) == {
-        "conditions": ["FALSE", "FALSE"],
-        "reasons": [],
-        "sessions": h.trigger["evidence"]["sessions"],
-        "transition": None,
-    }
+    corrected_receipt = replay(
+        ReplayRequest(
+            mode="CORRECTED",
+            original=original_command,
+            original_observed_at=h.observed_at,
+            correction=ReplayCorrection(
+                snapshot_ref=ExactRef.model_validate(corrected_snapshot), cutoff_at=market.now()
+            ),
+        ),
+        rule,
+        prior,
+        original,
+        state,
+        corrected=corrected,
+    )
+    assert historical.applied == original_command
+    assert historical.evaluated_at == h.observed_at
+    assert historical.conditions == ("FALSE", "TRUE")
+    assert historical.transition == h.trigger["evidence"]["transition"]
+    assert corrected_receipt.applied.current == ExactRef.model_validate(corrected_snapshot)
+    assert corrected_receipt.request.original == original_command
+    assert corrected_receipt.conditions == ("FALSE", "FALSE")
+    assert corrected_receipt.reasons == ()
+    assert (
+        historical.sessions
+        == corrected_receipt.sessions
+        == tuple(h.trigger["evidence"]["sessions"])
+    )
+    assert corrected_receipt.transition is None
 
     assert h.runner.status(run) == original_result
     assert row_counts(research, PUBLISHED_CAUSE_TABLES) == original_publications

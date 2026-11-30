@@ -133,7 +133,9 @@ class Harness:
             "state_ref": self.ledger.v0["state_ref"],
             "cutoff_at": mh.now().isoformat(),
         }
-        self.trigger = self.monitoring.observe(self.observation)["trigger"]
+        published = self.monitoring.observe(self.observation)
+        self.observed_at = datetime.fromisoformat(published["observation"]["observed_at"])
+        self.trigger = published["trigger"]
         assert self.trigger is not None
         decision["decision_id"] = "monitoring-decision:" + self.trigger["trigger_ref"]["object_id"]
         self.command = {
