@@ -124,8 +124,14 @@ def test_revised_announcement_commits_before_waiting_fill_guard_rechecks(
     finally:
         autocommit.dispose()
 
-    with pytest.raises(DBAPIError, match="publication history is immutable"), engine.begin() as c:
-        c.execute(text("UPDATE de.t24_corporate_action_publications SET content='{}'::jsonb"))
+    for mutation in (
+        "UPDATE de.t24_corporate_action_publications SET content='{}'::jsonb",
+        "DELETE FROM de.t24_corporate_action_publications",
+        "TRUNCATE TABLE de.t24_corporate_action_publications",
+    ):
+        with pytest.raises(DBAPIError, match="publication history is immutable"):
+            with engine.begin() as c:
+                c.execute(text(mutation))
 
     revised_ref = ExactRef(object_id=original.ref.object_id, version="2")
     revised = original.model_copy(
@@ -171,4 +177,6 @@ def test_revised_announcement_commits_before_waiting_fill_guard_rechecks(
             == 2
         )
         assert not store.locked_evidence(c, instrument, calendar, FIRST, TARGET).complete
+        assert store.read(c, original.ref) == original
+        assert store.read(c, revised.ref) == revised
     assert calls == ["PLAN"]

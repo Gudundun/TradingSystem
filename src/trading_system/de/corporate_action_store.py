@@ -119,6 +119,25 @@ class CorporateActionStore:
         )
         return None if row is None else self._decode(dict(row))
 
+    def read(self, c: Connection, ref: ExactRef) -> CorporateActionRecord:
+        """Re-read the exact published synthetic version and its source bytes."""
+        self.require_test(c)
+        row = (
+            c.execute(
+                text("""SELECT * FROM de.t24_corporate_action_publications
+                WHERE id=:id AND version=:version"""),
+                {"id": ref.object_id, "version": int(ref.version)},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise IntegrityError("Exact company-action publication is absent")
+        record = self._decode(dict(row))
+        if record.ref != ref:
+            raise IntegrityError("Company-action publication does not match the requested version")
+        return record
+
     def _decode(self, row: dict[str, object]) -> CorporateActionRecord:
         value = row["content"]
         if digest(value) != row["content_hash"]:
