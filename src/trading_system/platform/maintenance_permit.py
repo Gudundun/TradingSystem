@@ -7,7 +7,7 @@ coordinator. This module owns no Engine, CAS, or application composition root.
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Connection, RootTransaction, text
+from sqlalchemy import Connection, NestedTransaction, RootTransaction, text
 
 from trading_system.platform.maintenance_contracts import (
     GateSnapshot,
@@ -30,11 +30,15 @@ class MaintenancePermit:
     epoch: int
     lock_key: int
     transaction_id: str
+    savepoint: NestedTransaction | None
 
 
 def _transaction_identity(connection: Connection, resource: ResourceIdentity) -> str:
     if connection.dialect.name != "postgresql" or not connection.in_transaction():
         raise ValueError("An authenticated PostgreSQL APP transaction is required")
+    driver = connection.connection.driver_connection
+    if driver is None or driver.autocommit:
+        raise ValueError("An APP permit cannot be granted in autocommit")
     row: Any = connection.execute(
         text("""
             SELECT current_setting('transaction_isolation'),
@@ -105,6 +109,8 @@ def acquire_maintenance_permit(
         gate, resource, process, nonce, release_hash, gate.epoch
     ):
         raise ValueError("No matching ACTIVE maintenance session in OPEN")
+    if connection.scalar(text("SELECT platform.maintenance_recorder_live_v2()")) is not True:
+        raise ValueError("The original maintenance recorder is not live")
     return MaintenancePermit(
         connection,
         transaction,
@@ -115,6 +121,7 @@ def acquire_maintenance_permit(
         gate.epoch,
         key,
         transaction_id,
+        connection.get_nested_transaction(),
     )
 
 
@@ -127,6 +134,8 @@ def recheck_maintenance_permit(connection: Connection, permit: MaintenancePermit
         raise ValueError("Maintenance permit does not belong to this live transaction")
     if _transaction_identity(connection, permit.resource) != permit.transaction_id:
         raise ValueError("Maintenance permit database transaction no longer matches")
+    if permit.savepoint is not None and not permit.savepoint.is_active:
+        raise ValueError("Maintenance transaction advisory lock is missing after savepoint end")
     holds = connection.scalar(
         text("""
             SELECT EXISTS (

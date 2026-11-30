@@ -159,6 +159,23 @@ BEGIN
               OLD.cluster_identity, OLD.cas_root_identity)
           OR NEW.epoch <> OLD.epoch + (NEW.state <> OLD.state)::int THEN
         RAISE EXCEPTION 'maintenance gate identity or epoch mismatch' USING ERRCODE = '23514';
+    ELSIF NEW.state = OLD.state AND
+          ROW(NEW.operation_id, NEW.from_release_hash, NEW.to_release_hash, NEW.last_verified_hash)
+          IS DISTINCT FROM
+          ROW(OLD.operation_id, OLD.from_release_hash, OLD.to_release_hash, OLD.last_verified_hash) THEN
+        RAISE EXCEPTION 'maintenance release cannot change in the same epoch' USING ERRCODE = '23514';
+    ELSIF NEW.runtime_session IS DISTINCT FROM OLD.runtime_session
+          AND current_user <> 't18p_gate_owner' THEN
+        RAISE EXCEPTION 'use the maintenance session functions' USING ERRCODE = '42501';
+    ELSIF NEW.state <> OLD.state AND (
+          (OLD.state, NEW.state) NOT IN (
+              ('OPEN','CLOSING'), ('CLOSING','CLOSED'), ('CLOSED','MIGRATING'),
+              ('MIGRATING','VERIFYING'), ('VERIFYING','READY_TO_RELEASE'),
+              ('READY_TO_RELEASE','OPEN')
+          ) OR NEW.runtime_session IS DISTINCT FROM OLD.runtime_session
+          OR (NEW.state = 'CLOSING' AND NEW.to_release_hash IS DISTINCT FROM OLD.to_release_hash)
+    ) THEN
+        RAISE EXCEPTION 'invalid maintenance state transition' USING ERRCODE = '23514';
     END IF;
     NEW.updated_at := statement_timestamp();
     RETURN NEW;
@@ -207,6 +224,68 @@ CREATE TRIGGER maintenance_hash_event
     BEFORE INSERT ON platform.maintenance_events FOR EACH ROW
     EXECUTE FUNCTION platform.maintenance_chain_event_v2();
 
+CREATE FUNCTION platform.maintenance_require_event_v2() RETURNS trigger
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+DECLARE
+    kind text;
+    prior_state text;
+    prior_epoch bigint;
+BEGIN
+    IF TG_OP = 'INSERT' THEN
+        kind := 'INSTALL';
+        prior_epoch := 0;
+    ELSE
+        prior_state := OLD.state;
+        prior_epoch := OLD.epoch;
+        IF OLD.state <> NEW.state THEN
+            kind := 'STATE_TRANSITION';
+        ELSIF OLD.runtime_session IS DISTINCT FROM NEW.runtime_session THEN
+            kind := CASE NEW.runtime_session->>'state'
+                WHEN 'ACTIVE' THEN 'SESSION_BEGIN'
+                WHEN 'CLEAN' THEN CASE NEW.runtime_session->>'outcome'
+                    WHEN 'COMPLETED' THEN 'SESSION_END'
+                    WHEN 'RECONCILED' THEN 'SESSION_RECONCILED' END
+                END;
+            IF kind IS NULL THEN
+                RAISE EXCEPTION 'maintenance session cannot lose its durable identity'
+                    USING ERRCODE = '23514';
+            END IF;
+        ELSE
+            RETURN NULL;
+        END IF;
+    END IF;
+    IF NOT EXISTS (
+        SELECT 1 FROM platform.maintenance_events e
+        WHERE e.xmin = pg_current_xact_id()::xid
+          AND e.resource_incarnation = NEW.resource_incarnation
+          AND e.operation_id = NEW.operation_id
+          AND e.event_kind = kind AND e.result = 'APPLIED'
+          AND e.from_state IS NOT DISTINCT FROM prior_state
+          AND e.to_state = NEW.state AND e.expected_epoch = prior_epoch
+          AND e.actual_epoch = NEW.epoch
+          AND e.release_hash IS NOT DISTINCT FROM NEW.to_release_hash
+          AND (kind NOT LIKE 'SESSION_%' OR (
+              e.session_nonce::text = NEW.runtime_session->>'nonce'
+              AND e.root_process_identity = NEW.runtime_session->'root_process_identity'
+              AND e.backend_identity = NEW.runtime_session->'backend_identity'
+              AND e.session_start_epoch = (NEW.runtime_session->>'start_epoch')::bigint
+          ))
+          AND (NEW.state <> 'OPEN' OR kind <> 'STATE_TRANSITION' OR (
+              e.authorization_id IS NOT NULL AND e.evidence_sha256 = NEW.last_verified_hash
+          ))
+    ) THEN
+        RAISE EXCEPTION 'maintenance gate mutation lacks an atomic APPLIED event'
+            USING ERRCODE = '23514';
+    END IF;
+    RETURN NULL;
+END;
+$fn$;
+
+CREATE CONSTRAINT TRIGGER maintenance_require_event
+    AFTER INSERT OR UPDATE ON platform.maintenance_gate
+    DEFERRABLE INITIALLY DEFERRED FOR EACH ROW
+    EXECUTE FUNCTION platform.maintenance_require_event_v2();
+
 -- This one-way membership gives the non-login owner access to recorder statistics only.
 -- Recorder and observer receive no membership in the owner and no broad stats role.
 GRANT t18p_session TO t18p_gate_owner WITH INHERIT TRUE, SET FALSE, ADMIN FALSE;
@@ -244,6 +323,20 @@ BEGIN
         'database_oid', actual_db_oid::bigint, 'cluster_system_identifier', actual_cluster
     );
 END;
+$fn$;
+
+CREATE FUNCTION platform.maintenance_recorder_live_v2() RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC'
+AS $fn$
+    SELECT EXISTS (
+        SELECT 1 FROM platform.maintenance_gate g
+        JOIN pg_catalog.pg_stat_activity a
+          ON a.pid = (g.runtime_session#>>'{backend_identity,pid}')::int
+         AND a.backend_start = (g.runtime_session#>>'{backend_identity,started_at}')::timestamptz
+         AND a.datid = (g.runtime_session#>>'{backend_identity,database_oid}')::oid
+         AND a.usename = 't18p_session'
+        WHERE g.gate_id = 1 AND g.runtime_session->>'state' = 'ACTIVE'
+    );
 $fn$;
 
 CREATE FUNCTION platform.maintenance_bound_root_v2(gate platform.maintenance_gate, identity jsonb)
@@ -390,6 +483,7 @@ BEGIN
              AND e.event_kind = 'SESSION_BEGIN' AND e.result = 'APPLIED'
              AND e.session_nonce = nonce AND e.session_start_epoch = start_epoch
              AND e.root_process_identity = root_identity AND e.backend_identity = backend
+             AND e.release_hash = gate.to_release_hash
        ) OR NOT ((
            (gate.state = 'OPEN' AND gate.epoch = start_epoch)
            OR (gate.state = 'CLOSING' AND gate.epoch = start_epoch + 1 AND EXISTS (
@@ -426,6 +520,9 @@ REVOKE CREATE ON SCHEMA platform FROM PUBLIC, ts_test, t18p_session, t18p_observ
 ALTER TABLE platform.maintenance_gate OWNER TO t18p_gate_owner;
 ALTER TABLE platform.maintenance_events OWNER TO t18p_gate_owner;
 ALTER FUNCTION platform.maintenance_backend_v2(jsonb) OWNER TO t18p_gate_owner;
+ALTER FUNCTION platform.maintenance_recorder_live_v2() OWNER TO t18p_gate_owner;
+REVOKE ALL ON FUNCTION platform.maintenance_recorder_live_v2() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform.maintenance_recorder_live_v2() TO ts_test;
 ALTER FUNCTION platform.maintenance_bound_root_v2(platform.maintenance_gate, jsonb)
     OWNER TO t18p_gate_owner;
 ALTER FUNCTION platform.maintenance_process_shape_v2(jsonb) OWNER TO t18p_gate_owner;
@@ -434,6 +531,7 @@ ALTER FUNCTION platform.session_begin_v2(jsonb, bigint, text, uuid, jsonb) OWNER
 ALTER FUNCTION platform.session_end_v2(jsonb, bigint, uuid, jsonb) OWNER TO t18p_gate_owner;
 ALTER FUNCTION platform.maintenance_reject_removal_v2() OWNER TO t18p_gate_owner;
 ALTER FUNCTION platform.maintenance_gate_identity_v2() OWNER TO t18p_gate_owner;
+ALTER FUNCTION platform.maintenance_require_event_v2() OWNER TO t18p_gate_owner;
 ALTER FUNCTION platform.maintenance_chain_event_v2() OWNER TO t18p_gate_owner;
 REVOKE ALL ON platform.maintenance_gate, platform.maintenance_events
     FROM PUBLIC, ts_test, t18p_session, t18p_observer, t18p_operator;
@@ -448,7 +546,8 @@ REVOKE ALL ON FUNCTION
     platform.session_end_v2(jsonb, bigint, uuid, jsonb),
     platform.maintenance_reject_removal_v2(),
     platform.maintenance_gate_identity_v2(),
-    platform.maintenance_chain_event_v2()
+    platform.maintenance_chain_event_v2(),
+    platform.maintenance_require_event_v2()
     FROM PUBLIC, ts_test, t18p_session, t18p_observer, t18p_operator;
 GRANT SELECT ON platform.maintenance_gate, platform.maintenance_events TO ts_test, t18p_observer;
 GRANT SELECT, INSERT, UPDATE ON platform.maintenance_gate TO t18p_operator;

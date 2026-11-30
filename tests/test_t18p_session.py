@@ -168,16 +168,25 @@ def _seed_synthetic_gate(connection: Connection, identity: ResourceIdentity, ope
         },
     )
     _event(connection, identity, operation, "INSTALL", None, "CLOSED", 0)
-    connection.execute(
-        text("""
-            UPDATE platform.maintenance_gate SET state='OPEN', epoch=1,
-                to_release_hash=:release, last_verified_hash=:verification
-            WHERE gate_id=1 AND state='CLOSED' AND epoch=0
-        """),
-        {"release": RELEASE, "verification": VERIFICATION},
-    )
-    # This synthetic transition tests the recorder; it does not validate release.
-    return _event(connection, identity, operation, "STATE_TRANSITION", "CLOSED", "OPEN", 1)
+    prior = "CLOSED"
+    for epoch, stage in enumerate(("MIGRATING", "VERIFYING", "READY_TO_RELEASE", "OPEN"), 1):
+        connection.execute(
+            text("""
+                UPDATE platform.maintenance_gate SET state=:stage, epoch=:epoch,
+                    to_release_hash=:release, last_verified_hash=:verification
+                WHERE gate_id=1 AND epoch=:previous
+            """),
+            {
+                "stage": stage,
+                "epoch": epoch,
+                "previous": epoch - 1,
+                "release": RELEASE,
+                "verification": VERIFICATION,
+            },
+        )
+        tail = _event(connection, identity, operation, "STATE_TRANSITION", prior, stage, epoch)
+        prior = stage
+    return tail
 
 
 @pytest.mark.integration
@@ -219,11 +228,11 @@ def test_postgres_recorder_commits_atomic_events_on_its_original_backend() -> No
                 real.execute(text("UPDATE platform.maintenance_gate SET epoch=9"))
             with pytest.raises(DBAPIError), real.begin():
                 record_session_begin(
-                    real, expected_epoch=1, previous_evidence="0" * 64, **parameters
+                    real, expected_epoch=4, previous_evidence="0" * 64, **parameters
                 )
             with real.begin():
                 started = record_session_begin(
-                    real, expected_epoch=1, previous_evidence=prior, **parameters
+                    real, expected_epoch=4, previous_evidence=prior, **parameters
                 )
             with observer.begin() as connection:
                 active = read_gate(connection)
@@ -231,7 +240,7 @@ def test_postgres_recorder_commits_atomic_events_on_its_original_backend() -> No
                 assert active.runtime_session.backend_identity is not None
                 assert active.runtime_session.backend_identity.session_user == "t18p_session"
             with pytest.raises(DBAPIError), recorder.begin() as another:
-                record_session_end(another, start_epoch=1, **parameters)
+                record_session_end(another, start_epoch=4, **parameters)
 
             app = engines["ts_test"]
             app_parameters: AppParameters = {
@@ -264,12 +273,12 @@ def test_postgres_recorder_commits_atomic_events_on_its_original_backend() -> No
                     )
                     connection.execute(
                         text("""
-                            UPDATE platform.maintenance_gate SET state='CLOSING', epoch=2
-                            WHERE gate_id=1 AND state='OPEN' AND epoch=1
+                            UPDATE platform.maintenance_gate SET state='CLOSING', epoch=5
+                            WHERE gate_id=1 AND state='OPEN' AND epoch=4
                         """)
                     )
                     closing = _event(
-                        connection, identity, operation, "STATE_TRANSITION", "OPEN", "CLOSING", 2
+                        connection, identity, operation, "STATE_TRANSITION", "OPEN", "CLOSING", 5
                     )
                 recheck_maintenance_permit(original, permit)
                 with app.begin() as new:
@@ -284,19 +293,19 @@ def test_postgres_recorder_commits_atomic_events_on_its_original_backend() -> No
                     is True
                 )
             transaction = real.begin()
-            record_session_end(real, start_epoch=1, **parameters)
+            record_session_end(real, start_epoch=4, **parameters)
             transaction.rollback()
             with observer.begin() as connection:
                 assert read_gate(connection).runtime_session.state == "ACTIVE"
             with real.begin():
-                ended = record_session_end(real, start_epoch=1, **parameters)
+                ended = record_session_end(real, start_epoch=4, **parameters)
             with pytest.raises(DBAPIError), real.begin():
-                record_session_end(real, start_epoch=1, **parameters)
+                record_session_end(real, start_epoch=4, **parameters)
 
         with observer.begin() as connection:
             gate = read_gate(connection)
             assert gate.state == "CLOSING"
-            assert gate.epoch == 2
+            assert gate.epoch == 5
             assert gate.runtime_session.state == "CLEAN"
             assert gate.runtime_session.outcome == "COMPLETED"
             events = connection.execute(
@@ -305,7 +314,7 @@ def test_postgres_recorder_commits_atomic_events_on_its_original_backend() -> No
                     WHERE event_kind <> 'INSTALL' ORDER BY event_seq
                 """)
             ).all()
-            assert [tuple(event) for event in events[1:]] == [
+            assert [tuple(event) for event in events[-3:]] == [
                 ("SESSION_BEGIN", prior, started),
                 ("STATE_TRANSITION", started, closing),
                 ("SESSION_END", closing, ended),
