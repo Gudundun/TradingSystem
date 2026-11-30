@@ -223,6 +223,22 @@ def test_postgres_recorder_commits_atomic_events_on_its_original_backend() -> No
     try:
         with operator.begin() as connection:
             prior = _seed_synthetic_gate(connection, identity, operation)
+        with pytest.raises(DBAPIError, match="lacks an atomic APPLIED event"):
+            with operator.begin() as connection:
+                connection.execute(
+                    text("UPDATE platform.maintenance_gate SET state='CLOSING', epoch=5")
+                )
+        with pytest.raises(DBAPIError, match="invalid maintenance state transition"):
+            with operator.begin() as connection:
+                connection.execute(
+                    text("UPDATE platform.maintenance_gate SET state='MIGRATING', epoch=5")
+                )
+        with pytest.raises(DBAPIError, match="cannot change in the same epoch"):
+            with operator.begin() as connection:
+                connection.execute(
+                    text("UPDATE platform.maintenance_gate SET to_release_hash=:wrong"),
+                    {"wrong": "f" * 64},
+                )
         with recorder.connect() as real:
             with pytest.raises(DBAPIError), real.begin():
                 real.execute(text("UPDATE platform.maintenance_gate SET epoch=9"))
