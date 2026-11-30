@@ -46,6 +46,7 @@ class ReplayReceipt(Record):
     request: ReplayRequest
     applied: ObservationCommand
     evaluated_at: datetime
+    market_evidence_cutoff: datetime
     conditions: tuple[Literal["FALSE", "TRUE", "UNKNOWN"], ...]
     reasons: tuple[str, ...]
     sessions: tuple[str | None, ...]
@@ -106,23 +107,30 @@ def replay(
         rule, request.original, previous, original_current, state, request.original_observed_at
     )
     command = request.original
-    evaluated_at = request.original_observed_at
+    evidence_cutoff = request.original.cutoff_at
     result = original_result
     if request.correction is not None:
         _check_snapshot(request.correction.snapshot_ref, corrected)
         assert original_current is not None and corrected is not None
-        evaluated_at = request.correction.cutoff_at
-        _check_correction(original_current, corrected, request.original.cutoff_at, evaluated_at)
-        command = command.model_copy(
-            update={"current": request.correction.snapshot_ref, "cutoff_at": evaluated_at}
+        evidence_cutoff = request.correction.cutoff_at
+        _check_correction(original_current, corrected, request.original.cutoff_at, evidence_cutoff)
+        command = command.model_copy(update={"current": request.correction.snapshot_ref})
+        result = evaluate(
+            rule,
+            command,
+            previous,
+            corrected,
+            state,
+            request.original_observed_at,
+            market_evidence_cutoff=evidence_cutoff,
         )
-        result = evaluate(rule, command, previous, corrected, state, evaluated_at)
     elif corrected is not None:
         raise ValueError("Original replay cannot receive corrected evidence")
     return ReplayReceipt(
         request=request,
         applied=command,
-        evaluated_at=evaluated_at,
+        evaluated_at=request.original_observed_at,
+        market_evidence_cutoff=evidence_cutoff,
         conditions=tuple(result["conditions"]),
         reasons=tuple(result["reasons"]),
         sessions=tuple(result["sessions"]),

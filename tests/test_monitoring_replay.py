@@ -56,6 +56,10 @@ def test_corrected_uses_a_later_bar_version_without_changing_original_inputs() -
     corrected_ref = ExactRef(object_id="corrected", version="1")
     corrected["snapshot_ref"] = corrected_ref.model_dump()
     revised_bar = {"object_id": "bar-original", "version": "2"}
+    original_rule = rule().model_copy(update={"expires_at": OBSERVED + timedelta(seconds=30)})
+    request = request.model_copy(
+        update={"original": request.original.model_copy(update={"rule_ref": original_rule.ref()})}
+    )
     later = OBSERVED + timedelta(minutes=1)
     corrected["published_at"] = later.isoformat()
     corrected["snapshot"]["input"].update(
@@ -71,36 +75,38 @@ def test_corrected_uses_a_later_bar_version_without_changing_original_inputs() -
         correction=ReplayCorrection(snapshot_ref=corrected_ref, cutoff_at=later),
     )
 
-    result = replay(updated, rule(), previous, current, state(), corrected=corrected)
+    result = replay(updated, original_rule, previous, current, state(), corrected=corrected)
     assert result.conditions == ("FALSE", "FALSE")
     assert result.transition is None
     assert result.applied.current == corrected_ref
     assert result.applied.previous == request.original.previous
     assert result.applied.state_ref == request.original.state_ref
     assert result.applied.rule_ref == request.original.rule_ref
-    assert result.applied.cutoff_at == later
+    assert result.applied.cutoff_at == request.original.cutoff_at
+    assert result.evaluated_at == OBSERVED
+    assert result.market_evidence_cutoff == later
     assert result.request.original == request.original
     assert current["snapshot"]["members"][3]["record"]["data"]["close"] == "11.5"
 
     with pytest.raises(ValueError, match="cannot receive corrected evidence"):
-        replay(request, rule(), previous, current, state(), corrected=corrected)
+        replay(request, original_rule, previous, current, state(), corrected=corrected)
 
     market_input = corrected["snapshot"]["input"]
     original_calendar = market_input["calendar_ref"]
     market_input["calendar_ref"] = {"object_id": "revised-calendar", "version": "2"}
     with pytest.raises(ValueError, match="later revision"):
-        replay(updated, rule(), previous, current, state(), corrected=corrected)
+        replay(updated, original_rule, previous, current, state(), corrected=corrected)
     market_input["calendar_ref"] = original_calendar
 
     member["system_available_at"] = OBSERVED.isoformat()
     with pytest.raises(ValueError, match="later revision"):
-        replay(updated, rule(), previous, current, state(), corrected=corrected)
+        replay(updated, original_rule, previous, current, state(), corrected=corrected)
 
     member["system_available_at"] = (later + timedelta(seconds=1)).isoformat()
     with pytest.raises(ValueError, match="later revision"):
-        replay(updated, rule(), previous, current, state(), corrected=corrected)
+        replay(updated, original_rule, previous, current, state(), corrected=corrected)
 
     member["system_available_at"] = later.isoformat()
     revised_bar["version"] = "1"
     with pytest.raises(ValueError, match="later revision"):
-        replay(updated, rule(), previous, current, state(), corrected=corrected)
+        replay(updated, original_rule, previous, current, state(), corrected=corrected)
