@@ -354,5 +354,50 @@ def _exercise_formal_replays(
             == original_result["publication"]["original_evidence_sha256"]
         )
         assert runner.status(first) == original_result
+
+        # Both modes publish one origin, so each must read back exactly and keep its own
+        # fixed publication reference across duplicate intake and a second recovery.
+        original_request = original_result["workflow"]["requests"][0]
+        corrected_request = corrected["workflow"]["requests"][0]
+        original_completion = original_request["completion_id"]
+        corrected_completion = corrected_request["completion_id"]
+        assert original_request["result_ref"] == original_completion
+        assert corrected_request["result_ref"] == corrected_completion
+        assert original_completion != corrected_completion
+        with writer.begin() as c:
+            original_row = runner.capability.read_publication(c, original_completion)
+            corrected_row = runner.capability.read_publication(c, corrected_completion)
+            assert original_row is not None and corrected_row is not None
+            original_content = dict(original_row["content"])
+            corrected_content = dict(corrected_row["content"])
+            original_hash = str(original_row["content_hash"])
+            corrected_hash = str(corrected_row["content_hash"])
+        assert original_content == original_result["publication"]
+        assert corrected_content == corrected["publication"]
+        assert original_content["selection"]["mode"] == "ORIGINAL_PIT"
+        assert corrected_content["selection"]["mode"] == "CORRECTED"
+        assert original_content["selection"]["origin"] == corrected_content["selection"]["origin"]
+        assert corrected_content["selection"]["correction"]["snapshot_ref"] == (
+            ExactRef.model_validate(corrected_snapshot).model_dump(mode="json")
+        )
+
+        assert runner.submit(command, BUDGET) == first
+        assert runner.submit(corrected_command, BUDGET) == corrected_run
+        assert runner.runtime.recover(cutoff, run_id=first) == []
+        assert runner.runtime.recover(cutoff, run_id=corrected_run) == []
+        assert runner.advance(first) == original_result
+        assert runner.advance(corrected_run) == corrected
+        with writer.begin() as c:
+            original_again = runner.capability.read_publication(c, original_completion)
+            corrected_again = runner.capability.read_publication(c, corrected_completion)
+            assert original_again is not None and corrected_again is not None
+            assert dict(original_again["content"]) == original_content
+            assert dict(corrected_again["content"]) == corrected_content
+            assert str(original_again["content_hash"]) == original_hash
+            assert str(corrected_again["content_hash"]) == corrected_hash
+        assert runner.status(first)["workflow"]["requests"][0]["result_ref"] == original_completion
+        assert runner.status(corrected_run)["workflow"]["requests"][0]["result_ref"] == (
+            corrected_completion
+        )
     finally:
         writer.dispose()
