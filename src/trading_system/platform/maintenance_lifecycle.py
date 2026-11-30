@@ -23,6 +23,7 @@ from trading_system.platform.maintenance_contracts import (
 )
 from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.maintenance_session import record_session_begin, record_session_end
+from trading_system.platform.maintenance_windows import verify_windows_root, windows_processes_ended
 
 
 @dataclass(frozen=True)
@@ -87,6 +88,7 @@ def run_maintenance_session[T](
     if root.pid != os.getpid() or files.expected.incarnation != resource.incarnation:
         raise ValueError("Observed root process and lifecycle resource must match this command")
     with files.lock("lifecycle", identity_digest):
+        verify_windows_root(root)
         evidence = observe_start()
         gate = evidence.gate
         if (
@@ -126,7 +128,7 @@ def run_maintenance_session[T](
                 resource, root, nonce, gate.epoch, gate.to_release_hash, begin_hash
             )
             value = run(session)
-            if verify_drained(session) is not True:
+            if verify_drained(session) is not True or not windows_processes_ended(root.workers):
                 raise ValueError("Writer drain and business completion could not be verified")
 
             try:

@@ -6,7 +6,6 @@ consumes the initial empty gate once. It does not attest OS or Owner admission.
 """
 
 import os
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict
 from uuid import uuid4
@@ -32,6 +31,7 @@ from trading_system.platform.maintenance_session import (
     record_session_begin,
     record_session_end,
 )
+from trading_system.platform.maintenance_windows import observe_windows_root
 
 SOURCE = Path("D:/TradingSystem_Development/T18-v2-TEST-source")
 ROLE_ENV = {
@@ -211,13 +211,7 @@ def test_postgres_recorder_commits_atomic_events_on_its_original_backend() -> No
     recorder = engines["t18p_session"]
     operation = str(uuid4())
     nonce = str(uuid4())
-    root = RootIdentity(
-        pid=os.getpid(),
-        started_at=datetime.now(UTC),
-        principal="SYNTHETIC fixture",
-        code_sha="1" * 40,
-        workers=(),
-    )
+    root = observe_windows_root("1" * 40)
     parameters: SessionParameters = {"identity": identity, "nonce": nonce, "root": root}
 
     try:

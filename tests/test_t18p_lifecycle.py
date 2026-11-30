@@ -40,6 +40,10 @@ class Harness:
         self.end = Mock(side_effect=self.record_end)
         monkeypatch.setattr(lifecycle, "record_session_begin", self.begin)
         monkeypatch.setattr(lifecycle, "record_session_end", self.end)
+        self.verify_root = Mock()
+        self.workers_ended = Mock(return_value=True)
+        monkeypatch.setattr(lifecycle, "verify_windows_root", self.verify_root)
+        monkeypatch.setattr(lifecycle, "windows_processes_ended", self.workers_ended)
         self.snapshot = GateSnapshot.model_validate(
             {
                 **gate().model_dump(),
@@ -235,3 +239,12 @@ def test_pooled_recorder_attempt_is_rejected(monkeypatch: pytest.MonkeyPatch) ->
         h.execute()
     h.begin.assert_not_called()
     assert h.log[-2:] == ["close", "unlock"]
+
+
+def test_registered_writer_still_running_prevents_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    h = Harness(monkeypatch)
+    h.workers_ended.return_value = False
+    with pytest.raises(ValueError, match="drain"):
+        h.execute()
+    h.verify_root.assert_called_once_with(h.root)
+    h.end.assert_not_called()

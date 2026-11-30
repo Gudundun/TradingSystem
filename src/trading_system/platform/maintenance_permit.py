@@ -15,6 +15,7 @@ from trading_system.platform.maintenance_contracts import (
     ResourceIdentity,
 )
 from trading_system.platform.maintenance_session import read_gate
+from trading_system.platform.maintenance_windows import verify_windows_writer
 
 
 @dataclass(frozen=True)
@@ -135,6 +136,10 @@ def acquire_maintenance_permit(
         raise ValueError("No matching ACTIVE maintenance session in OPEN")
     if connection.scalar(text("SELECT platform.maintenance_recorder_live_v2()")) is not True:
         raise ValueError("The original maintenance recorder is not live")
+    root = gate.runtime_session.root_process_identity
+    if root is None:
+        raise ValueError("The original maintenance root was not recorded")
+    verify_windows_writer(root, process)
     return MaintenancePermit(
         connection,
         transaction,
