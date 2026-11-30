@@ -86,6 +86,28 @@ def _matches(
     return process in identities
 
 
+def _holds_lock(
+    connection: Connection, resource: ResourceIdentity, key: int, *, shared_only: bool
+) -> bool:
+    return (
+        connection.scalar(
+            text("""
+            SELECT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_locks
+                WHERE locktype = 'advisory' AND granted
+                  AND (NOT :shared_only OR mode = 'ShareLock')
+                  AND pid = pg_backend_pid() AND database = :database
+                  AND classid::bigint = ((CAST(:key AS bigint) >> 32) & 4294967295)
+                  AND objid::bigint = (CAST(:key AS bigint) & 4294967295)
+                  AND objsubid = 1
+            )
+        """),
+            {"database": resource.database.oid, "key": key, "shared_only": shared_only},
+        )
+        is True
+    )
+
+
 def acquire_maintenance_permit(
     connection: Connection,
     *,
@@ -103,6 +125,8 @@ def acquire_maintenance_permit(
     )
     if type(key) is not int:
         raise ValueError("Invalid advisory lock identity")
+    if _holds_lock(connection, resource, key, shared_only=False):
+        raise ValueError("APP transaction connection already holds the maintenance advisory lock")
     connection.execute(text("SELECT pg_advisory_xact_lock_shared(:key)"), {"key": key})
     gate = read_gate(connection)
     if gate.state != "OPEN" or not _matches(
@@ -136,20 +160,7 @@ def recheck_maintenance_permit(connection: Connection, permit: MaintenancePermit
         raise ValueError("Maintenance permit database transaction no longer matches")
     if permit.savepoint is not None and not permit.savepoint.is_active:
         raise ValueError("Maintenance transaction advisory lock is missing after savepoint end")
-    holds = connection.scalar(
-        text("""
-            SELECT EXISTS (
-                SELECT 1 FROM pg_catalog.pg_locks
-                WHERE locktype = 'advisory' AND mode = 'ShareLock' AND granted
-                  AND pid = pg_backend_pid() AND database = :database
-                  AND classid::bigint = ((CAST(:key AS bigint) >> 32) & 4294967295)
-                  AND objid::bigint = (CAST(:key AS bigint) & 4294967295)
-                  AND objsubid = 1
-            )
-        """),
-        {"database": permit.resource.database.oid, "key": permit.lock_key},
-    )
-    if holds is not True:
+    if not _holds_lock(connection, permit.resource, permit.lock_key, shared_only=True):
         raise ValueError("Maintenance transaction advisory lock is missing")
 
     gate = read_gate(connection)

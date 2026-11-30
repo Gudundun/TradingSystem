@@ -249,6 +249,27 @@ def test_postgres_recorder_commits_atomic_events_on_its_original_backend() -> No
                 "nonce": nonce,
                 "release_hash": RELEASE,
             }
+            with app.begin() as overlapping:
+                lock = {"resource": identity.incarnation}
+                overlapping.execute(
+                    text("SELECT pg_advisory_lock_shared(hashtextextended(:resource, 1802))"),
+                    lock,
+                )
+                try:
+                    with pytest.raises(ValueError, match="already holds"):
+                        acquire_maintenance_permit(overlapping, **app_parameters)
+                finally:
+                    assert (
+                        overlapping.scalar(
+                            text(
+                                "SELECT pg_advisory_unlock_shared("
+                                "hashtextextended(:resource, 1802))"
+                            ),
+                            lock,
+                        )
+                        is True
+                    )
+
             with app.begin() as scoped:
                 savepoint = scoped.begin_nested()
                 lost = acquire_maintenance_permit(scoped, **app_parameters)
