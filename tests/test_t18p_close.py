@@ -1,0 +1,76 @@
+from collections.abc import Iterator
+from contextlib import contextmanager
+from unittest.mock import Mock
+
+import pytest
+
+from tests.test_t18p_contracts import HASH, gate
+from trading_system.platform import maintenance_close
+
+
+@pytest.mark.parametrize("drained", [True, False])
+def test_close_commits_while_both_drain_barriers_are_held(
+    monkeypatch: pytest.MonkeyPatch, drained: bool
+) -> None:
+    closing = gate().model_copy(update={"state": "CLOSING"})
+    closed = closing.model_copy(update={"state": "CLOSED", "epoch": closing.epoch + 1})
+    trace: list[str] = []
+    files = Mock()
+    files.expected.incarnation = closing.resource.incarnation
+    engine = Mock()
+    connection = Mock()
+
+    @contextmanager
+    def lock(kind: str, digest: str) -> Iterator[None]:
+        assert digest == HASH
+        trace.append(kind)
+        try:
+            yield
+        finally:
+            trace.append(f"release {kind}")
+
+    @contextmanager
+    def begin() -> Iterator[Mock]:
+        trace.append("transaction")
+        yield connection
+
+    files.lock.side_effect = lock
+    engine.begin.side_effect = begin
+    connection.scalar.side_effect = lambda *_: trace.append("db barrier") or True
+    connection.commit.side_effect = lambda: trace.append("commit")
+    monkeypatch.setattr(maintenance_close, "_read_operator", Mock(return_value=closing))
+    monkeypatch.setattr(maintenance_close, "windows_processes_ended", Mock(return_value=True))
+    monkeypatch.setattr(maintenance_close, "_database_drained", Mock(return_value=drained))
+    advance = Mock(return_value=closed)
+    monkeypatch.setattr(maintenance_close, "_advance_close", advance)
+
+    if not drained:
+        with pytest.raises(ValueError, match="not drained"):
+            maintenance_close.finish_maintenance_close(engine, files, HASH, closing)
+        advance.assert_not_called()
+        connection.commit.assert_not_called()
+        assert trace == [
+            "operator",
+            "lifecycle",
+            "transaction",
+            "db barrier",
+            "cas",
+            "release cas",
+            "release lifecycle",
+            "release operator",
+        ]
+        return
+
+    assert maintenance_close.finish_maintenance_close(engine, files, HASH, closing) == closed
+    advance.assert_called_once_with(connection, closing, "CLOSED")
+    assert trace == [
+        "operator",
+        "lifecycle",
+        "transaction",
+        "db barrier",
+        "cas",
+        "commit",
+        "release cas",
+        "release lifecycle",
+        "release operator",
+    ]

@@ -1,0 +1,322 @@
+"""Read durable T18 startup and session evidence using an observer snapshot."""
+
+import json
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
+from dataclasses import dataclass
+from typing import Any
+
+from sqlalchemy import Connection, text
+
+from trading_system.platform.maintenance_contracts import (
+    BackendIdentity,
+    GateSnapshot,
+    ResourceIdentity,
+    RootIdentity,
+)
+from trading_system.platform.maintenance_lifecycle import StartupEvidence
+from trading_system.platform.maintenance_session import read_gate
+
+Event = Mapping[str, Any]
+
+
+@dataclass(frozen=True)
+class SessionReadback:
+    gate: GateSnapshot
+    begin_event_hash: str
+    terminal_event_hash: str | None
+    writers_ended: bool
+
+
+@contextmanager
+def _observer_snapshot(connection: Connection, resource: ResourceIdentity) -> Iterator[None]:
+    if connection.dialect.name != "postgresql" or connection.in_transaction():
+        raise ValueError("Maintenance observation requires an idle PostgreSQL connection")
+    driver = connection.connection.driver_connection
+    if driver is None or driver.autocommit is not False:
+        raise ValueError("Maintenance observation requires a real PostgreSQL transaction")
+    with connection.begin():
+        connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        connection.execute(text("SET LOCAL TIME ZONE 'UTC'"))
+        identity = connection.execute(
+            text("""
+                SELECT session_user, current_user, current_database(), oid::bigint,
+                       inet_server_port(), pg_catalog.host(inet_server_addr()),
+                       current_setting('transaction_isolation'),
+                       current_setting('transaction_read_only')
+                  FROM pg_catalog.pg_database
+                 WHERE datname = current_database()
+            """)
+        ).one()
+        hosts = (
+            {"127.0.0.1", "::1"}
+            if resource.cluster.host == "localhost"
+            else {resource.cluster.host}
+        )
+        if (
+            tuple(identity[:5])
+            != (
+                "t18p_observer",
+                "t18p_observer",
+                resource.database.name,
+                resource.database.oid,
+                resource.cluster.port,
+            )
+            or identity[5] not in hosts
+            or tuple(identity[6:]) != ("repeatable read", "on")
+        ):
+            raise ValueError("Observer connection does not match the admitted TEST resource")
+        yield
+
+
+def _read_history(
+    connection: Connection, resource: ResourceIdentity
+) -> tuple[GateSnapshot, list[Event]]:
+    gate = read_gate(connection)
+    if gate.resource != resource:
+        raise ValueError("Recorded gate belongs to a different resource")
+    events: list[Event] = [
+        dict(row)
+        for row in connection.execute(
+            text("""
+                SELECT e.*, e.operation_id::text AS operation_key,
+                       e.resource_incarnation::text AS resource_key,
+                       e.session_nonce::text AS nonce_key,
+                       e.event_hash = pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+                           (pg_catalog.to_jsonb(e) - 'event_hash')::text, 'UTF8'
+                       )), 'hex') AS verified_hash
+                  FROM platform.maintenance_events AS e ORDER BY e.event_seq
+            """)
+        ).mappings()
+    ]
+    predecessor = None
+    last_applied = None
+    for event in events:
+        if (
+            event["resource_key"] != resource.incarnation
+            or event["gate_contract"] != gate.gate_contract
+            or event["prev_event_hash"] != predecessor
+            or event["verified_hash"] is not True
+        ):
+            raise ValueError("Maintenance event history failed the resource or hash-chain check")
+        predecessor = event["event_hash"]
+        if event["result"] == "APPLIED":
+            if last_applied is None:
+                continuous = (
+                    event is events[0]
+                    and event["event_kind"] == "INSTALL"
+                    and event["from_state"] is None
+                    and event["to_state"] == "CLOSED"
+                    and event["actual_epoch"] == event["expected_epoch"] == 0
+                )
+            else:
+                continuous = (
+                    event["from_state"] == last_applied["to_state"]
+                    and event["expected_epoch"] == last_applied["actual_epoch"]
+                    and event["actual_epoch"]
+                    == event["expected_epoch"] + (event["event_kind"] == "STATE_TRANSITION")
+                    and (
+                        event["event_kind"] == "STATE_TRANSITION"
+                        or event["event_kind"]
+                        in {"SESSION_BEGIN", "SESSION_END", "SESSION_RECONCILED"}
+                        and event["to_state"] == event["from_state"]
+                    )
+                )
+            if not continuous:
+                raise ValueError("Maintenance applied event lineage is discontinuous")
+            last_applied = event
+    if (
+        last_applied is None
+        or last_applied["actual_epoch"] != gate.epoch
+        or last_applied["to_state"] != gate.state
+        or last_applied["operation_key"] != gate.operation_id
+    ):
+        raise ValueError("Maintenance gate does not match the last applied event")
+    return gate, events
+
+
+def _one(events: Sequence[Event]) -> Event:
+    if len(events) != 1:
+        raise ValueError("Maintenance history does not contain one matching applied event")
+    return events[0]
+
+
+def _session_events(gate: GateSnapshot, events: Sequence[Event]) -> tuple[Event, Event | None]:
+    session = gate.runtime_session
+    if session.nonce is None or session.start_epoch is None:
+        raise ValueError("There is no durable session to read")
+    related = [
+        event
+        for event in events
+        if event["result"] == "APPLIED" and event["nonce_key"] == session.nonce
+    ]
+    for event in related:
+        if (
+            event["session_start_epoch"] != session.start_epoch
+            or RootIdentity.model_validate_json(json.dumps(event["root_process_identity"]))
+            != session.root_process_identity
+            or BackendIdentity.model_validate_json(json.dumps(event["backend_identity"]))
+            != session.backend_identity
+        ):
+            raise ValueError("Session event does not match the recorded process and backend")
+    begin = _one([event for event in related if event["event_kind"] == "SESSION_BEGIN"])
+    finish = [event for event in related if event["event_kind"] != "SESSION_BEGIN"]
+    opening = _one(
+        [
+            event
+            for event in events
+            if event["event_kind"] == "STATE_TRANSITION"
+            and event["result"] == "APPLIED"
+            and event["actual_epoch"] == session.start_epoch
+            and event["to_state"] == "OPEN"
+        ]
+    )
+    if (
+        begin["event_seq"] <= opening["event_seq"]
+        or begin["to_state"] != "OPEN"
+        or begin["actual_epoch"] != session.start_epoch
+        or begin["operation_key"] != opening["operation_key"]
+        or begin["release_hash"] != opening["release_hash"]
+    ):
+        raise ValueError("Session start is not bound to its original OPEN release")
+    if session.state == "ACTIVE":
+        if finish:
+            raise ValueError("ACTIVE session has a competing terminal event")
+        return begin, None
+
+    terminal = _one(finish)
+    if terminal["event_seq"] <= begin["event_seq"]:
+        raise ValueError("Session terminal event does not follow its start")
+    if session.outcome == "COMPLETED":
+        if (
+            terminal["event_kind"] != "SESSION_END"
+            or terminal["release_hash"] != begin["release_hash"]
+        ):
+            raise ValueError("Normal session completion does not match the original release")
+        if terminal["to_state"] == "OPEN":
+            if (
+                terminal["actual_epoch"] != session.start_epoch
+                or terminal["operation_key"] != begin["operation_key"]
+            ):
+                raise ValueError("Session completion is outside the original OPEN epoch")
+        else:
+            _one(
+                [
+                    event
+                    for event in events
+                    if event["event_kind"] == "STATE_TRANSITION"
+                    and event["result"] == "APPLIED"
+                    and event["from_state"] == "OPEN"
+                    and event["to_state"] == terminal["to_state"] == "CLOSING"
+                    and event["actual_epoch"] == terminal["actual_epoch"] == session.start_epoch + 1
+                    and event["operation_key"] == terminal["operation_key"]
+                    and event["release_hash"] == terminal["release_hash"]
+                    and begin["event_seq"] < event["event_seq"] < terminal["event_seq"]
+                ]
+            )
+    elif (
+        terminal["event_kind"] != "SESSION_RECONCILED"
+        or terminal["to_state"] != "CLOSED"
+        or terminal["evidence_sha256"] != session.verification_hash
+    ):
+        raise ValueError("Session reconciliation does not match the recorded verification")
+    return begin, terminal
+
+
+def _writers_ended(
+    connection: Connection,
+    gate: GateSnapshot,
+    windows_group_ended: Callable[[RootIdentity], bool],
+) -> bool:
+    session = gate.runtime_session
+    root, backend = session.root_process_identity, session.backend_identity
+    if root is None or backend is None or windows_group_ended(root) is not True:
+        return False
+    # The restricted observer need not see another role's backend_start. Any
+    # visible holder of this PID, including PID reuse, leaves departure unproved.
+    departed = connection.execute(
+        text("SELECT NOT EXISTS (SELECT FROM pg_catalog.pg_stat_activity WHERE pid = :pid)"),
+        {"pid": backend.pid},
+    ).scalar_one()
+    return departed is True
+
+
+def observe_maintenance_start(
+    connection: Connection,
+    *,
+    resource: ResourceIdentity,
+    windows_group_ended: Callable[[RootIdentity], bool],
+    expected_release_hash: str,
+    expected_verification_hash: str,
+) -> StartupEvidence:
+    """Prove prior departure and the exact OPEN evidence under the lifecycle lock."""
+    with _observer_snapshot(connection, resource):
+        gate, events = _read_history(connection, resource)
+        if (
+            gate.state != "OPEN"
+            or gate.to_release_hash != expected_release_hash
+            or gate.last_verified_hash != expected_verification_hash
+            or gate.runtime_session.state == "ACTIVE"
+        ):
+            raise ValueError("Maintenance startup lacks a verified OPEN release and clean session")
+        release = _one(
+            [
+                event
+                for event in events
+                if event["event_kind"] == "STATE_TRANSITION"
+                and event["result"] == "APPLIED"
+                and event["from_state"] == "READY_TO_RELEASE"
+                and event["to_state"] == "OPEN"
+                and event["expected_epoch"] == gate.epoch - 1
+                and event["actual_epoch"] == gate.epoch
+                and event["operation_key"] == gate.operation_id
+                and event["release_hash"] == expected_release_hash
+                and event["evidence_sha256"] == expected_verification_hash
+                and event["authorization_id"] is not None
+            ]
+        )
+        if release["event_seq"] <= events[0]["event_seq"]:
+            raise ValueError("OPEN release does not follow the original installation")
+        if gate.runtime_session.state == "NONE":
+            if any(
+                event["nonce_key"] is not None and event["result"] == "APPLIED" for event in events
+            ):
+                raise ValueError("Initial gate state conflicts with durable session history")
+        else:
+            begin, terminal = _session_events(gate, events)
+            if (
+                terminal is None
+                or (
+                    release["event_seq"] > begin["event_seq"]
+                    and release["event_seq"] <= terminal["event_seq"]
+                )
+                or (
+                    gate.runtime_session.outcome == "RECONCILED"
+                    and release["event_seq"] <= terminal["event_seq"]
+                )
+            ):
+                raise ValueError("OPEN release does not follow the applicable session evidence")
+            if not _writers_ended(connection, gate, windows_group_ended):
+                raise ValueError("Prior writer group or recorder backend departure is unproved")
+        return StartupEvidence(gate, str(events[-1]["event_hash"]))
+
+
+def observe_maintenance_session(
+    connection: Connection,
+    *,
+    resource: ResourceIdentity,
+    nonce: str,
+    windows_group_ended: Callable[[RootIdentity], bool],
+) -> SessionReadback:
+    """Read the exact recorded session without retrying its uncertain commit."""
+    with _observer_snapshot(connection, resource):
+        gate, events = _read_history(connection, resource)
+        if gate.runtime_session.nonce != nonce:
+            raise ValueError("Observer cannot establish the requested session outcome")
+        begin, terminal = _session_events(gate, events)
+        return SessionReadback(
+            gate,
+            str(begin["event_hash"]),
+            str(terminal["event_hash"]) if terminal is not None else None,
+            _writers_ended(connection, gate, windows_group_ended),
+        )

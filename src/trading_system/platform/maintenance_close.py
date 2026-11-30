@@ -1,0 +1,167 @@
+"""Close a previously qualified T18 TEST resource through its drain barriers."""
+
+from sqlalchemy import Connection, Engine, text
+
+from trading_system.platform.maintenance_contracts import GateSnapshot, ProcessIdentity
+from trading_system.platform.maintenance_io import MaintenanceFiles
+from trading_system.platform.maintenance_session import read_gate
+from trading_system.platform.maintenance_windows import windows_processes_ended
+
+
+def _read_operator(c: Connection, expected: GateSnapshot) -> GateSnapshot:
+    driver = c.connection.driver_connection
+    if (
+        c.dialect.name != "postgresql"
+        or not c.in_transaction()
+        or driver is None
+        or driver.autocommit
+    ):
+        raise ValueError("Maintenance close requires an operator PostgreSQL transaction")
+    identity = c.execute(
+        text("""
+            SELECT current_user, session_user, current_database(),
+                   inet_server_addr()::text, inet_server_port(),
+                   (SELECT oid::bigint FROM pg_catalog.pg_database
+                    WHERE datname=current_database()),
+                   current_setting('transaction_isolation')
+        """)
+    ).one()
+    resource = expected.resource
+    if tuple(identity) != (
+        "t18p_operator",
+        "t18p_operator",
+        resource.database.name,
+        resource.cluster.host + "/32",
+        resource.cluster.port,
+        resource.database.oid,
+        "read committed",
+    ):
+        raise ValueError("Maintenance close operator or physical endpoint mismatch")
+    return read_gate(c)
+
+
+def _advance_close(c: Connection, gate: GateSnapshot, after: str) -> GateSnapshot:
+    c.execute(text("SET LOCAL synchronous_commit = on"))
+    changed = c.execute(
+        text("""
+            UPDATE platform.maintenance_gate
+               SET state=:after, epoch=epoch+1, reason='controlled close', actor=session_user
+             WHERE gate_id=1 AND state=:before AND epoch=:epoch
+               AND resource_incarnation=CAST(:resource AS uuid)
+               AND operation_id=CAST(:operation AS uuid)
+               AND runtime_session=CAST(:session AS jsonb)
+        """),
+        {
+            "after": after,
+            "before": gate.state,
+            "epoch": gate.epoch,
+            "resource": gate.resource.incarnation,
+            "operation": gate.operation_id,
+            "session": gate.runtime_session.model_dump_json(),
+        },
+    )
+    if changed.rowcount != 1:
+        raise ValueError("Maintenance state or session changed before close")
+    c.execute(
+        text("""
+            INSERT INTO platform.maintenance_events (
+                operation_id, gate_contract, event_kind, from_state, to_state, expected_epoch,
+                actual_epoch, resource_incarnation, release_hash, result, actor, reason
+            ) VALUES (
+                CAST(:operation AS uuid), :contract, 'STATE_TRANSITION', :before, :after, :epoch,
+                :epoch+1, CAST(:resource AS uuid), :release, 'APPLIED', session_user,
+                'controlled close'
+            )
+        """),
+        {
+            "operation": gate.operation_id,
+            "contract": gate.gate_contract,
+            "before": gate.state,
+            "after": after,
+            "epoch": gate.epoch,
+            "resource": gate.resource.incarnation,
+            "release": gate.to_release_hash,
+        },
+    )
+    return read_gate(c)
+
+
+def request_maintenance_close(
+    engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
+) -> GateSnapshot:
+    """Persist CLOSING, preventing new cooperating writes while prior work drains."""
+    if files.expected.incarnation != expected.resource.incarnation or expected.state != "OPEN":
+        raise ValueError("Close requires the approved OPEN resource")
+    with files.lock("operator", digest):
+        with engine.begin() as c:
+            if _read_operator(c, expected) != expected:
+                raise ValueError("OPEN maintenance observation changed")
+            closing = _advance_close(c, expected, "CLOSING")
+    return closing
+
+
+def _database_drained(c: Connection, gate: GateSnapshot) -> bool:
+    return (
+        c.scalar(
+            text("""
+            WITH RECURSIVE writers(oid) AS (
+                SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN (:app, 't18p_session')
+                UNION
+                SELECT m.member FROM pg_catalog.pg_auth_members m JOIN writers w ON m.roleid=w.oid
+            )
+            SELECT (
+                SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN (:app, 't18p_session')
+            ) = 2
+            AND NOT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_roles r JOIN writers w USING (oid) WHERE rolcanlogin
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_stat_activity
+                 WHERE datid=:oid AND pid<>pg_backend_pid()
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_prepared_xacts WHERE database=current_database()
+            )
+        """),
+            {"app": gate.resource.database.app_role, "oid": gate.resource.database.oid},
+        )
+        is True
+    )
+
+
+def finish_maintenance_close(
+    engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
+) -> GateSnapshot:
+    """Try to finish closure after independently authorized login shutdown and drain."""
+    if files.expected.incarnation != expected.resource.incarnation or expected.state != "CLOSING":
+        raise ValueError("Finish requires the approved CLOSING resource")
+    with files.lock("operator", digest), files.lock("lifecycle", digest):
+        with engine.begin() as c:
+            snapshot = _read_operator(c, expected)
+            if (
+                snapshot.resource != expected.resource
+                or snapshot.state != "CLOSING"
+                or snapshot.epoch != expected.epoch
+                or snapshot.operation_id != expected.operation_id
+            ):
+                raise ValueError("CLOSING maintenance observation changed")
+            locked = c.scalar(
+                text("SELECT pg_try_advisory_xact_lock(hashtextextended(:resource, 1802))"),
+                {"resource": snapshot.resource.incarnation},
+            )
+            if locked is not True:
+                raise ValueError("Maintenance database barrier is still busy")
+            with files.lock("cas", digest):
+                snapshot = _read_operator(c, snapshot)
+                root = snapshot.runtime_session.root_process_identity
+                if root is not None:
+                    process = ProcessIdentity.model_validate(root.model_dump(exclude={"workers"}))
+                    if not windows_processes_ended((process, *root.workers)):
+                        raise ValueError("Registered maintenance writers are still present")
+                if not _database_drained(c, snapshot):
+                    raise ValueError(
+                        "Maintenance database identities or transactions are not drained"
+                    )
+                closed = _advance_close(c, snapshot, "CLOSED")
+                c.commit()
+    return closed
