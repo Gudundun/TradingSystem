@@ -6,6 +6,7 @@ from queue import Queue
 from threading import Event
 from time import monotonic
 from typing import cast
+from unittest.mock import Mock
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -20,6 +21,7 @@ from tests.test_market_reference import values
 from tests.test_nonzero_replanning_integration import Chain
 from tests.test_research_integration import ResearchHarness
 from tests.test_t24_corporate_actions import FIRST, TARGET, action, coverage, fill
+from tests.test_target_opening_fill_integration import Harness as OpeningHarness
 from trading_system.de.application import ExactRef
 from trading_system.de.corporate_action.infrastructure import (
     CREATE_PUBLICATIONS,
@@ -201,6 +203,7 @@ def test_owner_economic_writes_recheck_published_company_actions(
     h.approve()
     first = h.buy()
     h.book(first, 0)
+    h.book(first, 0)
 
     first_day = market_session(first["fill"]["market_at"])
     h.now += timedelta(days=1)
@@ -274,6 +277,7 @@ def test_owner_economic_writes_recheck_published_company_actions(
             )
             is None
         )
+
         store.publish(c, proof)
     h.runtime.publish(claim, research.clock.now())
     h.runtime.complete(claim, research.clock.now())
@@ -307,3 +311,27 @@ def test_owner_economic_writes_recheck_published_company_actions(
             )
             is None
         )
+
+
+def test_fill_resamples_authorization_time_after_company_action_guard(
+    existing_research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = OpeningHarness(existing_research, monkeypatch)
+    command = h.command(h.publish_source())
+    before_expiry = h.target + timedelta(seconds=3)
+    h.clock(before_expiry)
+    run = h.admit(command)
+    claim = h.runtime.claim(run, existing_research.clock.now())
+    assert claim is not None
+    guard = Mock(spec=GuardedCorporateActionWrite)
+    h.fills.corporate_actions = guard
+    monkeypatch.setattr(
+        h.fills, "_now", lambda _c: h.cutoff if guard.check.called else before_expiry
+    )
+
+    h.runtime.publish(claim, existing_research.clock.now())
+    result = h.fills.result(command["execution_id"])
+    guard.check.assert_called_once()
+    assert result["fill_count"] == 0
+    assert not result["authorization_consumed"]
+    assert "AUTHORIZATION_OUTSIDE_EXCLUSIVE_WINDOW" in result["reasons"]

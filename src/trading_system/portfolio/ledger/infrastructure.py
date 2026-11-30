@@ -463,8 +463,12 @@ class AccountingStore:
             )
             if duplicate is not None and duplicate["run_id"] != cmd.portfolio_run_id:
                 raise WorkflowConflict("Fill already has another unique PortfolioRun owner")
-            if duplicate is not None and self.corporate_actions is not None:
-                raise WorkflowConflict("Use the original BOOK_FILL receipt for reconciliation")
+            if (
+                duplicate is not None
+                and self.corporate_actions is not None
+                and self.reconcile_fill(c, cmd.model_dump(mode="json")) is None
+            ):
+                raise IntegrityError("Duplicate Fill has no verified original BOOK_FILL receipt")
         generated = self._now(c)
         if duplicate is None:
             if version != cmd.expected_version:
@@ -510,7 +514,6 @@ class AccountingStore:
                 event["posting"] = canonical_postings(events + [event])[event["id"]]
                 event["postings"] = posting_components(fill, event["posting"])
                 event["corrections"] = replacements(events + [event])
-                state = rebuild(run, events + [event])
                 if self.corporate_actions is not None:
                     self.corporate_actions.check(
                         c,
@@ -521,6 +524,9 @@ class AccountingStore:
                         target=market_session(fill["market_at"]),
                         new_ledger_event=event,
                     )
+                    generated = self._now(c)
+                    event["recorded_at"] = generated.isoformat()
+                state = rebuild(run, events + [event])
             else:
                 event.update(kind="CORRECTION", target_event_id=cmd.target_event_id)
                 event["corrections"] = replacements(events, cmd.target_event_id)

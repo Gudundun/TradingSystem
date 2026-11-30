@@ -244,6 +244,11 @@ class FillStore:
                 calendar_ref=ExactRef.model_validate(fill["calendar_ref"]),
                 target=date.fromisoformat(auth["target_opening"]["trade_date"]),
             )
+            # The instrument fence can wait past the exclusive authorization window.
+            actual = self._now(c)
+            result = evaluate_fill(
+                frozen, actual, current, consumed, stale_base=stale_base, stale_action=stale_action
+            )
         if stale_base or stale_action:
             result.update(stale_base=stale_base, stale_action=stale_action)
         if stale_base_ref is not None:
