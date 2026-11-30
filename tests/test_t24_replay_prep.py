@@ -5,11 +5,17 @@ WorkflowRun contract remains pending.
 """
 
 import json
+import secrets
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 
+import psycopg
 import pytest
-from sqlalchemy import text
+from psycopg import sql
+from sqlalchemy import create_engine, text
+from sqlalchemy.engine import URL
+from sqlalchemy.exc import DBAPIError, NoResultFound
 
 from tests.test_learning_workflow_integration import existing_research as existing_research
 from tests.test_learning_workflow_integration import learning_env as learning_env
@@ -18,6 +24,8 @@ from tests.test_research_integration import BUDGET, ResearchHarness
 from trading_system.de.application import ExactRef
 from trading_system.monitoring.contracts import ObservationCommand
 from trading_system.monitoring.replay import ReplayCorrection, ReplayRequest, replay
+from trading_system.workflow.replay.infrastructure import ReplayCapability, ReplayRunner
+from trading_system.workflow.replay.schema import REPLAY_SCHEMA
 
 pytestmark = pytest.mark.integration
 
@@ -54,7 +62,9 @@ def row_counts(research: ResearchHarness, tables: tuple[str, ...]) -> tuple[int,
 
 
 def test_original_byd_cause_survives_late_close_correction(
-    existing_research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+    existing_research: ResearchHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    learning_env: dict[str, str],
 ) -> None:
     research = existing_research
     h = Harness(research, monkeypatch)
@@ -190,6 +200,104 @@ def test_original_byd_cause_survives_late_close_correction(
     )
     assert corrected_receipt.transition is None
 
+    _exercise_formal_replays(
+        h, research, learning_env, original_result, run, corrected_snapshot, corrected_cutoff
+    )
     assert h.runner.status(run) == original_result
     assert row_counts(research, PUBLISHED_CAUSE_TABLES) == original_publications
     assert row_counts(research, ECONOMIC_TABLES) == economic_before
+
+
+def _exercise_formal_replays(
+    h: Harness,
+    research: ResearchHarness,
+    environment: dict[str, str],
+    original: dict[str, Any],
+    original_run: str,
+    corrected_snapshot: dict[str, Any],
+    cutoff: datetime,
+) -> None:
+    # The existing CI fixture owns an isolated TEST-only database, never a local/shared source.
+    url = research.engine.url
+    assert url.database == "ai_investment_test" and url.host == "127.0.0.1"
+    assert url.port is not None
+    password = secrets.token_urlsafe(36)
+    with psycopg.connect(
+        host=url.host,
+        port=url.port,
+        dbname=url.database,
+        user="ts_bootstrap_admin",
+        password=Path(environment["TS_T05_ADMIN_PASSWORD_FILE"]).read_text().strip(),
+    ) as administrator:
+        verifier = administrator.pgconn.encrypt_password(
+            password.encode(), b"ts_test_replay", b"scram-sha-256"
+        ).decode()
+        administrator.execute(
+            sql.SQL("CREATE ROLE ts_test_replay LOGIN NOINHERIT PASSWORD {}").format(
+                sql.Literal(verifier)
+            )
+        )
+        administrator.execute("GRANT CONNECT ON DATABASE ai_investment_test TO ts_test_replay")
+
+    with research.engine.begin() as owner:
+        for statement in REPLAY_SCHEMA:
+            owner.execute(text(statement))
+    writer = create_engine(
+        URL.create(
+            "postgresql+psycopg",
+            username="ts_test_replay",
+            password=password,
+            host=url.host,
+            port=url.port,
+            database=url.database,
+        ),
+        hide_parameters=True,
+    )
+    try:
+        runner = ReplayRunner(
+            writer, ReplayCapability(h.runner.main, h.monitoring, research.redactor)
+        )
+        origin = {
+            "run_id": original_run,
+            "main_completion_id": original["main"]["completion_id"],
+            "trigger_ref": h.trigger["trigger_ref"],
+            "observation_id": h.trigger["observation_id"],
+            "decision_ref": original["decision"]["decision_ref"],
+        }
+        command = {
+            "contract_version": "replay.monitoring@1",
+            "mode": "ORIGINAL_PIT",
+            "origin": origin,
+        }
+        with pytest.raises(ValueError, match="requires one exact run"):
+            runner.runtime.recover(cutoff)
+        with pytest.raises(NoResultFound):
+            runner.advance(original_run)
+        with pytest.raises(DBAPIError), writer.begin() as c:
+            c.execute(text("UPDATE decision.results SET id=id WHERE FALSE"))
+
+        first = runner.submit(command, BUDGET)
+        assert runner.submit(command, BUDGET) == first
+        original_result = runner.advance(first)
+        assert original_result["workflow"]["state"] == "SUCCEEDED"
+        assert original_result["publication"]["receipt"]["conditions"] == ["FALSE", "TRUE"]
+
+        corrected_run = runner.submit(
+            {
+                **command,
+                "mode": "CORRECTED",
+                "correction": {"snapshot_ref": corrected_snapshot, "cutoff_at": cutoff.isoformat()},
+            },
+            BUDGET,
+        )
+        assert corrected_run != first
+        corrected = runner.advance(corrected_run)
+        assert corrected["workflow"]["state"] == "SUCCEEDED"
+        assert corrected["publication"]["receipt"]["conditions"] == ["FALSE", "FALSE"]
+        assert (
+            corrected["publication"]["original_evidence_sha256"]
+            == original_result["publication"]["original_evidence_sha256"]
+        )
+        assert runner.status(first) == original_result
+    finally:
+        writer.dispose()

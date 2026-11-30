@@ -205,6 +205,13 @@ class MonitoringStore:
             return {"observation": body, "trigger": trigger}
 
     def read_in(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        trigger, _ = self.read_trigger_observation(transaction, ref)
+        return trigger
+
+    def read_trigger_observation(
+        self, transaction: object, ref: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Return the verified Trigger and its original published Observation."""
         c = cast(Connection, transaction)
         if set(ref) != {"object_id", "version"} or ref["version"] != "1":
             raise ValueError("Exact MonitoringTrigger version required")
@@ -254,6 +261,7 @@ class MonitoringStore:
             or body["trigger_ref"] != ref
             or body["rule_ref"] != rule.ref()
             or body["observation_id"] != row["observation_id"]
+            or row["observation_id"] != digest(observation)
             or semantic != row["id"]
             or row["semantic_key"] != semantic
             or body["evidence"]
@@ -268,7 +276,7 @@ class MonitoringStore:
             or body["expires_at"] != rule.expires_at.isoformat()
         ):
             raise IntegrityError("Monitoring publication provenance mismatch")
-        return body
+        return body, observation
 
     def eligible(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
         c = cast(Connection, transaction)

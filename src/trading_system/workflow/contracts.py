@@ -1,8 +1,20 @@
 """Public T02 control DTOs; no investment-domain objects."""
 
+import hashlib
+import json
 from dataclasses import dataclass
 from datetime import datetime
 from math import isfinite
+from typing import Any
+
+REPLAY_DEFINITION = "replay.monitoring@1"
+REPLAY_OPERATION = "replay.monitoring-calculate@1"
+REPLAY_ROLE = "ts_test_replay"
+
+
+def replay_intake_key(canonical: dict[str, Any]) -> str:
+    encoded = json.dumps(canonical, sort_keys=True, separators=(",", ":"), allow_nan=False)
+    return "replay:" + hashlib.sha256(encoded.encode()).hexdigest()
 
 
 @dataclass(frozen=True)

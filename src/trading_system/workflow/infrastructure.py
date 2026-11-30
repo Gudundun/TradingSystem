@@ -15,7 +15,17 @@ from sqlalchemy import Connection, Engine, RowMapping, text
 
 from trading_system.platform import test_operation
 from trading_system.workflow.application import AdmissionFreeze, LocalCapability
-from trading_system.workflow.contracts import Claim, ExecutionPolicy, LeaseLost, WorkflowConflict
+from trading_system.workflow.contracts import (
+    REPLAY_DEFINITION,
+    REPLAY_OPERATION,
+    REPLAY_ROLE,
+    Claim,
+    ExecutionPolicy,
+    LeaseLost,
+    WorkflowConflict,
+    replay_intake_key,
+)
+from trading_system.workflow.replay.schema import verify_replay_writer
 
 DEFINITION = "t02.local-square@1"
 OPERATIONS = frozenset({"test.seed@1", "test.square@1"})
@@ -45,10 +55,23 @@ class PostgresRuntime:
     ) -> None:
         if environment not in {"DEV", "TEST"}:
             raise ValueError("T02 fixture refuses PROD")
+        self.replay_only = REPLAY_DEFINITION in definitions
+        if self.replay_only and (
+            environment != "TEST"
+            or fixed_test_time
+            or definitions != frozenset({REPLAY_DEFINITION})
+            or set(capabilities or {}) != {REPLAY_OPERATION}
+        ):
+            raise ValueError("Replay requires its isolated TEST runtime")
         with engine.connect() as c:
             identity = c.execute(text("SELECT current_database(), current_user")).one()
-            if identity != (f"ai_investment_{environment.lower()}", f"ts_{environment.lower()}"):
+            role = REPLAY_ROLE if self.replay_only else f"ts_{environment.lower()}"
+            if identity != (f"ai_investment_{environment.lower()}", role) or (
+                self.replay_only and c.scalar(text("SELECT session_user")) != REPLAY_ROLE
+            ):
                 raise ValueError("Runtime database identity mismatch")
+            if self.replay_only:
+                verify_replay_writer(c)
         self.engine = engine
         self.environment = environment
         self.definitions = definitions
@@ -70,7 +93,7 @@ class PostgresRuntime:
         return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
 
     def admit(self, intake_key: str, value: int, policy: ExecutionPolicy, now: datetime) -> str:
-        if not intake_key or len(intake_key) > 200 or abs(value) > 1_000_000:
+        if self.replay_only or not intake_key or len(intake_key) > 200 or abs(value) > 1_000_000:
             raise ValueError("Invalid synthetic operation input")
         specification = {
             "value": value,
@@ -100,6 +123,8 @@ class PostgresRuntime:
         ):
             raise ValueError("Unregistered local operation or invalid intake key")
         capability = self.capabilities[operation]
+        if operation == REPLAY_OPERATION and intake_key != replay_intake_key(inputs):
+            raise ValueError("Replay requires the exact derived intake key")
         if operation in {"main.monitoring-reevaluation@1", "main.monitored-decision@1"}:
             ref = inputs.get(
                 "trigger_ref" if operation == "main.monitoring-reevaluation@1" else "main_ref"
@@ -138,6 +163,10 @@ class PostgresRuntime:
             ("main.monitored-decision@1",),
         }:
             raise ValueError("Reserved Monitoring intake requires its registered adapter")
+        if intake_key.startswith("replay:") != (operations == (REPLAY_OPERATION,)):
+            raise ValueError("Reserved Replay intake requires its registered adapter")
+        if (operations == (REPLAY_OPERATION,)) != self.replay_only:
+            raise ValueError("Replay intake requires its isolated runtime")
         run_id = str(uuid4())
         with self.engine.begin() as c:
             # Serialize duplicate intake before resolving any mutable owner head.
@@ -216,7 +245,14 @@ class PostgresRuntime:
         return run_id
 
     def _run(self, c: Connection, run_id: str) -> RowMapping:
-        run = _one(c, "SELECT * FROM workflow.runs WHERE id=:id FOR UPDATE", id=run_id)
+        run = _one(
+            c,
+            """SELECT * FROM workflow.runs WHERE id=:id
+            AND ((definition=:replay) = :replay_only) FOR UPDATE""",
+            id=run_id,
+            replay=REPLAY_DEFINITION,
+            replay_only=self.replay_only,
+        )
         if run["specification"]["environment"] != self.environment:
             raise ValueError("Execution environment mismatch")
         return run
@@ -340,6 +376,8 @@ class PostgresRuntime:
             _history(c, str(run["id"]), state, "COMPLETION_CONTRACT", now)
 
     def recover(self, now: datetime, *, run_id: str | None = None) -> list[str]:
+        if self.replay_only and run_id is None:
+            raise ValueError("Replay recovery requires one exact run")
         blocked: list[str] = []
         with self.engine.begin() as c:
             runs = (
@@ -347,8 +385,9 @@ class PostgresRuntime:
                     text("""SELECT * FROM workflow.runs
                 WHERE state NOT IN ('SUCCEEDED','TERMINAL_FAILURE','CANCELLED','OBSOLETE')
                 AND (CAST(:run AS text) IS NULL OR id=:run)
+                AND ((definition=:replay) = :replay_only)
                 ORDER BY id FOR UPDATE SKIP LOCKED"""),
-                    {"run": run_id},
+                    {"run": run_id, "replay": REPLAY_DEFINITION, "replay_only": self.replay_only},
                 )
                 .mappings()
                 .all()
@@ -634,8 +673,8 @@ class PostgresRuntime:
             self._refresh(c, run, now)
 
     def deliver(self, limit: int, now: datetime, *, acknowledge: bool = True) -> int:
-        if limit < 1:
-            raise ValueError("Delivery limit must be positive")
+        if self.replay_only or limit < 1:
+            raise ValueError("Ordinary runtime and positive delivery limit required")
         with self.engine.begin() as c:
             now = self._time(c, now)
             events = (
@@ -665,7 +704,14 @@ class PostgresRuntime:
 
     def status(self, run_id: str) -> dict[str, Any]:
         with self.engine.connect() as c:
-            run = _one(c, "SELECT * FROM workflow.runs WHERE id=:id", id=run_id)
+            run = _one(
+                c,
+                """SELECT * FROM workflow.runs WHERE id=:id
+                AND ((definition=:replay) = :replay_only)""",
+                id=run_id,
+                replay=REPLAY_DEFINITION,
+                replay_only=self.replay_only,
+            )
             requests = (
                 c.execute(
                     text("""SELECT id,step,state,attempts,completion_id,result_ref,retry_at
