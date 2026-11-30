@@ -2,20 +2,31 @@
 
 import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import Connection, text
+from sqlalchemy import Connection, Engine, text
 
 from trading_system.platform.maintenance_contracts import (
     BackendIdentity,
     GateSnapshot,
+    ProcessIdentity,
     ResourceIdentity,
     RootIdentity,
 )
-from trading_system.platform.maintenance_lifecycle import StartupEvidence
+from trading_system.platform.maintenance_io import MaintenanceFiles
+from trading_system.platform.maintenance_lifecycle import (
+    ActiveSession,
+    SessionCompletion,
+    StartupEvidence,
+    run_maintenance_session,
+)
 from trading_system.platform.maintenance_session import read_gate
+from trading_system.platform.maintenance_windows import (
+    observe_windows_root,
+    windows_processes_ended,
+)
 
 Event = Mapping[str, Any]
 
@@ -320,3 +331,45 @@ def observe_maintenance_session(
             str(terminal["event_hash"]) if terminal is not None else None,
             _writers_ended(connection, gate, windows_group_ended),
         )
+
+
+def run_observed_maintenance_session[T](
+    files: MaintenanceFiles,
+    identity_digest: str,
+    *,
+    resource: ResourceIdentity,
+    code_sha: str,
+    worker_pids: tuple[int, ...],
+    expected_release_hash: str,
+    expected_verification_hash: str,
+    observer: Engine,
+    open_recorder: Callable[[], AbstractContextManager[Connection]],
+    run: Callable[[ActiveSession], T],
+    verify_drained: Callable[[ActiveSession], bool],
+) -> SessionCompletion[T]:
+    """Compose the real observer and Windows adapter for an admitted TEST resource."""
+
+    def group_ended(group: RootIdentity) -> bool:
+        prior_root = ProcessIdentity.model_validate(group.model_dump(exclude={"workers"}))
+        return windows_processes_ended((prior_root, *group.workers))
+
+    def observe() -> StartupEvidence:
+        with observer.connect() as connection:
+            return observe_maintenance_start(
+                connection,
+                resource=resource,
+                windows_group_ended=group_ended,
+                expected_release_hash=expected_release_hash,
+                expected_verification_hash=expected_verification_hash,
+            )
+
+    return run_maintenance_session(
+        files,
+        identity_digest,
+        resource=resource,
+        root=observe_windows_root(code_sha, worker_pids),
+        observe_start=observe,
+        open_recorder=open_recorder,
+        run=run,
+        verify_drained=verify_drained,
+    )
