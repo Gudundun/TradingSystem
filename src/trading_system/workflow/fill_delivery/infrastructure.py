@@ -8,14 +8,29 @@ from typing import Any, Protocol, cast
 from uuid import NAMESPACE_URL, UUID, uuid5
 
 from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import DBAPIError, NoResultFound
 
 from trading_system.platform.cas import IntegrityError
-from trading_system.workflow.contracts import ExecutionPolicy, WorkflowConflict
+from trading_system.portfolio.application import CorporateActionBlocked
+from trading_system.workflow.contracts import Claim, ExecutionPolicy, WorkflowConflict
 from trading_system.workflow.infrastructure import PostgresRuntime
 
 CONSUMER = "portfolio.book-fill@1"
 DEFINITION = "portfolio.accounting@1"
 OPERATION = "portfolio.accounting"
+
+CREATE_HOLDS = (
+    """CREATE TABLE platform.fill_delivery_holds (
+        delivery_id text PRIMARY KEY REFERENCES platform.fill_deliveries(id),
+        fill_id text NOT NULL UNIQUE,
+        content jsonb NOT NULL,
+        content_hash text NOT NULL,
+        recorded_at timestamptz NOT NULL DEFAULT clock_timestamp()
+    )""",
+    """CREATE TRIGGER retain_history BEFORE UPDATE OR DELETE OR TRUNCATE
+    ON platform.fill_delivery_holds FOR EACH STATEMENT
+    EXECUTE FUNCTION platform.retain_fill_delivery()""",
+)
 
 
 class FillEventReader(Protocol):
@@ -147,36 +162,119 @@ class FillDeliveryStore:
             receipt = self.accounting.reconcile_fill(c, value["command"])
             if receipt is None:
                 return False
+            self._write_ack(c, value, receipt, now)
+        return True
+
+    def _write_ack(
+        self, c: Connection, value: dict[str, Any], receipt: dict[str, Any], now: datetime
+    ) -> None:
+        delivery_id = value["delivery_id"]
+        content = {
+            "delivery_id": delivery_id,
+            "event_id": value["event_id"],
+            "consumer": CONSUMER,
+            "receipt": receipt,
+        }
+        old = (
+            c.execute(
+                text("SELECT * FROM platform.fill_delivery_acks WHERE delivery_id=:id"),
+                {"id": delivery_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if old is not None:
+            if old["content"] != content or old["content_hash"] != digest(content):
+                raise IntegrityError("Economic acknowledgement mismatch")
+            return
+        c.execute(
+            text("""INSERT INTO platform.fill_delivery_acks
+            VALUES (:id,CAST(:v AS jsonb),:h,:now)"""),
+            {"id": delivery_id, "v": encoded(content), "h": digest(content), "now": now},
+        )
+
+    def _hold(self, c: Connection, value: dict[str, Any]) -> dict[str, Any] | None:
+        if c.scalar(text("SELECT to_regclass('platform.fill_delivery_holds')")) is None:
+            return None
+        row = (
+            c.execute(
+                text("SELECT * FROM platform.fill_delivery_holds WHERE delivery_id=:id"),
+                {"id": value["delivery_id"]},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            return None
+        content = cast(dict[str, Any], row["content"])
+        if (
+            digest(content) != row["content_hash"]
+            or content["delivery_id"] != value["delivery_id"]
+            or content["event_id"] != value["event_id"]
+            or content["fill_ref"] != value["source"]["execution_ref"]
+            or row["fill_id"] != content["fill_ref"]["object_id"]
+        ):
+            raise IntegrityError("Company-action hold binding mismatch")
+        return content
+
+    def _reconcile_hold(
+        self, delivery_id: str, now: datetime, blocked: tuple[Claim, str] | None = None
+    ) -> None:
+        with self.engine.begin() as c:
+            self._lock(c, delivery_id)
+            value = self._load(c, delivery_id)
+            old = self._hold(c, value)
+            if blocked is None and old is None:
+                raise IntegrityError("Company-action hold no longer present")
+            # Preserve the Portfolio fence even if the reconciliation savepoint rolls back.
+            c.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:run,23))"),
+                {"run": value["command"]["portfolio_run_id"]},
+            )
+            try:
+                with c.begin_nested():
+                    self._source(c, value)
+                    receipt = self.accounting.reconcile_fill(c, value["command"])
+            except ValueError, NoResultFound, DBAPIError:
+                disposition = "HOLD_UNKNOWN"
+            else:
+                if receipt is not None:
+                    self._write_ack(c, value, receipt, now)
+                    return
+                disposition = "HOLD_UNBOOKED"
+            if old is not None:
+                return
+            assert blocked is not None
+            claim, reason = blocked
+            fill_ref = value["source"]["execution_ref"]
             content = {
                 "delivery_id": delivery_id,
                 "event_id": value["event_id"],
-                "consumer": CONSUMER,
-                "receipt": receipt,
+                "fill_ref": fill_ref,
+                "run_id": claim.run_id,
+                "request_id": claim.request_id,
+                "attempt_id": claim.attempt_id,
+                "completion_id": claim.completion_id,
+                "reason": reason,
+                "disposition": disposition,
             }
-            old = (
-                c.execute(
-                    text("SELECT * FROM platform.fill_delivery_acks WHERE delivery_id=:id"),
-                    {"id": delivery_id},
-                )
-                .mappings()
-                .one_or_none()
+            c.execute(
+                text("""INSERT INTO platform.fill_delivery_holds
+                    (delivery_id,fill_id,content,content_hash)
+                    VALUES (:id,:fill,CAST(:content AS jsonb),:digest)"""),
+                {
+                    "id": delivery_id,
+                    "fill": fill_ref["object_id"],
+                    "content": encoded(content),
+                    "digest": digest(content),
+                },
             )
-            if old is not None:
-                if old["content"] != content or old["content_hash"] != digest(content):
-                    raise IntegrityError("Economic acknowledgement mismatch")
-            else:
-                c.execute(
-                    text("""INSERT INTO platform.fill_delivery_acks
-                    VALUES (:id,CAST(:v AS jsonb),:h,:now)"""),
-                    {"id": delivery_id, "v": encoded(content), "h": digest(content), "now": now},
-                )
-        return True
 
     def status(self, delivery_id: str) -> dict[str, Any]:
         with self.engine.begin() as c:
             self._lock(c, delivery_id)
             value = self._load(c, delivery_id)
-            self._source(c, value)
+            hold = self._hold(c, value)
             ack = (
                 c.execute(
                     text("SELECT * FROM platform.fill_delivery_acks WHERE delivery_id=:id"),
@@ -186,6 +284,8 @@ class FillDeliveryStore:
                 .one_or_none()
             )
             receipt = None
+            if hold is None or ack is not None:
+                self._source(c, value)
             if ack is not None:
                 receipt = self.accounting.reconcile_fill(c, value["command"])
                 expected = {
@@ -200,12 +300,15 @@ class FillDeliveryStore:
                     or ack["content_hash"] != digest(expected)
                 ):
                     raise IntegrityError("Acknowledgement lacks exact economic authority")
-            return {
+            result = {
                 "delivery_id": delivery_id,
-                "state": "ACKED" if ack else "PENDING",
+                "state": "ACKED" if ack else "HELD" if hold is not None else "PENDING",
                 "binding": value,
                 "receipt": receipt,
             }
+            if hold is not None:
+                result["hold"] = hold
+            return result
 
     def advance(self, delivery_id: str, now: datetime) -> dict[str, Any]:
         if now.tzinfo is None or now.utcoffset() is None:
@@ -213,10 +316,14 @@ class FillDeliveryStore:
         # No delivery/Owner lock crosses the workflow transaction boundary.
         with self.engine.begin() as c:
             value = self._load(c, delivery_id)
+            hold = self._hold(c, value)
             existing = c.scalar(
                 text("SELECT id FROM workflow.runs WHERE intake_key=:key"),
                 {"key": value["intake_key"]},
             )
+        if hold is not None:
+            self._reconcile_hold(delivery_id, now)
+            return self.status(delivery_id)
         if existing is None and self._ack(delivery_id, now):
             return self.status(delivery_id)
         # Re-admission is an exact content check, including on recovery. An
@@ -233,7 +340,13 @@ class FillDeliveryStore:
         self.runtime.recover(now, run_id=run)
         claim = self.runtime.claim(run, now)
         if claim is not None:
-            self.runtime.publish(claim, now)
+            try:
+                self.runtime.publish(claim, now)
+            except CorporateActionBlocked as error:
+                if error.stage != "BOOK_FILL":
+                    raise
+                self._reconcile_hold(delivery_id, now, (claim, error.outcome))
+                return self.status(delivery_id)
             self.runtime.complete(claim, now)
         self._ack(delivery_id, now)
         return self.status(delivery_id)

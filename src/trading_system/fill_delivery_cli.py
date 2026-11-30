@@ -97,9 +97,17 @@ def fill_delivery_command(args: argparse.Namespace, parser: argparse.ArgumentPar
             OpeningStore(engine, cas, "TEST"),
             ExecutionPolicyStore(engine, cas, "TEST", redactor),
             redactor,
+            corporate_actions=plans.corporate_actions,
         )
         accounting = AccountingStore(
-            engine, "TEST", fills, market, redactor, PortfolioStore(engine, "TEST"), plans
+            engine,
+            "TEST",
+            fills,
+            market,
+            redactor,
+            PortfolioStore(engine, "TEST"),
+            plans,
+            corporate_actions=plans.corporate_actions,
         )
         runtime = PostgresRuntime(
             engine,
@@ -129,6 +137,8 @@ def fill_delivery_command(args: argparse.Namespace, parser: argparse.ArgumentPar
                 if output["state"] == "ACKED":
                     break
                 output = store.advance(delivery_id, clock.now())
+                if output["state"] == "HELD":
+                    break
         else:
             assert delivery_id is not None
             output = store.status(delivery_id)

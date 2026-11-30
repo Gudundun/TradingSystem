@@ -21,6 +21,7 @@ from trading_system.portfolio.accounting_contracts import (
 from trading_system.portfolio.application import rebuild_genesis
 from trading_system.portfolio.contracts import GenesisFact
 from trading_system.portfolio.corporate_action.infrastructure import (
+    CorporateActionBlocked,
     GuardedCorporateActionWrite,
     market_session,
 )
@@ -463,6 +464,15 @@ class AccountingStore:
             )
             if duplicate is not None and duplicate["run_id"] != cmd.portfolio_run_id:
                 raise WorkflowConflict("Fill already has another unique PortfolioRun owner")
+            if (
+                duplicate is None
+                and c.scalar(text("SELECT to_regclass('platform.fill_delivery_holds')")) is not None
+                and c.scalar(
+                    text("SELECT 1 FROM platform.fill_delivery_holds WHERE fill_id=:id"),
+                    {"id": cmd.fill_ref.object_id},
+                )
+            ):
+                raise CorporateActionBlocked("UNKNOWN", "BOOK_FILL")
             if (
                 duplicate is not None
                 and self.corporate_actions is not None

@@ -30,12 +30,16 @@ from trading_system.de.corporate_action.infrastructure import (
 from trading_system.de.corporate_actions import SyntheticSource
 from trading_system.de.market.infrastructure import MarketCapability
 from trading_system.de.market_contracts import DEFINITION, OPERATION
+from trading_system.portfolio.accounting_contracts import DEFINITION as ACCOUNTING_DEFINITION
+from trading_system.portfolio.accounting_contracts import OPERATION as ACCOUNTING_OPERATION
 from trading_system.portfolio.corporate_action.infrastructure import (
     CorporateActionBlocked,
     GuardedCorporateActionWrite,
     WriteKind,
     market_session,
 )
+from trading_system.workflow.contracts import Claim, ExecutionPolicy
+from trading_system.workflow.fill_delivery.infrastructure import CREATE_HOLDS, FillDeliveryStore
 from trading_system.workflow.infrastructure import PostgresRuntime
 
 pytestmark = pytest.mark.integration
@@ -185,8 +189,9 @@ def test_revised_announcement_commits_before_waiting_fill_guard_rechecks(
     assert calls == ["PLAN"]
 
 
+@pytest.mark.parametrize("receipt_readable", [True, False])
 def test_owner_economic_writes_recheck_published_company_actions(
-    existing_research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+    existing_research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, receipt_readable: bool
 ) -> None:
     research = existing_research
     h = Chain(research, monkeypatch, "AUTO")
@@ -197,6 +202,9 @@ def test_owner_economic_writes_recheck_published_company_actions(
     with research.engine.begin() as c:
         if c.scalar(text("SELECT to_regclass('de.t24_corporate_action_publications')")) is None:
             for statement in CREATE_PUBLICATIONS:
+                c.execute(text(statement))
+        if c.scalar(text("SELECT to_regclass('platform.fill_delivery_holds')")) is None:
+            for statement in CREATE_HOLDS:
                 c.execute(text(statement))
 
     h.new_plan(0, 0)
@@ -299,6 +307,45 @@ def test_owner_economic_writes_recheck_published_company_actions(
     with pytest.raises(CorporateActionBlocked) as blocked:
         h.book(second, 1)
     assert (blocked.value.stage, blocked.value.outcome) == ("BOOK_FILL", "EVENT")
+
+    runtime = PostgresRuntime(
+        research.engine,
+        "TEST",
+        definitions=frozenset({ACCOUNTING_DEFINITION}),
+        capabilities={ACCOUNTING_OPERATION: h.accounting},
+    )
+    delivery = FillDeliveryStore(research.engine, "TEST", h.fills, h.accounting, runtime)
+    budget = ExecutionPolicy(3, 600, 30, 0)
+    now = research.clock.now()
+    booked = delivery.intake(first["completion_id"], budget, now)
+    assert delivery.advance(booked, now)["state"] == "ACKED"
+    late = delivery.intake(second["completion_id"], budget, now)
+
+    def unavailable(*_: object) -> None:
+        raise ValueError("SYNTHETIC receipt evidence unavailable")
+
+    publish = runtime.publish
+    with monkeypatch.context() as patch:
+        if not receipt_readable:
+
+            def fail_read_after_block(claim: Claim, observed_at: datetime) -> str:
+                try:
+                    return publish(claim, observed_at)
+                except CorporateActionBlocked:
+                    patch.setattr(h.accounting, "reconcile_fill", unavailable)
+                    raise
+
+            patch.setattr(runtime, "publish", fail_read_after_block)
+        held = delivery.advance(late, now)
+    assert held["state"] == "HELD"
+    assert held["receipt"] is None
+    assert held["hold"]["fill_ref"] == second["execution_ref"]
+    assert held["hold"]["disposition"] == ("HOLD_UNBOOKED" if receipt_readable else "HOLD_UNKNOWN")
+    retry = FillDeliveryStore(research.engine, "TEST", h.fills, h.accounting, runtime)
+    assert retry.advance(late, now) == held
+    h.accounting.corporate_actions = None
+    with pytest.raises(CorporateActionBlocked, match="BOOK_FILL"):
+        h.book(second, 1)
     with research.engine.begin() as c:
         assert len(h.pcr.portfolio.corporate_action_ledger(c, h.identity)) == 2
         assert (
