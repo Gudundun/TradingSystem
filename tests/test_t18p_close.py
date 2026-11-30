@@ -34,9 +34,13 @@ def test_close_commits_while_both_drain_barriers_are_held(
         trace.append("transaction")
         yield connection
 
+    def claim_barrier(*_: object) -> bool:
+        trace.append("db barrier")
+        return True
+
     files.lock.side_effect = lock
     engine.begin.side_effect = begin
-    connection.scalar.side_effect = lambda *_: trace.append("db barrier") or True
+    connection.scalar.side_effect = claim_barrier
     connection.commit.side_effect = lambda: trace.append("commit")
     monkeypatch.setattr(maintenance_close, "_read_operator", Mock(return_value=closing))
     monkeypatch.setattr(maintenance_close, "windows_processes_ended", Mock(return_value=True))
@@ -74,3 +78,15 @@ def test_close_commits_while_both_drain_barriers_are_held(
         "release lifecycle",
         "release operator",
     ]
+
+
+def test_close_rechecks_snapshot_under_row_lock(monkeypatch: pytest.MonkeyPatch) -> None:
+    expected = gate()
+    connection = Mock()
+    monkeypatch.setattr(
+        maintenance_close, "read_gate", Mock(return_value=expected.model_copy(update={"epoch": 9}))
+    )
+    with pytest.raises(ValueError, match="changed before close"):
+        maintenance_close._advance_close(connection, expected, "CLOSING")
+    connection.execute.assert_called_once()
+    assert str(connection.execute.call_args.args[0]).endswith("FOR UPDATE")

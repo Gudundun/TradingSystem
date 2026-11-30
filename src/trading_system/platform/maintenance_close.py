@@ -41,6 +41,11 @@ def _read_operator(c: Connection, expected: GateSnapshot) -> GateSnapshot:
 
 
 def _advance_close(c: Connection, gate: GateSnapshot, after: str) -> GateSnapshot:
+    c.execute(
+        text("SELECT gate_id FROM platform.maintenance_gate WHERE gate_id=1 FOR UPDATE")
+    ).scalar_one()
+    if read_gate(c) != gate:
+        raise ValueError("Maintenance state or session changed before close")
     c.execute(text("SET LOCAL synchronous_commit = on"))
     changed = c.execute(
         text("""
@@ -49,7 +54,6 @@ def _advance_close(c: Connection, gate: GateSnapshot, after: str) -> GateSnapsho
              WHERE gate_id=1 AND state=:before AND epoch=:epoch
                AND resource_incarnation=CAST(:resource AS uuid)
                AND operation_id=CAST(:operation AS uuid)
-               AND runtime_session=CAST(:session AS jsonb)
         """),
         {
             "after": after,
@@ -57,7 +61,6 @@ def _advance_close(c: Connection, gate: GateSnapshot, after: str) -> GateSnapsho
             "epoch": gate.epoch,
             "resource": gate.resource.incarnation,
             "operation": gate.operation_id,
-            "session": gate.runtime_session.model_dump_json(),
         },
     )
     if changed.rowcount != 1:
