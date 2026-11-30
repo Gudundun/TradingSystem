@@ -85,6 +85,13 @@ def test_corrected_uses_a_later_bar_version_without_changing_original_inputs() -
     with pytest.raises(ValueError, match="cannot receive corrected evidence"):
         replay(request, rule(), previous, current, state(), corrected=corrected)
 
+    market_input = corrected["snapshot"]["input"]
+    original_calendar = market_input["calendar_ref"]
+    market_input["calendar_ref"] = {"object_id": "revised-calendar", "version": "2"}
+    with pytest.raises(ValueError, match="later revision"):
+        replay(updated, rule(), previous, current, state(), corrected=corrected)
+    market_input["calendar_ref"] = original_calendar
+
     member["system_available_at"] = OBSERVED.isoformat()
     with pytest.raises(ValueError, match="later revision"):
         replay(updated, rule(), previous, current, state(), corrected=corrected)

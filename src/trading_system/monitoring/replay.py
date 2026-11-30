@@ -75,7 +75,10 @@ def _check_correction(
         or new_bar.object_id != old_bar.object_id
         or int(new_bar.version) <= int(old_bar.version)
         or ExactRef.model_validate(member["ref"]) != new_bar
-        or after["trade_date"] != before["trade_date"]
+        or any(
+            after[key] != before[key]
+            for key in ("trade_date", "instrument_ref", "rule_ref", "calendar_ref")
+        )
         or not original_cutoff
         < aware(datetime.fromisoformat(member["system_available_at"]))
         <= corrected_cutoff
