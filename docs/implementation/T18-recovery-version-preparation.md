@@ -20,3 +20,29 @@
 - P0a 已有纯内存契约及限定独审。P0b 仍需明确 scratch 与预算，在获准根中验证锁、进程退出和回执。
 - P1／P2 在最终单头、独立 SQL 权限与受管写入口设计明确后开展；P3 需逐一核实 TEST source、合法空 target、分离角色、CAS 根及容量。暂未有这些新增运行资源的批准与身份证据。
 - 仅做静态映射。未改变旧恢复入口、数据库、权限、真实运行或备份资格。既有 0023 的验收证据与 0024／0025 的迁移 CI 继续分别使用。
+
+## 2026-11-30｜P1–P3 一次性资源决策单
+
+P0b 固定 `5182d9e` 的 Windows 本地验收已闭合。现有 Windows 工具目录已有 PostgreSQL 18.6、initdb、pg_ctl、pg_dump 与 pg_restore，仅验证了文件存在和版本，尚未启动实例。D 盘为 NTFS，预检约余 64.7 GiB。未观察到运行的 postgres.exe 或占用拟用端口的连接。旧 T18-A 资源固定 0023，旧 B 资源和累计配额保留历史；P0b scratch 只曾获准本地文件锁测试，三个范围均不可作为本轮可写源或恢复目标。
+
+| 请求 | 建议授权范围与用途 | 可替代、阶段门 |
+| --- | --- | --- |
+| P1/P2 TEST 源 | `D:/TradingSystem_Development/T18-v2-TEST-source`，loopback `127.0.0.1:63371`，一个新建 PostgreSQL 18 集群，一个专用合成 TEST DB 与同代际 CAS。验证受管写 STOP/CLOSED、真实锁等待、回滚、原会话结束和显式放行。不放真实投资数据。 | 已获准且能证明版本、代际、角色、空间及合成事实资格的现有 TEST 源可替代，当前无。只核准源可先做 P1/P2；目标保持未创建。 |
+| SQL 身份 | 所有角色限定在本次专用集群。APP 保留既有业务职责，recorder 仅执行 begin/end，observer 只读且使用登记目录，operator 仅条件更新门并追加事件，gate owner 为 NOLOGIN。仅专用 provision 身份可安装 DDL/角色、切换 APP 和 recorder 登录、执行恢复。 | Windows 普通用户保持原样，无管理员、系统账号或系统级 ACL。operator 无全局 CREATEROLE；observer 无默认 pg_monitor。若无法证明凭据在同用户边界内妥善保管，或 observer 无法识别注册 backend，停止对应步骤。 |
+| P3 洁净目标 | `D:/TradingSystem_Development/T18-v2-TEST-target`，loopback `127.0.0.1:63372`，一个独立新集群及独立空 CAS。从未承载应用对象，创建证明、cluster identity、DB OID、CAS 根与新 nonce 均独立。先恢复原版逐字节验证，再受控升级和重建 Owner 状态。 | 可指定相同证据条件的已获准洁净目标。数据库改名、旧资源重置或新 schema 不构成洁净目标。P2 证据和空目标身份达到后才创建。 |
+| DB / CAS / archive / WAL / 日志预算 | 本轮新增总上限 **6 GiB**，提前停止线 **5 GiB**，最多累计 **2 个新集群**、并发至多 **2 个**。合成样本每个源版本预计 DB 预算 **64 MiB**、CAS **32 MiB**。总体计入失败残留和证据；按实际测量和阶段预测入场。 | 普通用户无系统硬配额。启动前核验至少留下 1 GiB 检查间隔的超量余量；达停止线不得再启动写阶段。端口被占、路径存在或出现重解析点即停，不迁移其他服务。失败资源保留供取证。 |
+
+资源许可单独授予 TEST 实跑，不决定支持版本。没有合法目标时可继续静态目录和 P1/P2 源验证，P3 保持 NOTRUN。新版恢复仍需含实际 F 的源备份、对应 target 的独立回读，在同一父链内核对 schema、数据库行、CAS 闭包、T02 原状态与 Owner 正式重建。一次使用目标后不能再声称其洁净。若后续必须分别实证多个不同源版本的独立空目标，需要追加目标或收窄首轮支持版本，不能复位旧目标充数。建议首轮联合恢复跑最终受支持版本，并按已审核的升级范围处理旧版。实跑仍须绑定精确最终单头、DDL 独审及角色预检。
+
+### 基线和推送前离线收据
+
+远端 main 固定 `3a7c7645752e4dff053e2c8b25786875fcf7999f`，已含 T20/T22。T21 本地候选 `56570919c8a5559fc8b8d2761f716ed910e0d6f0` 正式 CI 仍未启动，保留为条件输入，尚未纳入 main。P0b `5182d9e` 只增加文件控制，没有新迁移。T24 回放准备未纳入本轮 P1 DDL。Alembic ScriptDirectory 只读核对候选唯一头为 0026，未加载数据库配置。相关 Git blob 如下：
+
+| revision | 父版本 | Git blob |
+| --- | --- | --- |
+| 0023_fill_delivery | 0022_approval_human_wait | `438ce3ddf067597f483e9c41f803fd37910c5f00` |
+| 0024_monitoring_reevaluation | 0023_fill_delivery | `f39b4f140f1600858855545a26ab2559e1c9a540` |
+| 0025_learning_review | 0024_monitoring_reevaluation | `72cff51c3be5140fa7d03c94b066db5a6af459fd` |
+| 0026_scheduler（候选） | 0025_learning_review | `cd66d4786dc5cba4533831829c36313d8be7b11c` |
+
+源、目标、角色、预算均待批；F 必须由最终合流收据确定。此收据不解除 P1 生成 DDL 前的冻结要求。
