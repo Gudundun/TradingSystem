@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from typing import Literal
 from uuid import uuid4
 
-from sqlalchemy import Connection
+from sqlalchemy import Connection, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 
@@ -102,6 +102,7 @@ def run_maintenance_session[T](
             begin_hash = None
             try:
                 with recorder.begin():
+                    recorder.execute(text("SET LOCAL synchronous_commit = on"))
                     begin_hash = record_session_begin(
                         recorder,
                         identity=resource,
@@ -110,9 +111,11 @@ def run_maintenance_session[T](
                         nonce=nonce,
                         root=root,
                     )
-            except Exception as error:
-                if begin_hash is not None or (
-                    isinstance(error, DBAPIError) and error.connection_invalidated
+            except (Exception, KeyboardInterrupt) as error:
+                if (
+                    isinstance(error, KeyboardInterrupt)
+                    or begin_hash is not None
+                    or (isinstance(error, DBAPIError) and error.connection_invalidated)
                 ):
                     raise SessionOutcomeUnknown("BEGIN", nonce) from error
                 raise
@@ -135,6 +138,7 @@ def run_maintenance_session[T](
             end_hash = None
             try:
                 with recorder.begin():
+                    recorder.execute(text("SET LOCAL synchronous_commit = on"))
                     end_hash = record_session_end(
                         recorder,
                         identity=resource,
@@ -142,9 +146,11 @@ def run_maintenance_session[T](
                         nonce=session.nonce,
                         root=session.root,
                     )
-            except Exception as error:
-                if end_hash is not None or (
-                    isinstance(error, DBAPIError) and error.connection_invalidated
+            except (Exception, KeyboardInterrupt) as error:
+                if (
+                    isinstance(error, KeyboardInterrupt)
+                    or end_hash is not None
+                    or (isinstance(error, DBAPIError) and error.connection_invalidated)
                 ):
                     raise SessionOutcomeUnknown("END", nonce) from error
                 raise

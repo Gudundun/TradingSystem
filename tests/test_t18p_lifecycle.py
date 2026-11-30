@@ -20,6 +20,7 @@ class Harness:
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.log: list[str] = []
         self.commit_failure: int | None = None
+        self.interrupt_commit = False
         self.transactions = 0
         self.driver = SimpleNamespace(autocommit=False)
         self.recorder = Mock(
@@ -32,6 +33,7 @@ class Harness:
         )
         self.recorder.in_transaction.return_value = False
         self.recorder.begin.side_effect = self.transaction
+        self.recorder.execute.side_effect = self.execute_sql
         self.files = Mock(spec=MaintenanceFiles, expected=SimpleNamespace(incarnation=NONCE))
         self.files.lock.side_effect = self.lock
         self.begin = Mock(side_effect=self.record_begin)
@@ -86,8 +88,15 @@ class Harness:
         self.log.append(f"transaction {number}")
         yield
         if self.commit_failure == number:
+            if self.interrupt_commit:
+                raise KeyboardInterrupt
             raise RuntimeError("Commit reply lost")
         self.log.append(f"commit {number}")
+
+    def execute_sql(self, statement: object) -> None:
+        assert str(statement) == "SET LOCAL synchronous_commit = on"
+        assert self.log[-1] == f"transaction {self.transactions}"
+        self.log.append("enable synchronous commit")
 
     def record_begin(self, connection: Connection, **identities: object) -> str:
         assert connection is self.recorder
@@ -146,11 +155,13 @@ def test_acknowledged_begin_and_end_are_inside_lifecycle_lock(
         "observe",
         "connect",
         "transaction 1",
+        "enable synchronous commit",
         "begin",
         "commit 1",
         "run",
         "drain",
         "transaction 2",
+        "enable synchronous commit",
         "end",
         "commit 2",
         "close",
@@ -182,11 +193,13 @@ def test_unproved_completion_never_records_end(
 
 
 @pytest.mark.parametrize(("position", "phase"), [(1, "BEGIN"), (2, "END")])
+@pytest.mark.parametrize("interrupt", [False, True])
 def test_missing_commit_response_stops_without_repeating(
-    monkeypatch: pytest.MonkeyPatch, position: int, phase: str
+    monkeypatch: pytest.MonkeyPatch, position: int, phase: str, interrupt: bool
 ) -> None:
     h = Harness(monkeypatch)
     h.commit_failure = position
+    h.interrupt_commit = interrupt
     with pytest.raises(lifecycle.SessionOutcomeUnknown) as failure:
         h.execute()
     assert (failure.value.phase, failure.value.nonce) == (
