@@ -1,13 +1,20 @@
 """Dedicated TEST Replay of exact published Monitoring/Main/Decision evidence."""
 
 from datetime import UTC, datetime
-from typing import Any, Literal, cast
+from typing import Any, Literal, Protocol, cast
 
 from pydantic import model_validator
 from sqlalchemy import Connection, Engine, RowMapping, text
 from sqlalchemy.exc import NoResultFound
 
 from trading_system.de.application import ExactRef
+from trading_system.de.contracts import MarketSnapshotReader
+from trading_system.monitoring.application import (
+    ReplayCorrection,
+    ReplayReceipt,
+    ReplayRequest,
+    replay,
+)
 from trading_system.monitoring.contracts import (
     MonitoringSpec,
     ObservationCommand,
@@ -15,8 +22,6 @@ from trading_system.monitoring.contracts import (
     digest,
     encoded,
 )
-from trading_system.monitoring.infrastructure import MonitoringStore
-from trading_system.monitoring.replay import ReplayCorrection, ReplayReceipt, ReplayRequest, replay
 from trading_system.platform.cas import IntegrityError
 from trading_system.platform.secrets import SecretRedactor
 from trading_system.workflow.contracts import (
@@ -65,21 +70,37 @@ class ReplaySelection(Record):
         return replay_intake_key(self.canonical())
 
 
+class ReplayObservationReader(Protocol):
+    @property
+    def markets(self) -> MarketSnapshotReader: ...
+
+    def read_trigger_observation(
+        self, transaction: object, ref: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]: ...
+
+
 class ReplayCapability:
     environment = "TEST"
     definition = REPLAY_DEFINITION
 
     def __init__(
-        self, original: MonitoringMain, monitoring: MonitoringStore, redactor: SecretRedactor
+        self,
+        original: MonitoringMain,
+        monitoring: ReplayObservationReader,
+        redactor: SecretRedactor,
     ) -> None:
-        if original.monitoring is not monitoring:
+        bound_owner: object = original.monitoring
+        if bound_owner is not monitoring:
             raise ValueError("Replay requires the original Monitoring owner")
         self.original, self.monitoring, self.redactor = original, monitoring, redactor
 
     def _calculate(self, selection: ReplaySelection) -> tuple[ReplayReceipt, str]:
         try:
             with self.original.engine.begin() as owner:
-                owner.execute(text("SET TRANSACTION READ ONLY"))
+                driver = owner.connection.driver_connection
+                if driver is None or driver.autocommit is not False:
+                    raise ValueError("Replay Owner readback requires a real transaction")
+                owner.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
                 owner.execute(text("SET LOCAL TIME ZONE 'UTC'"))
                 return self._calculate_in(owner, selection)
         except NoResultFound as error:

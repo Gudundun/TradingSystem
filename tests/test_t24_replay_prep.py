@@ -1,8 +1,4 @@
-"""T24 synthetic PIT and corrected comparison through existing Owner ports.
-
-The corrected comparison is analysis-only while the formal isolated Replay
-WorkflowRun contract remains pending.
-"""
+"""T24 synthetic PIT and corrected Replay through existing Owner ports."""
 
 import json
 import secrets
@@ -26,21 +22,34 @@ from trading_system.monitoring.contracts import ObservationCommand
 from trading_system.monitoring.replay import ReplayCorrection, ReplayRequest, replay
 from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.replay.infrastructure import ReplayCapability, ReplayRunner
-from trading_system.workflow.replay.schema import REPLAY_SCHEMA
+from trading_system.workflow.replay.schema.infrastructure import REPLAY_SCHEMA
 
 pytestmark = pytest.mark.integration
 
 ECONOMIC_TABLES = (
     "pcr.plans",
     "pcr.actions",
+    "pcr.heads",
+    "pcr.publications",
+    "pcr.outbox",
     "approval.decisions",
     "approval.envelopes",
+    "approval.publications",
+    "approval.outbox",
     "execution.assessments",
     "execution.fills",
+    "execution.publications",
+    "execution.outbox",
+    "execution.fill_results",
+    "execution.fill_outbox",
     "portfolio.ledger",
     "portfolio.states",
     "portfolio.accounting_events",
     "portfolio.accounting_states",
+    "portfolio.accounting_heads",
+    "portfolio.accounting_publications",
+    "portfolio.accounting_outbox",
+    "portfolio.accounting_receipts",
 )
 PUBLISHED_CAUSE_TABLES = (
     "monitoring.observations",
@@ -54,10 +63,10 @@ PUBLISHED_CAUSE_TABLES = (
 )
 
 
-def row_counts(research: ResearchHarness, tables: tuple[str, ...]) -> tuple[int, ...]:
+def frozen_rows(research: ResearchHarness, tables: tuple[str, ...]) -> tuple[tuple[str, ...], ...]:
     with research.engine.connect() as connection:
         return tuple(
-            connection.execute(text(f"SELECT count(*) FROM {table}")).scalar_one()
+            tuple(connection.scalars(text(f"SELECT to_jsonb(t)::text FROM {table} t ORDER BY 1")))
             for table in tables
         )
 
@@ -75,7 +84,7 @@ def test_original_byd_cause_survives_late_close_correction(
     original_ref = original_input["bar_ref"]
     previous_snapshot, original_snapshot = h.refs
 
-    economic_before = row_counts(research, ECONOMIC_TABLES)
+    economic_before = frozen_rows(research, ECONOMIC_TABLES)
     run = h.runner.submit(h.command, BUDGET)
     original_result = h.runner.advance(run, BUDGET, 2)
     trigger_ref = h.trigger["trigger_ref"]
@@ -85,8 +94,8 @@ def test_original_byd_cause_survives_late_close_correction(
     assert original_result["main"]["trigger"] == h.trigger
     assert h.trigger["evidence"]["current"]["snapshot_ref"] == original_snapshot
     assert h.trigger["evidence"]["transition"] == "FALSE_TO_TRUE"
-    assert row_counts(research, ECONOMIC_TABLES) == economic_before
-    original_publications = row_counts(research, PUBLISHED_CAUSE_TABLES)
+    assert frozen_rows(research, ECONOMIC_TABLES) == economic_before
+    original_publications = frozen_rows(research, PUBLISHED_CAUSE_TABLES)
 
     with research.engine.begin() as c:
         original = market.cap.read_snapshot(c, original_snapshot)
@@ -129,14 +138,14 @@ def test_original_byd_cause_survives_late_close_correction(
     assert rejected in market.store.recover(market.now(), run_id=rejected)
     assert market.cap.inspect(research.engine, rejected)["results"] == []
 
-    corrected_cutoff = market.now()
+    market_cutoff = market.now()
     _, corrected_result = market.run(
         {
             **original_input,
             "bar_ref": corrected_ref,
             "purpose": "ANALYSIS",
-            "cutoff_at": corrected_cutoff.isoformat(),
-            "requested_as_of": corrected_cutoff.isoformat(),
+            "cutoff_at": market_cutoff.isoformat(),
+            "requested_as_of": market_cutoff.isoformat(),
         }
     )
     corrected_snapshot = corrected_result["snapshot_ref"]
@@ -148,6 +157,8 @@ def test_original_byd_cause_survives_late_close_correction(
         corrected = market.cap.read_snapshot(c, corrected_snapshot)
         state = h.ledger.genesis.read(c, h.ledger.v0["state_ref"])
 
+    corrected_cutoff = market.now()
+    assert market_cutoff < datetime.fromisoformat(corrected["published_at"]) <= corrected_cutoff
     new_member = corrected["snapshot"]["members"][3]
     assert new_member["ref"] == corrected_ref
     assert new_member["record"]["data"]["close"] == "12.5"
@@ -155,9 +166,7 @@ def test_original_byd_cause_survives_late_close_correction(
         original_cutoff
     )
     assert (
-        original_cutoff
-        < datetime.fromisoformat(new_member["system_available_at"])
-        <= corrected_cutoff
+        original_cutoff < datetime.fromisoformat(new_member["system_available_at"]) <= market_cutoff
     )
 
     original_command = ObservationCommand.model_validate_json(json.dumps(h.observation))
@@ -177,7 +186,7 @@ def test_original_byd_cause_survives_late_close_correction(
             original=original_command,
             original_observed_at=h.observed_at,
             correction=ReplayCorrection(
-                snapshot_ref=ExactRef.model_validate(corrected_snapshot), cutoff_at=market.now()
+                snapshot_ref=ExactRef.model_validate(corrected_snapshot), cutoff_at=corrected_cutoff
             ),
         ),
         rule,
@@ -202,11 +211,18 @@ def test_original_byd_cause_survives_late_close_correction(
     assert corrected_receipt.transition is None
 
     _exercise_formal_replays(
-        h, research, learning_env, original_result, run, corrected_snapshot, corrected_cutoff
+        h,
+        research,
+        learning_env,
+        original_result,
+        run,
+        corrected_snapshot,
+        market_cutoff,
+        corrected_cutoff,
     )
     assert h.runner.status(run) == original_result
-    assert row_counts(research, PUBLISHED_CAUSE_TABLES) == original_publications
-    assert row_counts(research, ECONOMIC_TABLES) == economic_before
+    assert frozen_rows(research, PUBLISHED_CAUSE_TABLES) == original_publications
+    assert frozen_rows(research, ECONOMIC_TABLES) == economic_before
 
 
 def _exercise_formal_replays(
@@ -216,6 +232,7 @@ def _exercise_formal_replays(
     original: dict[str, Any],
     original_run: str,
     corrected_snapshot: dict[str, Any],
+    market_cutoff: datetime,
     cutoff: datetime,
 ) -> None:
     # The existing CI fixture owns an isolated TEST-only database, never a local/shared source.
@@ -289,21 +306,46 @@ def _exercise_formal_replays(
         ordinary_id = ordinary.admit(ordinary_key, 2, BUDGET, cutoff)
         assert ordinary.admit(ordinary_key, 2, BUDGET, cutoff) == ordinary_id
 
+        with pytest.raises(ValueError, match="exact published causal chain"):
+            runner.submit(
+                {**command, "origin": {**origin, "observation_id": "wrong-observation"}}, BUDGET
+            )
+        correction = {
+            "snapshot_ref": corrected_snapshot,
+            "cutoff_at": cutoff.isoformat(),
+        }
+        corrected_command = {**command, "mode": "CORRECTED", "correction": correction}
+        with pytest.raises(ValueError, match="Invalid PIT or publication time"):
+            runner.submit(
+                {
+                    **corrected_command,
+                    "correction": {**correction, "cutoff_at": market_cutoff.isoformat()},
+                },
+                BUDGET,
+            )
+
         first = runner.submit(command, BUDGET)
         assert runner.submit(command, BUDGET) == first
+        corrected_run = runner.submit(corrected_command, BUDGET)
+        assert corrected_run != first
+
+        before_recovery = runner.status(corrected_run)
+        original_claim = runner.runtime.claim(first, cutoff)
+        assert original_claim is not None
+        assert runner.runtime.publish(original_claim, cutoff) == original_claim.completion_id
+        assert runner.status(first)["workflow"]["state"] != "SUCCEEDED"
+        writer.dispose()
+        runner = ReplayRunner(writer, runner.capability)
         original_result = runner.advance(first)
         assert original_result["workflow"]["state"] == "SUCCEEDED"
+        assert original_result["workflow"]["requests"][0]["attempts"] == 1
         assert original_result["publication"]["receipt"]["conditions"] == ["FALSE", "TRUE"]
+        assert runner.status(corrected_run) == before_recovery
+        with pytest.raises(DBAPIError), writer.begin() as c:
+            c.execute(text("UPDATE replay.publications SET content_hash=content_hash WHERE FALSE"))
+        with pytest.raises(DBAPIError), writer.begin() as c:
+            c.execute(text("DELETE FROM replay.publications WHERE FALSE"))
 
-        corrected_run = runner.submit(
-            {
-                **command,
-                "mode": "CORRECTED",
-                "correction": {"snapshot_ref": corrected_snapshot, "cutoff_at": cutoff.isoformat()},
-            },
-            BUDGET,
-        )
-        assert corrected_run != first
         corrected = runner.advance(corrected_run)
         assert corrected["workflow"]["state"] == "SUCCEEDED"
         assert corrected["publication"]["receipt"]["conditions"] == ["FALSE", "FALSE"]

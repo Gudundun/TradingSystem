@@ -25,7 +25,7 @@ from trading_system.workflow.contracts import (
     WorkflowConflict,
     replay_intake_key,
 )
-from trading_system.workflow.replay.schema import verify_replay_writer
+from trading_system.workflow.replay.schema.infrastructure import verify_replay_writer
 
 DEFINITION = "t02.local-square@1"
 OPERATIONS = frozenset({"test.seed@1", "test.square@1"})

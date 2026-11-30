@@ -6,7 +6,6 @@ from typing import Any, Literal, Self
 from pydantic import field_validator, model_validator
 
 from trading_system.de.application import ExactRef
-from trading_system.monitoring.application import evaluate
 from trading_system.monitoring.contracts import MonitoringSpec, ObservationCommand, Record, aware
 
 
@@ -97,6 +96,8 @@ def replay(
     corrected: dict[str, Any] | None = None,
 ) -> ReplayReceipt:
     """Compute a comparison. The caller supplies readbacks verified by their Owners."""
+    from trading_system.monitoring.application import evaluate
+
     if rule.ref() != request.original.rule_ref:
         raise ValueError("Replay rule does not match its exact original reference")
     if (state is None) != (request.original.state_ref is None):

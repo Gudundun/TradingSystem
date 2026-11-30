@@ -1,4 +1,4 @@
-"""Replay schema candidate for an authorized TEST bootstrap or future migration.
+"""Replay database schema for an authorized TEST bootstrap or future migration.
 
 The caller provisions a fresh ts_test_replay login without memberships, schema
 creation or RLS bypass. Installation is explicit and has no runtime side effects.
@@ -73,13 +73,16 @@ REPLAY_SCHEMA = (
 
 
 def verify_replay_writer(c: Connection) -> None:
+    driver = c.connection.driver_connection
+    if driver is None or driver.autocommit is not False:
+        raise ValueError("Replay writer requires a real transaction")
     # Reject mutable Authority grants before admitting any Replay work.
     if not c.scalar(
         text("""SELECT NOT (rolsuper OR rolcreaterole OR rolcreatedb
                                 OR rolreplication OR rolbypassrls)
-        AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member=oid)
+        AND NOT EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.member=r.oid)
         AND NOT has_database_privilege(current_database(), 'CREATE')
-        FROM pg_roles WHERE rolname=current_user""")
+        FROM pg_roles r WHERE r.rolname=current_user""")
     ):
         raise ValueError("Replay writer has an elevated database role")
     if not all(
@@ -93,6 +96,10 @@ def verify_replay_writer(c: Connection) -> None:
         WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname<>'information_schema'
         AND t.relkind IN ('r','p','v','f') AND (
             has_table_privilege(t.oid,'DELETE,TRUNCATE,TRIGGER')
+            OR ((n.nspname,t.relname) IN (('workflow','transitions'),('replay','publications'))
+                AND has_any_column_privilege(t.oid,'UPDATE'))
+            OR ((n.nspname,t.relname) = ('workflow','dependencies')
+                AND has_any_column_privilege(t.oid,'INSERT'))
             OR ((n.nspname,t.relname) NOT IN (
                 ('workflow','runs'),('workflow','requests'),('workflow','attempts'),
                 ('workflow','dependencies'),('workflow','transitions'),('replay','publications')
