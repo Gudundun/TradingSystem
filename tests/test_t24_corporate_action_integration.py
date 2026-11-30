@@ -1,12 +1,13 @@
-"""Real TEST PG guard fence fixture. No production Owner wiring or local provision."""
+"""SYNTHETIC company action guard coverage on standard CI's isolated TEST database."""
 
 from concurrent.futures import Future, ThreadPoolExecutor
-from datetime import date
+from datetime import UTC, date, datetime, timedelta
 from queue import Queue
 from threading import Event
 from time import monotonic
 from typing import cast
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pytest
 from sqlalchemy import Connection, create_engine, text
@@ -16,17 +17,22 @@ from tests.test_learning_workflow_integration import existing_research as existi
 from tests.test_learning_workflow_integration import learning_env as learning_env
 from tests.test_market_integration import Harness
 from tests.test_market_reference import values
+from tests.test_nonzero_replanning_integration import Chain
 from tests.test_research_integration import ResearchHarness
 from tests.test_t24_corporate_actions import FIRST, TARGET, action, coverage, fill
-from trading_system.de.corporate_action_store import CREATE_PUBLICATIONS, CorporateActionStore
+from trading_system.de.application import ExactRef
+from trading_system.de.corporate_action.infrastructure import (
+    CREATE_PUBLICATIONS,
+    CorporateActionStore,
+)
 from trading_system.de.corporate_actions import SyntheticSource
 from trading_system.de.market.infrastructure import MarketCapability
 from trading_system.de.market_contracts import DEFINITION, OPERATION
-from trading_system.de.verified_contracts import ExactRef
-from trading_system.portfolio.corporate_action_guard import (
+from trading_system.portfolio.corporate_action.infrastructure import (
     CorporateActionBlocked,
     GuardedCorporateActionWrite,
     WriteKind,
+    market_session,
 )
 from trading_system.workflow.infrastructure import PostgresRuntime
 
@@ -71,7 +77,6 @@ def test_revised_announcement_commits_before_waiting_fill_guard_rechecks(
         update={"instrument_ref": instrument, "calendar_ref": calendar, "source": source}
     )
     store = CorporateActionStore(research.cas, cap, "TEST")
-    guard = GuardedCorporateActionWrite(store)
     run_id = str(uuid4())
     ledger = [
         {"kind": "OPENING_CASH", "run_id": run_id, "sequence": 0},
@@ -84,25 +89,21 @@ def test_revised_announcement_commits_before_waiting_fill_guard_rechecks(
             fill={"instrument_ref": instrument.model_dump()},
         ),
     ]
+    guard = GuardedCorporateActionWrite(store, lambda _c, _run_id: ledger)
     calls: list[str] = []
 
     def guarded(c: Connection, stage: WriteKind) -> None:
-        def write(owner_tx: Connection) -> None:
-            assert owner_tx is c
-            calls.append(stage)
-
         # This fixture supplies an explicit Owner-style ledger read through the port.
-        # The real PG proof here is publication/locking. It does not create economic rows.
-        guard.run(
+        # The concurrency proof here uses the same guard as the Owner integration below.
+        guard.check(
             c,
             stage=stage,
             portfolio_run_id=run_id,
             instrument_ref=instrument,
             calendar_ref=calendar,
             target=TARGET,
-            read_ledger=lambda _c, _run_id: ledger,
-            write=write,
         )
+        calls.append(stage)
 
     with engine.begin() as c:
         store.require_test(c)
@@ -180,3 +181,129 @@ def test_revised_announcement_commits_before_waiting_fill_guard_rechecks(
         assert store.read(c, original.ref) == original
         assert store.read(c, revised.ref) == revised
     assert calls == ["PLAN"]
+
+
+def test_owner_economic_writes_recheck_published_company_actions(
+    existing_research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    research = existing_research
+    h = Chain(research, monkeypatch, "AUTO")
+    store = CorporateActionStore(research.cas, h.pcr.market, "TEST")
+    guard = GuardedCorporateActionWrite(store, h.pcr.portfolio.corporate_action_ledger)
+    monkeypatch.setattr(guard, "_now", lambda _c: h.now)
+    h.pcr.cap.corporate_actions = h.fills.corporate_actions = h.accounting.corporate_actions = guard
+    with research.engine.begin() as c:
+        if c.scalar(text("SELECT to_regclass('de.t24_corporate_action_publications')")) is None:
+            for statement in CREATE_PUBLICATIONS:
+                c.execute(text(statement))
+
+    h.new_plan(0, 0)
+    h.approve()
+    first = h.buy()
+    h.book(first, 0)
+
+    first_day = market_session(first["fill"]["market_at"])
+    h.now += timedelta(days=1)
+    h.clock(h.now)
+    plan_day = h.now.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    with pytest.raises(CorporateActionBlocked) as unverified_plan:
+        h.new_plan(1, 1)
+    assert (unverified_plan.value.stage, unverified_plan.value.outcome) == ("PLAN", "UNKNOWN")
+    instrument = ExactRef.model_validate(first["fill"]["instrument_ref"])
+    calendar = ExactRef.model_validate(h.calendar_ref)
+    source_key = research.cas.put_bytes(b"SYNTHETIC T24 late announcement and coverage records")
+    with research.engine.begin() as c:
+        available_at = cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+        source = SyntheticSource(
+            provider="SYNTHETIC",
+            source_version="fixture-2",
+            locator="SYNTHETIC:owner-boundary",
+            raw_key=source_key,
+            available_at=available_at,
+        )
+        initial_proof = coverage().model_copy(
+            update={
+                "ref": ExactRef(object_id=f"SYNTHETIC:coverage:{uuid4()}", version="1"),
+                "instrument_ref": instrument,
+                "calendar_ref": calendar,
+                "source": source,
+                "first_session": first_day,
+                "last_session": plan_day,
+            }
+        )
+        store.publish(c, initial_proof)
+
+    h.new_plan(1, 1)
+    h.approve()
+    fill_day = h.target.astimezone(ZoneInfo("Asia/Shanghai")).date()
+    assert first_day < plan_day < fill_day
+    with research.engine.begin() as c:
+        later = fill_day + timedelta(days=1)
+        event = action(later).model_copy(
+            update={
+                "ref": ExactRef(object_id=f"SYNTHETIC:action:{uuid4()}", version="1"),
+                "instrument_ref": instrument,
+                "calendar_ref": calendar,
+                "source": source,
+            }
+        )
+        proof = initial_proof.model_copy(
+            update={
+                "ref": ExactRef(object_id=initial_proof.ref.object_id, version="2"),
+                "previous": initial_proof.ref,
+                "last_session": fill_day,
+            }
+        )
+        store.publish(c, event)
+
+    opening_ref = h.publish_source()
+    h.now = h.target + timedelta(seconds=3)
+    h.clock(h.now)
+    cmd = {**h.command(opening_ref), "contract_version": "execution.target-opening-fill@2"}
+    fill_run = h.admit(cmd)
+    claim = h.runtime.claim(fill_run, research.clock.now())
+    assert claim is not None
+    with pytest.raises(CorporateActionBlocked) as unknown:
+        h.runtime.publish(claim, research.clock.now())
+    assert (unknown.value.stage, unknown.value.outcome) == ("FILL", "UNKNOWN")
+    with research.engine.begin() as c:
+        assert (
+            c.scalar(
+                text("SELECT id FROM execution.fill_results WHERE id=:id"),
+                {"id": cmd["execution_id"]},
+            )
+            is None
+        )
+        store.publish(c, proof)
+    h.runtime.publish(claim, research.clock.now())
+    h.runtime.complete(claim, research.clock.now())
+    second = h.fills.result(cmd["execution_id"])
+    assert second["fill_count"] == 1
+
+    with research.engine.begin() as c:
+        store.publish(
+            c,
+            event.model_copy(
+                update={
+                    "ref": ExactRef(object_id=event.ref.object_id, version="2"),
+                    "previous": event.ref,
+                    "effective_session": fill_day,
+                }
+            ),
+        )
+    h.now = h.now.astimezone(UTC) + timedelta(seconds=1)
+    with pytest.raises(CorporateActionBlocked) as blocked:
+        h.book(second, 1)
+    assert (blocked.value.stage, blocked.value.outcome) == ("BOOK_FILL", "EVENT")
+    with research.engine.begin() as c:
+        assert len(h.pcr.portfolio.corporate_action_ledger(c, h.identity)) == 2
+        assert (
+            h.fills.publication(c, second["completion_id"]) == second["execution_ref"]["object_id"]
+        )
+        assert (
+            c.scalar(
+                text("SELECT event_id FROM portfolio.accounting_receipts WHERE fill_id=:id"),
+                {"id": second["execution_ref"]["object_id"]},
+            )
+            is None
+        )

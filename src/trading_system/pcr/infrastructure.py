@@ -12,6 +12,7 @@ from uuid import uuid4
 
 from sqlalchemy import Connection, Engine, RowMapping, text
 
+from trading_system.de.application import ExactRef
 from trading_system.pcr.application import check_publication_time, construct
 from trading_system.pcr.contracts import (
     DEFINITION,
@@ -25,6 +26,7 @@ from trading_system.pcr.contracts import (
 )
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.secrets import SecretRedactor
+from trading_system.portfolio.application import GuardedCorporateActionWrite
 from trading_system.portfolio.contracts import PlanningReader
 from trading_system.thesis.contracts import VersionRef
 from trading_system.workflow.contracts import Claim, WorkflowConflict
@@ -58,6 +60,8 @@ class PlanStore:
         redactor: SecretRedactor,
         planning: PlanningReader | None = None,
         execution_policies: Any = None,
+        *,
+        corporate_actions: GuardedCorporateActionWrite | None = None,
     ) -> None:
         if environment != "TEST":
             raise ValueError("PC&R supports adopted SYNTHETIC TEST only")
@@ -76,6 +80,7 @@ class PlanStore:
         )
         self.redactor = redactor
         self.planning, self.execution_policies = planning, execution_policies
+        self.corporate_actions = corporate_actions
 
     def _resolve(
         self,
@@ -215,12 +220,26 @@ class PlanStore:
         check_publication_time(command, frozen, now)
         return now
 
+    def _check_company_actions(
+        self, c: Connection, command: ConstructionCommand, frozen: dict[str, Any]
+    ) -> None:
+        if self.corporate_actions is not None:
+            market_input = frozen["market"]["snapshot"]["input"]
+            self.corporate_actions.check(
+                c,
+                stage="PLAN",
+                portfolio_run_id=command.state_ref.object_id,
+                instrument_ref=ExactRef.model_validate(market_input["instrument_ref"]),
+                calendar_ref=ExactRef.model_validate(market_input["calendar_ref"]),
+            )
+
     def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
         c = cast(Connection, transaction)
         command = parse(inputs)
         c.execute(text("LOCK TABLE pcr.snapshots IN ROW EXCLUSIVE MODE"))
         frozen = self._resolve(c, command, admission=True)
         self._expected(c, command)
+        self._check_company_actions(c, command, frozen)
         now = self._time(c, command, frozen)
         raw, identity = encoded(frozen), str(uuid4())
         c.execute(
@@ -384,6 +403,7 @@ class PlanStore:
         snapshot, frozen = self._load(c, inputs)
         command = parse(frozen["command"])
         self._expected(c, command)
+        self._check_company_actions(c, command, frozen)
         generated = self._time(c, command, frozen)
         content = self._content(
             snapshot, frozen, claim.run_id, claim.request_id, claim.attempt_id, generated

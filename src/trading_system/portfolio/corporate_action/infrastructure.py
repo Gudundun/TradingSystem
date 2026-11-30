@@ -1,20 +1,18 @@
 """Portfolio guard for the synthetic, versioned company-action boundary."""
 
 from collections.abc import Callable
-from datetime import date
-from typing import Any, Literal, TypeVar
+from datetime import date, datetime
+from typing import Any, Literal, cast
 from zoneinfo import ZoneInfo
 
 from sqlalchemy import Connection, text
 
-from trading_system.de.corporate_action_store import ActionEvidence, CorporateActionStore
-from trading_system.de.verified_contracts import ExactRef
+from trading_system.de.application import ActionEvidence, CorporateActionStore, ExactRef
 from trading_system.portfolio.projection import active_postings, instant
 
 Outcome = Literal["ALLOW", "EVENT", "UNKNOWN"]
 WriteKind = Literal["PLAN", "FILL", "BOOK_FILL"]
 DeliveryDisposition = Literal["ACK_ORIGINAL", "HOLD_UNBOOKED", "HOLD_UNKNOWN"]
-T = TypeVar("T")
 _VENUE_TIME = ZoneInfo("Asia/Shanghai")
 
 
@@ -24,13 +22,17 @@ class CorporateActionBlocked(ValueError):
         super().__init__(f"{stage} company-action guard: {outcome}")
 
 
+def market_session(value: str) -> date:
+    return instant(value).astimezone(_VENUE_TIME).date()
+
+
 def _ordered_changes(events: list[dict[str, Any]], instrument_id: str) -> list[tuple[date, int]]:
     postings = active_postings(events)
     changes: list[tuple[date, int]] = []
     for event in events:
         if event["kind"] != "FILL" or event["fill"]["instrument_ref"]["object_id"] != instrument_id:
             continue
-        day = instant(event["effective_at"]).astimezone(_VENUE_TIME).date()
+        day = market_session(event["effective_at"])
         delta = postings[event["id"]]["shares_delta"]
         if type(delta) is not int or delta == 0:
             raise ValueError("Invalid share delta at company-action boundary")
@@ -70,10 +72,18 @@ def evaluate(
 class GuardedCorporateActionWrite:
     """Use inside the Owner transaction so both fences survive the economic write."""
 
-    def __init__(self, store: CorporateActionStore) -> None:
+    def __init__(
+        self,
+        store: CorporateActionStore,
+        read_ledger: Callable[[Connection, str], list[dict[str, Any]]],
+    ) -> None:
         self.store = store
+        self.read_ledger = read_ledger
 
-    def run(
+    def _now(self, c: Connection) -> datetime:
+        return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
+
+    def check(
         self,
         c: Connection,
         *,
@@ -81,17 +91,20 @@ class GuardedCorporateActionWrite:
         portfolio_run_id: str,
         instrument_ref: ExactRef,
         calendar_ref: ExactRef,
-        target: date,
-        read_ledger: Callable[[Connection, str], list[dict[str, Any]]],
-        write: Callable[[Connection], T],
-    ) -> T:
+        target: date | None = None,
+        new_ledger_event: dict[str, Any] | None = None,
+    ) -> None:
         self.store.require_test(c)
         # Order: ordinary PortfolioRun fence first, shared stable instrument second.
         c.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:id,23))"),
             {"id": portfolio_run_id},
         )
-        ledger = read_ledger(c, portfolio_run_id)
+        ledger = self.read_ledger(c, portfolio_run_id)
+        if new_ledger_event is not None:
+            if stage != "BOOK_FILL" or new_ledger_event.get("kind") != "FILL":
+                raise ValueError("Only BOOK_FILL may check a prospective Ledger posting")
+            ledger = [*ledger, new_ledger_event]
         if (
             not ledger
             or ledger[0].get("kind") != "OPENING_CASH"
@@ -101,13 +114,16 @@ class GuardedCorporateActionWrite:
             )
         ):
             raise CorporateActionBlocked("UNKNOWN", stage)
+        self.store.fence(c, instrument_ref)
+        if target is None or new_ledger_event is not None:
+            today = self._now(c).astimezone(_VENUE_TIME).date()
+            target = today if target is None else max(today, target)
         changes = _ordered_changes(ledger, instrument_ref.object_id)
         first = min(target, changes[0][0]) if changes else target
         evidence = self.store.locked_evidence(c, instrument_ref, calendar_ref, first, target)
         result = evaluate(evidence, ledger, instrument_ref, first, target)
         if result != "ALLOW":
             raise CorporateActionBlocked(result, stage)
-        return write(c)
 
 
 def late_fill_disposition(

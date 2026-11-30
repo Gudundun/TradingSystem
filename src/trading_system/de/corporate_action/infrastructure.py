@@ -1,4 +1,4 @@
-"""SYNTHETIC-only company-action publication and transaction-level scope fence."""
+"""D&E adapter for SYNTHETIC-only company-action publication and fencing."""
 
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -88,7 +88,7 @@ class CorporateActionStore:
             raise ValueError("Corporate-action publication requires TEST PostgreSQL 18")
 
     @staticmethod
-    def _fence(c: Connection, instrument_ref: ExactRef) -> None:
+    def fence(c: Connection, instrument_ref: ExactRef) -> None:
         # Calendar and instrument revisions share the same stable instrument fence.
         c.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:id,37))"),
@@ -157,7 +157,7 @@ class CorporateActionStore:
         self.require_test(c)
         record = _ADAPTER.validate_python(record.model_dump(mode="json"))
         _ID.validate_python(record.ref.object_id)
-        self._fence(c, record.instrument_ref)
+        self.fence(c, record.instrument_ref)
         # Same stable fact ID must not be created concurrently for different instruments.
         c.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:id,38))"),
@@ -223,7 +223,7 @@ class CorporateActionStore:
         target: date,
     ) -> ActionEvidence:
         self.require_test(c)
-        self._fence(c, instrument_ref)
+        self.fence(c, instrument_ref)
         if target < first:
             raise ValueError("Invalid company-action query interval")
         calendar = self._calendar(c, calendar_ref)

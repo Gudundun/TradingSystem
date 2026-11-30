@@ -6,14 +6,14 @@ from typing import Any
 import pytest
 from pydantic import ValidationError
 
-from trading_system.de.corporate_action_store import ActionEvidence, CorporateActionStore
+from trading_system.de.application import ExactRef
+from trading_system.de.corporate_action.infrastructure import ActionEvidence, CorporateActionStore
 from trading_system.de.corporate_actions import (
     CorporateActionFact,
     CoverageReceipt,
     SyntheticSource,
 )
-from trading_system.de.verified_contracts import ExactRef
-from trading_system.portfolio.corporate_action_guard import (
+from trading_system.portfolio.corporate_action.infrastructure import (
     DeliveryDisposition,
     evaluate,
     late_fill_disposition,

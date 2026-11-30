@@ -8,6 +8,7 @@ from uuid import uuid4
 
 from sqlalchemy import Connection, Engine, text
 
+from trading_system.de.application import ExactRef
 from trading_system.execution.contracts import FillFactReader
 from trading_system.platform.cas import IntegrityError
 from trading_system.platform.secrets import SecretRedactor
@@ -19,6 +20,10 @@ from trading_system.portfolio.accounting_contracts import (
 )
 from trading_system.portfolio.application import rebuild_genesis
 from trading_system.portfolio.contracts import GenesisFact
+from trading_system.portfolio.corporate_action.infrastructure import (
+    GuardedCorporateActionWrite,
+    market_session,
+)
 from trading_system.portfolio.projection import (
     canonical_postings,
     instant,
@@ -250,6 +255,8 @@ class AccountingStore:
         redactor: SecretRedactor,
         genesis: GenesisReader,
         plans: RunUsageReader,
+        *,
+        corporate_actions: GuardedCorporateActionWrite | None = None,
     ) -> None:
         if environment != "TEST":
             raise ValueError("Accounting implementation is SYNTHETIC TEST only")
@@ -261,6 +268,7 @@ class AccountingStore:
                 raise ValueError("Accounting database identity mismatch")
         self.engine, self.fills, self.calendars, self.redactor = engine, fills, calendars, redactor
         self.genesis, self.plans = genesis, plans
+        self.corporate_actions = corporate_actions
 
     def _now(self, c: Connection) -> datetime:
         return cast(datetime, c.scalar(text("SELECT clock_timestamp()"))).astimezone(UTC)
@@ -455,6 +463,8 @@ class AccountingStore:
             )
             if duplicate is not None and duplicate["run_id"] != cmd.portfolio_run_id:
                 raise WorkflowConflict("Fill already has another unique PortfolioRun owner")
+            if duplicate is not None and self.corporate_actions is not None:
+                raise WorkflowConflict("Use the original BOOK_FILL receipt for reconciliation")
         generated = self._now(c)
         if duplicate is None:
             if version != cmd.expected_version:
@@ -501,6 +511,16 @@ class AccountingStore:
                 event["postings"] = posting_components(fill, event["posting"])
                 event["corrections"] = replacements(events + [event])
                 state = rebuild(run, events + [event])
+                if self.corporate_actions is not None:
+                    self.corporate_actions.check(
+                        c,
+                        stage="BOOK_FILL",
+                        portfolio_run_id=cmd.portfolio_run_id,
+                        instrument_ref=ExactRef.model_validate(fill["instrument_ref"]),
+                        calendar_ref=ExactRef.model_validate(fill["calendar_ref"]),
+                        target=market_session(fill["market_at"]),
+                        new_ledger_event=event,
+                    )
             else:
                 event.update(kind="CORRECTION", target_event_id=cmd.target_event_id)
                 event["corrections"] = replacements(events, cmd.target_event_id)

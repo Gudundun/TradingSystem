@@ -1,11 +1,12 @@
 """Positive facts/consumption. Fence the exact parent Run before any Policy locks."""
 
 import hashlib
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, cast
 
 from sqlalchemy import Connection, Engine, text
 
+from trading_system.de.application import ExactRef
 from trading_system.execution.contracts import AuthorizationReader, ExecutionPolicyReader
 from trading_system.execution.fill_application import evaluate_fill
 from trading_system.execution.fill_contracts import (
@@ -18,6 +19,7 @@ from trading_system.execution.infrastructure import encoded
 from trading_system.pcr.contracts import PlanSuperseded
 from trading_system.platform.cas import IntegrityError
 from trading_system.platform.secrets import SecretRedactor
+from trading_system.portfolio.application import GuardedCorporateActionWrite
 from trading_system.thesis.contracts import AssessmentRef
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
@@ -78,6 +80,8 @@ class FillStore:
         openings: OpeningReader,
         policies: ExecutionPolicyReader,
         redactor: SecretRedactor,
+        *,
+        corporate_actions: GuardedCorporateActionWrite | None = None,
     ) -> None:
         if environment != "TEST":
             raise ValueError("Target opening Fill requires TEST")
@@ -89,6 +93,7 @@ class FillStore:
                 raise ValueError("Fill database identity mismatch")
         self.engine, self.approvals, self.openings = engine, approvals, openings
         self.policies, self.redactor = policies, redactor
+        self.corporate_actions = corporate_actions
 
     def _now(self, c: Connection) -> datetime:
         return cast(datetime, c.scalar(text("SELECT clock_timestamp()"))).astimezone(UTC)
@@ -229,6 +234,16 @@ class FillStore:
         result = evaluate_fill(
             frozen, actual, current, consumed, stale_base=stale_base, stale_action=stale_action
         )
+        if self.corporate_actions is not None and result["fill"] is not None:
+            fill = result["fill"]
+            self.corporate_actions.check(
+                c,
+                stage="FILL",
+                portfolio_run_id=command.expected.state_ref.object_id,
+                instrument_ref=ExactRef.model_validate(fill["instrument_ref"]),
+                calendar_ref=ExactRef.model_validate(fill["calendar_ref"]),
+                target=date.fromisoformat(auth["target_opening"]["trade_date"]),
+            )
         if stale_base or stale_action:
             result.update(stale_base=stale_base, stale_action=stale_action)
         if stale_base_ref is not None:
