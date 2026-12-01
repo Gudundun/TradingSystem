@@ -47,11 +47,138 @@ CREATE TRIGGER maintenance_release_record_authority
     BEFORE INSERT ON platform.maintenance_events FOR EACH ROW
     EXECUTE FUNCTION platform.maintenance_require_release_owner_v2();
 
+-- The outer controller owns the lifecycle, DB and CAS barriers. This SQL is
+-- intentionally invoker-only and provides no proof about Windows or live CAS.
+CREATE FUNCTION platform.maintenance_verify_ready_original_v2(
+    gate platform.maintenance_gate, original_verification text
+) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' AS $fn$
+    SELECT (
+        (gate).state = 'READY_TO_RELEASE'
+        AND (gate).runtime_session->>'state' IN ('NONE', 'CLEAN')
+        AND ((gate).runtime_session->>'outcome' IS DISTINCT FROM 'RECONCILED'
+             OR (gate).runtime_session->>'verification_hash' = (gate).last_verified_hash)
+        AND (gate).last_verified_hash = encode(
+            sha256(convert_to(original_verification, 'UTF8')), 'hex'
+        )
+        AND original_verification::jsonb->>'contract'
+            = 't18.personal-independent-release-verification@2'
+        AND original_verification::jsonb->>'operation_id' = (gate).operation_id::text
+        AND original_verification::jsonb->>'release_hash' = (gate).to_release_hash
+        AND original_verification::jsonb->'resource' = jsonb_build_object(
+            'environment', 'TEST', 'incarnation', (gate).resource_incarnation,
+            'database', (gate).database_identity, 'cluster', (gate).cluster_identity,
+            'cas', (gate).cas_root_identity
+        )
+        AND EXISTS (
+            SELECT 1 FROM platform.maintenance_events AS e
+            WHERE e.gate_contract = (gate).gate_contract
+              AND e.resource_incarnation = (gate).resource_incarnation
+              AND e.operation_id = (gate).operation_id
+              AND e.event_kind = 'STATE_TRANSITION' AND e.result = 'APPLIED'
+              AND e.from_state = 'VERIFYING' AND e.to_state = (gate).state
+              AND e.expected_epoch = (gate).epoch - 1 AND e.actual_epoch = (gate).epoch
+              AND e.authorization_id IS NULL
+              AND e.release_hash = (gate).to_release_hash
+              AND e.evidence_sha256 = (gate).last_verified_hash
+              AND e.recorded_at >= (original_verification::jsonb->>'verified_at')::timestamptz
+        )
+    ) IS TRUE;
+$fn$;
+
+CREATE FUNCTION platform.maintenance_release_holds_database_barrier_v2(
+    resource uuid
+) RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $fn$
+    SELECT EXISTS (
+        SELECT 1 FROM pg_locks
+        WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND objsubid = 1 AND mode = 'ExclusiveLock' AND granted
+          AND classid::bigint = ((hashtextextended(resource::text, 1802) >> 32) & 4294967295)
+          AND objid::bigint = (hashtextextended(resource::text, 1802) & 4294967295)
+    );
+$fn$;
+
+-- Record only an already checked original and separate one-shot authorization.
+-- The future controlled caller must establish actual SID/code and original file
+-- provenance under OS locks before entering this owner-only SQL.
+CREATE FUNCTION platform.maintenance_issue_release_v2(
+    original_authorization text, original_verification text, verified_principal text
+) RETURNS text
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' AS $fn$
+DECLARE
+    gate platform.maintenance_gate%ROWTYPE;
+    document jsonb := original_authorization::jsonb;
+    authorization_key uuid := (document->>'authorization_id')::uuid;
+    expires_at timestamptz := (document->>'expires_at')::timestamptz;
+    issued_hash text;
+    recorded_at timestamptz;
+BEGIN
+    IF session_user <> 't18p_operator' OR current_user <> 't18p_gate_owner'
+       OR current_database() <> 'ai_investment_test'
+       OR host(inet_server_addr()) IS DISTINCT FROM '127.0.0.1' THEN
+        RAISE EXCEPTION 'exact dedicated TEST release identity required' USING ERRCODE = '42501';
+    END IF;
+    SELECT * INTO STRICT gate FROM platform.maintenance_gate WHERE gate_id = 1 FOR UPDATE;
+    IF (
+        platform.maintenance_release_holds_database_barrier_v2(gate.resource_incarnation)
+        AND platform.maintenance_verify_ready_original_v2(gate, original_verification)
+        AND gate.cluster_identity->>'host' = '127.0.0.1'
+        AND gate.cluster_identity->>'port' = inet_server_port()::text
+        AND gate.cluster_identity->>'system_identifier' = (
+            SELECT control.system_identifier::text FROM pg_control_system() AS control
+        )
+        AND gate.database_identity->>'app_role' = 'ts_test'
+        AND gate.database_identity->>'name' = current_database()
+        AND gate.database_identity->>'oid' = (SELECT oid::text FROM pg_database
+                                              WHERE datname = current_database())
+        AND document->>'contract' = 't18.personal-release-authorization@2'
+        AND document->'resource' = original_verification::jsonb->'resource'
+        AND document->'ready_epoch' = to_jsonb(gate.epoch)
+        AND document->>'operation_id' = gate.operation_id::text
+        AND document->>'release_hash' = gate.to_release_hash
+        AND document->>'verification_hash' = gate.last_verified_hash
+        AND verified_principal ~ '^S-1-([0-9]+-)+[0-9]+$'
+        AND document->>'principal' = verified_principal
+        AND authorization_key IS NOT NULL
+        AND isfinite(expires_at) AND expires_at > clock_timestamp()
+        AND (SELECT count(*) = 2 FROM pg_roles
+              WHERE rolname IN ('ts_test', 't18p_session') AND NOT rolcanlogin)
+        AND NOT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid()
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM pg_prepared_xacts WHERE database = current_database()
+        )
+    ) IS NOT TRUE THEN
+        RAISE EXCEPTION 'exact independently verified READY authorization required'
+            USING ERRCODE = '55000';
+    END IF;
+    INSERT INTO platform.maintenance_events (
+        event_id, operation_id, gate_contract, event_kind, from_state, to_state,
+        expected_epoch, actual_epoch, resource_incarnation, release_hash, evidence_sha256,
+        log_sha256, result, actor, reason
+    ) VALUES (
+        authorization_key, gate.operation_id, gate.gate_contract, 'RELEASE_AUTHORIZED',
+        gate.state, gate.state, gate.epoch, gate.epoch, gate.resource_incarnation,
+        gate.to_release_hash, gate.last_verified_hash,
+        encode(sha256(convert_to(original_authorization, 'UTF8')), 'hex'),
+        'APPLIED', verified_principal, 'explicit release authorization'
+    ) RETURNING event_hash, maintenance_events.recorded_at INTO issued_hash, recorded_at;
+    IF recorded_at < statement_timestamp() OR recorded_at >= expires_at THEN
+        RAISE EXCEPTION 'maintenance authorization expired or clock regressed'
+            USING ERRCODE = '55000';
+    END IF;
+    RETURN issued_hash;
+END;
+$fn$;
+
 -- Future owner-only caller must derive verified_principal from its trusted
 -- Windows identity check, and verify physical identity, immutable originals,
 -- drain/restore closure and writer admission before calling this function.
 CREATE FUNCTION platform.maintenance_consume_release_v2(
-    original_authorization text, verified_principal text
+    original_authorization text, original_verification text, verified_principal text
 ) RETURNS text
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' AS $fn$
 DECLARE
@@ -81,10 +208,8 @@ BEGIN
     END IF;
     SELECT * INTO issuance FROM platform.maintenance_events WHERE event_id = authorization_key;
     IF (
-        gate.state = 'READY_TO_RELEASE'
-        AND gate.runtime_session->>'state' IN ('NONE', 'CLEAN')
-        AND (gate.runtime_session->>'outcome' IS DISTINCT FROM 'RECONCILED'
-             OR gate.runtime_session->>'verification_hash' = gate.last_verified_hash)
+        platform.maintenance_release_holds_database_barrier_v2(gate.resource_incarnation)
+        AND platform.maintenance_verify_ready_original_v2(gate, original_verification)
         AND gate.database_identity->>'app_role' = 'ts_test'
         AND gate.database_identity->>'name' = current_database()
         AND gate.database_identity->>'oid' = (SELECT oid::text FROM pg_database
@@ -121,6 +246,13 @@ BEGIN
         AND isfinite(expires_at)
         AND (SELECT count(*) = 2 FROM pg_roles
               WHERE rolname IN ('ts_test', 't18p_session') AND rolcanlogin)
+        AND NOT EXISTS (
+            SELECT 1 FROM pg_stat_activity
+            WHERE datname = current_database() AND pid <> pg_backend_pid()
+        )
+        AND NOT EXISTS (
+            SELECT 1 FROM pg_prepared_xacts WHERE database = current_database()
+        )
     ) IS NOT TRUE THEN
         RAISE EXCEPTION 'exact verified maintenance authorization required' USING ERRCODE = '55000';
     END IF;
@@ -153,9 +285,19 @@ END;
 $fn$;
 
 ALTER FUNCTION platform.maintenance_require_release_owner_v2() OWNER TO t18p_gate_owner;
-ALTER FUNCTION platform.maintenance_consume_release_v2(text, text) OWNER TO t18p_gate_owner;
+ALTER FUNCTION platform.maintenance_verify_ready_original_v2(platform.maintenance_gate, text)
+    OWNER TO t18p_gate_owner;
+ALTER FUNCTION platform.maintenance_release_holds_database_barrier_v2(uuid)
+    OWNER TO t18p_gate_owner;
+ALTER FUNCTION platform.maintenance_issue_release_v2(text, text, text)
+    OWNER TO t18p_gate_owner;
+ALTER FUNCTION platform.maintenance_consume_release_v2(text, text, text)
+    OWNER TO t18p_gate_owner;
 REVOKE ALL ON FUNCTION platform.maintenance_require_release_owner_v2(),
-    platform.maintenance_consume_release_v2(text, text)
+    platform.maintenance_verify_ready_original_v2(platform.maintenance_gate, text),
+    platform.maintenance_release_holds_database_barrier_v2(uuid),
+    platform.maintenance_issue_release_v2(text, text, text),
+    platform.maintenance_consume_release_v2(text, text, text)
     FROM PUBLIC, ts_test, t18p_session, t18p_observer, t18p_operator;
 
 -- Narrow read-only proof for the approved observer; consumption remains unavailable.

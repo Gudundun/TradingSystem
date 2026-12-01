@@ -9,6 +9,7 @@ from pydantic import model_validator
 
 from trading_system.platform.maintenance_contracts import (
     Epoch,
+    GateSnapshot,
     Hash,
     Identifier,
     MaintenanceValue,
@@ -16,7 +17,12 @@ from trading_system.platform.maintenance_contracts import (
     ResourceIdentity,
     Timestamp,
 )
-from trading_system.platform.release_manifest import canonical_bytes
+from trading_system.platform.release_manifest import (
+    ReleaseManifest,
+    canonical_bytes,
+    compare_release,
+    decode_document,
+)
 
 
 class ReleaseAuthorization(MaintenanceValue):
@@ -38,6 +44,83 @@ class ReleaseAuthorization(MaintenanceValue):
 
     def original_bytes(self) -> bytes:
         return canonical_bytes(self.model_dump(mode="json"))
+
+
+class VerifiedRecoveryOriginal(MaintenanceValue):
+    set_id: Nonce
+    original_manifest_hash: Hash
+    verification_hash: Hash
+
+
+class IndependentReleaseOriginal(MaintenanceValue):
+    contract: Literal["t18.personal-independent-release-verification@2"]
+    resource: ResourceIdentity
+    operation_id: Nonce
+    release_hash: Hash
+    measured_release_hash: Hash
+    verified_at: Timestamp
+    recovery_originals: tuple[VerifiedRecoveryOriginal, ...]
+
+    def original_bytes(self) -> bytes:
+        return canonical_bytes(self.model_dump(mode="json"))
+
+
+def verify_release_original(
+    gate: GateSnapshot,
+    release: ReleaseManifest,
+    measured: ReleaseManifest,
+    original: bytes,
+) -> IndependentReleaseOriginal:
+    """Match original bytes pinned in an already independently verified READY gate."""
+    gate = GateSnapshot.model_validate(gate.model_dump())
+    release = ReleaseManifest.model_validate(release.model_dump())
+    measured = ReleaseManifest.model_validate(measured.model_dump())
+    if not (
+        gate.state == "READY_TO_RELEASE"
+        and gate.runtime_session.state in {"NONE", "CLEAN"}
+        and gate.operation_id is not None
+        and gate.operation_id == release.operation_id == measured.operation_id
+        and gate.from_release_hash
+        == release.compatibility.from_release_hash
+        == measured.compatibility.from_release_hash
+        and gate.to_release_hash == release.manifest_hash
+        and gate.resource == release.config_profile.resource == measured.config_profile.resource
+        and gate.resource.cluster.host == "127.0.0.1"
+        and gate.last_verified_hash == sha256(original).hexdigest()
+        and (
+            gate.runtime_session.outcome != "RECONCILED"
+            or gate.runtime_session.verification_hash == gate.last_verified_hash
+        )
+    ):
+        raise ValueError("Release does not match the recorded READY verification")
+    result = IndependentReleaseOriginal.model_validate_json(
+        canonical_bytes(decode_document(original.decode("utf-8")))
+    )
+    if not (
+        original == result.original_bytes()
+        and result.resource == gate.resource
+        and result.operation_id == gate.operation_id
+        and result.release_hash == release.manifest_hash
+        and result.measured_release_hash == measured.manifest_hash
+        and max(release.created_at, measured.created_at) <= result.verified_at
+        and release.tested_sha == release.code_commit
+        and measured.tested_sha == measured.code_commit
+        and measured.observed_schema_revision == measured.target_revision
+        and compare_release(release, measured).matches
+    ):
+        raise ValueError("Independent original does not verify the exact measured release")
+    for manifest in (release, measured):
+        expected_recoveries = tuple(
+            VerifiedRecoveryOriginal(
+                set_id=reference.set_id,
+                original_manifest_hash=reference.original_manifest_hash,
+                verification_hash=reference.verification.sha256,
+            )
+            for reference in manifest.recovery_refs
+        )
+        if result.recovery_originals != expected_recoveries:
+            raise ValueError("Independent original does not verify the exact recovery originals")
+    return result
 
 
 class ReleaseReceipt(MaintenanceValue):

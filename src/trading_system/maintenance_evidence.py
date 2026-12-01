@@ -1,7 +1,5 @@
 """Admit the explicitly connected TEST owners to a T18 maintenance session."""
 
-import os
-import subprocess
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -24,6 +22,9 @@ from trading_system.platform.maintenance_lifecycle import ActiveSession
 from trading_system.platform.maintenance_observer import run_observed_maintenance_session
 from trading_system.platform.maintenance_permit import MaintenancePermit, acquire_maintenance_permit
 from trading_system.platform.maintenance_physical import verify_maintenance_cluster
+from trading_system.platform.maintenance_release_checkout import (
+    maintenance_checkout_identity as _checkout_identity,
+)
 from trading_system.platform.release_manifest import CatalogCoverage, ReleaseManifest
 from trading_system.platform.secrets import SecretProvider
 
@@ -38,27 +39,6 @@ class EvidenceMaintenanceProfile(MaintenanceValue):
     @property
     def resource(self) -> ResourceIdentity:
         return self.release.config_profile.resource
-
-
-def _checkout_identity() -> tuple[str, str]:
-    checkout = Path(__file__).resolve(strict=True).parents[2]
-    environment = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
-
-    def git(*args: str) -> str:
-        return subprocess.run(
-            ["git", "-C", str(checkout), *args],
-            check=True,
-            capture_output=True,
-            text=True,
-            timeout=10,
-            env=environment,
-        ).stdout.strip()
-
-    if Path(git("rev-parse", "--show-toplevel")).resolve() != checkout or git(
-        "status", "--porcelain", "--untracked-files=all"
-    ):
-        raise ValueError("Managed evidence admission requires a clean source checkout")
-    return git("rev-parse", "--verify", "HEAD"), git("rev-parse", "--verify", "HEAD^{tree}")
 
 
 def _verify_owner_profile(
