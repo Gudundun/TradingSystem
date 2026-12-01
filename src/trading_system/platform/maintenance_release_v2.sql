@@ -13,9 +13,10 @@ CREATE FUNCTION platform.maintenance_require_release_owner_v2() RETURNS trigger
 LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' AS $fn$
 BEGIN
     IF TG_TABLE_NAME = 'maintenance_gate' THEN
-        IF OLD.state = 'READY_TO_RELEASE' AND NEW.state = 'OPEN'
+        IF OLD.state <> NEW.state
+           AND NEW.state IN ('READY_TO_RELEASE', 'OPEN')
            AND current_user <> 't18p_gate_owner' THEN
-            RAISE EXCEPTION 'maintenance OPEN requires controlled release'
+            RAISE EXCEPTION 'maintenance verification or release requires the controlled owner'
                 USING ERRCODE = '42501';
         END IF;
     ELSIF NEW.event_kind = 'RELEASE_AUTHORIZED'
@@ -30,6 +31,10 @@ BEGIN
         NEW.event_hash := encode(sha256(convert_to(
             (to_jsonb(NEW) - 'event_hash')::text, 'UTF8'
         )), 'hex');
+    ELSIF NEW.event_kind = 'STATE_TRANSITION' AND NEW.to_state = 'READY_TO_RELEASE'
+        AND current_user <> 't18p_gate_owner' THEN
+        RAISE EXCEPTION 'maintenance verification history requires the controlled owner'
+            USING ERRCODE = '42501';
     END IF;
     RETURN NEW;
 END;
