@@ -194,6 +194,47 @@ def _database_drained(c: Connection, gate: GateSnapshot) -> bool:
     )
 
 
+def _lock_database_barrier(c: Connection, resource_incarnation: str) -> None:
+    locked = c.scalar(
+        text("SELECT pg_try_advisory_xact_lock(hashtextextended(:resource, 1802))"),
+        {"resource": resource_incarnation},
+    )
+    if locked is not True:
+        raise ValueError("Maintenance database barrier is still busy")
+
+
+def _verify_drained(c: Connection, snapshot: GateSnapshot) -> None:
+    verify_maintenance_cas(snapshot.resource.cas)
+    root = snapshot.runtime_session.root_process_identity
+    if root is not None:
+        process = ProcessIdentity.model_validate(root.model_dump(exclude={"workers"}))
+        if not windows_processes_ended((process, *root.workers)):
+            raise ValueError("Registered maintenance writers are still present")
+    if not _database_drained(c, snapshot):
+        raise ValueError("Maintenance database identities or transactions are not drained")
+
+
+def verify_closed_maintenance_source(
+    engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
+) -> GateSnapshot:
+    """Measure physical identity and drain on an exact CLOSED source without changing it."""
+    if files.expected.incarnation != expected.resource.incarnation or expected.state != "CLOSED":
+        raise ValueError("Source verification requires the approved CLOSED resource")
+    with files.lock("operator", digest), files.lock("lifecycle", digest):
+        with engine.connect() as c, c.begin():
+            c.execute(text("SET TRANSACTION READ ONLY"))
+            if _read_operator(c, expected) != expected:
+                raise ValueError("CLOSED maintenance observation changed")
+            _lock_database_barrier(c, expected.resource.incarnation)
+            with files.lock("cas", digest):
+                if _read_operator(c, expected) != expected:
+                    raise ValueError("CLOSED maintenance observation changed")
+                _verify_drained(c, expected)
+                # Release the read-only DB transaction before the file barriers.
+                c.commit()
+    return expected
+
+
 def finish_maintenance_close(
     engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
 ) -> GateSnapshot:
@@ -210,24 +251,10 @@ def finish_maintenance_close(
                 or snapshot.operation_id != expected.operation_id
             ):
                 raise ValueError("CLOSING maintenance observation changed")
-            locked = c.scalar(
-                text("SELECT pg_try_advisory_xact_lock(hashtextextended(:resource, 1802))"),
-                {"resource": snapshot.resource.incarnation},
-            )
-            if locked is not True:
-                raise ValueError("Maintenance database barrier is still busy")
+            _lock_database_barrier(c, snapshot.resource.incarnation)
             with files.lock("cas", digest):
                 snapshot = _read_operator(c, snapshot)
-                verify_maintenance_cas(snapshot.resource.cas)
-                root = snapshot.runtime_session.root_process_identity
-                if root is not None:
-                    process = ProcessIdentity.model_validate(root.model_dump(exclude={"workers"}))
-                    if not windows_processes_ended((process, *root.workers)):
-                        raise ValueError("Registered maintenance writers are still present")
-                if not _database_drained(c, snapshot):
-                    raise ValueError(
-                        "Maintenance database identities or transactions are not drained"
-                    )
+                _verify_drained(c, snapshot)
                 closed = _advance_close(c, snapshot, "CLOSED")
                 c.commit()
     return closed

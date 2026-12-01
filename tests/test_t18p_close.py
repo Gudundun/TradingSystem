@@ -116,3 +116,40 @@ def test_login_shutdown_is_scoped_to_the_exact_closing_epoch(
     with pytest.raises(ValueError, match="observation changed"):
         maintenance_close.disable_maintenance_writers(engine, files, HASH, closing)
     connection.scalar.assert_not_called()
+
+
+@pytest.mark.parametrize("drain_proven", [True, False])
+def test_closed_source_preflight_only_observes_the_drain(
+    monkeypatch: pytest.MonkeyPatch,
+    drain_proven: bool,
+) -> None:
+    closed = gate().model_copy(update={"state": "CLOSED"})
+    files, engine, connection = Mock(), Mock(), Mock()
+    files.expected.incarnation = closed.resource.incarnation
+    files.lock.side_effect = lambda *_: nullcontext()
+    engine.connect.return_value = nullcontext(connection)
+    connection.begin.return_value = nullcontext()
+    connection.scalar.return_value = True
+    observe = Mock(return_value=closed)
+    monkeypatch.setattr(maintenance_close, "_read_operator", observe)
+    monkeypatch.setattr(maintenance_close, "verify_maintenance_cas", Mock())
+    monkeypatch.setattr(maintenance_close, "_database_drained", Mock(return_value=drain_proven))
+    transition = Mock()
+    monkeypatch.setattr(maintenance_close, "_advance_close", transition)
+
+    if drain_proven:
+        assert (
+            maintenance_close.verify_closed_maintenance_source(engine, files, HASH, closed)
+            == closed
+        )
+        connection.commit.assert_called_once_with()
+    else:
+        with pytest.raises(ValueError, match="not drained"):
+            maintenance_close.verify_closed_maintenance_source(engine, files, HASH, closed)
+        connection.commit.assert_not_called()
+    assert observe.call_count == 2
+    assert [call.args[0] for call in files.lock.call_args_list] == ["operator", "lifecycle", "cas"]
+    assert [str(call.args[0]) for call in connection.execute.call_args_list] == [
+        "SET TRANSACTION READ ONLY"
+    ]
+    transition.assert_not_called()
