@@ -2,6 +2,7 @@
 
 from sqlalchemy import Connection, Engine, text
 
+from trading_system.platform.maintenance_cas import verify_maintenance_cas
 from trading_system.platform.maintenance_contracts import GateSnapshot, ProcessIdentity
 from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.maintenance_physical import verify_maintenance_cluster
@@ -98,6 +99,7 @@ def request_maintenance_close(
     if files.expected.incarnation != expected.resource.incarnation or expected.state != "OPEN":
         raise ValueError("Close requires the approved OPEN resource")
     with files.lock("operator", digest):
+        verify_maintenance_cas(expected.resource.cas)
         with engine.begin() as c:
             if _read_operator(c, expected) != expected:
                 raise ValueError("OPEN maintenance observation changed")
@@ -113,12 +115,35 @@ def _database_drained(c: Connection, gate: GateSnapshot) -> bool:
                 SELECT oid FROM pg_catalog.pg_roles WHERE rolname IN (:app, 't18p_session')
                 UNION
                 SELECT m.member FROM pg_catalog.pg_auth_members m JOIN writers w ON m.roleid=w.oid
+            ), eligible_roles(oid) AS (
+                SELECT oid FROM pg_catalog.pg_roles
+                 WHERE rolcanlogin AND rolname NOT IN ('t18p_operator','ts_bootstrap_admin')
+                   AND has_database_privilege(oid, :oid, 'CONNECT')
+                UNION
+                SELECT m.roleid FROM pg_catalog.pg_auth_members m
+                JOIN eligible_roles r ON m.member=r.oid
             )
             SELECT (
                 SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN (:app, 't18p_session')
             ) = 2
             AND NOT EXISTS (
                 SELECT 1 FROM pg_catalog.pg_roles r JOIN writers w USING (oid) WHERE rolcanlogin
+            )
+            AND NOT EXISTS (
+                SELECT 1 FROM eligible_roles r
+                JOIN pg_catalog.pg_roles login_role USING (oid)
+                WHERE login_role.rolsuper OR EXISTS (
+                    SELECT 1 FROM pg_catalog.pg_class rel
+                    JOIN pg_catalog.pg_namespace n ON n.oid=rel.relnamespace
+                    WHERE n.nspname NOT LIKE 'pg_%' AND n.nspname <> 'information_schema'
+                      AND (
+                          rel.relkind IN ('r','p','v','f')
+                          AND (has_table_privilege(r.oid,rel.oid,'INSERT,UPDATE,DELETE,TRUNCATE')
+                               OR has_any_column_privilege(r.oid,rel.oid,'INSERT,UPDATE'))
+                          OR rel.relkind='S'
+                          AND has_sequence_privilege(r.oid,rel.oid,'USAGE,UPDATE')
+                      )
+                )
             )
             AND NOT EXISTS (
                 SELECT 1 FROM pg_catalog.pg_stat_activity
@@ -158,6 +183,7 @@ def finish_maintenance_close(
                 raise ValueError("Maintenance database barrier is still busy")
             with files.lock("cas", digest):
                 snapshot = _read_operator(c, snapshot)
+                verify_maintenance_cas(snapshot.resource.cas)
                 root = snapshot.runtime_session.root_process_identity
                 if root is not None:
                     process = ProcessIdentity.model_validate(root.model_dump(exclude={"workers"}))

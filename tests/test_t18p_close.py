@@ -43,6 +43,7 @@ def test_close_commits_while_both_drain_barriers_are_held(
     connection.scalar.side_effect = claim_barrier
     connection.commit.side_effect = lambda: trace.append("commit")
     monkeypatch.setattr(maintenance_close, "_read_operator", Mock(return_value=closing))
+    monkeypatch.setattr(maintenance_close, "verify_maintenance_cas", Mock())
     monkeypatch.setattr(maintenance_close, "windows_processes_ended", Mock(return_value=True))
     monkeypatch.setattr(maintenance_close, "_database_drained", Mock(return_value=drained))
     advance = Mock(return_value=closed)
