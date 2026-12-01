@@ -1,4 +1,4 @@
-"""Connect the T18 maintenance session to the bounded TEST evidence command."""
+"""Admit the explicitly connected TEST owners to a T18 maintenance session."""
 
 import os
 import subprocess
@@ -61,7 +61,9 @@ def _checkout_identity() -> tuple[str, str]:
     return git("rev-parse", "--verify", "HEAD"), git("rev-parse", "--verify", "HEAD^{tree}")
 
 
-def verify_evidence_profile(profile: EvidenceMaintenanceProfile, settings: Settings) -> None:
+def _verify_owner_profile(
+    profile: EvidenceMaintenanceProfile, settings: Settings, definition: str, operation: str
+) -> None:
     resource = profile.resource
     if (
         settings.environment.value != "TEST"
@@ -86,11 +88,15 @@ def verify_evidence_profile(profile: EvidenceMaintenanceProfile, settings: Setti
             for name in CatalogCoverage.model_fields
         )
         or not any(
-            item.definition == DEFINITION and item.operation == OPERATION
+            item.definition == definition and item.operation == operation
             for item in release.workflows
         )
     ):
-        raise ValueError("Maintenance release does not admit the tested evidence command")
+        raise ValueError("Maintenance release does not admit the tested owner operation")
+
+
+def verify_evidence_profile(profile: EvidenceMaintenanceProfile, settings: Settings) -> None:
+    _verify_owner_profile(profile, settings, DEFINITION, OPERATION)
 
 
 @contextmanager
@@ -120,6 +126,28 @@ def run_managed_evidence[T](
     run: Callable[[ActiveSession, MaintenanceFiles], T],
 ) -> T:
     verify_evidence_profile(profile, settings)
+    return _run_managed(engine, secrets, profile, run)
+
+
+def run_managed_owner[T](
+    engine: Engine,
+    settings: Settings,
+    secrets: SecretProvider,
+    profile: EvidenceMaintenanceProfile,
+    definition: str,
+    operation: str,
+    run: Callable[[ActiveSession, MaintenanceFiles], T],
+) -> T:
+    _verify_owner_profile(profile, settings, definition, operation)
+    return _run_managed(engine, secrets, profile, run)
+
+
+def _run_managed[T](
+    engine: Engine,
+    secrets: SecretProvider,
+    profile: EvidenceMaintenanceProfile,
+    run: Callable[[ActiveSession, MaintenanceFiles], T],
+) -> T:
     verify_maintenance_cas(profile.resource.cas)
     with engine.connect() as connection:
         identity = connection.execute(
@@ -133,7 +161,7 @@ def run_managed_evidence[T](
         ).one()
         app_role = profile.resource.database.app_role
         if tuple(identity) != (app_role, app_role, True):
-            raise ValueError("Managed evidence APP has an unverified login or role membership")
+            raise ValueError("Managed APP has an unverified login or role membership")
         verify_maintenance_cluster(connection, profile.resource.cluster)
     files = MaintenanceFiles(Path(profile.control_root), profile.control_identity)
     drained_nonce: str | None = None
@@ -157,7 +185,7 @@ def run_managed_evidence[T](
                 # All command transactions and CAS writes are synchronous and scoped.
                 # Close idle APP connections before recording the session's clean end.
                 if not isinstance(engine.pool, QueuePool) or engine.pool.checkedout():
-                    raise ValueError("Managed evidence APP connections have not drained")
+                    raise ValueError("Managed APP connections have not drained")
                 engine.dispose()
                 drained_nonce = session.nonce
                 return result

@@ -260,3 +260,21 @@ P0b 按用户本轮直接授权开工。仅使用当前普通 Windows 用户及�
 保留 R1 对 7b833e1 的 Standards / Spec REVISE。主缺口为普通加锁可按同名重建已丢失或被替换的固定锁。现将排他初始化与普通使用分开，身份记录封存三把固定锁的文件身份。常规加锁只开放已存在的文件，核身份、实际句柄和根，以及原身份记录的摘要。固定锁丢失时保持缺失，换成另一普通文件时拒绝。回执也绑定同一原身份记录。该摘要必须来自维护流程已可信登记的创建回执，文件原语本身不签发 DB 或业务授权。
 
 补测可展开的 KeyboardInterrupt 保留原错并清理临时文件。进程硬杀发生在硬链接发布和临时别名清理之间仍可能留双链接，回读拒绝，交给后续明确对账。测试直接启动实际基底解释器并核实自有 worker PID，超时只处理这条已启动的进程。第四轮实跑 103 passed、1 skipped，临时根仍在验证为空后删除。累计记录内容按每轮 8 KiB 上限和固定次数保守不超过 160 KiB，未用系统硬配额。Ruff、格式、mypy 通过，待增量独审闭合。
+
+## 14. 写入口纳管清单与验收矩阵
+
+盘点基线为 T18 `8037be54`，另对照当前合入的 T20／T22、T21 候选 `56570919` 和 T24 候选 `8d68325`。不同分支的接线保持各自归属，最终验收使用实际合流提交。表中“未接线”表示维护资源继续拒绝该入口。常规独立 TEST／DEV 路径保留原身份及用途。
+
+| 业务边界 | 写入口及实际写点 | 纳管分工和验收证据 |
+| --- | --- | --- |
+| Evidence／原始工件 | `evidence-submit`、`evidence-resume`；原始字节和可得性基准入 CAS，证据版本与 T02 状态入库 | 已有合成切片。复核 CAS 全阶段和同事务许可，崩溃、恢复、错资源及无许可反例 |
+| Portfolio Genesis | `portfolio-genesis`、`portfolio-resume`；T02 事务写初始 Ledger、状态与发布；不写 CAS | 首个本轮常规接线包。验证仅恢复该次运行，原登记、首次推进与重复推进受门，status／rebuild 保持只读 |
+| Portfolio Ledger／成交交付 | `portfolio-accounting*`、`fill-delivery*`；Accounting 与交付状态各归其 Owner，交付 intake／advance 带独立事务 | 未接线。对每个写事务注入许可，复核 T24 条件式守卫、迟到挂起与原回执，禁止从未登记事务写业务事实 |
+| 批准、执行、成交 | `approval-*`、`execution-*`；审批显示和 opening 输入可写 CAS，人工处置、授权、执行与成交各写自己的事实 | 未接线。逐项区分 status 与有副作用的恢复、处置、撤回，在真实物理根核对 CAS 归属 |
+| 行情、财务、模型及研究 | `market-*`、`financial-*`、`model-*`、`research-*`、`thesis-*`、`valuation-*`、`decision-*`、`pcr-*`；Owner 内 Governance 和各 CAS 写点 | 未接线。先按实际构造和事务绑定 CAS，再开入口；不为本轮启用外部数据或模型写入口 |
+| 重评、监控及复盘产品接线 | `portfolio-planning`、`reevaluation-*`，合入后的 Monitoring／Learning 以及候选中的 Scheduler／Replay | 以各独立产品分支为准。T18 只纳管已冻结 Owner，跨候选不替代最终合流验收。Replay 专用角色不得借用 T18 APP |
+| 基础设施写入 | workflow 入口和 T02 事务、health 临时 probe、迁移、备份与恢复 | 普通受管资源的 health 未取得 DB 准入时不得创建文件；迁移和恢复使用已审批的独立运维窗口及真实闭门回执 |
+
+资源闭集为获准 T18 loopback 专用 TEST 源 `63371`、阶段门通过后的洁净目标 `63372`、各自的 CAS 根与其外部运维控制根。准入核对实际 PostgreSQL 数据目录、系统标识、DB OID、Windows 根进程 SID／创建时间、托管写进程、固定代码/树及原读回证据。写角色按 APP `ts_test`、会话记录 `t18p_session`、运维 `t18p_operator` 和 NOLOGIN 门所有者分权；`t18p_observer` 只读。provision 凭据仅在预期运维阶段使用。每一个环境、入口或额外可写授权均须有确切映射。
+
+统一验收顺序为组合与资源核对、实际许可正反向、关闭并排空、独立验原件及身份、一次性签发消费、重放与异常恢复、数据库及 CAS 的完整性证据。占用锁、未排空状态、偏离候选、无独立原件或结果未知时，应在各自边界拒绝并保留事实。拒绝测试和合法 OPEN 分别取证。P3 核对 Learning 输入 `content_key` 与同一行 `content_hash`；`0025` 探针及 `0026` 实际合流恢复按各自资源和证据记录。

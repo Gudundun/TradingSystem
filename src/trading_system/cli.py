@@ -122,8 +122,13 @@ def main() -> int:
     parser.add_argument("--pg-bin")
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
-    if args.maintenance_profile and args.command not in {"evidence-submit", "evidence-resume"}:
-        parser.error("Only evidence-submit and evidence-resume support T18 maintenance admission")
+    if args.maintenance_profile and args.command not in {
+        "evidence-submit",
+        "evidence-resume",
+        "portfolio-genesis",
+        "portfolio-resume",
+    }:
+        parser.error("This command does not support T18 maintenance admission")
     if args.command.startswith("reevaluation-"):
         from trading_system.reevaluation_cli import reevaluation_command
 
