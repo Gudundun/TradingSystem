@@ -382,39 +382,65 @@ class FillDeliveryStore:
                         result["current_company_action"] = "UNKNOWN"
             return result
 
-    def advance(self, delivery_id: str, now: datetime) -> dict[str, Any]:
-        if now.tzinfo is None or now.utcoffset() is None:
-            raise ValueError("Explicit timezone-aware recovery time required")
-        # No delivery/Owner lock crosses the workflow transaction boundary.
-        with self.engine.begin() as c:
-            value = self._load(c, delivery_id)
-            holds_enabled = self._holds_enabled(c)
-            hold = self._hold(c, value) if holds_enabled else None
-            acknowledged = holds_enabled and self._ack_record(c, delivery_id) is not None
-            existing = c.scalar(
-                text("SELECT id FROM workflow.runs WHERE intake_key=:key"),
-                {"key": value["intake_key"]},
-            )
-        if hold is not None or acknowledged:
-            self._reconcile_hold(delivery_id, now)
-            return self.status(delivery_id)
-        if holds_enabled:
-            receipt_state = self._reconcile_hold(delivery_id, now, acknowledge=existing is None)
-            if receipt_state == "HELD" or (existing is None and receipt_state == "ACKED"):
-                return self.status(delivery_id)
-        elif existing is None and self._ack(delivery_id, now):
-            return self.status(delivery_id)
-        # Re-admission is an exact content check, including on recovery. An
-        # existing workflow must finish its original completion even when its
-        # economic commit survived and the ack could already be reconstructed.
-        run = self.runtime.admit_operation(
-            value["intake_key"],
+    def _prepare_guarded_run(
+        self, c: Connection, value: dict[str, Any], now: datetime
+    ) -> str | None:
+        # Serialize the absence check and admission of this technical run before
+        # entering the Portfolio fence. A stale no-run read cannot issue an ACK.
+        intake_key = value["intake_key"]
+        self.runtime.lock_intake(c, intake_key)
+        existing = c.scalar(
+            text("SELECT id FROM workflow.runs WHERE intake_key=:key"), {"key": intake_key}
+        )
+        if (
+            self._hold(c, value) is not None
+            or self._ack_record(c, value["delivery_id"]) is not None
+        ):
+            self._reconcile_hold_in(c, value, now)
+            return None
+        receipt_state = self._reconcile_hold_in(c, value, now, acknowledge=existing is None)
+        if receipt_state in {"HELD", "ACKED"}:
+            return None
+        return self.runtime.admit_operation(
+            intake_key,
             DEFINITION,
             OPERATION,
             value["command"],
             ExecutionPolicy(**value["policy"]),
             now,
+            transaction=c,
         )
+
+    def advance(self, delivery_id: str, now: datetime) -> dict[str, Any]:
+        if now.tzinfo is None or now.utcoffset() is None:
+            raise ValueError("Explicit timezone-aware recovery time required")
+        with self.engine.begin() as c:
+            holds_enabled = self._holds_enabled(c)
+            if holds_enabled:
+                self._lock(c, delivery_id)
+            value = self._load(c, delivery_id)
+            if holds_enabled:
+                run = self._prepare_guarded_run(c, value, now)
+            else:
+                existing = c.scalar(
+                    text("SELECT id FROM workflow.runs WHERE intake_key=:key"),
+                    {"key": value["intake_key"]},
+                )
+                run = None
+        if holds_enabled:
+            if run is None:
+                return self.status(delivery_id)
+        else:
+            if existing is None and self._ack(delivery_id, now):
+                return self.status(delivery_id)
+            run = self.runtime.admit_operation(
+                value["intake_key"],
+                DEFINITION,
+                OPERATION,
+                value["command"],
+                ExecutionPolicy(**value["policy"]),
+                now,
+            )
         self.runtime.recover(now, run_id=run)
         claim = self.runtime.claim(run, now)
         if claim is not None:

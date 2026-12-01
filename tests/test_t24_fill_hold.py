@@ -126,24 +126,33 @@ def test_original_receipt_preflight_defers_ack_until_existing_run_is_complete(
 ) -> None:
     connection, engine = Mock(), Mock()
     engine.begin.return_value = nullcontext(connection)
-    connection.scalar.return_value = "existing"
     accounting = Mock()
     runtime = Mock(environment="TEST", engine=engine)
     runtime.definitions = {"portfolio.accounting@1"}
     runtime.capabilities = {"portfolio.accounting": accounting}
     runtime.admit_operation.return_value = "existing"
     runtime.recover.side_effect = RuntimeError("response lost before technical completion")
+    run_in_db: str | None = None
+
+    def published_by_other_worker(*_: object) -> None:
+        nonlocal run_in_db
+        run_in_db = "existing"
+
+    runtime.lock_intake.side_effect = published_by_other_worker
+    connection.scalar.side_effect = lambda *_: run_in_db
     store = FillDeliveryStore(engine, "TEST", Mock(), accounting, runtime)
+    monkeypatch.setattr(store, "_lock", Mock())
     monkeypatch.setattr(store, "_load", Mock(return_value=BINDING))
     monkeypatch.setattr(store, "_holds_enabled", Mock(return_value=True))
     monkeypatch.setattr(store, "_hold", Mock(return_value=None))
     monkeypatch.setattr(store, "_ack_record", Mock(return_value=None))
     reconcile = Mock(return_value="RECEIPT_VERIFIED")
-    monkeypatch.setattr(store, "_reconcile_hold", reconcile)
+    monkeypatch.setattr(store, "_reconcile_hold_in", reconcile)
 
     with pytest.raises(RuntimeError, match="response lost"):
         store.advance("delivery", NOW)
-    reconcile.assert_called_once_with("delivery", NOW, acknowledge=False)
+    reconcile.assert_called_once_with(connection, BINDING, NOW, acknowledge=False)
+    assert runtime.admit_operation.call_args.kwargs["transaction"] is connection
     runtime.recover.assert_called_once_with(NOW, run_id="existing")
 
     runtime.reset_mock(side_effect=True)

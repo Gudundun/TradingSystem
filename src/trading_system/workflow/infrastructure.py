@@ -6,6 +6,7 @@ No external effect is inferred absent.
 """
 
 import json
+from contextlib import nullcontext
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -113,6 +114,7 @@ class PostgresRuntime:
         now: datetime,
         *,
         admission: AdmissionFreeze | None = None,
+        transaction: Connection | None = None,
     ) -> str:
         if (
             not intake_key
@@ -145,7 +147,20 @@ class PostgresRuntime:
             "definition": definition,
             "inputs": inputs,
         }
-        return self._admit(intake_key, specification, policy, now, (operation,), admission)
+        return self._admit(
+            intake_key, specification, policy, now, (operation,), admission, transaction
+        )
+
+    def lock_intake(self, c: Connection, intake_key: str) -> None:
+        if c.engine is not self.engine or not c.in_transaction():
+            raise ValueError("Intake fencing requires the exact active runtime transaction")
+        driver = c.connection.driver_connection
+        if driver is None or driver.autocommit is not False:
+            raise ValueError("Intake fencing requires a real PostgreSQL transaction")
+        c.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 7))"),
+            {"key": intake_key},
+        )
 
     def _admit(
         self,
@@ -155,6 +170,7 @@ class PostgresRuntime:
         now: datetime,
         operations: tuple[str, ...],
         admission: AdmissionFreeze | None = None,
+        transaction: Connection | None = None,
     ) -> str:
         # Monitoring identities are a closed causal namespace. Even a runtime
         # composed only with the ordinary Decision Owner cannot preempt them.
@@ -168,14 +184,11 @@ class PostgresRuntime:
         if (operations == (REPLAY_OPERATION,)) != self.replay_only:
             raise ValueError("Replay intake requires its isolated runtime")
         run_id = str(uuid4())
-        with self.engine.begin() as c:
+        with self.engine.begin() if transaction is None else nullcontext(transaction) as c:
             # Serialize duplicate intake before resolving any mutable owner head.
             # Every admission follows intake -> owner locks; activation takes no
             # workflow locks. Repeated intake preserves its original frozen world.
-            c.execute(
-                text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 7))"),
-                {"key": intake_key},
-            )
+            self.lock_intake(c, intake_key)
             old = (
                 c.execute(
                     text("SELECT * FROM workflow.runs WHERE intake_key=:key"), {"key": intake_key}
