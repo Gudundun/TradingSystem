@@ -368,6 +368,64 @@ def test_owner_economic_writes_recheck_published_company_actions(
         )
 
 
+def test_held_delivery_recovers_the_manual_original_receipt(
+    existing_research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    research = existing_research
+    h = Chain(research, monkeypatch, "AUTO")
+    with research.engine.begin() as c:
+        if c.scalar(text("SELECT to_regclass('platform.fill_delivery_holds')")) is None:
+            for statement in CREATE_HOLDS:
+                c.execute(text(statement))
+    h.new_plan(0, 0)
+    h.approve()
+    fill_result = h.buy()
+    runtime = PostgresRuntime(
+        research.engine,
+        "TEST",
+        definitions=frozenset({ACCOUNTING_DEFINITION}),
+        capabilities={ACCOUNTING_OPERATION: h.accounting},
+    )
+    delivery = FillDeliveryStore(research.engine, "TEST", h.fills, h.accounting, runtime)
+    budget = ExecutionPolicy(3, 600, 30, 0)
+    now = research.clock.now()
+    delivery_id = delivery.intake(fill_result["completion_id"], budget, now)
+    binding = delivery.status(delivery_id)["binding"]
+    technical_run = runtime.admit_operation(
+        binding["intake_key"],
+        ACCOUNTING_DEFINITION,
+        ACCOUNTING_OPERATION,
+        binding["command"],
+        budget,
+        now,
+    )
+    assert runtime.claim(technical_run, now) is not None
+
+    manual = h.book(fill_result, 0)
+    assert manual["workflow_run_id"] != technical_run
+    assert manual["command_ref"]["object_id"] != binding["command"]["command_id"]
+    with monkeypatch.context() as patch:
+        patch.setattr(
+            h.accounting,
+            "reconcile_fill",
+            Mock(side_effect=ValueError("SYNTHETIC original receipt temporarily unreadable")),
+        )
+        held = delivery.advance(delivery_id, now)
+    assert held["state"] == "HELD"
+    assert held["hold"]["disposition"] == "HOLD_UNKNOWN"
+    assert held["receipt"] is None
+    before = runtime.status(technical_run)
+
+    resumed = delivery.advance(delivery_id, now)
+    assert resumed["state"] == "ACKED"
+    assert resumed["receipt"] == manual
+    assert resumed["hold"] == held["hold"]
+    assert delivery.advance(delivery_id, now) == resumed
+    assert runtime.status(technical_run) == before
+    with research.engine.begin() as c:
+        assert len(h.pcr.portfolio.corporate_action_ledger(c, h.identity)) == 2
+
+
 def test_fill_resamples_authorization_time_after_company_action_guard(
     existing_research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
 ) -> None:
