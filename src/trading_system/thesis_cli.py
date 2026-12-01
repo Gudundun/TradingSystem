@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from threading import Event
@@ -75,6 +76,11 @@ def build_plan_store(
             text("""SELECT to_regclass('de.t24_corporate_action_publications'),
                            to_regclass('platform.fill_delivery_holds')""")
         ).one()
+    profile = os.getenv("TS_T24_COMPANY_ACTION_PROFILE")
+    if profile not in {None, "t24.company-actions@1"}:
+        raise ValueError("Unknown SYNTHETIC TEST company-action profile")
+    if profile is not None and (facts is None or holds is None):
+        raise ValueError("Required SYNTHETIC TEST company-action schema is missing")
     if (facts is None) != (holds is None):
         raise ValueError("Incomplete SYNTHETIC TEST company-action schema")
     guard = (

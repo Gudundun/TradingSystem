@@ -354,7 +354,6 @@ def _install_fake_composition(monkeypatch: pytest.MonkeyPatch, store: Any) -> An
     for name in (
         "LocalCAS",
         "MarketCapability",
-        "build_plan_store",
         "ApprovalStore",
         "ApprovalPolicyStore",
         "FillStore",
@@ -365,6 +364,9 @@ def _install_fake_composition(monkeypatch: pytest.MonkeyPatch, store: Any) -> An
         "PostgresRuntime",
     ):
         monkeypatch.setattr(fill_delivery_cli, name, lambda *_, **__: object())
+    monkeypatch.setattr(
+        fill_delivery_cli, "build_plan_store", lambda *_: MagicMock(corporate_actions=None)
+    )
     monkeypatch.setattr(fill_delivery_cli, "FillDeliveryStore", lambda *_: store)
     return engine
 

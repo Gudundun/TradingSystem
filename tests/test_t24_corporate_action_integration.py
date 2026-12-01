@@ -324,19 +324,24 @@ def test_owner_economic_writes_recheck_published_company_actions(
     def unavailable(*_: object) -> None:
         raise ValueError("SYNTHETIC receipt evidence unavailable")
 
-    publish = runtime.publish
+    publish = runtime.publish_in
     with monkeypatch.context() as patch:
         if not receipt_readable:
 
-            def fail_read_after_block(claim: Claim, observed_at: datetime) -> str:
+            def fail_read_after_block(c: Connection, claim: Claim, observed_at: datetime) -> str:
                 try:
-                    return publish(claim, observed_at)
+                    return publish(c, claim, observed_at)
                 except CorporateActionBlocked:
                     patch.setattr(h.accounting, "reconcile_fill", unavailable)
                     raise
 
-            patch.setattr(runtime, "publish", fail_read_after_block)
-        held = delivery.advance(late, now)
+            patch.setattr(runtime, "publish_in", fail_read_after_block)
+        with pytest.raises(RuntimeError, match="SYNTHETIC lost reply"):
+            patch.setattr(
+                delivery, "status", Mock(side_effect=RuntimeError("SYNTHETIC lost reply"))
+            )
+            delivery.advance(late, now)
+    held = delivery.status(late)
     assert held["state"] == "HELD"
     assert held["receipt"] is None
     assert held["hold"]["fill_ref"] == second["execution_ref"]

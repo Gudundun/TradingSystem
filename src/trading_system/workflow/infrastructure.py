@@ -626,24 +626,27 @@ class PostgresRuntime:
 
     def publish(self, claim: Claim, now: datetime) -> str:
         with self.engine.begin() as c:
-            self._run(c, claim.run_id)
-            now = self._time(c, now)
+            return self.publish_in(c, claim, now)
+
+    def publish_in(self, c: Connection, claim: Claim, now: datetime) -> str:
+        if c.engine is not self.engine or not c.in_transaction():
+            raise ValueError("Publication requires the exact active runtime transaction")
+        self._run(c, claim.run_id)
+        now = self._time(c, now)
+        self._fence(c, claim, now)
+        capability = self.capabilities.get(claim.operation)
+        if capability is not None:
+            request = _one(c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id)
+            inputs = request["specification"]["inputs"]
+            capability.validate(c, inputs)
+            result = capability.publish(c, inputs, claim, now)
+            # File work may consume the lease: recheck at the actual commit boundary.
             self._fence(c, claim, now)
-            capability = self.capabilities.get(claim.operation)
-            if capability is not None:
-                request = _one(
-                    c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id
-                )
-                inputs = request["specification"]["inputs"]
-                capability.validate(c, inputs)
-                result = capability.publish(c, inputs, claim, now)
-                # File work may consume the lease: recheck at the actual commit boundary.
-                self._fence(c, claim, now)
-                return result
-            value = test_operation.compute(claim.operation, claim.value)
-            return test_operation.publish(
-                c, claim.completion_id, claim.attempt_id, claim.operation, value, now
-            )
+            return result
+        value = test_operation.compute(claim.operation, claim.value)
+        return test_operation.publish(
+            c, claim.completion_id, claim.attempt_id, claim.operation, value, now
+        )
 
     def complete(self, claim: Claim, now: datetime) -> None:
         with self.engine.begin() as c:

@@ -1,0 +1,85 @@
+"""Pure transaction-boundary checks for the synthetic Hold adapter."""
+
+import json
+from contextlib import nullcontext
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from unittest.mock import Mock
+
+import pytest
+
+from trading_system.portfolio.application import CorporateActionBlocked
+from trading_system.workflow.fill_delivery.infrastructure import FillDeliveryStore
+
+NOW = datetime(2026, 11, 30, tzinfo=UTC)
+BINDING = {
+    "delivery_id": "delivery",
+    "event_id": "event",
+    "source": {"execution_ref": {"object_id": "fill", "version": "1"}},
+    "command": {},
+}
+
+
+def test_publication_rejection_retains_the_transaction_for_hold(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = Mock()
+    engine = Mock()
+    engine.begin.return_value = nullcontext(connection)
+    runtime = Mock(environment="TEST", engine=engine)
+    accounting = Mock()
+    runtime.definitions = {"portfolio.accounting@1"}
+    runtime.capabilities = {"portfolio.accounting": accounting}
+    store = FillDeliveryStore(engine, "TEST", Mock(), accounting, runtime)
+    monkeypatch.setattr(store, "_lock", Mock())
+    monkeypatch.setattr(store, "_load", Mock(return_value=BINDING))
+    monkeypatch.setattr(store, "_hold", Mock(return_value=None))
+    persist = Mock(return_value="HELD")
+    monkeypatch.setattr(store, "_reconcile_hold_in", persist)
+    claim = Mock()
+    runtime.publish_in.side_effect = CorporateActionBlocked("EVENT", "BOOK_FILL")
+
+    assert store._publish_or_hold(claim, NOW, "delivery") is False
+    engine.begin.assert_called_once()
+    runtime.publish_in.assert_called_once_with(connection, claim, NOW)
+    persist.assert_called_once_with(connection, BINDING, NOW, (claim, "EVENT"))
+    runtime.complete.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    ("receipt", "readable", "expected"),
+    [
+        ({"original": "receipt"}, True, "ACKED"),
+        (None, True, "PENDING"),
+        (None, False, "HELD"),
+    ],
+)
+def test_uncertain_original_receipt_is_persisted_before_admission(
+    monkeypatch: pytest.MonkeyPatch, receipt: dict[str, str] | None, readable: bool, expected: str
+) -> None:
+    engine = Mock()
+    runtime = Mock(environment="TEST", engine=engine)
+    accounting = Mock()
+    runtime.definitions = {"portfolio.accounting@1"}
+    runtime.capabilities = {"portfolio.accounting": accounting}
+    store = FillDeliveryStore(engine, "TEST", Mock(), accounting, runtime)
+    monkeypatch.setattr(store, "_hold", Mock(return_value=None))
+    monkeypatch.setattr(store, "_source", Mock())
+    ack = Mock()
+    monkeypatch.setattr(store, "_write_ack", ack)
+    connection = Mock()
+    connection.begin_nested.return_value = nullcontext(SimpleNamespace())
+    accounting.reconcile_fill.return_value = receipt
+    if not readable:
+        accounting.reconcile_fill.side_effect = ValueError("receipt integrity unknown")
+
+    assert store._reconcile_hold_in(connection, BINDING, NOW) == expected
+    accounting.fence_fill_receipt.assert_called_once_with(connection, BINDING["command"])
+    if expected == "HELD":
+        hold = json.loads(connection.execute.call_args.args[1]["content"])
+        assert hold["disposition"] == "HOLD_UNKNOWN"
+        assert hold["attempt_id"] is None
+        ack.assert_not_called()
+    else:
+        connection.execute.assert_not_called()
+        assert ack.called == (expected == "ACKED")

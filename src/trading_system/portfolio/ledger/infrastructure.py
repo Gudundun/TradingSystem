@@ -11,6 +11,7 @@ from sqlalchemy import Connection, Engine, text
 from trading_system.de.application import ExactRef
 from trading_system.execution.contracts import FillFactReader
 from trading_system.platform.cas import IntegrityError
+from trading_system.platform.fill_delivery_hold import fill_delivery_is_held
 from trading_system.platform.secrets import SecretRedactor
 from trading_system.portfolio.accounting import settlement
 from trading_system.portfolio.accounting_contracts import (
@@ -464,14 +465,7 @@ class AccountingStore:
             )
             if duplicate is not None and duplicate["run_id"] != cmd.portfolio_run_id:
                 raise WorkflowConflict("Fill already has another unique PortfolioRun owner")
-            if (
-                duplicate is None
-                and c.scalar(text("SELECT to_regclass('platform.fill_delivery_holds')")) is not None
-                and c.scalar(
-                    text("SELECT 1 FROM platform.fill_delivery_holds WHERE fill_id=:id"),
-                    {"id": cmd.fill_ref.object_id},
-                )
-            ):
+            if duplicate is None and fill_delivery_is_held(c, cmd.fill_ref.object_id):
                 raise CorporateActionBlocked("UNKNOWN", "BOOK_FILL")
             if (
                 duplicate is not None
@@ -751,6 +745,38 @@ class AccountingStore:
         self._resolve(c, command)
         return command.model_dump(mode="json")
 
+    def fence_fill_receipt(self, transaction: object, command: dict[str, Any]) -> None:
+        cmd = AccountingCommand.model_validate(command)
+        if cmd.kind != "BOOK_FILL" or cmd.fill_ref is None:
+            raise ValueError("Only exact BOOK_FILL receipt fencing is supported")
+        c = cast(Connection, transaction)
+        c.execute(
+            text("SELECT pg_advisory_xact_lock(hashtextextended(:id,23))"),
+            {"id": cmd.portfolio_run_id},
+        )
+
+    def review_held_fill(self, transaction: object, command: dict[str, Any]) -> str:
+        """Check current company-action facts without authorizing a new Ledger write."""
+        if self.corporate_actions is None:
+            return "UNKNOWN"
+        c = cast(Connection, transaction)
+        cmd = AccountingCommand.model_validate(command)
+        if cmd.kind != "BOOK_FILL" or cmd.fill_ref is None:
+            raise ValueError("Exact held BOOK_FILL required")
+        frozen = self._resolve(c, cmd)
+        fill = frozen["fill_result"]["fill"]
+        try:
+            self.corporate_actions.check(
+                c,
+                stage="BOOK_FILL",
+                portfolio_run_id=cmd.portfolio_run_id,
+                instrument_ref=ExactRef.model_validate(fill["instrument_ref"]),
+                calendar_ref=ExactRef.model_validate(fill["calendar_ref"]),
+            )
+        except CorporateActionBlocked as error:
+            return error.outcome
+        return "CLEAR_ON_CURRENT_LEDGER"
+
     def reconcile_fill(self, transaction: object, command: dict[str, Any]) -> dict[str, Any] | None:
         """Return verified economic authority, including a matching manual original command.
 
@@ -786,14 +812,23 @@ class AccountingStore:
             .mappings()
             .one_or_none()
         )
+        events = _events(c, cmd.portfolio_run_id)
+        if head is None or head != len(events) - 1:
+            raise IntegrityError("Portfolio head differs from immutable Ledger")
+        read_state(c, {"object_id": cmd.portfolio_run_id, "version": head})
         if receipt is None:
+            if any(
+                event.get("kind") == "FILL"
+                and event["fill_ref"]["object_id"] == cmd.fill_ref.object_id
+                for event in events
+            ):
+                raise IntegrityError("Original Fill Ledger entry lacks its receipt index")
             return None
         if (
             receipt["run_id"] != cmd.portfolio_run_id
             or receipt["fill_version"] != cmd.fill_ref.version
         ):
             raise IntegrityError("Global Fill receipt Run/version mismatch")
-        events = _events(c, cmd.portfolio_run_id)
         event = next((e for e in events if e["id"] == receipt["event_id"]), None)
         if event is None or (
             event["kind"] != "FILL"
@@ -820,7 +855,4 @@ class AccountingStore:
         ):
             if original[field] != command[field]:
                 raise IntegrityError("Original economic command binding mismatch")
-        if head != len(events) - 1:
-            raise IntegrityError("Portfolio head differs from immutable Ledger")
-        read_state(c, {"object_id": cmd.portfolio_run_id, "version": head})
         return self.result_in(c, event["command_id"])
