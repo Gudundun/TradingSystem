@@ -63,6 +63,7 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' A
         )
         AND original_verification::jsonb->>'contract'
             = 't18.personal-independent-release-verification@2'
+        AND original_verification::jsonb->>'gate_contract' = (gate).gate_contract
         AND original_verification::jsonb->>'operation_id' = (gate).operation_id::text
         AND original_verification::jsonb->>'release_hash' = (gate).to_release_hash
         AND original_verification::jsonb->'resource' = jsonb_build_object(
@@ -86,6 +87,9 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' A
     ) IS TRUE;
 $fn$;
 
+-- pg_locks proves backend ownership, not transaction scope. The controlled
+-- caller must reject existing ownership and acquire the transaction-scoped
+-- barrier on this exact connection before invoking either staged function.
 CREATE FUNCTION platform.maintenance_release_holds_database_barrier_v2(
     resource uuid
 ) RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $fn$

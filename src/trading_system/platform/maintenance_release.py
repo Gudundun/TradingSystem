@@ -54,6 +54,7 @@ class VerifiedRecoveryOriginal(MaintenanceValue):
 
 class IndependentReleaseOriginal(MaintenanceValue):
     contract: Literal["t18.personal-independent-release-verification@2"]
+    gate_contract: Literal["t18.personal-maintenance@2"]
     resource: ResourceIdentity
     operation_id: Nonce
     release_hash: Hash
@@ -98,6 +99,7 @@ def verify_release_original(
     )
     if not (
         original == result.original_bytes()
+        and result.gate_contract == gate.gate_contract
         and result.resource == gate.resource
         and result.operation_id == gate.operation_id
         and result.release_hash == release.manifest_hash

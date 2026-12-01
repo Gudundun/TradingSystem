@@ -17,6 +17,7 @@ from trading_system.platform.maintenance_release import (
 from trading_system.platform.release_manifest import (
     ReleaseContents,
     ReleaseManifest,
+    canonical_bytes,
     seal_release,
 )
 
@@ -35,6 +36,7 @@ def _manifests() -> tuple[ReleaseManifest, ReleaseManifest]:
 def _evidence(actual: ReleaseManifest, declared: ReleaseManifest) -> IndependentReleaseOriginal:
     return IndependentReleaseOriginal(
         contract="t18.personal-independent-release-verification@2",
+        gate_contract="t18.personal-maintenance@2",
         resource=actual.config_profile.resource,
         operation_id=actual.operation_id,
         release_hash=declared.manifest_hash,
@@ -191,3 +193,16 @@ def test_prepared_authorization_derives_sid_from_observed_checkout(
             expires_at=evidence.verified_at + timedelta(minutes=1),
         )
     observe.assert_called_once()
+
+
+@pytest.mark.parametrize("wrong_contract", [None, "t18.personal-maintenance@1"])
+def test_original_requires_explicit_current_gate_contract(wrong_contract: str | None) -> None:
+    declared, measured = _manifests()
+    raw = _evidence(measured, declared).model_dump(mode="json")
+    if wrong_contract is None:
+        del raw["gate_contract"]
+    else:
+        raw["gate_contract"] = wrong_contract
+    original = canonical_bytes(raw)
+    with pytest.raises(ValueError, match="gate_contract"):
+        verify_release_original(_ready(declared, original), declared, measured, original)
