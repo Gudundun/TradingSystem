@@ -2,6 +2,7 @@
 
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
+from unittest.mock import Mock
 
 import pytest
 
@@ -11,6 +12,15 @@ from trading_system.platform.maintenance_observer import observe_maintenance_rel
 from trading_system.platform.maintenance_release import ReleaseAuthorization
 
 NOW = datetime(2026, 12, 1, 4, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def physical_probe(monkeypatch: pytest.MonkeyPatch) -> Mock:
+    probe = Mock()
+    monkeypatch.setattr(
+        "trading_system.platform.maintenance_observer.verify_maintenance_cluster", probe
+    )
+    return probe
 
 
 def _authorization() -> ReleaseAuthorization:
@@ -52,11 +62,14 @@ def _history(harness: Harness, authorization: ReleaseAuthorization) -> None:
         row["event_seq"] = seq
 
 
-def test_release_readback_recovers_exact_original_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_release_readback_recovers_exact_original_receipt(
+    monkeypatch: pytest.MonkeyPatch, physical_probe: Mock
+) -> None:
     harness = Harness(monkeypatch)
     authorization = _authorization()
     _history(harness, authorization)
     first = observe_maintenance_release(harness.connection, authorization)
+    physical_probe.assert_called_once_with(harness.connection, authorization.resource.cluster)
     assert first is not None
     assert first.authorization == authorization
     assert first.authorization_event_hash == harness.rows[4]["event_hash"]
@@ -105,3 +118,22 @@ def test_readback_rejects_a_different_original(monkeypatch: pytest.MonkeyPatch) 
     altered = authorization.model_copy(update={"expires_at": NOW + timedelta(minutes=2)})
     with pytest.raises(ValueError, match="original authorization"):
         observe_maintenance_release(harness.connection, altered)
+
+
+def test_release_readback_rejects_an_unbound_live_cluster(
+    monkeypatch: pytest.MonkeyPatch, physical_probe: Mock
+) -> None:
+    harness = Harness(monkeypatch)
+    authorization = _authorization()
+    _history(harness, authorization)
+    physical_probe.side_effect = ValueError("live cluster identity differs")
+    with pytest.raises(ValueError, match="live cluster"):
+        observe_maintenance_release(harness.connection, authorization)
+    assert not any("platform.maintenance_events" in sql for sql in harness.statements)
+
+
+def test_release_authorization_requires_the_exact_ipv4_endpoint() -> None:
+    original = _authorization().model_dump()
+    original["resource"]["cluster"]["host"] = "::1"
+    with pytest.raises(ValueError, match="IPv4 TEST endpoint"):
+        ReleaseAuthorization.model_validate(original)

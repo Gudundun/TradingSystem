@@ -22,6 +22,7 @@ from trading_system.platform.maintenance_lifecycle import (
     StartupEvidence,
     run_maintenance_session,
 )
+from trading_system.platform.maintenance_physical import verify_maintenance_cluster
 from trading_system.platform.maintenance_release import (
     ReleaseAuthorization,
     ReleaseReceipt,
@@ -159,6 +160,7 @@ def observe_maintenance_release(
 ) -> ReleaseReceipt | None:
     """Read an original receipt without reopening the gate or retrying a mutation."""
     with _observer_snapshot(connection, authorization.resource):
+        verify_maintenance_cluster(connection, authorization.resource.cluster)
         _, events = _read_history(connection, authorization.resource)
         return release_receipt(events, authorization)
 

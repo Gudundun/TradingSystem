@@ -18,12 +18,18 @@ BEGIN
             RAISE EXCEPTION 'maintenance OPEN requires controlled release'
                 USING ERRCODE = '42501';
         END IF;
-    ELSIF (
-        NEW.event_kind = 'RELEASE_AUTHORIZED'
-        OR (NEW.event_kind = 'STATE_TRANSITION' AND NEW.to_state = 'OPEN')
-    ) AND current_user <> 't18p_gate_owner' THEN
-        RAISE EXCEPTION 'maintenance release history requires controlled release'
-            USING ERRCODE = '42501';
+    ELSIF NEW.event_kind = 'RELEASE_AUTHORIZED'
+        OR (NEW.event_kind = 'STATE_TRANSITION' AND NEW.to_state = 'OPEN') THEN
+        IF current_user <> 't18p_gate_owner' THEN
+            RAISE EXCEPTION 'maintenance release history requires controlled release'
+                USING ERRCODE = '42501';
+        END IF;
+        -- This trigger follows maintenance_hash_event. Use the actual clock
+        -- after the gate lock and hash the final row without touching history.
+        NEW.recorded_at := clock_timestamp();
+        NEW.event_hash := encode(sha256(convert_to(
+            (to_jsonb(NEW) - 'event_hash')::text, 'UTF8'
+        )), 'hex');
     END IF;
     RETURN NEW;
 END;
@@ -32,7 +38,7 @@ $fn$;
 CREATE TRIGGER maintenance_enforce_release_owner
     BEFORE UPDATE ON platform.maintenance_gate FOR EACH ROW
     EXECUTE FUNCTION platform.maintenance_require_release_owner_v2();
-CREATE TRIGGER maintenance_enforce_release_owner
+CREATE TRIGGER maintenance_release_record_authority
     BEFORE INSERT ON platform.maintenance_events FOR EACH ROW
     EXECUTE FUNCTION platform.maintenance_require_release_owner_v2();
 
@@ -52,6 +58,7 @@ DECLARE
     expires_at timestamptz := (authorization->>'expires_at')::timestamptz;
     used_at timestamptz;
     used_hash text;
+    recorded_at timestamptz;
 BEGIN
     IF session_user <> 't18p_operator' OR current_user <> 't18p_gate_owner'
        OR current_database() <> 'ai_investment_test'
@@ -77,7 +84,7 @@ BEGIN
         AND gate.database_identity->>'name' = current_database()
         AND gate.database_identity->>'oid' = (SELECT oid::text FROM pg_database
                                               WHERE datname = current_database())
-        AND gate.cluster_identity->>'host' IN ('127.0.0.1', 'localhost')
+        AND gate.cluster_identity->>'host' = '127.0.0.1'
         AND gate.cluster_identity->>'port' = inet_server_port()::text
         AND gate.cluster_identity->>'system_identifier' = (
             SELECT control.system_identifier::text FROM pg_control_system() AS control
@@ -106,7 +113,6 @@ BEGIN
         AND issuance.evidence_sha256 = gate.last_verified_hash
         AND issuance.log_sha256 = original_hash
         AND issuance.actor = verified_principal
-        AND issuance.recorded_at <= statement_timestamp()
         AND isfinite(expires_at)
         AND (SELECT count(*) = 2 FROM pg_roles
               WHERE rolname IN ('ts_test', 't18p_session') AND rolcanlogin)
@@ -115,7 +121,7 @@ BEGIN
     END IF;
 
     used_at := clock_timestamp();
-    IF used_at < statement_timestamp() OR used_at >= expires_at THEN
+    IF used_at < greatest(statement_timestamp(), issuance.recorded_at) OR used_at >= expires_at THEN
         RAISE EXCEPTION 'maintenance release authorization expired or clock regressed'
             USING ERRCODE = '55000';
     END IF;
@@ -132,7 +138,11 @@ BEGIN
         'READY_TO_RELEASE', 'OPEN', gate.epoch, gate.epoch + 1, gate.resource_incarnation,
         gate.to_release_hash, gate.last_verified_hash, original_hash, 'APPLIED',
         verified_principal, 'explicit release'
-    ) RETURNING event_hash INTO used_hash;
+    ) RETURNING event_hash, maintenance_events.recorded_at INTO used_hash, recorded_at;
+    IF recorded_at < used_at OR recorded_at >= expires_at THEN
+        RAISE EXCEPTION 'maintenance release authorization expired or clock regressed'
+            USING ERRCODE = '55000';
+    END IF;
     RETURN used_hash;
 END;
 $fn$;
@@ -142,3 +152,6 @@ ALTER FUNCTION platform.maintenance_consume_release_v2(text, text) OWNER TO t18p
 REVOKE ALL ON FUNCTION platform.maintenance_require_release_owner_v2(),
     platform.maintenance_consume_release_v2(text, text)
     FROM PUBLIC, ts_test, t18p_session, t18p_observer, t18p_operator;
+
+-- Narrow read-only proof for the approved observer; consumption remains unavailable.
+GRANT EXECUTE ON FUNCTION platform.maintenance_cluster_identity_v2() TO t18p_observer;

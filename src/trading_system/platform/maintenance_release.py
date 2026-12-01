@@ -3,7 +3,9 @@
 from collections.abc import Mapping, Sequence
 from datetime import datetime
 from hashlib import sha256
-from typing import Literal
+from typing import Literal, Self
+
+from pydantic import model_validator
 
 from trading_system.platform.maintenance_contracts import (
     Epoch,
@@ -27,6 +29,12 @@ class ReleaseAuthorization(MaintenanceValue):
     verification_hash: Hash
     principal: Identifier
     expires_at: Timestamp
+
+    @model_validator(mode="after")
+    def require_ipv4_loopback(self) -> Self:
+        if self.resource.cluster.host != "127.0.0.1":
+            raise ValueError("Release authorization requires the dedicated IPv4 TEST endpoint")
+        return self
 
     def original_bytes(self) -> bytes:
         return canonical_bytes(self.model_dump(mode="json"))
