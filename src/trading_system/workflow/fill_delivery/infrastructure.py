@@ -254,7 +254,7 @@ class FillDeliveryStore:
             raise IntegrityError("Company-action hold binding mismatch")
         return content
 
-    def _reconcile_hold(self, delivery_id: str, now: datetime, *, acknowledge: bool = True) -> str:
+    def _reconcile_hold(self, delivery_id: str, now: datetime, *, acknowledge: bool) -> str:
         with self.engine.begin() as c:
             self._lock(c, delivery_id)
             return self._reconcile_hold_in(
@@ -268,7 +268,8 @@ class FillDeliveryStore:
         now: datetime,
         blocked: tuple[Claim, CorporateActionBlocked] | None = None,
         *,
-        acknowledge: bool = True,
+        acknowledge: bool,
+        alternate_to_run: str | None = None,
     ) -> str:
         old = self._hold(c, value)
         self.accounting.fence_fill_receipt(c, value["command"])
@@ -280,7 +281,9 @@ class FillDeliveryStore:
             disposition = "HOLD_UNKNOWN"
         else:
             if receipt is not None:
-                if not acknowledge:
+                if not acknowledge and (
+                    alternate_to_run is None or receipt["workflow_run_id"] == alternate_to_run
+                ):
                     return "RECEIPT_VERIFIED"
                 self._write_ack(c, value, receipt, now)
                 return "ACKED"
@@ -320,8 +323,8 @@ class FillDeliveryStore:
         with self.engine.begin() as c:
             self._lock(c, delivery_id)
             value = self._load(c, delivery_id)
-            if self._hold(c, value) is not None:
-                self._reconcile_hold_in(c, value, now)
+            if self._hold(c, value) is not None or self._ack_record(c, delivery_id) is not None:
+                self._reconcile_hold_in(c, value, now, acknowledge=False)
                 return False
             try:
                 self.runtime.publish_in(c, claim, now)
@@ -330,7 +333,7 @@ class FillDeliveryStore:
                     raise
                 # The guard raises before any economic write. Keep its transaction
                 # fences until the hold or verified original receipt commits.
-                self._reconcile_hold_in(c, value, now, (claim, error))
+                self._reconcile_hold_in(c, value, now, (claim, error), acknowledge=False)
                 return False
             return True
 
@@ -396,7 +399,11 @@ class FillDeliveryStore:
             self._hold(c, value) is not None
             or self._ack_record(c, value["delivery_id"]) is not None
         )
-        receipt_state = self._reconcile_hold_in(c, value, now, acknowledge=existing is None)
+        # An exact Owner receipt from another run settles the delivery without
+        # claiming this run or representing it as technically completed.
+        receipt_state = self._reconcile_hold_in(
+            c, value, now, acknowledge=existing is None, alternate_to_run=existing
+        )
         if receipt_state in {"HELD", "ACKED"}:
             return None, reconcile_only
         if reconcile_only and receipt_state != "RECEIPT_VERIFIED":
