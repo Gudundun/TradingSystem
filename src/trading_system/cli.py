@@ -366,7 +366,8 @@ def evidence_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
                         if runtime.tick(run_id, clock.now(), Event()) is None:
                             break
                     else:
-                        store.recover(clock.now(), run_id=run_id)
+                        if store.recover(clock.now(), run_id=run_id):
+                            raise ValueError("Managed evidence reconciliation remains blocked")
                         claim = store.claim(run_id, clock.now())
                         runtime.active_claim = claim
                         if claim is None:
@@ -376,6 +377,12 @@ def evidence_command(args: argparse.Namespace, parser: argparse.ArgumentParser) 
             status = store.status(run_id)
             if status["definition"] != DEFINITION:
                 raise ValueError("Evidence commands require the exact T03 definition")
+            if profile is not None and (
+                status["blocked_reason"] is not None
+                or status["state"] == "RUNNING"
+                or any(request["state"] == "RUNNING" for request in status["requests"])
+            ):
+                raise ValueError("Managed evidence has an unresolved publication attempt")
             return {**status, **capability.inspect(app_engine, run_id)}
 
         if profile is None:

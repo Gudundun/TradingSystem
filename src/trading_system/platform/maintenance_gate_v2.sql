@@ -557,3 +557,13 @@ GRANT EXECUTE ON FUNCTION
     platform.session_begin_v2(jsonb, bigint, text, uuid, jsonb),
     platform.session_end_v2(jsonb, bigint, uuid, jsonb)
     TO t18p_session;
+
+-- Live cluster identity is installed by the existing dedicated TEST provisioner.
+CREATE FUNCTION platform.maintenance_cluster_identity_v2()
+RETURNS TABLE (system_identifier text, data_directory text)
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+    SELECT cluster.system_identifier::text, pg_catalog.current_setting('data_directory')
+      FROM pg_catalog.pg_control_system() AS cluster;
+$fn$;
+REVOKE ALL ON FUNCTION platform.maintenance_cluster_identity_v2() FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform.maintenance_cluster_identity_v2() TO ts_test, t18p_operator;

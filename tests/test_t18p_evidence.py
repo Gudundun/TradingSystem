@@ -19,9 +19,29 @@ from trading_system.platform import database, health
 from trading_system.platform.config import Settings
 from trading_system.platform.maintenance_io import FileIdentity
 from trading_system.platform.maintenance_lifecycle import ActiveSession
+from trading_system.platform.maintenance_physical import verify_maintenance_cluster
 from trading_system.platform.release_manifest import ReleaseContents, seal_release
 from trading_system.platform.secrets import EnvironmentSecrets
 from trading_system.workflow import infrastructure
+
+
+def test_physical_cluster_asserts_live_server_directory(tmp_path: Path) -> None:
+    settings = Settings(environment="TEST", storage_root=tmp_path)
+    expected = admitted_profile(settings).resource.cluster
+    expected_path = Path(expected.data_directory)
+    expected_path.mkdir()
+    connection = Mock()
+    connection.execute.return_value.one.return_value = (
+        expected.system_identifier,
+        str(expected_path),
+    )
+    verify_maintenance_cluster(connection, expected)
+    connection.execute.return_value.one.return_value = (
+        expected.system_identifier,
+        str(tmp_path / "different"),
+    )
+    with pytest.raises(ValueError, match="physical identity"):
+        verify_maintenance_cluster(connection, expected)
 
 
 def admitted_profile(settings: Settings) -> maintenance_evidence.EvidenceMaintenanceProfile:
@@ -112,9 +132,9 @@ def test_managed_health_does_not_create_a_storage_probe(
     assert not settings.storage_path.exists()
 
 
-@pytest.mark.parametrize("admitted", [True, False])
+@pytest.mark.parametrize("mode", ["complete", "closed", "blocked", "running"])
 def test_evidence_submit_uses_the_observed_session_for_staging_and_workflow(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, admitted: bool
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, mode: str
 ) -> None:
     settings = Settings(environment="TEST", storage_root=tmp_path / "storage")
     profile = admitted_profile(settings)
@@ -160,7 +180,7 @@ def test_evidence_submit_uses_the_observed_session_for_staging_and_workflow(
 
     def run_session(_engine: Any, _settings: Any, _secrets: Any, _profile: Any, run: Any) -> Any:
         trace.append("session")
-        if not admitted:
+        if mode == "closed":
             raise ValueError("Maintenance resource is CLOSED")
         return run(session, control)
 
@@ -180,7 +200,13 @@ def test_evidence_submit_uses_the_observed_session_for_staging_and_workflow(
         store = Mock()
         store.admit_operation.side_effect = lambda *_: write()
         store.claim.return_value = None
-        store.status.return_value = {"definition": DEFINITION, "state": "SUCCEEDED"}
+        store.recover.return_value = ["run"] if mode == "blocked" else []
+        store.status.return_value = {
+            "definition": DEFINITION,
+            "state": "RUNNING" if mode == "running" else "SUCCEEDED",
+            "blocked_reason": None,
+            "requests": [{"state": "RUNNING" if mode == "running" else "SUCCEEDED"}],
+        }
         return store
 
     monkeypatch.setattr(maintenance_evidence, "run_managed_evidence", run_session)
@@ -188,11 +214,14 @@ def test_evidence_submit_uses_the_observed_session_for_staging_and_workflow(
     monkeypatch.setattr(infrastructure, "PostgresRuntime", make_store)
     monkeypatch.setattr(EvidenceCapability, "inspect", lambda *_: {})
     monkeypatch.setattr("trading_system.platform.maintenance_cas.MaintenanceCAS", lambda *_: cas)
-    if admitted:
+    if mode == "complete":
         assert cli.main() == 0
         assert trace == ["session", "permit", "permit", "owner", "permit"]
         assert cas.put_bytes.call_count == 2
-    else:
+    elif mode == "closed":
         assert cli.main() == 1
         assert trace == ["session"]
         cas.put_bytes.assert_not_called()
+    else:
+        assert cli.main() == 1
+        assert trace == ["session", "permit", "permit", "owner", "permit"]

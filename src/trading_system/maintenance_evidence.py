@@ -23,6 +23,7 @@ from trading_system.platform.maintenance_io import FileIdentity, MaintenanceFile
 from trading_system.platform.maintenance_lifecycle import ActiveSession
 from trading_system.platform.maintenance_observer import run_observed_maintenance_session
 from trading_system.platform.maintenance_permit import MaintenancePermit, acquire_maintenance_permit
+from trading_system.platform.maintenance_physical import verify_maintenance_cluster
 from trading_system.platform.release_manifest import CatalogCoverage, ReleaseManifest
 from trading_system.platform.secrets import SecretProvider
 
@@ -120,6 +121,20 @@ def run_managed_evidence[T](
 ) -> T:
     verify_evidence_profile(profile, settings)
     verify_maintenance_cas(profile.resource.cas)
+    with engine.connect() as connection:
+        identity = connection.execute(
+            text("""
+                SELECT current_user, session_user, NOT (
+                    r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication
+                    OR r.rolbypassrls
+                    OR EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)
+                ) FROM pg_catalog.pg_roles r WHERE r.rolname=current_user
+            """)
+        ).one()
+        app_role = profile.resource.database.app_role
+        if tuple(identity) != (app_role, app_role, True):
+            raise ValueError("Managed evidence APP has an unverified login or role membership")
+        verify_maintenance_cluster(connection, profile.resource.cluster)
     files = MaintenanceFiles(Path(profile.control_root), profile.control_identity)
     drained_nonce: str | None = None
 

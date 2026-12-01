@@ -4,6 +4,7 @@ from sqlalchemy import Connection, Engine, text
 
 from trading_system.platform.maintenance_contracts import GateSnapshot, ProcessIdentity
 from trading_system.platform.maintenance_io import MaintenanceFiles
+from trading_system.platform.maintenance_physical import verify_maintenance_cluster
 from trading_system.platform.maintenance_session import read_gate
 from trading_system.platform.maintenance_windows import windows_processes_ended
 
@@ -37,6 +38,7 @@ def _read_operator(c: Connection, expected: GateSnapshot) -> GateSnapshot:
         "read committed",
     ):
         raise ValueError("Maintenance close operator or physical endpoint mismatch")
+    verify_maintenance_cluster(c, resource.cluster)
     return read_gate(c)
 
 
