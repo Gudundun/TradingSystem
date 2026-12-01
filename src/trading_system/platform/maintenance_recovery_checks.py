@@ -63,6 +63,11 @@ def verify_learning_inputs(connection: Connection, cas: LocalCAS) -> LearningInp
         raise LearningInputIntegrityError("A non-autocommit PostgreSQL connection is required")
     if connection.scalar(text("SELECT current_setting('transaction_read_only')")) != "on":
         raise LearningInputIntegrityError("A read-only PostgreSQL transaction is required")
+    if connection.scalar(text("SELECT current_setting('transaction_isolation')")) not in {
+        "repeatable read",
+        "serializable",
+    }:
+        raise LearningInputIntegrityError("Learning verification requires a consistent DB snapshot")
     revision = _require_known_revision(connection)
     _require_inputs_schema(connection)
     rows = (

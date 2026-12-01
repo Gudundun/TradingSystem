@@ -66,10 +66,12 @@ class FakeConnection:
         active: bool = True,
         read_only: bool = True,
         autocommit: bool = False,
+        isolation: str = "repeatable read",
     ) -> None:
         self.active, self.read_only = active, read_only
         self.dialect = SimpleNamespace(name="postgresql")
         self.connection = SimpleNamespace(driver_connection=SimpleNamespace(autocommit=autocommit))
+        self.isolation = isolation
         self.revisions = revisions
         self.table = table
         self.rows = rows
@@ -84,6 +86,8 @@ class FakeConnection:
         self.statements.append(sql)
         if "transaction_read_only" in sql:
             return _Result(scalar_value="on" if self.read_only else "off")
+        if "transaction_isolation" in sql:
+            return _Result(scalar_value=self.isolation)
         if "FROM public.alembic_version" in sql:
             return _Result(scalar_values=self.revisions)
         if "to_regclass('learning.inputs')" in sql:
@@ -283,3 +287,10 @@ def test_rejects_dbapi_autocommit_even_with_a_sqlalchemy_transaction(tmp_path: P
     with pytest.raises(LearningInputIntegrityError, match="non-autocommit"):
         _verify(connection, _cas(tmp_path))
     assert connection.statements == []
+
+
+def test_rejects_a_snapshot_that_can_change_between_queries(tmp_path: Path) -> None:
+    connection = FakeConnection(isolation="read committed")
+    with pytest.raises(LearningInputIntegrityError, match="consistent DB snapshot"):
+        _verify(connection, _cas(tmp_path))
+    assert not any("alembic_version" in statement for statement in connection.statements)
