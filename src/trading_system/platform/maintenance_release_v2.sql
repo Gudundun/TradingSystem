@@ -52,10 +52,10 @@ LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' AS $
 DECLARE
     gate platform.maintenance_gate%ROWTYPE;
     issuance platform.maintenance_events%ROWTYPE;
-    authorization jsonb := original_authorization::jsonb;
+    document jsonb := original_authorization::jsonb;
     original_hash text := encode(sha256(convert_to(original_authorization, 'UTF8')), 'hex');
-    authorization_key uuid := (authorization->>'authorization_id')::uuid;
-    expires_at timestamptz := (authorization->>'expires_at')::timestamptz;
+    authorization_key uuid := (document->>'authorization_id')::uuid;
+    expires_at timestamptz := (document->>'expires_at')::timestamptz;
     used_at timestamptz;
     used_hash text;
     recorded_at timestamptz;
@@ -89,17 +89,17 @@ BEGIN
         AND gate.cluster_identity->>'system_identifier' = (
             SELECT control.system_identifier::text FROM pg_control_system() AS control
         )
-        AND authorization->>'contract' = 't18.personal-release-authorization@2'
-        AND authorization->'resource' = jsonb_build_object(
+        AND document->>'contract' = 't18.personal-release-authorization@2'
+        AND document->'resource' = jsonb_build_object(
             'environment', 'TEST', 'incarnation', gate.resource_incarnation,
             'database', gate.database_identity, 'cluster', gate.cluster_identity,
             'cas', gate.cas_root_identity
         )
-        AND authorization->'ready_epoch' = to_jsonb(gate.epoch)
-        AND authorization->>'operation_id' = gate.operation_id::text
-        AND authorization->>'release_hash' = gate.to_release_hash
-        AND authorization->>'verification_hash' = gate.last_verified_hash
-        AND authorization->>'principal' = verified_principal
+        AND document->'ready_epoch' = to_jsonb(gate.epoch)
+        AND document->>'operation_id' = gate.operation_id::text
+        AND document->>'release_hash' = gate.to_release_hash
+        AND document->>'verification_hash' = gate.last_verified_hash
+        AND document->>'principal' = verified_principal
         AND issuance.event_kind = 'RELEASE_AUTHORIZED'
         AND issuance.result = 'APPLIED'
         AND issuance.authorization_id IS NULL
