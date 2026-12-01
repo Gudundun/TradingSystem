@@ -22,6 +22,11 @@ from trading_system.platform.maintenance_lifecycle import (
     StartupEvidence,
     run_maintenance_session,
 )
+from trading_system.platform.maintenance_release import (
+    ReleaseAuthorization,
+    ReleaseReceipt,
+    release_receipt,
+)
 from trading_system.platform.maintenance_session import read_gate
 from trading_system.platform.maintenance_windows import (
     observe_windows_root,
@@ -131,6 +136,9 @@ def _read_history(
                         or event["event_kind"]
                         in {"SESSION_BEGIN", "SESSION_END", "SESSION_RECONCILED"}
                         and event["to_state"] == event["from_state"]
+                        or event["event_kind"] == "RELEASE_AUTHORIZED"
+                        and event["from_state"] == event["to_state"] == "READY_TO_RELEASE"
+                        and event["operation_key"] == last_applied["operation_key"]
                     )
                 )
             if not continuous:
@@ -144,6 +152,15 @@ def _read_history(
     ):
         raise ValueError("Maintenance gate does not match the last applied event")
     return gate, events
+
+
+def observe_maintenance_release(
+    connection: Connection, authorization: ReleaseAuthorization
+) -> ReleaseReceipt | None:
+    """Read an original receipt without reopening the gate or retrying a mutation."""
+    with _observer_snapshot(connection, authorization.resource):
+        _, events = _read_history(connection, authorization.resource)
+        return release_receipt(events, authorization)
 
 
 def _one(events: Sequence[Event]) -> Event:

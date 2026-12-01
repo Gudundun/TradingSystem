@@ -1,0 +1,107 @@
+"""Prove exact receipt recovery against a read-only observer snapshot."""
+
+from datetime import UTC, datetime, timedelta
+from hashlib import sha256
+
+import pytest
+
+from tests.test_t18p_contracts import HASH, NONCE, OTHER, resource
+from tests.test_t18p_observer import Harness
+from trading_system.platform.maintenance_observer import observe_maintenance_release
+from trading_system.platform.maintenance_release import ReleaseAuthorization
+
+NOW = datetime(2026, 12, 1, 4, tzinfo=UTC)
+
+
+def _authorization() -> ReleaseAuthorization:
+    return ReleaseAuthorization(
+        contract="t18.personal-release-authorization@2",
+        authorization_id=OTHER,
+        resource=resource(),
+        ready_epoch=3,
+        operation_id=NONCE,
+        release_hash=HASH,
+        verification_hash=HASH,
+        principal="S-1-5-21-123-456-789-1001",
+        expires_at=NOW + timedelta(minutes=1),
+    )
+
+
+def _history(harness: Harness, authorization: ReleaseAuthorization) -> None:
+    for seq, row in enumerate(harness.rows):
+        row["event_id"] = f"ffffffff-ffff-ffff-ffff-{seq:012x}"
+    consumption = harness.rows[4]
+    consumption.update(
+        actor=authorization.principal,
+        log_sha256=sha256(authorization.original_bytes()).hexdigest(),
+        recorded_at=NOW,
+    )
+    issue = {
+        **consumption,
+        "event_id": OTHER,
+        "authorization_id": None,
+        "event_kind": "RELEASE_AUTHORIZED",
+        "to_state": "READY_TO_RELEASE",
+        "actual_epoch": 3,
+        "recorded_at": NOW - timedelta(seconds=1),
+        "event_hash": "f" * 64,
+    }
+    consumption["prev_event_hash"] = issue["event_hash"]
+    harness.rows.insert(4, issue)
+    for seq, row in enumerate(harness.rows, start=1):
+        row["event_seq"] = seq
+
+
+def test_release_readback_recovers_exact_original_receipt(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = Harness(monkeypatch)
+    authorization = _authorization()
+    _history(harness, authorization)
+    first = observe_maintenance_release(harness.connection, authorization)
+    assert first is not None
+    assert first.authorization == authorization
+    assert first.authorization_event_hash == harness.rows[4]["event_hash"]
+    assert first.event_hash == harness.rows[5]["event_hash"]
+    assert first.open_epoch == 4
+    assert first.recorded_at == NOW
+    assert observe_maintenance_release(harness.connection, authorization) == first
+    assert not any(sql.startswith(("INSERT", "UPDATE", "ALTER")) for sql in harness.statements)
+
+
+@pytest.mark.parametrize(
+    ("index", "field", "value"),
+    [
+        (4, "event_id", NONCE),
+        (4, "actor", "different-principal"),
+        (4, "log_sha256", "0" * 64),
+        (4, "recorded_at", NOW + timedelta(seconds=1)),
+        (5, "evidence_sha256", "0" * 64),
+        (5, "recorded_at", NOW + timedelta(minutes=1)),
+    ],
+)
+def test_wrong_issuance_or_consumption_never_returns_receipt(
+    monkeypatch: pytest.MonkeyPatch, index: int, field: str, value: object
+) -> None:
+    harness = Harness(monkeypatch)
+    authorization = _authorization()
+    _history(harness, authorization)
+    harness.rows[index][field] = value
+    with pytest.raises(ValueError, match="authorization"):
+        observe_maintenance_release(harness.connection, authorization)
+
+
+def test_receipt_absent_before_consumption(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = Harness(monkeypatch)
+    authorization = _authorization()
+    _history(harness, authorization)
+    harness.snapshot = harness.snapshot.model_copy(update={"state": "READY_TO_RELEASE", "epoch": 3})
+    del harness.rows[5:]
+    assert observe_maintenance_release(harness.connection, authorization) is None
+
+
+def test_readback_rejects_a_different_original(monkeypatch: pytest.MonkeyPatch) -> None:
+    harness = Harness(monkeypatch)
+    authorization = _authorization()
+    _history(harness, authorization)
+    altered = authorization.model_copy(update={"expires_at": NOW + timedelta(minutes=2)})
+    with pytest.raises(ValueError, match="original authorization"):
+        observe_maintenance_release(harness.connection, altered)
