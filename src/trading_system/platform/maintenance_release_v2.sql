@@ -10,7 +10,7 @@ ALTER TABLE platform.maintenance_events
     ));
 
 CREATE FUNCTION platform.maintenance_require_release_owner_v2() RETURNS trigger
-LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp AS $fn$
+LANGUAGE plpgsql SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' AS $fn$
 BEGIN
     IF TG_TABLE_NAME = 'maintenance_gate' THEN
         IF OLD.state = 'READY_TO_RELEASE' AND NEW.state = 'OPEN'
