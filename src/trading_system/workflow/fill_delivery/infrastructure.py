@@ -384,7 +384,7 @@ class FillDeliveryStore:
 
     def _prepare_guarded_run(
         self, c: Connection, value: dict[str, Any], now: datetime
-    ) -> str | None:
+    ) -> tuple[str | None, bool]:
         # Serialize the absence check and admission of this technical run before
         # entering the Portfolio fence. A stale no-run read cannot issue an ACK.
         intake_key = value["intake_key"]
@@ -392,16 +392,16 @@ class FillDeliveryStore:
         existing = c.scalar(
             text("SELECT id FROM workflow.runs WHERE intake_key=:key"), {"key": intake_key}
         )
-        if (
+        reconcile_only = (
             self._hold(c, value) is not None
             or self._ack_record(c, value["delivery_id"]) is not None
-        ):
-            self._reconcile_hold_in(c, value, now)
-            return None
+        )
         receipt_state = self._reconcile_hold_in(c, value, now, acknowledge=existing is None)
         if receipt_state in {"HELD", "ACKED"}:
-            return None
-        return self.runtime.admit_operation(
+            return None, reconcile_only
+        if reconcile_only and receipt_state != "RECEIPT_VERIFIED":
+            return None, True
+        run = self.runtime.admit_operation(
             intake_key,
             DEFINITION,
             OPERATION,
@@ -410,6 +410,7 @@ class FillDeliveryStore:
             now,
             transaction=c,
         )
+        return run, reconcile_only
 
     def advance(self, delivery_id: str, now: datetime) -> dict[str, Any]:
         if now.tzinfo is None or now.utcoffset() is None:
@@ -420,13 +421,14 @@ class FillDeliveryStore:
                 self._lock(c, delivery_id)
             value = self._load(c, delivery_id)
             if holds_enabled:
-                run = self._prepare_guarded_run(c, value, now)
+                run, reconcile_only = self._prepare_guarded_run(c, value, now)
             else:
                 existing = c.scalar(
                     text("SELECT id FROM workflow.runs WHERE intake_key=:key"),
                     {"key": value["intake_key"]},
                 )
                 run = None
+                reconcile_only = False
         if holds_enabled:
             if run is None:
                 return self.status(delivery_id)
@@ -442,7 +444,8 @@ class FillDeliveryStore:
                 now,
             )
         self.runtime.recover(now, run_id=run)
-        claim = self.runtime.claim(run, now)
+        # Held deliveries may settle their original durable publication only.
+        claim = None if reconcile_only else self.runtime.claim(run, now)
         if claim is not None:
             if holds_enabled:
                 if not self._publish_or_hold(claim, now, delivery_id):

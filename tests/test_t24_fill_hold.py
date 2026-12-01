@@ -121,8 +121,10 @@ def test_held_status_keeps_history_when_ack_source_is_unreadable(
     connection.execute.assert_not_called()
 
 
+@pytest.mark.parametrize("already_held", [False, True])
 def test_original_receipt_preflight_defers_ack_until_existing_run_is_complete(
     monkeypatch: pytest.MonkeyPatch,
+    already_held: bool,
 ) -> None:
     connection, engine = Mock(), Mock()
     engine.begin.return_value = nullcontext(connection)
@@ -144,7 +146,8 @@ def test_original_receipt_preflight_defers_ack_until_existing_run_is_complete(
     monkeypatch.setattr(store, "_lock", Mock())
     monkeypatch.setattr(store, "_load", Mock(return_value=BINDING))
     monkeypatch.setattr(store, "_holds_enabled", Mock(return_value=True))
-    monkeypatch.setattr(store, "_hold", Mock(return_value=None))
+    previous_hold = {"disposition": "HOLD_UNKNOWN"} if already_held else None
+    monkeypatch.setattr(store, "_hold", Mock(return_value=previous_hold))
     monkeypatch.setattr(store, "_ack_record", Mock(return_value=None))
     reconcile = Mock(return_value="RECEIPT_VERIFIED")
     monkeypatch.setattr(store, "_reconcile_hold_in", reconcile)
@@ -162,6 +165,7 @@ def test_original_receipt_preflight_defers_ack_until_existing_run_is_complete(
     reconcile.side_effect = ["RECEIPT_VERIFIED", "ACKED"]
     monkeypatch.setattr(store, "status", Mock(return_value={"state": "ACKED"}))
     assert store.advance("delivery", NOW)["state"] == "ACKED"
+    assert runtime.claim.called == (not already_held)
     assert [entry.kwargs for entry in reconcile.call_args_list] == [
         {"acknowledge": False},
         {"acknowledge": True},
