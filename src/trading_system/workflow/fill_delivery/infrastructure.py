@@ -254,10 +254,12 @@ class FillDeliveryStore:
             raise IntegrityError("Company-action hold binding mismatch")
         return content
 
-    def _reconcile_hold(self, delivery_id: str, now: datetime) -> str:
+    def _reconcile_hold(self, delivery_id: str, now: datetime, *, acknowledge: bool = True) -> str:
         with self.engine.begin() as c:
             self._lock(c, delivery_id)
-            return self._reconcile_hold_in(c, self._load(c, delivery_id), now)
+            return self._reconcile_hold_in(
+                c, self._load(c, delivery_id), now, acknowledge=acknowledge
+            )
 
     def _reconcile_hold_in(
         self,
@@ -265,6 +267,8 @@ class FillDeliveryStore:
         value: dict[str, Any],
         now: datetime,
         blocked: tuple[Claim, CorporateActionBlocked] | None = None,
+        *,
+        acknowledge: bool = True,
     ) -> str:
         old = self._hold(c, value)
         self.accounting.fence_fill_receipt(c, value["command"])
@@ -276,6 +280,8 @@ class FillDeliveryStore:
             disposition = "HOLD_UNKNOWN"
         else:
             if receipt is not None:
+                if not acknowledge:
+                    return "RECEIPT_VERIFIED"
                 self._write_ack(c, value, receipt, now)
                 return "ACKED"
             if blocked is None and old is None:
@@ -393,7 +399,7 @@ class FillDeliveryStore:
             self._reconcile_hold(delivery_id, now)
             return self.status(delivery_id)
         if holds_enabled:
-            receipt_state = self._reconcile_hold(delivery_id, now)
+            receipt_state = self._reconcile_hold(delivery_id, now, acknowledge=existing is None)
             if receipt_state == "HELD" or (existing is None and receipt_state == "ACKED"):
                 return self.status(delivery_id)
         elif existing is None and self._ack(delivery_id, now):
@@ -419,7 +425,8 @@ class FillDeliveryStore:
                 self.runtime.publish(claim, now)
             self.runtime.complete(claim, now)
         if holds_enabled:
-            self._reconcile_hold(delivery_id, now)
+            finished = self.runtime.status(run)["state"] == "SUCCEEDED"
+            self._reconcile_hold(delivery_id, now, acknowledge=finished)
         else:
             self._ack(delivery_id, now)
         return self.status(delivery_id)

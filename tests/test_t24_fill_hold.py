@@ -17,6 +17,13 @@ BINDING = {
     "event_id": "event",
     "source": {"execution_ref": {"object_id": "fill", "version": "1"}},
     "command": {},
+    "intake_key": "fill-delivery:delivery",
+    "policy": {
+        "max_attempts": 3,
+        "elapsed_seconds": 60,
+        "lease_seconds": 10,
+        "backoff_seconds": 0,
+    },
 }
 
 
@@ -112,3 +119,41 @@ def test_held_status_keeps_history_when_ack_source_is_unreadable(
     assert status["hold"] == hold
     assert status["current_company_action"] == "UNKNOWN"
     connection.execute.assert_not_called()
+
+
+def test_original_receipt_preflight_defers_ack_until_existing_run_is_complete(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection, engine = Mock(), Mock()
+    engine.begin.return_value = nullcontext(connection)
+    connection.scalar.return_value = "existing"
+    accounting = Mock()
+    runtime = Mock(environment="TEST", engine=engine)
+    runtime.definitions = {"portfolio.accounting@1"}
+    runtime.capabilities = {"portfolio.accounting": accounting}
+    runtime.admit_operation.return_value = "existing"
+    runtime.recover.side_effect = RuntimeError("response lost before technical completion")
+    store = FillDeliveryStore(engine, "TEST", Mock(), accounting, runtime)
+    monkeypatch.setattr(store, "_load", Mock(return_value=BINDING))
+    monkeypatch.setattr(store, "_holds_enabled", Mock(return_value=True))
+    monkeypatch.setattr(store, "_hold", Mock(return_value=None))
+    monkeypatch.setattr(store, "_ack_record", Mock(return_value=None))
+    reconcile = Mock(return_value="RECEIPT_VERIFIED")
+    monkeypatch.setattr(store, "_reconcile_hold", reconcile)
+
+    with pytest.raises(RuntimeError, match="response lost"):
+        store.advance("delivery", NOW)
+    reconcile.assert_called_once_with("delivery", NOW, acknowledge=False)
+    runtime.recover.assert_called_once_with(NOW, run_id="existing")
+
+    runtime.reset_mock(side_effect=True)
+    runtime.claim.return_value = None
+    runtime.status.return_value = {"state": "SUCCEEDED"}
+    reconcile.reset_mock()
+    reconcile.side_effect = ["RECEIPT_VERIFIED", "ACKED"]
+    monkeypatch.setattr(store, "status", Mock(return_value={"state": "ACKED"}))
+    assert store.advance("delivery", NOW)["state"] == "ACKED"
+    assert [entry.kwargs for entry in reconcile.call_args_list] == [
+        {"acknowledge": False},
+        {"acknowledge": True},
+    ]
