@@ -1,5 +1,5 @@
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from unittest.mock import Mock
 
 import pytest
@@ -91,3 +91,28 @@ def test_close_rechecks_snapshot_under_row_lock(monkeypatch: pytest.MonkeyPatch)
         maintenance_close._advance_close(connection, expected, "CLOSING")
     connection.execute.assert_called_once()
     assert str(connection.execute.call_args.args[0]).endswith("FOR UPDATE")
+
+
+def test_login_shutdown_is_scoped_to_the_exact_closing_epoch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closing = gate().model_copy(update={"state": "CLOSING"})
+    files, engine, connection = Mock(), Mock(), Mock()
+    files.expected.incarnation = closing.resource.incarnation
+    files.lock.return_value = nullcontext()
+    engine.begin.return_value = nullcontext(connection)
+    connection.scalar.return_value = True
+    observe = Mock(return_value=closing)
+    monkeypatch.setattr(maintenance_close, "_read_operator", observe)
+
+    maintenance_close.disable_maintenance_writers(engine, files, HASH, closing)
+    assert connection.scalar.call_args.args[1] == {
+        "resource": closing.resource.incarnation,
+        "epoch": closing.epoch,
+        "operation": closing.operation_id,
+    }
+    connection.reset_mock()
+    observe.return_value = closing.model_copy(update={"epoch": closing.epoch + 1})
+    with pytest.raises(ValueError, match="observation changed"):
+        maintenance_close.disable_maintenance_writers(engine, files, HASH, closing)
+    connection.scalar.assert_not_called()

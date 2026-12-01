@@ -567,3 +567,35 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $f
 $fn$;
 REVOKE ALL ON FUNCTION platform.maintenance_cluster_identity_v2() FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION platform.maintenance_cluster_identity_v2() TO ts_test, t18p_operator;
+
+-- Disable only the registered application writers on an exact CLOSING resource.
+CREATE FUNCTION platform.maintenance_disable_writers_v2(
+    expected_epoch bigint, expected_resource uuid, expected_operation uuid
+) RETURNS boolean
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $fn$
+DECLARE
+    gate platform.maintenance_gate;
+BEGIN
+    IF session_user <> 't18p_operator' OR current_database() <> 'ai_investment_test'
+       OR host(inet_server_addr()) IS DISTINCT FROM '127.0.0.1' THEN
+        RAISE EXCEPTION 'exact dedicated TEST operator required' USING ERRCODE = '42501';
+    END IF;
+    SELECT * INTO STRICT gate FROM platform.maintenance_gate WHERE gate_id=1 FOR UPDATE;
+    IF gate.state <> 'CLOSING' OR gate.epoch IS DISTINCT FROM expected_epoch
+       OR gate.resource_incarnation IS DISTINCT FROM expected_resource
+       OR gate.operation_id IS DISTINCT FROM expected_operation
+       OR gate.database_identity->>'app_role' IS DISTINCT FROM 'ts_test'
+       OR gate.cluster_identity->>'system_identifier' IS DISTINCT FROM (
+           SELECT control.system_identifier::text FROM pg_catalog.pg_control_system() AS control
+       )
+       OR gate.cluster_identity->>'port' IS DISTINCT FROM inet_server_port()::text THEN
+        RAISE EXCEPTION 'exact CLOSING writer scope required' USING ERRCODE = '55000';
+    END IF;
+    ALTER ROLE ts_test NOLOGIN;
+    ALTER ROLE t18p_session NOLOGIN;
+    RETURN true;
+END;
+$fn$;
+REVOKE ALL ON FUNCTION platform.maintenance_disable_writers_v2(bigint, uuid, uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION platform.maintenance_disable_writers_v2(bigint, uuid, uuid)
+    TO t18p_operator;

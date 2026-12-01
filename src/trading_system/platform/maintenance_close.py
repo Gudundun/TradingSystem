@@ -104,7 +104,42 @@ def request_maintenance_close(
             if _read_operator(c, expected) != expected:
                 raise ValueError("OPEN maintenance observation changed")
             closing = _advance_close(c, expected, "CLOSING")
+    disable_maintenance_writers(engine, files, digest, closing)
     return closing
+
+
+def disable_maintenance_writers(
+    engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
+) -> None:
+    """Resume login shutdown for the same durable CLOSING epoch."""
+    if files.expected.incarnation != expected.resource.incarnation or expected.state != "CLOSING":
+        raise ValueError("Writer shutdown requires the approved CLOSING resource")
+    with files.lock("operator", digest), engine.begin() as c:
+        observed = _read_operator(c, expected)
+        if (
+            observed.resource != expected.resource
+            or observed.epoch != expected.epoch
+            or observed.operation_id != expected.operation_id
+            or observed.state != "CLOSING"
+        ):
+            raise ValueError("CLOSING writer shutdown observation changed")
+        c.execute(text("SET LOCAL synchronous_commit = on"))
+        if (
+            c.scalar(
+                text("""
+                SELECT platform.maintenance_disable_writers_v2(
+                    :epoch, CAST(:resource AS uuid), CAST(:operation AS uuid)
+                )
+            """),
+                {
+                    "epoch": expected.epoch,
+                    "resource": expected.resource.incarnation,
+                    "operation": expected.operation_id,
+                },
+            )
+            is not True
+        ):
+            raise ValueError("Writer login shutdown could not be verified")
 
 
 def _database_drained(c: Connection, gate: GateSnapshot) -> bool:
