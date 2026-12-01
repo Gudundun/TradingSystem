@@ -367,7 +367,7 @@ def _install_fake_composition(monkeypatch: pytest.MonkeyPatch, store: Any) -> An
     monkeypatch.setattr(
         fill_delivery_cli, "build_plan_store", lambda *_: MagicMock(corporate_actions=None)
     )
-    monkeypatch.setattr(fill_delivery_cli, "FillDeliveryStore", lambda *_: store)
+    monkeypatch.setattr(fill_delivery_cli, "FillDeliveryStore", lambda *_, **__: store)
     return engine
 
 

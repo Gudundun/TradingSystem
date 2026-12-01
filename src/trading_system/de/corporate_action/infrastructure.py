@@ -54,6 +54,7 @@ class ActionEvidence:
     sessions: tuple[date, ...]
     complete: bool
     checked_at: datetime | None = None
+    coverage_refs: tuple[ExactRef, ...] = ()
 
     @property
     def status(self) -> Literal["EVENT", "VERIFIED_NONE", "UNKNOWN"]:
@@ -247,16 +248,20 @@ class CorporateActionStore:
         events = tuple(x for x in heads if isinstance(x, CorporateActionFact))
         affected = tuple(x for x in events if first <= x.effective_session <= target)
         # Other versions remain known hazards, but cannot certify complete coverage.
-        complete = any(
-            proof.instrument_ref == instrument_ref
-            and proof.calendar_ref == calendar_ref
-            and proof.first_session <= first <= target <= proof.last_session
-            and self._complete(proof, events)
+        proofs = tuple(
+            proof
             for proof in heads
             if isinstance(proof, CoverageReceipt)
+            and proof.instrument_ref == instrument_ref
+            and proof.calendar_ref == calendar_ref
+            and proof.first_session <= first <= target <= proof.last_session
         )
         return ActionEvidence(
-            events=affected, sessions=sessions, complete=complete, checked_at=checked_at
+            events=affected,
+            sessions=sessions,
+            complete=any(self._complete(proof, events) for proof in proofs),
+            checked_at=checked_at,
+            coverage_refs=tuple(proof.ref for proof in proofs),
         )
 
     @staticmethod

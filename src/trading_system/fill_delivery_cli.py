@@ -115,7 +115,14 @@ def fill_delivery_command(args: argparse.Namespace, parser: argparse.ArgumentPar
             definitions=frozenset({DEFINITION}),
             capabilities={OPERATION: accounting},
         )
-        store = FillDeliveryStore(engine, "TEST", fills, accounting, runtime)
+        store = FillDeliveryStore(
+            engine,
+            "TEST",
+            fills,
+            accounting,
+            runtime,
+            require_holds=plans.corporate_actions is not None,
+        )
         if submitting:
             event_id = cast(str, args.event_id)
             delivery_id = store.intake(

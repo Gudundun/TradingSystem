@@ -631,6 +631,9 @@ class PostgresRuntime:
     def publish_in(self, c: Connection, claim: Claim, now: datetime) -> str:
         if c.engine is not self.engine or not c.in_transaction():
             raise ValueError("Publication requires the exact active runtime transaction")
+        driver = c.connection.driver_connection
+        if driver is None or driver.autocommit is not False:
+            raise ValueError("Publication requires a real PostgreSQL transaction")
         self._run(c, claim.run_id)
         now = self._time(c, now)
         self._fence(c, claim, now)

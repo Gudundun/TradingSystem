@@ -345,6 +345,9 @@ def test_owner_economic_writes_recheck_published_company_actions(
     assert held["state"] == "HELD"
     assert held["receipt"] is None
     assert held["hold"]["fill_ref"] == second["execution_ref"]
+    assert held["hold"]["company_action"]["event_refs"] == [
+        {"object_id": event.ref.object_id, "version": "2"}
+    ]
     assert held["hold"]["disposition"] == ("HOLD_UNBOOKED" if receipt_readable else "HOLD_UNKNOWN")
     retry = FillDeliveryStore(research.engine, "TEST", h.fills, h.accounting, runtime)
     assert retry.advance(late, now) == held

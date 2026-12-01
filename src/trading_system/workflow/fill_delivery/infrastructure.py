@@ -19,6 +19,7 @@ from trading_system.workflow.infrastructure import PostgresRuntime
 CONSUMER = "portfolio.book-fill@1"
 DEFINITION = "portfolio.accounting@1"
 OPERATION = "portfolio.accounting"
+UNVERIFIABLE_RECEIPT = (ValueError, OSError, NoResultFound, DBAPIError)
 
 CREATE_HOLDS = (
     """CREATE TABLE platform.fill_delivery_holds (
@@ -72,6 +73,8 @@ class FillDeliveryStore:
         fills: FillEventReader,
         accounting: AccountingDelivery,
         runtime: PostgresRuntime,
+        *,
+        require_holds: bool = False,
     ) -> None:
         if environment != "TEST" or runtime.environment != "TEST" or runtime.engine is not engine:
             raise ValueError("Fill delivery requires the same explicit TEST runtime/database")
@@ -80,6 +83,13 @@ class FillDeliveryStore:
         if runtime.capabilities[OPERATION] is not cast(object, accounting):
             raise ValueError("Exact registered Portfolio Owner required")
         self.engine, self.fills, self.accounting, self.runtime = engine, fills, accounting, runtime
+        self.require_holds = require_holds
+
+    def _holds_enabled(self, c: Connection) -> bool:
+        installed = has_fill_delivery_holds(c)
+        if self.require_holds and not installed:
+            raise IntegrityError("Required SYNTHETIC TEST Fill hold schema is missing")
+        return installed
 
     def _lock(self, c: Connection, delivery_id: str) -> None:
         c.execute(
@@ -179,14 +189,7 @@ class FillDeliveryStore:
             "consumer": CONSUMER,
             "receipt": receipt,
         }
-        old = (
-            c.execute(
-                text("SELECT * FROM platform.fill_delivery_acks WHERE delivery_id=:id"),
-                {"id": delivery_id},
-            )
-            .mappings()
-            .one_or_none()
-        )
+        old = self._ack_record(c, delivery_id)
         if old is not None:
             if old["content"] != content or old["content_hash"] != digest(content):
                 raise IntegrityError("Economic acknowledgement mismatch")
@@ -197,8 +200,38 @@ class FillDeliveryStore:
             {"id": delivery_id, "v": encoded(content), "h": digest(content), "now": now},
         )
 
+    def _ack_record(self, c: Connection, delivery_id: str) -> Any:
+        return (
+            c.execute(
+                text("SELECT * FROM platform.fill_delivery_acks WHERE delivery_id=:id"),
+                {"id": delivery_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+
+    def _verify_receipt(
+        self, c: Connection, value: dict[str, Any], ack: Any
+    ) -> dict[str, Any] | None:
+        self._source(c, value)
+        receipt = self.accounting.reconcile_fill(c, value["command"])
+        if ack is not None:
+            expected = {
+                "delivery_id": value["delivery_id"],
+                "event_id": value["event_id"],
+                "consumer": CONSUMER,
+                "receipt": receipt,
+            }
+            if (
+                receipt is None
+                or ack["content"] != expected
+                or ack["content_hash"] != digest(expected)
+            ):
+                raise IntegrityError("Acknowledgement lacks exact economic authority")
+        return receipt
+
     def _hold(self, c: Connection, value: dict[str, Any]) -> dict[str, Any] | None:
-        if not has_fill_delivery_holds(c):
+        if not self._holds_enabled(c):
             return None
         row = (
             c.execute(
@@ -231,15 +264,15 @@ class FillDeliveryStore:
         c: Connection,
         value: dict[str, Any],
         now: datetime,
-        blocked: tuple[Claim, str] | None = None,
+        blocked: tuple[Claim, CorporateActionBlocked] | None = None,
     ) -> str:
         old = self._hold(c, value)
         self.accounting.fence_fill_receipt(c, value["command"])
+        ack = self._ack_record(c, value["delivery_id"])
         try:
             with c.begin_nested():
-                self._source(c, value)
-                receipt = self.accounting.reconcile_fill(c, value["command"])
-        except ValueError, NoResultFound, DBAPIError:
+                receipt = self._verify_receipt(c, value, ack)
+        except UNVERIFIABLE_RECEIPT:
             disposition = "HOLD_UNKNOWN"
         else:
             if receipt is not None:
@@ -250,7 +283,7 @@ class FillDeliveryStore:
             disposition = "HOLD_UNBOOKED"
         if old is not None:
             return "HELD"
-        claim, reason = blocked if blocked is not None else (None, "RECEIPT_UNVERIFIED")
+        claim, rejection = blocked if blocked is not None else (None, None)
         fill_ref = value["source"]["execution_ref"]
         content = {
             "delivery_id": value["delivery_id"],
@@ -260,7 +293,8 @@ class FillDeliveryStore:
             "request_id": claim.request_id if claim is not None else None,
             "attempt_id": claim.attempt_id if claim is not None else None,
             "completion_id": claim.completion_id if claim is not None else None,
-            "reason": reason,
+            "reason": rejection.outcome if rejection is not None else "RECEIPT_UNVERIFIED",
+            "company_action": rejection.evidence if rejection is not None else None,
             "disposition": disposition,
         }
         c.execute(
@@ -290,7 +324,7 @@ class FillDeliveryStore:
                     raise
                 # The guard raises before any economic write. Keep its transaction
                 # fences until the hold or verified original receipt commits.
-                self._reconcile_hold_in(c, value, now, (claim, error.outcome))
+                self._reconcile_hold_in(c, value, now, (claim, error))
                 return False
             return True
 
@@ -298,47 +332,47 @@ class FillDeliveryStore:
         with self.engine.begin() as c:
             self._lock(c, delivery_id)
             value = self._load(c, delivery_id)
-            hold = self._hold(c, value)
-            ack = (
-                c.execute(
-                    text("SELECT * FROM platform.fill_delivery_acks WHERE delivery_id=:id"),
-                    {"id": delivery_id},
-                )
-                .mappings()
-                .one_or_none()
-            )
+            holds_enabled = self._holds_enabled(c)
+            hold = self._hold(c, value) if holds_enabled else None
+            ack = self._ack_record(c, delivery_id)
             receipt = None
-            if hold is None or ack is not None:
-                self._source(c, value)
-            if ack is not None:
-                receipt = self.accounting.reconcile_fill(c, value["command"])
-                expected = {
-                    "delivery_id": delivery_id,
-                    "event_id": value["event_id"],
-                    "consumer": CONSUMER,
-                    "receipt": receipt,
-                }
-                if (
-                    receipt is None
-                    or ack["content"] != expected
-                    or ack["content_hash"] != digest(expected)
-                ):
-                    raise IntegrityError("Acknowledgement lacks exact economic authority")
+            uncertain = False
+            if holds_enabled and (hold is None or ack is not None):
+                try:
+                    with c.begin_nested():
+                        if ack is None:
+                            self._source(c, value)
+                        else:
+                            receipt = self._verify_receipt(c, value, ack)
+                except UNVERIFIABLE_RECEIPT:
+                    uncertain = True
+            elif not holds_enabled:
+                if ack is None:
+                    self._source(c, value)
+                else:
+                    receipt = self._verify_receipt(c, value, ack)
+            state = "PENDING"
+            if receipt is not None:
+                state = "ACKED"
+            elif hold is not None:
+                state = "HELD"
+            elif uncertain:
+                state = "RECONCILE_REQUIRED"
             result = {
                 "delivery_id": delivery_id,
-                "state": "ACKED" if ack else "HELD" if hold is not None else "PENDING",
+                "state": state,
                 "binding": value,
                 "receipt": receipt,
             }
             if hold is not None:
                 result["hold"] = hold
-                if ack is None:
+                if receipt is None:
                     try:
                         with c.begin_nested():
                             result["current_company_action"] = self.accounting.review_held_fill(
                                 c, value["command"]
                             )
-                    except ValueError, NoResultFound, DBAPIError:
+                    except UNVERIFIABLE_RECEIPT:
                         result["current_company_action"] = "UNKNOWN"
             return result
 
@@ -348,21 +382,22 @@ class FillDeliveryStore:
         # No delivery/Owner lock crosses the workflow transaction boundary.
         with self.engine.begin() as c:
             value = self._load(c, delivery_id)
-            holds_enabled = has_fill_delivery_holds(c)
+            holds_enabled = self._holds_enabled(c)
             hold = self._hold(c, value) if holds_enabled else None
+            acknowledged = holds_enabled and self._ack_record(c, delivery_id) is not None
             existing = c.scalar(
                 text("SELECT id FROM workflow.runs WHERE intake_key=:key"),
                 {"key": value["intake_key"]},
             )
-        if hold is not None:
+        if hold is not None or acknowledged:
             self._reconcile_hold(delivery_id, now)
             return self.status(delivery_id)
-        if existing is None:
-            if holds_enabled:
-                if self._reconcile_hold(delivery_id, now) != "PENDING":
-                    return self.status(delivery_id)
-            elif self._ack(delivery_id, now):
+        if holds_enabled:
+            receipt_state = self._reconcile_hold(delivery_id, now)
+            if receipt_state == "HELD" or (existing is None and receipt_state == "ACKED"):
                 return self.status(delivery_id)
+        elif existing is None and self._ack(delivery_id, now):
+            return self.status(delivery_id)
         # Re-admission is an exact content check, including on recovery. An
         # existing workflow must finish its original completion even when its
         # economic commit survived and the ack could already be reconstructed.

@@ -37,12 +37,13 @@ def test_publication_rejection_retains_the_transaction_for_hold(
     persist = Mock(return_value="HELD")
     monkeypatch.setattr(store, "_reconcile_hold_in", persist)
     claim = Mock()
-    runtime.publish_in.side_effect = CorporateActionBlocked("EVENT", "BOOK_FILL")
+    rejection = CorporateActionBlocked("EVENT", "BOOK_FILL")
+    runtime.publish_in.side_effect = rejection
 
     assert store._publish_or_hold(claim, NOW, "delivery") is False
     engine.begin.assert_called_once()
     runtime.publish_in.assert_called_once_with(connection, claim, NOW)
-    persist.assert_called_once_with(connection, BINDING, NOW, (claim, "EVENT"))
+    persist.assert_called_once_with(connection, BINDING, NOW, (claim, rejection))
     runtime.complete.assert_not_called()
 
 
@@ -64,6 +65,7 @@ def test_uncertain_original_receipt_is_persisted_before_admission(
     runtime.capabilities = {"portfolio.accounting": accounting}
     store = FillDeliveryStore(engine, "TEST", Mock(), accounting, runtime)
     monkeypatch.setattr(store, "_hold", Mock(return_value=None))
+    monkeypatch.setattr(store, "_ack_record", Mock(return_value=None))
     monkeypatch.setattr(store, "_source", Mock())
     ack = Mock()
     monkeypatch.setattr(store, "_write_ack", ack)
@@ -83,3 +85,30 @@ def test_uncertain_original_receipt_is_persisted_before_admission(
     else:
         connection.execute.assert_not_called()
         assert ack.called == (expected == "ACKED")
+
+
+def test_held_status_keeps_history_when_ack_source_is_unreadable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection, engine = Mock(), Mock()
+    engine.begin.return_value = nullcontext(connection)
+    connection.begin_nested.return_value = nullcontext()
+    accounting = Mock()
+    runtime = Mock(environment="TEST", engine=engine)
+    runtime.definitions = {"portfolio.accounting@1"}
+    runtime.capabilities = {"portfolio.accounting": accounting}
+    store = FillDeliveryStore(engine, "TEST", Mock(), accounting, runtime)
+    hold = {"disposition": "HOLD_UNKNOWN"}
+    monkeypatch.setattr(store, "_lock", Mock())
+    monkeypatch.setattr(store, "_load", Mock(return_value=BINDING))
+    monkeypatch.setattr(store, "_hold", Mock(return_value=hold))
+    monkeypatch.setattr(store, "_ack_record", Mock(return_value={"content": {}}))
+    monkeypatch.setattr(store, "_source", Mock(side_effect=FileNotFoundError))
+    accounting.review_held_fill.side_effect = FileNotFoundError
+
+    status = store.status("delivery")
+    assert status["state"] == "HELD"
+    assert status["receipt"] is None
+    assert status["hold"] == hold
+    assert status["current_company_action"] == "UNKNOWN"
+    connection.execute.assert_not_called()

@@ -11,7 +11,10 @@ from sqlalchemy import Connection, Engine, text
 from trading_system.de.application import ExactRef
 from trading_system.execution.contracts import FillFactReader
 from trading_system.platform.cas import IntegrityError
-from trading_system.platform.fill_delivery_hold import fill_delivery_is_held
+from trading_system.platform.fill_delivery_hold import (
+    fill_delivery_is_held,
+    has_fill_delivery_holds,
+)
 from trading_system.platform.secrets import SecretRedactor
 from trading_system.portfolio.accounting import settlement
 from trading_system.portfolio.accounting_contracts import (
@@ -465,6 +468,8 @@ class AccountingStore:
             )
             if duplicate is not None and duplicate["run_id"] != cmd.portfolio_run_id:
                 raise WorkflowConflict("Fill already has another unique PortfolioRun owner")
+            if self.corporate_actions is not None and not has_fill_delivery_holds(c):
+                raise IntegrityError("Required SYNTHETIC TEST Fill hold schema is missing")
             if duplicate is None and fill_delivery_is_held(c, cmd.fill_ref.object_id):
                 raise CorporateActionBlocked("UNKNOWN", "BOOK_FILL")
             if (

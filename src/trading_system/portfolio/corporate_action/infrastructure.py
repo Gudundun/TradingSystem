@@ -17,8 +17,11 @@ _VENUE_TIME = ZoneInfo("Asia/Shanghai")
 
 
 class CorporateActionBlocked(ValueError):
-    def __init__(self, outcome: Outcome, stage: WriteKind) -> None:
+    def __init__(
+        self, outcome: Outcome, stage: WriteKind, evidence: dict[str, Any] | None = None
+    ) -> None:
         self.outcome, self.stage = outcome, stage
+        self.evidence = evidence
         super().__init__(f"{stage} company-action guard: {outcome}")
 
 
@@ -123,7 +126,21 @@ class GuardedCorporateActionWrite:
         evidence = self.store.locked_evidence(c, instrument_ref, calendar_ref, first, target)
         result = evaluate(evidence, ledger, instrument_ref, first, target)
         if result != "ALLOW":
-            raise CorporateActionBlocked(result, stage)
+            raise CorporateActionBlocked(
+                result,
+                stage,
+                {
+                    "instrument_ref": instrument_ref.model_dump(mode="json"),
+                    "calendar_ref": calendar_ref.model_dump(mode="json"),
+                    "first_session": first.isoformat(),
+                    "target_session": target.isoformat(),
+                    "observed_at": evidence.checked_at.isoformat() if evidence.checked_at else None,
+                    "event_refs": [event.ref.model_dump(mode="json") for event in evidence.events],
+                    "coverage_refs": [
+                        ref.model_dump(mode="json") for ref in evidence.coverage_refs
+                    ],
+                },
+            )
 
 
 def late_fill_disposition(
