@@ -65,9 +65,11 @@ class FakeConnection:
         on_rows: Callable[[], None] | None = None,
         active: bool = True,
         read_only: bool = True,
+        autocommit: bool = False,
     ) -> None:
         self.active, self.read_only = active, read_only
         self.dialect = SimpleNamespace(name="postgresql")
+        self.connection = SimpleNamespace(driver_connection=SimpleNamespace(autocommit=autocommit))
         self.revisions = revisions
         self.table = table
         self.rows = rows
@@ -274,3 +276,10 @@ def test_rejects_an_unqualified_transaction(tmp_path: Path, active: bool) -> Non
     with pytest.raises(LearningInputIntegrityError, match="transaction is required"):
         _verify(connection, _cas(tmp_path))
     assert not any("alembic_version" in statement for statement in connection.statements)
+
+
+def test_rejects_dbapi_autocommit_even_with_a_sqlalchemy_transaction(tmp_path: Path) -> None:
+    connection = FakeConnection(autocommit=True)
+    with pytest.raises(LearningInputIntegrityError, match="non-autocommit"):
+        _verify(connection, _cas(tmp_path))
+    assert connection.statements == []

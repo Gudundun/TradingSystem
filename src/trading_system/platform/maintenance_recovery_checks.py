@@ -58,6 +58,9 @@ def verify_learning_inputs(connection: Connection, cas: LocalCAS) -> LearningInp
         raise TypeError("Exact LocalCAS required")
     if connection.dialect.name != "postgresql" or not connection.in_transaction():
         raise LearningInputIntegrityError("An active PostgreSQL transaction is required")
+    driver = connection.connection.driver_connection
+    if driver is None or driver.autocommit is not False:
+        raise LearningInputIntegrityError("A non-autocommit PostgreSQL connection is required")
     if connection.scalar(text("SELECT current_setting('transaction_read_only')")) != "on":
         raise LearningInputIntegrityError("A read-only PostgreSQL transaction is required")
     revision = _require_known_revision(connection)
