@@ -135,6 +135,7 @@ def test_closed_source_preflight_only_observes_the_drain(
     observe = Mock(return_value=closed)
     monkeypatch.setattr(maintenance_close, "_read_operator", observe)
     monkeypatch.setattr(maintenance_close, "verify_maintenance_cas", Mock())
+    monkeypatch.setattr(maintenance_close, "windows_processes_ended", Mock(return_value=True))
     monkeypatch.setattr(maintenance_close, "_database_drained", Mock(return_value=drain_proven))
     transition = Mock()
     monkeypatch.setattr(maintenance_close, "_advance_close", transition)
