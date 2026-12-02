@@ -129,6 +129,8 @@ def main() -> int:
         "portfolio-resume",
         "portfolio-accounting",
         "portfolio-accounting-resume",
+        "execution-assess",
+        "execution-resume",
     }:
         parser.error("This command does not support T18 maintenance admission")
     if args.command.startswith("reevaluation-"):
