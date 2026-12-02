@@ -1,6 +1,8 @@
 """SYNTHETIC company action guard coverage on standard CI's isolated TEST database."""
 
+from collections.abc import Iterator
 from concurrent.futures import Future, ThreadPoolExecutor
+from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from queue import Queue
 from threading import Event
@@ -368,8 +370,11 @@ def test_owner_economic_writes_recheck_published_company_actions(
         )
 
 
+@pytest.mark.parametrize("inject_writer", [False, True], ids=["default", "injected-writer"])
 def test_held_delivery_recovers_the_manual_original_receipt(
-    existing_research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+    existing_research: ResearchHarness,
+    monkeypatch: pytest.MonkeyPatch,
+    inject_writer: bool,
 ) -> None:
     research = existing_research
     h = Chain(research, monkeypatch, "AUTO")
@@ -380,17 +385,33 @@ def test_held_delivery_recovers_the_manual_original_receipt(
     h.new_plan(0, 0)
     h.approve()
     fill_result = h.buy()
+    transaction_ids: list[str] = []
+
+    @contextmanager
+    def open_writer() -> Iterator[Connection]:
+        with research.engine.begin() as connection:
+            txid = connection.scalar(text("SELECT pg_current_xact_id()::text"))
+            assert isinstance(txid, str)
+            transaction_ids.append(txid)
+            yield connection
+
+    writer = open_writer if inject_writer else None
     runtime = PostgresRuntime(
         research.engine,
         "TEST",
         definitions=frozenset({ACCOUNTING_DEFINITION}),
         capabilities={ACCOUNTING_OPERATION: h.accounting},
+        write_transaction=writer,
     )
-    delivery = FillDeliveryStore(research.engine, "TEST", h.fills, h.accounting, runtime)
+    delivery = FillDeliveryStore(
+        research.engine, "TEST", h.fills, h.accounting, runtime, write_transaction=writer
+    )
     budget = ExecutionPolicy(3, 600, 30, 0)
     now = research.clock.now()
     delivery_id = delivery.intake(fill_result["completion_id"], budget, now)
+    assert len(transaction_ids) == int(inject_writer)
     binding = delivery.status(delivery_id)["binding"]
+    assert len(transaction_ids) == int(inject_writer)
     technical_run = runtime.admit_operation(
         binding["intake_key"],
         ACCOUNTING_DEFINITION,
@@ -422,6 +443,11 @@ def test_held_delivery_recovers_the_manual_original_receipt(
     assert resumed["hold"] == held["hold"]
     assert delivery.advance(delivery_id, now) == resumed
     assert runtime.status(technical_run) == before
+    if inject_writer:
+        assert len(transaction_ids) >= 5
+        assert len(set(transaction_ids)) == len(transaction_ids)
+    else:
+        assert transaction_ids == []
     with research.engine.begin() as c:
         assert len(h.pcr.portfolio.corporate_action_ledger(c, h.identity)) == 2
 
