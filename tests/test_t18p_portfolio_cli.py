@@ -241,8 +241,8 @@ def test_read_only_commands_refuse_maintenance_profile(
     assert exit.value.code == 2
 
 
-@pytest.mark.parametrize("command", ["portfolio-status", "portfolio-rebuild"])
-def test_shared_parser_refuses_profile_for_read_only(
+@pytest.mark.parametrize("command", ["portfolio-status", "portfolio-rebuild", "scheduler-tick"])
+def test_shared_parser_refuses_profile_for_unsupported_commands(
     monkeypatch: pytest.MonkeyPatch, command: str
 ) -> None:
     monkeypatch.setattr(
