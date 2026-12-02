@@ -113,7 +113,7 @@ def test_links_are_rejected_where_user_may_create_them(files: MaintenanceFiles) 
     try:
         link.symlink_to(source)
     except OSError as error:
-        if error.winerror == 1314:
+        if getattr(error, "winerror", None) == 1314:
             pytest.skip("Current Windows user cannot create symbolic links")
         raise
     with pytest.raises(ValueError, match="Unsafe maintenance control file"):
