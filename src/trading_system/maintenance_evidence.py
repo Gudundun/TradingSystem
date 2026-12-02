@@ -3,11 +3,14 @@
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.pool import NullPool, QueuePool
 
 from trading_system.de.contracts import DEFINITION, OPERATION
+from trading_system.platform.cas import LocalCAS
+from trading_system.platform.clock import SystemClock
 from trading_system.platform.config import Settings
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
 from trading_system.platform.maintenance_contracts import (
@@ -27,6 +30,42 @@ from trading_system.platform.maintenance_release_checkout import (
 )
 from trading_system.platform.release_manifest import CatalogCoverage, ReleaseManifest
 from trading_system.platform.secrets import SecretProvider
+from trading_system.workflow.application import Runtime
+from trading_system.workflow.infrastructure import PostgresRuntime
+
+
+class MaintenanceReadOnlyCAS(LocalCAS):
+    """Expose the original CAS reads to a managed owner without file writes."""
+
+    def put_bytes(self, content: bytes) -> str:
+        raise ValueError("This managed owner does not have CAS write permission")
+
+    def put_file(self, source: Path) -> str:
+        raise ValueError("This managed owner does not have CAS write permission")
+
+
+def advance_managed_owner(
+    runtime: Runtime, store: PostgresRuntime, run: str, clock: SystemClock, limit: int
+) -> dict[str, Any]:
+    """Advance only the admitted run and leave uncertain work unconfirmed."""
+    for _ in range(limit):
+        runtime.active_claim = None
+        if store.recover(clock.now(), run_id=run):
+            raise ValueError("Managed owner reconciliation remains blocked")
+        claim = store.claim(run, clock.now())
+        if claim is None:
+            break
+        runtime.active_claim = claim
+        store.publish(claim, clock.now())
+        store.complete(claim, clock.now())
+    status = store.status(run)
+    if (
+        status["blocked_reason"] is not None
+        or status["state"] == "RUNNING"
+        or any(request["state"] == "RUNNING" for request in status["requests"])
+    ):
+        raise ValueError("Managed owner has an unresolved publication attempt")
+    return status
 
 
 class EvidenceMaintenanceProfile(MaintenanceValue):

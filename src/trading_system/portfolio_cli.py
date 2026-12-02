@@ -15,6 +15,7 @@ from sqlalchemy import Connection
 
 from trading_system.maintenance_evidence import (
     EvidenceMaintenanceProfile,
+    advance_managed_owner,
     evidence_write_permit,
     run_managed_owner,
 )
@@ -114,26 +115,15 @@ def portfolio_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
                 raise ValueError("Exact Portfolio Genesis workflow required")
             if not readonly:
                 runtime = Runtime(store)
-                for _ in range(args.limit):
-                    if profile is None:
+                if profile is not None:
+                    status = advance_managed_owner(runtime, store, run, clock, args.limit)
+                else:
+                    for _ in range(args.limit):
                         if runtime.tick(run, clock.now(), Event()) is None:
                             break
-                    else:
-                        if store.recover(clock.now(), run_id=run):
-                            raise ValueError("Managed Portfolio reconciliation remains blocked")
-                        claim = store.claim(run, clock.now())
-                        runtime.active_claim = claim
-                        if claim is None:
-                            break
-                        store.publish(claim, clock.now())
-                        store.complete(claim, clock.now())
-            status = store.status(run)
-            if profile is not None and (
-                status["blocked_reason"] is not None
-                or status["state"] == "RUNNING"
-                or any(request["state"] == "RUNNING" for request in status["requests"])
-            ):
-                raise ValueError("Managed Portfolio has an unresolved publication attempt")
+                    status = store.status(run)
+            else:
+                status = store.status(run)
             return {
                 **status,
                 "artifacts": capability.inspect(run),
