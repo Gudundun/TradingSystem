@@ -413,7 +413,10 @@ class GovernanceStore(PolicyLifecycle[ScopeParameters]):
     ) -> tuple[RowMapping, ScopeParameters, ScopeInput]:
         if set(inputs) != {"policy_snapshot_ref", "evaluation_context_ref", "head_generation"}:
             raise ValueError("Frozen governance inputs required")
-        self._head(c, read_only=True)  # fence revocation through the outer publication commit
+        # Historical reads use the exact published versions. Only new publication
+        # must hold the live head against concurrent revocation until commit.
+        if not historical:
+            self._head(c, read_only=True)
         row, parameters = self._snapshot(c, inputs["policy_snapshot_ref"], historical=historical)
         ref = inputs["evaluation_context_ref"]
         if set(ref) != {"object_id", "version"} or ref["version"] != "1":
