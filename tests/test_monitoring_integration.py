@@ -9,7 +9,7 @@ import subprocess
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from threading import Event
 from time import monotonic, sleep
@@ -37,7 +37,7 @@ from trading_system.monitoring.contracts import ProducerRegistry
 from trading_system.monitoring.infrastructure import MonitoringStore
 from trading_system.monitoring_cli import MonitoringRunner
 from trading_system.workflow.application import Runtime
-from trading_system.workflow.contracts import WorkflowConflict
+from trading_system.workflow.contracts import AdmissionExpired, WorkflowConflict
 from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.monitoring.infrastructure import (
     CHILD_OPERATION,
@@ -57,6 +57,7 @@ class Harness:
         ttl: int = 86400,
         *,
         necessity: str = "NOT_REQUIRED",
+        last_session: date | None = None,
     ) -> None:
         self.h = h
         self.ledger = LedgerHarness(h, patch)
@@ -79,17 +80,26 @@ class Harness:
         instrument_ref = mh.ingest(mh.record("INSTRUMENT", data=instrument))
         calendar = mh.record("CALENDAR").data.model_dump(mode="json")
         calendar["sessions"][1]["status"] = "OPEN"
+        sessions = ("2024-01-06", "2024-01-07")
+        if last_session is not None:
+            sessions = ((last_session - timedelta(days=1)).isoformat(), last_session.isoformat())
+            calendar.update(
+                start=sessions[0],
+                end=sessions[1],
+                sessions=[{"day": day, "status": "OPEN"} for day in sessions],
+            )
         calendar_ref = mh.ingest(mh.record("CALENDAR", data=calendar))
         self.refs = []
         self.market_commands = []
-        for day, close in (("2024-01-06", "12"), ("2024-01-07", "11.5")):
+        for day, close in zip(sessions, ("12", "11.5"), strict=True):
+            market_at = datetime.fromisoformat(f"{day}T15:00:00+08:00")
             bar = mh.record("DAILY_BAR").data.model_dump(mode="json")
-            bar.update(trade_date=day, market_at=day + "T15:00:00+08:00", close=close)
+            bar.update(trade_date=day, market_at=market_at.isoformat(), close=close)
             provenance = mh.record("DAILY_BAR").provenance.model_dump(mode="json")
             provenance.update(
-                published_at=day + "T15:00:00+08:00",
-                available_at=day + "T15:01:00+08:00",
-                first_observed_at=day + "T15:02:00+08:00",
+                published_at=market_at.isoformat(),
+                available_at=(market_at + timedelta(minutes=1)).isoformat(),
+                first_observed_at=(market_at + timedelta(minutes=2)).isoformat(),
             )
             bar_ref = mh.ingest(mh.record("DAILY_BAR", data=bar, provenance=provenance))
             at = mh.now().isoformat()
@@ -396,6 +406,97 @@ def test_atomic_freeze_rollback_reserved_identity_and_causal_conflicts(
             is None
         )
     assert h.runner.advance(run, BUDGET, 2)["business_completed"]
+
+
+def test_deadline_rolls_back_new_intake_but_allows_exact_existing_intake(
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    h = Harness(research, monkeypatch)
+    absent = h.runner.lookup(h.command, BUDGET)
+    assert absent.run_id is None
+    assert absent.checked_at.utcoffset() is not None
+    with pytest.raises(AdmissionExpired):
+        h.runner.submit(h.command, BUDGET, admit_before=absent.checked_at)
+    assert h.runner.lookup(h.command, BUDGET).run_id is None
+    with research.engine.connect() as c:
+        identity = h.trigger["trigger_ref"]["object_id"]
+        assert (
+            c.scalar(
+                text("SELECT id FROM workflow.monitoring_inputs WHERE id=:id"), {"id": identity}
+            )
+            is None
+        )
+        assert (
+            c.scalar(
+                text(
+                    "SELECT id FROM workflow.requests WHERE specification #>> "
+                    "'{inputs,monitoring_ref,object_id}' = :id"
+                ),
+                {"id": identity},
+            )
+            is None
+        )
+    run = h.runner.submit(h.command, BUDGET)
+    assert h.runner.lookup(h.command, BUDGET).run_id == run
+    assert h.runner.submit(h.command, BUDGET, admit_before=absent.checked_at) == run
+    other = deepcopy(h.command)
+    other["decision"]["declaration"]["business_reason"] = "different original command"
+    with pytest.raises(WorkflowConflict):
+        h.runner.lookup(other, BUDGET)
+
+
+@pytest.mark.parametrize("business_deadline", [False, True])
+def test_owner_lock_wait_cannot_extend_scheduler_admission_deadline(
+    research: ResearchHarness, monkeypatch: pytest.MonkeyPatch, business_deadline: bool
+) -> None:
+    h = Harness(research, monkeypatch)
+    identity = h.trigger["trigger_ref"]["object_id"]
+    reached = Event()
+
+    def waiting(
+        c: Connection, cursor: Any, statement: str, params: Any, context: Any, many: bool
+    ) -> None:
+        if "pg_advisory_xact_lock" in statement and ",26)" in statement:
+            reached.set()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        with research.engine.begin() as holder:
+            holder.execute(
+                text("SELECT pg_advisory_xact_lock(hashtextextended(:id,26))"), {"id": identity}
+            )
+            deadline = holder.execute(
+                text("SELECT clock_timestamp() + interval '5 seconds'")
+            ).scalar_one()
+            if business_deadline:
+                h.command["decision"]["expires_at"] = deadline.isoformat()
+            event.listen(research.engine, "before_cursor_execute", waiting)
+            try:
+                pending = pool.submit(
+                    h.runner.submit,
+                    h.command,
+                    BUDGET,
+                    admit_before=deadline + timedelta(minutes=1) if business_deadline else deadline,
+                )
+                assert reached.wait(15)
+                assert not pending.done()
+                holder.execute(
+                    text("""SELECT pg_sleep(GREATEST(0,
+                    extract(epoch FROM CAST(:deadline AS timestamptz)-clock_timestamp()))+0.05)"""),
+                    {"deadline": deadline},
+                )
+            finally:
+                event.remove(research.engine, "before_cursor_execute", waiting)
+        expected = ValueError if business_deadline else AdmissionExpired
+        with pytest.raises(expected, match="expired|deadline elapsed"):
+            pending.result(timeout=15)
+    assert h.runner.lookup(h.command, BUDGET).run_id is None
+    with research.engine.connect() as c:
+        assert (
+            c.scalar(
+                text("SELECT id FROM workflow.monitoring_inputs WHERE id=:id"), {"id": identity}
+            )
+            is None
+        )
 
 
 def test_evidence_refetch_conflict_bad_price_pit_late_publication_and_registry_conflict(

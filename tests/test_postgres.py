@@ -68,7 +68,7 @@ def test_migration_from_empty_and_reentrant(settings: Settings) -> None:
                 ),
                 {"schemas": list(SCHEMAS)},
             )
-            assert business_tables == 125
+            assert business_tables == 127
     finally:
         engine.dispose()
 

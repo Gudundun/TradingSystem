@@ -9,6 +9,7 @@ from sqlalchemy import Connection, text
 
 from tests.learning_migration_support import LEARNING_TABLES
 from tests.t20_schema import ADDITIONS as T20_ADDITIONS
+from tests.t21_schema import SCHEDULE_TABLES
 from tests.test_approval_integration import Harness
 from tests.test_market_integration import migrate
 from tests.test_research_integration import ResearchHarness
@@ -25,7 +26,7 @@ ADDITIONS |= {("platform", "fill_deliveries"), ("platform", "fill_delivery_acks"
 ADDITIONS |= LEARNING_TABLES
 
 
-ADDITIONS |= T20_ADDITIONS
+ADDITIONS |= T20_ADDITIONS | SCHEDULE_TABLES
 
 
 def snapshot(
@@ -103,7 +104,7 @@ def test_110_table_schema_rows_history_reentry_health(monkeypatch: pytest.Monkey
                     ).all()
                 )
                 assert tables - set(before) == ADDITIONS
-                assert len(tables) == 125
+                assert len(tables) == 127
                 for schema, name in ADDITIONS:
                     assert c.scalar(text(f'SELECT count(*) FROM "{schema}"."{name}"')) == 0
                 assert (

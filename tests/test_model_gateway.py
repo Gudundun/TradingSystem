@@ -92,7 +92,7 @@ with e.connect() as c:
  \"AND NOT (table_schema='workflow' AND table_name IN \"
  \"('reevaluation_inputs','reevaluations','reevaluation_outbox',\"
  \"'reevaluation_routes','monitoring_inputs','monitoring_requests',\"
- \"'monitoring_outbox')) ORDER BY 1,2,3\")).all())
+ \"'monitoring_outbox','schedule_definitions','schedule_events')) ORDER BY 1,2,3\")).all())
  tables=c.execute(text("SELECT table_schema,table_name FROM information_schema.tables "
  "WHERE table_schema IN ('workflow','de','platform') "
  "AND NOT (table_schema='platform' AND table_name IN "
@@ -102,7 +102,7 @@ with e.connect() as c:
  "AND NOT (table_schema='workflow' AND table_name IN "
  "('reevaluation_inputs','reevaluations','reevaluation_outbox',"
  "'reevaluation_routes','monitoring_inputs','monitoring_requests',"
- "'monitoring_outbox')) ORDER BY 1,2")).all()
+ "'monitoring_outbox','schedule_definitions','schedule_events')) ORDER BY 1,2")).all()
  for schema,table in tables:
   rows=c.execute(text('SELECT row_to_json(t)::text FROM '+schema+'.'+table+' t')).scalars()
   body=json.dumps(sorted(rows),separators=(',',':')).encode()

@@ -3,6 +3,7 @@
 import argparse
 import json
 import sys
+from datetime import date, datetime
 from pathlib import Path
 from threading import Event
 from typing import Any
@@ -31,7 +32,7 @@ from trading_system.research.infrastructure import ResearchStore
 from trading_system.thesis.infrastructure import ThesisStore
 from trading_system.thesis.valuation_store.infrastructure import ValuationStore
 from trading_system.workflow.application import Runtime
-from trading_system.workflow.contracts import ExecutionPolicy
+from trading_system.workflow.contracts import ExecutionPolicy, ExpiredMonitoringParent, IntakeLookup
 from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.monitoring.infrastructure import (
     CHILD_OPERATION,
@@ -41,6 +42,8 @@ from trading_system.workflow.monitoring.infrastructure import (
     MonitoringMain,
     intake,
 )
+from trading_system.workflow.scheduler import ScheduleDefinition
+from trading_system.workflow.scheduling.infrastructure import Scheduler, ScheduleStore
 
 
 class MonitoringRunner:
@@ -53,7 +56,13 @@ class MonitoringRunner:
             capabilities={OPERATION: main, CHILD_OPERATION: MonitoredDecision(main)},
         )
 
-    def submit(self, command: dict[str, Any], budget: ExecutionPolicy) -> str:
+    def submit(
+        self,
+        command: dict[str, Any],
+        budget: ExecutionPolicy,
+        *,
+        admit_before: datetime | None = None,
+    ) -> str:
         parsed = self.main._parse(command)
         return self.runtime.admit_operation(
             intake(parsed.trigger_ref.object_id, "MAIN"),
@@ -62,7 +71,26 @@ class MonitoringRunner:
             command,
             budget,
             self.clock.now(),
+            admit_before=admit_before,
         )
+
+    def lookup(self, command: dict[str, Any], budget: ExecutionPolicy) -> IntakeLookup:
+        parsed = self.main._parse(command)
+        return self.runtime.lookup_operation(
+            intake(parsed.trigger_ref.object_id, "MAIN"), DEFINITION, OPERATION, command, budget
+        )
+
+    def recover_scheduled(
+        self, run: str, command: dict[str, Any], budget: ExecutionPolicy, steps: int
+    ) -> dict[str, Any]:
+        blocked = self.runtime.recover(
+            self.clock.now(),
+            run_id=run,
+            expired_parent=ExpiredMonitoringParent(run, command, budget),
+        )
+        if run in blocked:
+            return self.status(run)
+        return self.advance(run, budget, steps, targeted_recovery=True)
 
     def run_observation(
         self,
@@ -101,7 +129,9 @@ class MonitoringRunner:
         )
         return {**observed, **self.advance(run, budget, limit)}
 
-    def advance(self, run: str, budget: ExecutionPolicy, limit: int) -> dict[str, Any]:
+    def advance(
+        self, run: str, budget: ExecutionPolicy, limit: int, *, targeted_recovery: bool = False
+    ) -> dict[str, Any]:
         if limit < 1 or self.runtime.status(run)["definition"] != DEFINITION:
             raise ValueError("Explicit Monitoring run and positive limit required")
         remaining = limit
@@ -121,7 +151,12 @@ class MonitoringRunner:
                 )
             while remaining > 0 and self.runtime.status(child)["state"] != "SUCCEEDED":
                 remaining -= 1
-                if Runtime(self.runtime).tick(child, self.clock.now(), Event()) is None:
+                if (
+                    Runtime(self.runtime).tick(
+                        child, self.clock.now(), Event(), targeted_recovery=targeted_recovery
+                    )
+                    is None
+                ):
                     break
             if self.runtime.status(child)["state"] != "SUCCEEDED":
                 break
@@ -155,6 +190,57 @@ class MonitoringRunner:
         return result
 
 
+def _schedule_command(args: argparse.Namespace, scheduler: Scheduler) -> dict[str, Any]:
+    if args.command_file is None or args.scheduler_mode is None:
+        raise ValueError("Explicit scheduler mode and command file required")
+    data = json.loads(Path(args.command_file).read_bytes())
+    mode = args.scheduler_mode
+    expected = {
+        "register": {"definition"},
+        "tick": {"definition", "work"},
+        "startup": {"schedule_id", "work"},
+        "reconcile": {"definition", "period_key"},
+    }
+    if not isinstance(data, dict) or set(data) != expected[mode]:
+        raise ValueError("Unexpected schedule command fields")
+    definition = None
+    if mode != "startup":
+        definition = ScheduleDefinition.model_validate_json(json.dumps(data["definition"]))
+    if mode == "register" and definition is not None:
+        registered = scheduler.register(definition)
+        return {
+            "schedule_id": definition.schedule_id,
+            "version": definition.version,
+            "registered_at": registered.isoformat(),
+        }
+    if mode == "reconcile" and definition is not None:
+        return scheduler.reconcile(definition, data["period_key"])
+    if any(
+        x is None
+        for x in (
+            args.max_attempts,
+            args.elapsed_seconds,
+            args.lease_seconds,
+            args.backoff_seconds,
+            args.limit,
+            args.scheduler_steps,
+        )
+    ):
+        raise ValueError("Explicit scheduler budgets and limits required")
+    budget = ExecutionPolicy(
+        args.max_attempts, args.elapsed_seconds, args.lease_seconds, args.backoff_seconds
+    )
+    items = {date.fromisoformat(key): value for key, value in data["work"].items()}
+    if len(items) != len(data["work"]):
+        raise ValueError("Duplicate logical dates")
+    if mode == "startup":
+        return scheduler.startup(
+            data["schedule_id"], items, budget, limit=args.limit, steps=args.scheduler_steps
+        )
+    assert definition is not None
+    return scheduler.tick(definition, items, budget, limit=args.limit, steps=args.scheduler_steps)
+
+
 def monitoring_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     engine = None
     try:
@@ -184,14 +270,25 @@ def monitoring_command(args: argparse.Namespace, parser: argparse.ArgumentParser
         decisions = DecisionStore(
             engine, cas, "TEST", thesis, ValuationStore(thesis, "FINALIZE"), governance, redactor
         )
+        markets = MarketCapability(cas, "TEST")
+        portfolio = PortfolioStore(engine, "TEST")
         monitoring = MonitoringStore(
             engine,
-            MarketCapability(cas, "TEST"),
-            PortfolioStore(engine, "TEST"),
+            markets,
+            portfolio,
             registry,
             redactor,
         )
-        runner = MonitoringRunner(MonitoringMain(engine, monitoring, decisions, redactor))
+        runner = MonitoringRunner(
+            MonitoringMain(engine, monitoring, decisions, redactor, portfolio=portfolio)
+        )
+        if args.command == "scheduler-tick":
+            result = _schedule_command(
+                args,
+                Scheduler(ScheduleStore(engine), markets, monitoring, runner, redactor, portfolio),
+            )
+            print(json.dumps(result))
+            return 0
         if args.command == "monitoring-observe":
             if args.command_file is None:
                 raise ValueError("Explicit Observation command required")
@@ -235,7 +332,12 @@ def monitoring_command(args: argparse.Namespace, parser: argparse.ArgumentParser
         print(json.dumps(result, default=str))
         return 0 if result["business_completed"] else 2
     except Exception:
-        print(json.dumps({"ok": False, "failure_category": "MONITORING_COMMAND_FAILED"}))
+        category = (
+            "SCHEDULER_COMMAND_FAILED"
+            if args.command == "scheduler-tick"
+            else "MONITORING_COMMAND_FAILED"
+        )
+        print(json.dumps({"ok": False, "failure_category": category}))
         return 1
     finally:
         if engine is not None:
