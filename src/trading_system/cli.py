@@ -17,6 +17,9 @@ def main() -> int:
         choices=[
             "health",
             "monitoring-observe",
+            "replay-submit",
+            "replay-status",
+            "replay-resume",
             "monitoring-run",
             "monitoring-submit",
             "monitoring-status",
@@ -130,7 +133,7 @@ def main() -> int:
     parser.add_argument("--pg-bin")
     parser.add_argument("--port", type=int)
     args = parser.parse_args()
-    if args.command.startswith("monitoring-") or args.command == "scheduler-tick":
+    if args.command.startswith(("monitoring-", "replay-")) or args.command == "scheduler-tick":
         from trading_system.monitoring_cli import monitoring_command
 
         return monitoring_command(args, parser)

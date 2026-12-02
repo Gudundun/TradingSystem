@@ -64,8 +64,18 @@ def build_review(
         OpeningStore(engine, cas, "TEST"),
         ExecutionPolicyStore(engine, cas, "TEST", redactor),
         redactor,
+        corporate_actions=plans.corporate_actions,
     )
-    bookings = AccountingStore(engine, "TEST", fills, market, redactor, states, plans)
+    bookings = AccountingStore(
+        engine,
+        "TEST",
+        fills,
+        market,
+        redactor,
+        states,
+        plans,
+        corporate_actions=plans.corporate_actions,
+    )
     return ReviewArtifacts(
         "TEST",
         cas,

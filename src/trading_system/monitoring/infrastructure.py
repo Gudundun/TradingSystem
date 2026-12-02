@@ -205,11 +205,11 @@ class MonitoringStore:
             return {"observation": body, "trigger": trigger}
 
     def read_in(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
-        body, _ = self._historical_trigger(transaction, ref)
+        body, _ = self.read_trigger_observation(transaction, ref)
         return body
 
     def read_schedule_evidence(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
-        trigger, observation = self._historical_trigger(transaction, ref)
+        trigger, observation = self.read_trigger_observation(transaction, ref)
         return {
             "trigger": trigger,
             "calendar_ref": observation["current"]["snapshot"]["input"]["calendar_ref"],
@@ -218,9 +218,10 @@ class MonitoringStore:
             "observed_at": observation["observed_at"],
         }
 
-    def _historical_trigger(
+    def read_trigger_observation(
         self, transaction: object, ref: dict[str, Any]
     ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Return the verified Trigger and its original published Observation."""
         c = cast(Connection, transaction)
         if set(ref) != {"object_id", "version"} or ref["version"] != "1":
             raise ValueError("Exact MonitoringTrigger version required")
@@ -270,6 +271,7 @@ class MonitoringStore:
             or body["trigger_ref"] != ref
             or body["rule_ref"] != rule.ref()
             or body["observation_id"] != row["observation_id"]
+            or row["observation_id"] != digest(observation)
             or semantic != row["id"]
             or row["semantic_key"] != semantic
             or body["evidence"]

@@ -82,9 +82,17 @@ def accounting_command(args: argparse.Namespace, parser: argparse.ArgumentParser
             OpeningStore(engine, cas, "TEST"),
             ExecutionPolicyStore(engine, cas, "TEST", redactor),
             redactor,
+            corporate_actions=plans.corporate_actions,
         )
         cap = AccountingStore(
-            engine, "TEST", fills, market, redactor, PortfolioStore(engine, "TEST"), plans
+            engine,
+            "TEST",
+            fills,
+            market,
+            redactor,
+            PortfolioStore(engine, "TEST"),
+            plans,
+            corporate_actions=plans.corporate_actions,
         )
         store = PostgresRuntime(
             engine, "TEST", definitions=frozenset({DEFINITION}), capabilities={OPERATION: cap}
