@@ -16,7 +16,7 @@ from trading_system.platform.cas import IntegrityError
 from trading_system.platform.fill_delivery_hold import has_fill_delivery_holds
 from trading_system.portfolio.application import CorporateActionBlocked
 from trading_system.workflow.contracts import Claim, ExecutionPolicy, WorkflowConflict
-from trading_system.workflow.infrastructure import PostgresRuntime
+from trading_system.workflow.infrastructure import PostgresRuntime, runtime_write_transaction
 
 CONSUMER = "portfolio.book-fill@1"
 DEFINITION = "portfolio.accounting@1"
@@ -87,11 +87,7 @@ class FillDeliveryStore:
             raise ValueError("Exact registered Portfolio Owner required")
         self.engine, self.fills, self.accounting, self.runtime = engine, fills, accounting, runtime
         self.require_holds = require_holds
-        self.write_transaction = (
-            write_transaction
-            if write_transaction is not None
-            else cast(Callable[[], AbstractContextManager[Connection]], engine.begin)
-        )
+        self._write_transaction = runtime_write_transaction(engine, write_transaction)
 
     def _holds_enabled(self, c: Connection) -> bool:
         installed = has_fill_delivery_holds(c)
@@ -140,7 +136,7 @@ class FillDeliveryStore:
         delivery_id = identity(event_id)
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("Explicit timezone-aware intake time required")
-        with self.write_transaction() as c:
+        with self._write_transaction() as c:
             self._lock(c, delivery_id)
             exists = c.scalar(
                 text("SELECT id FROM platform.fill_deliveries WHERE id=:id"), {"id": delivery_id}
@@ -177,7 +173,7 @@ class FillDeliveryStore:
         return delivery_id
 
     def _ack(self, delivery_id: str, now: datetime) -> bool:
-        with self.write_transaction() as c:
+        with self._write_transaction() as c:
             self._lock(c, delivery_id)
             value = self._load(c, delivery_id)
             self._source(c, value)
@@ -263,7 +259,7 @@ class FillDeliveryStore:
         return content
 
     def _reconcile_hold(self, delivery_id: str, now: datetime, *, acknowledge: bool) -> str:
-        with self.write_transaction() as c:
+        with self._write_transaction() as c:
             self._lock(c, delivery_id)
             return self._reconcile_hold_in(
                 c, self._load(c, delivery_id), now, acknowledge=acknowledge
@@ -328,7 +324,7 @@ class FillDeliveryStore:
         return "HELD"
 
     def _publish_or_hold(self, claim: Claim, now: datetime, delivery_id: str) -> bool:
-        with self.write_transaction() as c:
+        with self._write_transaction() as c:
             self._lock(c, delivery_id)
             value = self._load(c, delivery_id)
             if self._hold(c, value) is not None or self._ack_record(c, delivery_id) is not None:
@@ -430,7 +426,7 @@ class FillDeliveryStore:
     def advance(self, delivery_id: str, now: datetime) -> dict[str, Any]:
         if now.tzinfo is None or now.utcoffset() is None:
             raise ValueError("Explicit timezone-aware recovery time required")
-        with self.write_transaction() as c:
+        with self._write_transaction() as c:
             holds_enabled = self._holds_enabled(c)
             if holds_enabled:
                 self._lock(c, delivery_id)

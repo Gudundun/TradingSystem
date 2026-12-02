@@ -44,7 +44,10 @@ def _engine() -> MagicMock:
     return engine
 
 
-def _writer(connection: MagicMock) -> Mock:
+def _writer(connection: MagicMock, engine: MagicMock) -> Mock:
+    connection.engine = engine
+    connection.in_transaction.return_value = True
+    connection.connection.driver_connection.autocommit = False
     return Mock(return_value=nullcontext(connection))
 
 
@@ -70,7 +73,7 @@ def test_admit_uses_the_injected_factory_for_its_own_transaction(
     engine, connection = _engine(), MagicMock()
     connection.execute.return_value.mappings.return_value.one_or_none.return_value = None
     connection.scalar.return_value = "run-id"
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     runtime = _runtime(engine, writer)
     monkeypatch.setattr(runtime, "lock_intake", Mock())
 
@@ -85,7 +88,7 @@ def test_caller_transaction_is_used_without_nested_acquisition(
     engine, connection = _engine(), MagicMock()
     connection.execute.return_value.mappings.return_value.one_or_none.return_value = None
     connection.scalar.return_value = "run-id"
-    writer = _writer(MagicMock())
+    writer = _writer(MagicMock(), engine)
     runtime = _runtime(
         engine,
         writer,
@@ -110,7 +113,7 @@ def test_caller_transaction_is_used_without_nested_acquisition(
 def test_recover_uses_the_injected_factory() -> None:
     engine, connection = _engine(), MagicMock()
     connection.execute.return_value.mappings.return_value.all.return_value = []
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     runtime = _runtime(engine, writer)
 
     assert runtime.recover(NOW) == []
@@ -121,7 +124,7 @@ def test_recover_uses_the_injected_factory() -> None:
 def test_claim_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> None:
     engine, connection = _engine(), MagicMock()
     connection.execute.return_value.mappings.return_value.one_or_none.return_value = None
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     runtime = _runtime(engine, writer)
     monkeypatch.setattr(runtime, "_available", Mock(return_value=True))
     monkeypatch.setattr(
@@ -144,7 +147,7 @@ def test_claim_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> Non
 
 def test_lease_renewal_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> None:
     engine, connection = _engine(), MagicMock()
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     runtime = _runtime(engine, writer)
     monkeypatch.setattr(runtime, "_fence", Mock())
     monkeypatch.setattr(
@@ -170,7 +173,7 @@ def test_publish_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> N
     connection.in_transaction.return_value = True
     connection.connection.driver_connection.autocommit = False
     connection.execute.return_value.mappings.return_value.one_or_none.return_value = None
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     runtime = _runtime(engine, writer)
     monkeypatch.setattr(runtime, "_run", Mock(return_value={"id": "run"}))
     monkeypatch.setattr(runtime, "_fence", Mock())
@@ -189,7 +192,7 @@ def test_caller_publication_connection_is_not_wrapped(
     connection.in_transaction.return_value = True
     connection.connection.driver_connection.autocommit = False
     connection.execute.return_value.mappings.return_value.one_or_none.return_value = None
-    writer = _writer(MagicMock())
+    writer = _writer(MagicMock(), engine)
     runtime = _runtime(engine, writer)
     monkeypatch.setattr(runtime, "_run", Mock(return_value={"id": "run"}))
     monkeypatch.setattr(runtime, "_fence", Mock())
@@ -202,7 +205,7 @@ def test_caller_publication_connection_is_not_wrapped(
 
 def test_complete_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> None:
     engine, connection = _engine(), MagicMock()
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     runtime = _runtime(engine, writer)
     monkeypatch.setattr(runtime, "_run", Mock(return_value={"id": "run", "state": "RUNNING"}))
     monkeypatch.setattr(runtime, "_fence", Mock())
@@ -219,7 +222,7 @@ def test_complete_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> 
 
 def test_fail_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> None:
     engine, connection = _engine(), MagicMock()
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     runtime = _runtime(engine, writer)
     run = {
         "id": "run",
@@ -249,7 +252,7 @@ def test_delivery_and_acknowledgement_use_the_injected_factory() -> None:
     connection.execute.return_value.mappings.return_value.all.return_value = [
         {"id": "event", "result_id": "result"}
     ]
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     runtime = _runtime(engine, writer)
 
     assert runtime.deliver(1, NOW) == 1
@@ -305,3 +308,22 @@ def test_injected_factory_is_rejected_for_replay_before_connecting() -> None:
             write_transaction=Mock(),
         )
     engine.connect.assert_not_called()
+
+
+@pytest.mark.parametrize("invalid", ["foreign", "inactive", "autocommit"])
+def test_runtime_writer_rejects_unbound_connections_before_delivery(invalid: str) -> None:
+    engine, connection = _engine(), MagicMock()
+    writer = _writer(connection, engine)
+    runtime = _runtime(engine, writer)
+    if invalid == "foreign":
+        connection.engine = _engine()
+    elif invalid == "inactive":
+        connection.in_transaction.return_value = False
+    else:
+        connection.connection.driver_connection.autocommit = True
+
+    with pytest.raises(ValueError, match="Injected writer requires"):
+        runtime.deliver(1, NOW)
+
+    connection.execute.assert_not_called()
+    engine.begin.assert_not_called()

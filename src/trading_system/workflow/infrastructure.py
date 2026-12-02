@@ -6,8 +6,8 @@ No external effect is inferred absent.
 """
 
 import json
-from collections.abc import Callable
-from contextlib import AbstractContextManager, nullcontext
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -46,6 +46,30 @@ def _history(c: Connection, entity: str, state: str, reason: str, now: datetime)
     )
 
 
+def _require_runtime_transaction(engine: Engine, c: Connection, purpose: str) -> None:
+    if c.engine is not engine or not c.in_transaction():
+        raise ValueError(f"{purpose} requires the exact active runtime transaction")
+    driver = c.connection.driver_connection
+    if driver is None or driver.autocommit is not False:
+        raise ValueError(f"{purpose} requires a real PostgreSQL transaction")
+
+
+def runtime_write_transaction(
+    engine: Engine,
+    factory: Callable[[], AbstractContextManager[Connection]] | None,
+) -> Callable[[], AbstractContextManager[Connection]]:
+    if factory is None:
+        return engine.begin
+
+    @contextmanager
+    def injected() -> Iterator[Connection]:
+        with factory() as connection:
+            _require_runtime_transaction(engine, connection, "Injected writer")
+            yield connection
+
+    return injected
+
+
 class PostgresRuntime:
     def __init__(
         self,
@@ -79,9 +103,7 @@ class PostgresRuntime:
             if self.replay_only:
                 verify_replay_writer(c)
         self.engine = engine
-        self._write_transaction = (
-            write_transaction if write_transaction is not None else engine.begin
-        )
+        self._write_transaction = runtime_write_transaction(engine, write_transaction)
         self.environment = environment
         self.definitions = definitions
         self.capabilities = capabilities or {}
@@ -160,11 +182,7 @@ class PostgresRuntime:
         )
 
     def lock_intake(self, c: Connection, intake_key: str) -> None:
-        if c.engine is not self.engine or not c.in_transaction():
-            raise ValueError("Intake fencing requires the exact active runtime transaction")
-        driver = c.connection.driver_connection
-        if driver is None or driver.autocommit is not False:
-            raise ValueError("Intake fencing requires a real PostgreSQL transaction")
+        _require_runtime_transaction(self.engine, c, "Intake fencing")
         c.execute(
             text("SELECT pg_advisory_xact_lock(hashtextextended(:key, 7))"),
             {"key": intake_key},
@@ -650,11 +668,7 @@ class PostgresRuntime:
             return self.publish_in(c, claim, now)
 
     def publish_in(self, c: Connection, claim: Claim, now: datetime) -> str:
-        if c.engine is not self.engine or not c.in_transaction():
-            raise ValueError("Publication requires the exact active runtime transaction")
-        driver = c.connection.driver_connection
-        if driver is None or driver.autocommit is not False:
-            raise ValueError("Publication requires a real PostgreSQL transaction")
+        _require_runtime_transaction(self.engine, c, "Publication")
         self._run(c, claim.run_id)
         now = self._time(c, now)
         self._fence(c, claim, now)

@@ -46,7 +46,10 @@ def _store(
     )
 
 
-def _writer(connection: Mock) -> Mock:
+def _writer(connection: Mock, engine: Mock) -> Mock:
+    connection.engine = engine
+    connection.in_transaction.return_value = True
+    connection.connection.driver_connection.autocommit = False
     return Mock(return_value=nullcontext(connection))
 
 
@@ -55,7 +58,7 @@ def test_intake_uses_the_injected_write_transaction(
 ) -> None:
     connection, engine, fills, accounting = Mock(), Mock(), Mock(), Mock()
     connection.scalar.return_value = None
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     store = _store(engine, accounting, fills, writer)
     lock = Mock()
     monkeypatch.setattr(store, "_lock", lock)
@@ -73,7 +76,7 @@ def test_ack_uses_the_injected_write_transaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, engine, fills, accounting = Mock(), Mock(), Mock(), Mock()
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     store = _store(engine, accounting, fills, writer)
     lock, source, write_ack = Mock(), Mock(), Mock()
     monkeypatch.setattr(store, "_lock", lock)
@@ -94,7 +97,7 @@ def test_reconcile_hold_uses_the_injected_write_transaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, engine, fills, accounting = Mock(), Mock(), Mock(), Mock()
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     store = _store(engine, accounting, fills, writer)
     lock = Mock()
     reconcile = Mock(return_value="PENDING")
@@ -113,7 +116,7 @@ def test_publish_or_hold_uses_the_injected_write_transaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, engine, fills, accounting = Mock(), Mock(), Mock(), Mock()
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     store = _store(engine, accounting, fills, writer)
     lock, reconcile = Mock(), Mock()
     monkeypatch.setattr(store, "_lock", lock)
@@ -134,7 +137,7 @@ def test_initial_advance_uses_the_injected_write_transaction(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     connection, engine, fills, accounting = Mock(), Mock(), Mock(), Mock()
-    writer = _writer(connection)
+    writer = _writer(connection, engine)
     store = _store(engine, accounting, fills, writer)
     lock, prepare = Mock(), Mock(return_value=(None, False))
     monkeypatch.setattr(store, "_lock", lock)
@@ -184,3 +187,16 @@ def test_default_store_keeps_legacy_engine_begin_for_writes(
     assert store._reconcile_hold("delivery", NOW, acknowledge=False) == "PENDING"
     engine.begin.assert_called_once_with()
     reconcile.assert_called_once_with(connection, BINDING, NOW, acknowledge=False)
+
+
+def test_fill_intake_refuses_a_writer_from_another_engine() -> None:
+    engine, connection, fills = Mock(), Mock(), Mock()
+    writer = _writer(connection, Mock())
+    store = _store(engine, Mock(), fills, writer)
+
+    with pytest.raises(ValueError, match="exact active runtime transaction"):
+        store.intake(EVENT_ID, ExecutionPolicy(**BINDING["policy"]), NOW)
+
+    connection.execute.assert_not_called()
+    fills.read_event.assert_not_called()
+    engine.begin.assert_not_called()
