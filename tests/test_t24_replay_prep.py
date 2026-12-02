@@ -18,7 +18,7 @@ from tests.test_learning_workflow_integration import learning_env as learning_en
 from tests.test_monitoring_integration import Harness
 from tests.test_research_integration import BUDGET, ResearchHarness
 from trading_system.de.application import ExactRef
-from trading_system.monitoring.contracts import ObservationCommand
+from trading_system.monitoring.contracts import ObservationCommand, digest
 from trading_system.monitoring.replay import ReplayCorrection, ReplayRequest, replay
 from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.replay.infrastructure import ReplayCapability, ReplayRunner
@@ -349,9 +349,22 @@ def _exercise_formal_replays(
         corrected = runner.advance(corrected_run)
         assert corrected["workflow"]["state"] == "SUCCEEDED"
         assert corrected["publication"]["receipt"]["conditions"] == ["FALSE", "FALSE"]
+        with research.engine.connect() as owner:
+            original_observation = owner.execute(
+                text("SELECT content FROM monitoring.observations WHERE id=:id"),
+                {"id": origin["observation_id"]},
+            ).scalar_one()
+        original_evidence_hash = digest(
+            {
+                "main": original["main"],
+                "observation": original_observation,
+                "decision": original["decision"],
+            }
+        )
         assert (
             corrected["publication"]["original_evidence_sha256"]
             == original_result["publication"]["original_evidence_sha256"]
+            == original_evidence_hash
         )
         assert runner.status(first) == original_result
 

@@ -286,7 +286,7 @@ class MonitoringStore:
             or body["expires_at"] != rule.expires_at.isoformat()
         ):
             raise IntegrityError("Monitoring publication provenance mismatch")
-        return body, rebuilt
+        return body, observation
 
     def eligible(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
         c = cast(Connection, transaction)
