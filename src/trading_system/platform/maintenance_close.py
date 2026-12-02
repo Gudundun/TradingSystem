@@ -195,9 +195,26 @@ def _database_drained(c: Connection, gate: GateSnapshot) -> bool:
 
 
 def _lock_database_barrier(c: Connection, resource_incarnation: str) -> None:
+    params = {"resource": resource_incarnation}
+    already_held = c.scalar(
+        text("""
+            WITH barrier AS (SELECT hashtextextended(:resource, 1802) AS key)
+            SELECT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_locks, barrier
+                WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+                  AND objsubid = 1 AND granted
+                  AND classid::bigint = ((barrier.key >> 32) & 4294967295)
+                  AND objid::bigint = (barrier.key & 4294967295)
+            )
+        """),
+        params,
+    )
+    if already_held is not False:
+        raise ValueError("Maintenance connection already holds the database barrier")
     locked = c.scalar(
         text("SELECT pg_try_advisory_xact_lock(hashtextextended(:resource, 1802))"),
-        {"resource": resource_incarnation},
+        params,
     )
     if locked is not True:
         raise ValueError("Maintenance database barrier is still busy")

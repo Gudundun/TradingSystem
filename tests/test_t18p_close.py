@@ -34,7 +34,9 @@ def test_close_commits_while_both_drain_barriers_are_held(
         trace.append("transaction")
         yield connection
 
-    def claim_barrier(*_: object) -> bool:
+    def claim_barrier(statement: object, *_: object) -> bool:
+        if "pg_locks" in str(statement):
+            return False
         trace.append("db barrier")
         return True
 
@@ -129,7 +131,7 @@ def test_closed_source_preflight_only_observes_the_drain(
     files.lock.side_effect = lambda *_: nullcontext()
     engine.connect.return_value = nullcontext(connection)
     connection.begin.return_value = nullcontext()
-    connection.scalar.return_value = True
+    connection.scalar.side_effect = [False, True]
     observe = Mock(return_value=closed)
     monkeypatch.setattr(maintenance_close, "_read_operator", observe)
     monkeypatch.setattr(maintenance_close, "verify_maintenance_cas", Mock())
@@ -153,3 +155,14 @@ def test_closed_source_preflight_only_observes_the_drain(
         "SET TRANSACTION READ ONLY"
     ]
     transition.assert_not_called()
+
+
+def test_operator_does_not_combine_session_and_transaction_advisory_locks() -> None:
+    connection = Mock()
+    connection.scalar.return_value = True
+
+    with pytest.raises(ValueError, match="already holds"):
+        maintenance_close._lock_database_barrier(connection, gate().resource.incarnation)
+
+    connection.scalar.assert_called_once()
+    assert "pg_locks" in str(connection.scalar.call_args.args[0])
