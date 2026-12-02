@@ -120,13 +120,16 @@ def _verify(connection: FakeConnection, cas: LocalCAS) -> LearningInputIntegrity
     return verify_learning_inputs(cast(Connection, connection), cas)
 
 
-def test_reads_every_input_in_id_order_and_rebinds_hash(tmp_path: Path) -> None:
+@pytest.mark.parametrize("revision", [LEARNING_REVISION, "0026_scheduler"])
+def test_reads_every_input_in_id_order_and_rebinds_hash(tmp_path: Path, revision: str) -> None:
     cas = _cas(tmp_path)
-    connection = FakeConnection(rows=[_row(cas, "b", b"second"), _row(cas, "a", b"first")])
+    connection = FakeConnection(
+        revisions=(revision,), rows=[_row(cas, "b", b"second"), _row(cas, "a", b"first")]
+    )
 
     result = _verify(connection, cas)
 
-    assert result.revision == LEARNING_REVISION
+    assert result.revision == revision
     assert result.verified == ("a", "b")
     assert result.failures == ()
     assert result.complete
@@ -210,7 +213,8 @@ def test_malformed_key_and_hash_do_not_touch_cas(
     [
         (),
         ("0024_monitoring_reevaluation",),
-        (LEARNING_REVISION, "0026_unknown"),
+        ("0026_unknown",),
+        (LEARNING_REVISION, "0026_scheduler"),
     ],
 )
 def test_unknown_revision_refuses_before_row_or_cas_io(
@@ -225,7 +229,9 @@ def test_unknown_revision_refuses_before_row_or_cas_io(
         pytest.fail("row enumeration attempted")
 
     connection = FakeConnection(revisions=revisions, on_rows=rows_attempted)
-    with pytest.raises(LearningInputIntegrityError, match="requires exactly revision"):
+    with pytest.raises(
+        LearningInputIntegrityError, match="requires exactly one supported revision"
+    ):
         _verify(connection, cas)
     assert not any("FROM learning.inputs" in statement for statement in connection.statements)
 

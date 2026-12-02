@@ -17,6 +17,8 @@ from sqlalchemy import Connection, text
 from trading_system.platform.cas import IntegrityError, LocalCAS
 
 LEARNING_REVISION = "0025_learning_review"
+# The merged T21 revision adds tables in workflow and leaves Learning inputs unchanged.
+_LEARNING_INPUT_REVISIONS = frozenset({LEARNING_REVISION, "0026_scheduler"})
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
 _CONTENT_KEY = re.compile(r"sha256/([0-9a-f]{2})/([0-9a-f]{64})\Z")
 
@@ -93,12 +95,13 @@ def _require_known_revision(connection: Connection) -> str:
     revisions = tuple(
         connection.execute(text("SELECT version_num FROM public.alembic_version")).scalars()
     )
-    if revisions != (LEARNING_REVISION,):
+    revision = revisions[0] if len(revisions) == 1 else None
+    if not isinstance(revision, str) or revision not in _LEARNING_INPUT_REVISIONS:
         raise LearningInputIntegrityError(
-            "Learning input integrity requires exactly revision "
-            f"{LEARNING_REVISION}; observed {revisions!r}"
+            "Learning input integrity requires exactly one supported revision; "
+            f"observed {revisions!r}"
         )
-    return LEARNING_REVISION
+    return revision
 
 
 def _require_inputs_schema(connection: Connection) -> None:
