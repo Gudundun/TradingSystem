@@ -6,8 +6,8 @@ No external effect is inferred absent.
 """
 
 import json
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -36,6 +36,30 @@ def _history(c: Connection, entity: str, state: str, reason: str, now: datetime)
     )
 
 
+def _require_runtime_transaction(engine: Engine, c: Connection, purpose: str) -> None:
+    if c.engine is not engine or not c.in_transaction():
+        raise ValueError(f"{purpose} requires the exact active runtime transaction")
+    driver = c.connection.driver_connection
+    if driver is None or driver.autocommit is not False:
+        raise ValueError(f"{purpose} requires a real PostgreSQL transaction")
+
+
+def runtime_write_transaction(
+    engine: Engine,
+    factory: Callable[[], AbstractContextManager[Connection]] | None,
+) -> Callable[[], AbstractContextManager[Connection]]:
+    if factory is None:
+        return engine.begin
+
+    @contextmanager
+    def injected() -> Iterator[Connection]:
+        with factory() as connection:
+            _require_runtime_transaction(engine, connection, "Injected writer")
+            yield connection
+
+    return injected
+
+
 class PostgresRuntime:
     def __init__(
         self,
@@ -49,12 +73,14 @@ class PostgresRuntime:
     ) -> None:
         if environment not in {"DEV", "TEST"}:
             raise ValueError("T02 fixture refuses PROD")
+        if write_transaction is not None and environment != "TEST":
+            raise ValueError("Write transaction injection requires the ordinary TEST runtime")
         with engine.connect() as c:
             identity = c.execute(text("SELECT current_database(), current_user")).one()
             if identity != (f"ai_investment_{environment.lower()}", f"ts_{environment.lower()}"):
                 raise ValueError("Runtime database identity mismatch")
         self.engine = engine
-        self._write_transaction = write_transaction or engine.begin
+        self._write_transaction = runtime_write_transaction(engine, write_transaction)
         self.environment = environment
         self.definitions = definitions
         self.capabilities = capabilities or {}
