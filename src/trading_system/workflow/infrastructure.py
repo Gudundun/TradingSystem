@@ -6,7 +6,8 @@ No external effect is inferred absent.
 """
 
 import json
-from contextlib import nullcontext
+from collections.abc import Callable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -53,6 +54,8 @@ class PostgresRuntime:
         definitions: frozenset[str] = frozenset({DEFINITION}),
         fixed_test_time: bool = False,
         capabilities: dict[str, LocalCapability] | None = None,
+        *,
+        write_transaction: Callable[[], AbstractContextManager[Connection]] | None = None,
     ) -> None:
         if environment not in {"DEV", "TEST"}:
             raise ValueError("T02 fixture refuses PROD")
@@ -64,6 +67,8 @@ class PostgresRuntime:
             or set(capabilities or {}) != {REPLAY_OPERATION}
         ):
             raise ValueError("Replay requires its isolated TEST runtime")
+        if write_transaction is not None and (self.replay_only or environment == "DEV"):
+            raise ValueError("Write transaction injection requires the ordinary TEST runtime")
         with engine.connect() as c:
             identity = c.execute(text("SELECT current_database(), current_user")).one()
             role = REPLAY_ROLE if self.replay_only else f"ts_{environment.lower()}"
@@ -74,6 +79,9 @@ class PostgresRuntime:
             if self.replay_only:
                 verify_replay_writer(c)
         self.engine = engine
+        self._write_transaction = (
+            write_transaction if write_transaction is not None else engine.begin
+        )
         self.environment = environment
         self.definitions = definitions
         self.capabilities = capabilities or {}
@@ -184,7 +192,7 @@ class PostgresRuntime:
         if (operations == (REPLAY_OPERATION,)) != self.replay_only:
             raise ValueError("Replay intake requires its isolated runtime")
         run_id = str(uuid4())
-        with self.engine.begin() if transaction is None else nullcontext(transaction) as c:
+        with self._write_transaction() if transaction is None else nullcontext(transaction) as c:
             # Serialize duplicate intake before resolving any mutable owner head.
             # Every admission follows intake -> owner locks; activation takes no
             # workflow locks. Repeated intake preserves its original frozen world.
@@ -398,7 +406,7 @@ class PostgresRuntime:
         if self.replay_only and run_id is None:
             raise ValueError("Replay recovery requires one exact run")
         blocked: list[str] = []
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             runs = (
                 c.execute(
                     text("""SELECT * FROM workflow.runs
@@ -519,7 +527,7 @@ class PostgresRuntime:
         return blocked
 
     def claim(self, run_id: str, now: datetime) -> Claim | None:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             run = self._run(c, run_id)
             now = self._time(c, now)
             if (
@@ -622,7 +630,7 @@ class PostgresRuntime:
         return request
 
     def renew(self, claim: Claim, now: datetime) -> datetime:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             self._fence(c, claim, now)
             now = self._time(c, now)
             run = self._run(c, claim.run_id)
@@ -638,7 +646,7 @@ class PostgresRuntime:
             return until
 
     def publish(self, claim: Claim, now: datetime) -> str:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             return self.publish_in(c, claim, now)
 
     def publish_in(self, c: Connection, claim: Claim, now: datetime) -> str:
@@ -665,7 +673,7 @@ class PostgresRuntime:
         )
 
     def complete(self, claim: Claim, now: datetime) -> None:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             run = self._run(c, claim.run_id)
             now = self._time(c, now)
             request = _one(c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id)
@@ -679,7 +687,7 @@ class PostgresRuntime:
             self._refresh(c, run, now)
 
     def fail(self, claim: Claim, now: datetime) -> None:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             self._run(c, claim.run_id)
             now = self._time(c, now)
             request = self._fence(c, claim, now)
@@ -700,7 +708,7 @@ class PostgresRuntime:
     def deliver(self, limit: int, now: datetime, *, acknowledge: bool = True) -> int:
         if self.replay_only or limit < 1:
             raise ValueError("Ordinary runtime and positive delivery limit required")
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             now = self._time(c, now)
             events = (
                 c.execute(
@@ -719,7 +727,7 @@ class PostgresRuntime:
                 )
         # Deliberate separate delivery acknowledgement boundary: duplicate delivery is safe.
         if acknowledge:
-            with self.engine.begin() as c:
+            with self._write_transaction() as c:
                 for event in events:
                     c.execute(
                         text("UPDATE platform.t02_outbox SET acknowledged=true WHERE id=:id"),
