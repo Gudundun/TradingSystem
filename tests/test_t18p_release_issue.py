@@ -1,0 +1,208 @@
+from datetime import timedelta
+from hashlib import sha256
+from typing import Any
+from unittest.mock import Mock
+
+import pytest
+
+from tests.test_t18p_contracts import HASH, NONCE, gate, resource, root
+from tests.test_t18p_manifest import contents, refresh_synthetic_evidence
+from trading_system.platform import maintenance_release_issue
+from trading_system.platform.maintenance_contracts import GateSnapshot, RuntimeSession
+from trading_system.platform.maintenance_release import (
+    IndependentReleaseOriginal,
+    VerifiedRecoveryOriginal,
+    verify_release_original,
+)
+from trading_system.platform.release_manifest import (
+    ReleaseContents,
+    ReleaseManifest,
+    canonical_bytes,
+    seal_release,
+)
+
+SID = "S-1-5-21-123-456-789-1001"
+
+
+def _manifests() -> tuple[ReleaseManifest, ReleaseManifest]:
+    data = contents().model_dump()
+    data["observed_schema_revision"] = data["target_revision"]
+    declared = seal_release(ReleaseContents.model_validate(data))
+    data["created_at"] = declared.created_at + timedelta(minutes=1)
+    actual = seal_release(ReleaseContents.model_validate(data))
+    return declared, actual
+
+
+def _evidence(actual: ReleaseManifest, declared: ReleaseManifest) -> IndependentReleaseOriginal:
+    return IndependentReleaseOriginal(
+        contract="t18.personal-independent-release-verification@2",
+        gate_contract="t18.personal-maintenance@2",
+        resource=actual.config_profile.resource,
+        operation_id=actual.operation_id,
+        release_hash=declared.manifest_hash,
+        measured_release_hash=actual.manifest_hash,
+        verified_at=actual.created_at + timedelta(minutes=1),
+        recovery_originals=(),
+    )
+
+
+def _ready(declared: ReleaseManifest, original: bytes) -> GateSnapshot:
+    session = RuntimeSession(
+        nonce=None,
+        root_process_identity=None,
+        backend_identity=None,
+        start_epoch=None,
+        state="NONE",
+        outcome=None,
+        verification_hash=None,
+    )
+    return GateSnapshot.model_validate(
+        {
+            **gate().model_dump(),
+            "state": "READY_TO_RELEASE",
+            "operation_id": declared.operation_id,
+            "to_release_hash": declared.manifest_hash,
+            "last_verified_hash": sha256(original).hexdigest(),
+            "resource": declared.config_profile.resource.model_dump(),
+            "runtime_session": session.model_dump(),
+        }
+    )
+
+
+def test_exact_durable_ready_verification_is_rechecked() -> None:
+    declared, actual = _manifests()
+    evidence = _evidence(actual, declared)
+    original = evidence.original_bytes()
+    ready = _ready(declared, original)
+    assert declared.manifest_hash != actual.manifest_hash
+    assert verify_release_original(ready, declared, actual, original) == evidence
+    with pytest.raises(ValueError, match="recorded READY"):
+        verify_release_original(ready, declared, actual, original + b" ")
+    with pytest.raises(ValueError, match="exact measured release"):
+        verify_release_original(ready, declared, declared, original)
+
+
+def test_noncanonical_original_cannot_be_verified_even_if_digest_is_pinned() -> None:
+    declared, actual = _manifests()
+    original = _evidence(actual, declared).original_bytes() + b"\n"
+    with pytest.raises(ValueError, match="exact measured release"):
+        verify_release_original(_ready(declared, original), declared, actual, original)
+
+
+def test_pin_never_turns_changed_runtime_inventory_into_evidence() -> None:
+    declared, actual = _manifests()
+    data = actual.model_dump(exclude={"manifest_hash", "combination_hash"})
+    data["toolchain"]["lock_sha256"] = "f" * 64
+    refresh_synthetic_evidence(data)
+    drifted = seal_release(ReleaseContents.model_validate(data))
+    original = _evidence(drifted, declared).original_bytes()
+    with pytest.raises(ValueError, match="exact measured release"):
+        verify_release_original(_ready(declared, original), declared, drifted, original)
+
+
+@pytest.mark.parametrize("stale", ["state", "session", "operation", "original"])
+def test_ready_evidence_fails_closed_for_stale_references(stale: str) -> None:
+    declared, actual = _manifests()
+    original = _evidence(actual, declared).original_bytes()
+    ready = _ready(declared, original)
+    updates: dict[str, dict[str, Any]] = {
+        "state": {"state": "VERIFYING"},
+        "session": {"runtime_session": gate().runtime_session},
+        "operation": {"operation_id": gate().operation_id},
+        "original": {"last_verified_hash": HASH},
+    }
+    with pytest.raises(ValueError, match="recorded READY"):
+        verify_release_original(ready.model_copy(update=updates[stale]), declared, actual, original)
+
+
+def test_original_recovery_set_and_verification_receipt_cannot_be_omitted() -> None:
+    data = contents().model_dump()
+    data["observed_schema_revision"] = data["target_revision"]
+    data.update(
+        backup_required=True,
+        backup_reason="AUTHORITY_PRESENT",
+        recovery_refs=(
+            {
+                "set_id": NONCE,
+                "original_manifest_hash": HASH,
+                "original_code_sha": "a" * 40,
+                "source": resource().model_dump(),
+                "bound_resource": resource().model_dump(),
+                "schema_revision": "base",
+                "verification": {"kind": "RECOVERY_VERIFY", "sha256": "c" * 64},
+            },
+        ),
+    )
+    measured = seal_release(ReleaseContents.model_validate(data))
+    evidence = _evidence(measured, measured)
+    without = evidence.original_bytes()
+    with pytest.raises(ValueError, match="exact recovery originals"):
+        verify_release_original(_ready(measured, without), measured, measured, without)
+    with_recovery = evidence.model_copy(
+        update={
+            "recovery_originals": (
+                VerifiedRecoveryOriginal(
+                    set_id=NONCE, original_manifest_hash=HASH, verification_hash="c" * 64
+                ),
+            ),
+        }
+    ).original_bytes()
+    assert verify_release_original(
+        _ready(measured, with_recovery), measured, measured, with_recovery
+    )
+
+
+def test_prepared_authorization_derives_sid_from_observed_checkout(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    declared, actual = _manifests()
+    evidence = _evidence(actual, declared)
+    original = evidence.original_bytes()
+    ready = _ready(declared, original)
+    checkout = Mock(return_value=(declared.code_commit, declared.code_tree))
+    identity = root().model_copy(update={"principal": SID})
+    observe = Mock(return_value=identity)
+    recheck = Mock()
+    monkeypatch.setattr(maintenance_release_issue, "maintenance_checkout_identity", checkout)
+    monkeypatch.setattr(maintenance_release_issue, "observe_windows_root", observe)
+    monkeypatch.setattr(maintenance_release_issue, "verify_windows_root", recheck)
+    auth = maintenance_release_issue.prepare_release_authorization(
+        ready,
+        declared,
+        actual,
+        original,
+        observed_at=evidence.verified_at,
+        expires_at=evidence.verified_at + timedelta(minutes=1),
+    )
+    observe.assert_called_once_with(declared.code_commit)
+    recheck.assert_called_once_with(identity)
+    assert (auth.principal, auth.release_hash, auth.verification_hash) == (
+        SID,
+        ready.to_release_hash,
+        ready.last_verified_hash,
+    )
+    assert auth.ready_epoch == ready.epoch
+    checkout.return_value = ("f" * 40, declared.code_tree)
+    with pytest.raises(ValueError, match="Actual maintenance checkout"):
+        maintenance_release_issue.prepare_release_authorization(
+            ready,
+            declared,
+            actual,
+            original,
+            observed_at=evidence.verified_at,
+            expires_at=evidence.verified_at + timedelta(minutes=1),
+        )
+    observe.assert_called_once()
+
+
+@pytest.mark.parametrize("wrong_contract", [None, "t18.personal-maintenance@1"])
+def test_original_requires_explicit_current_gate_contract(wrong_contract: str | None) -> None:
+    declared, measured = _manifests()
+    raw = _evidence(measured, declared).model_dump(mode="json")
+    if wrong_contract is None:
+        del raw["gate_contract"]
+    else:
+        raw["gate_contract"] = wrong_contract
+    original = canonical_bytes(raw)
+    with pytest.raises(ValueError, match="gate_contract"):
+        verify_release_original(_ready(declared, original), declared, measured, original)

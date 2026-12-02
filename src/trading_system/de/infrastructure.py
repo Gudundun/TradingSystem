@@ -4,7 +4,7 @@ import json
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Protocol, cast
 from uuid import uuid4
 
 from sqlalchemy import Connection, Engine, text
@@ -15,12 +15,24 @@ from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 
+class EvidenceStagingCAS(Protocol):
+    def put_bytes(self, content: bytes) -> str: ...
+
+
 def stage(
-    cas: LocalCAS, pdf: Path, manifest: Path, usage_basis: Path, environment: str
+    cas: EvidenceStagingCAS,
+    pdf: Path,
+    manifest: Path,
+    usage_basis: Path,
+    environment: str,
+    *,
+    require_fixture: bool = False,
 ) -> dict[str, Any]:
     submission = Submission.model_validate_json(manifest.read_bytes())
     if environment not in {"DEV", "TEST"} or (submission.fixture and environment != "TEST"):
         raise ValueError("Input/environment mismatch")
+    if require_fixture and not submission.fixture:
+        raise ValueError("Managed evidence admission requires a synthetic fixture")
     content = pdf.read_bytes()
     # Envelope validation only. Identity is attested, not inferred from the filename.
     # A full PDF parser and financial extraction belong to T04.

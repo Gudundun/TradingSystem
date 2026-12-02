@@ -8,7 +8,12 @@ from sqlalchemy.exc import ProgrammingError
 
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.config import Settings
-from trading_system.platform.database import BOOTSTRAP_REVISION, open_engine, verify_database
+from trading_system.platform.database import (
+    BOOTSTRAP_REVISION,
+    ManagedDatabaseRequiresAdmission,
+    open_engine,
+    verify_database,
+)
 from trading_system.platform.secrets import SecretProvider
 
 
@@ -23,6 +28,11 @@ def check_health(settings: Settings, secrets: SecretProvider) -> dict[str, Any]:
                 try:
                     verify_database(connection, settings)
                     checks["identity"] = {"ok": True}
+                except ManagedDatabaseRequiresAdmission:
+                    checks["identity"] = {
+                        "ok": False,
+                        "reason": "MAINTENANCE_ADMISSION_REQUIRED",
+                    }
                 except Exception:
                     checks["identity"] = {"ok": False, "reason": "DATABASE_IDENTITY_REJECTED"}
                 if checks["identity"] == {"ok": True}:
@@ -49,15 +59,20 @@ def check_health(settings: Settings, secrets: SecretProvider) -> dict[str, Any]:
     except Exception as exc:
         # Driver exception messages may contain connection secrets: emit category only.
         checks["database"] = {"ok": False, "failure_category": type(exc).__name__}
-    try:
-        settings.storage_path.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="health-", dir=settings.storage_path) as directory:
-            cas = LocalCAS(Path(directory))
-            key = cas.put_bytes(b"TradingSystem health probe")
-            cas.verify(key)
-        checks["storage"] = {"ok": True}
-    except Exception as exc:
-        checks["storage"] = {"ok": False, "failure_category": type(exc).__name__}
+    if checks.get("identity") != {"ok": True}:
+        checks["storage"] = {"ok": False, "reason": "DATABASE_ADMISSION_UNPROVED"}
+    else:
+        try:
+            settings.storage_path.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                prefix="health-", dir=settings.storage_path
+            ) as directory:
+                cas = LocalCAS(Path(directory))
+                key = cas.put_bytes(b"TradingSystem health probe")
+                cas.verify(key)
+            checks["storage"] = {"ok": True}
+        except Exception as exc:
+            checks["storage"] = {"ok": False, "failure_category": type(exc).__name__}
     return {
         "ok": all(isinstance(c, dict) and c["ok"] for c in checks.values()),
         "environment": settings.environment.value,

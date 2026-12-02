@@ -6,6 +6,8 @@ No external effect is inferred absent.
 """
 
 import json
+from collections.abc import Callable, Iterator
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast
@@ -70,6 +72,30 @@ def _matching_intake(c: Connection, intake_key: str, specification: dict[str, An
     return str(old["id"])
 
 
+def _require_runtime_transaction(engine: Engine, c: Connection, purpose: str) -> None:
+    if c.engine is not engine or not c.in_transaction():
+        raise ValueError(f"{purpose} requires the exact active runtime transaction")
+    driver = c.connection.driver_connection
+    if driver is None or driver.autocommit is not False:
+        raise ValueError(f"{purpose} requires a real PostgreSQL transaction")
+
+
+def runtime_write_transaction(
+    engine: Engine,
+    factory: Callable[[], AbstractContextManager[Connection]] | None,
+) -> Callable[[], AbstractContextManager[Connection]]:
+    if factory is None:
+        return engine.begin
+
+    @contextmanager
+    def injected() -> Iterator[Connection]:
+        with factory() as connection:
+            _require_runtime_transaction(engine, connection, "Injected writer")
+            yield connection
+
+    return injected
+
+
 class PostgresRuntime:
     def __init__(
         self,
@@ -78,14 +104,19 @@ class PostgresRuntime:
         definitions: frozenset[str] = frozenset({DEFINITION}),
         fixed_test_time: bool = False,
         capabilities: dict[str, LocalCapability] | None = None,
+        *,
+        write_transaction: Callable[[], AbstractContextManager[Connection]] | None = None,
     ) -> None:
         if environment not in {"DEV", "TEST"}:
             raise ValueError("T02 fixture refuses PROD")
+        if write_transaction is not None and environment != "TEST":
+            raise ValueError("Write transaction injection requires the ordinary TEST runtime")
         with engine.connect() as c:
             identity = c.execute(text("SELECT current_database(), current_user")).one()
             if identity != (f"ai_investment_{environment.lower()}", f"ts_{environment.lower()}"):
                 raise ValueError("Runtime database identity mismatch")
         self.engine = engine
+        self._write_transaction = runtime_write_transaction(engine, write_transaction)
         self.environment = environment
         self.definitions = definitions
         self.capabilities = capabilities or {}
@@ -221,7 +252,7 @@ class PostgresRuntime:
         }:
             raise ValueError("Reserved Monitoring intake requires its registered adapter")
         run_id = str(uuid4())
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             # Serialize duplicate intake before resolving any mutable owner head.
             # Every admission follows intake -> owner locks; activation takes no
             # workflow locks. Repeated intake preserves its original frozen world.
@@ -532,7 +563,7 @@ class PostgresRuntime:
             raise ValueError(
                 "Exact targeted recovery requires the registered TEST Monitoring owner"
             )
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             runs = (
                 c.execute(
                     text("""SELECT * FROM workflow.runs
@@ -667,7 +698,7 @@ class PostgresRuntime:
         return blocked
 
     def claim(self, run_id: str, now: datetime) -> Claim | None:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             run = self._run(c, run_id)
             now = self._time(c, now)
             if (
@@ -770,7 +801,7 @@ class PostgresRuntime:
         return request
 
     def renew(self, claim: Claim, now: datetime) -> datetime:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             self._fence(c, claim, now)
             now = self._time(c, now)
             run = self._run(c, claim.run_id)
@@ -786,7 +817,7 @@ class PostgresRuntime:
             return until
 
     def publish(self, claim: Claim, now: datetime) -> str:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             self._run(c, claim.run_id)
             now = self._time(c, now)
             self._fence(c, claim, now)
@@ -807,7 +838,7 @@ class PostgresRuntime:
             )
 
     def complete(self, claim: Claim, now: datetime) -> None:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             run = self._run(c, claim.run_id)
             now = self._time(c, now)
             request = _one(c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id)
@@ -821,7 +852,7 @@ class PostgresRuntime:
             self._refresh(c, run, now)
 
     def fail(self, claim: Claim, now: datetime) -> None:
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             self._run(c, claim.run_id)
             now = self._time(c, now)
             request = self._fence(c, claim, now)
@@ -842,7 +873,7 @@ class PostgresRuntime:
     def deliver(self, limit: int, now: datetime, *, acknowledge: bool = True) -> int:
         if limit < 1:
             raise ValueError("Delivery limit must be positive")
-        with self.engine.begin() as c:
+        with self._write_transaction() as c:
             now = self._time(c, now)
             events = (
                 c.execute(
@@ -861,7 +892,7 @@ class PostgresRuntime:
                 )
         # Deliberate separate delivery acknowledgement boundary: duplicate delivery is safe.
         if acknowledge:
-            with self.engine.begin() as c:
+            with self._write_transaction() as c:
                 for event in events:
                     c.execute(
                         text("UPDATE platform.t02_outbox SET acknowledged=true WHERE id=:id"),
