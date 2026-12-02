@@ -269,7 +269,8 @@ P0b 按用户本轮直接授权开工。仅使用当前普通 Windows 用户及�
 | --- | --- | --- |
 | Evidence／原始工件 | `evidence-submit`、`evidence-resume`；原始字节和可得性基准入 CAS，证据版本与 T02 状态入库 | 已有合成切片。复核 CAS 全阶段和同事务许可，崩溃、恢复、错资源及无许可反例 |
 | Portfolio Genesis | `portfolio-genesis`、`portfolio-resume`；T02 事务写初始 Ledger、状态与发布；不写 CAS | 首个本轮常规接线包。验证仅恢复该次运行，原登记、首次推进与重复推进受门，status／rebuild 保持只读 |
-| Portfolio Ledger／成交交付 | `portfolio-accounting*`、`fill-delivery*`；Accounting 与交付状态各归其 Owner，交付 intake／advance 带独立事务 | 未接线。对每个写事务注入许可，复核 T24 条件式守卫、迟到挂起与原回执，禁止从未登记事务写业务事实 |
+| Portfolio Ledger | `portfolio-accounting`、`portfolio-accounting-resume`；受理与记账各经 T02 的同连接事务许可，原件通过只读 CAS 读取 | 本地 `4f24586` 已接线，独审 Standards PASS／Spec PASS_WITH_LIMITS。真实受管写、关门竞争及故障恢复待验 |
+| 成交交付 | `fill-delivery*`；平台交付登记、原回执确认及 Accounting workflow 有各自事务 | 当前未接线。按最终 T24 守卫版本核对 intake 与 ack 的直接写事务，再分别注入许可。status 查询及每次原回执核验保持原语义 |
 | 批准、执行、成交 | `approval-*`、`execution-*`；审批显示和 opening 输入可写 CAS，人工处置、授权、执行与成交各写自己的事实 | 未接线。逐项区分 status 与有副作用的恢复、处置、撤回，在真实物理根核对 CAS 归属 |
 | 行情、财务、模型及研究 | `market-*`、`financial-*`、`model-*`、`research-*`、`thesis-*`、`valuation-*`、`decision-*`、`pcr-*`；Owner 内 Governance 和各 CAS 写点 | 未接线。先按实际构造和事务绑定 CAS，再开入口；不为本轮启用外部数据或模型写入口 |
 | 重评、监控及复盘产品接线 | `portfolio-planning`、`reevaluation-*`，合入后的 Monitoring／Learning 以及候选中的 Scheduler／Replay | 以各独立产品分支为准。T18 只纳管已冻结 Owner，跨候选不替代最终合流验收。Replay 专用角色不得借用 T18 APP |
