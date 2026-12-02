@@ -52,27 +52,27 @@ def execution_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
         parser.error("Only execution assess and resume support T18 maintenance admission")
     if args.command in {"execution-policy", "execution-assess"} and args.command_file is None:
         parser.error("Explicit scenario command file required")
-    if args.command == "execution-assess" and any(
-        getattr(args, name) is None
-        for name in (
-            "key",
-            "max_attempts",
-            "elapsed_seconds",
-            "lease_seconds",
-            "backoff_seconds",
-        )
-    ):
-        parser.error("Explicit intake key and technical budgets required")
-    if args.command in {"execution-status", "execution-resume"} and args.run_id is None:
-        parser.error("Explicit workflow --run-id required")
-    if args.command in {"execution-assess", "execution-resume"} and (
-        args.limit is None or args.limit < 1
-    ):
-        parser.error("Explicit positive limit required")
     engine = None
     clock, secrets = SystemClock(), EnvironmentSecrets()
     logger = StructuredLogger(sys.stderr, clock, SecretRedactor())
     try:
+        if args.command == "execution-assess" and any(
+            getattr(args, name) is None
+            for name in (
+                "key",
+                "max_attempts",
+                "elapsed_seconds",
+                "lease_seconds",
+                "backoff_seconds",
+            )
+        ):
+            raise ValueError("Explicit intake key and technical budgets required")
+        if args.command in {"execution-status", "execution-resume"} and args.run_id is None:
+            raise ValueError("Explicit workflow --run-id required")
+        if args.command in {"execution-assess", "execution-resume"} and (
+            args.limit is None or args.limit < 1
+        ):
+            raise ValueError("Explicit positive limit required")
         settings = load_settings()
         if settings.environment.value != "TEST":
             raise ValueError("Execution stage requires TEST")

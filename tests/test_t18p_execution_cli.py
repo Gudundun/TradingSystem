@@ -389,19 +389,18 @@ def test_managed_resume_skips_admission_and_scopes_recovery(
     assert store.recovered_scope == ["managed-run"]
 
 
-def test_managed_resume_requires_explicit_run_id(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+@pytest.mark.parametrize("managed", [False, True])
+def test_resume_requires_explicit_run_id(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, managed: bool
 ) -> None:
     harness = install(monkeypatch, tmp_path, store=FakeStore(success_status(), None))
     args = arguments(
         "execution-resume",
-        profile=harness.profile_path,
+        profile=harness.profile_path if managed else None,
         run_id=None,
         command_file=None,
     )
-    with pytest.raises(SystemExit) as exit:
-        execution_cli.execution_command(args, argparse.ArgumentParser())
-    assert exit.value.code == 2
+    assert execution_cli.execution_command(args, argparse.ArgumentParser()) == 1
 
 
 @pytest.mark.parametrize("mode", ["blocked", "publication", "running", "status_blocked"])
