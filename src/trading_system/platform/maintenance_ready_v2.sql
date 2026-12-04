@@ -24,7 +24,7 @@ BEGIN
         AND gate.epoch = expected_epoch
         AND gate.operation_id = expected_operation
         AND gate.runtime_session->>'state' IN ('NONE', 'CLEAN')
-        AND gate.runtime_session->>'outcome' IS DISTINCT FROM 'RECONCILED'
+        AND platform.maintenance_reconciled_original_matches_v2(gate, document)
         AND verified_principal ~ '^S-1-([0-9]+-)+[0-9]+$'
         AND document->>'contract' = 't18.personal-independent-release-verification@2'
         AND document->>'gate_contract' = gate.gate_contract

@@ -12,23 +12,12 @@ def _render(*, issuer_dn: str = ISSUER, client_serial: str = SERIAL) -> str:
     return transport.render_release_transport_sql(issuer_dn=issuer_dn, client_serial=client_serial)
 
 
-def test_grants_are_exact_and_never_reach_the_inner_functions() -> None:
+def test_installation_does_not_activate_operator_execution() -> None:
     sql = _render()
 
-    assert (
-        f"""GRANT EXECUTE ON FUNCTION
-    {transport.ISSUE_TRANSPORT}(text, text, text),
-    {transport.CONSUME_TRANSPORT}(text, text, text),
-    {transport.READY_TRANSPORT}(uuid, bigint, uuid, text, text)
-    TO {transport.OPERATOR};"""
-        in sql
-    )
-    assert sql.count("GRANT EXECUTE ON FUNCTION") == 1
+    assert "GRANT EXECUTE ON FUNCTION" not in sql
     assert f"GRANT {transport.GATE_OWNER} TO" not in sql
     assert "SET ROLE" not in sql.upper()
-    for inner in (transport.ISSUE_INNER, transport.CONSUME_INNER):
-        assert f"GRANT EXECUTE ON FUNCTION\n    {inner}" not in sql
-        assert f"GRANT EXECUTE ON FUNCTION {inner}" not in sql
 
 
 def test_operator_cannot_execute_the_tls_helper() -> None:

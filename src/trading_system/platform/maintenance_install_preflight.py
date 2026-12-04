@@ -37,6 +37,7 @@ from trading_system.platform.maintenance_observer import _read_history
 
 OVERLAY_FUNCTIONS = (
     "maintenance_require_release_owner_v2",
+    "maintenance_reconciled_original_matches_v2",
     "maintenance_verify_ready_original_v2",
     "maintenance_release_holds_database_barrier_v2",
     "maintenance_issue_release_v2",

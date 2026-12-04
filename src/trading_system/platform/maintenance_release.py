@@ -52,6 +52,12 @@ class VerifiedRecoveryOriginal(MaintenanceValue):
     verification_hash: Hash
 
 
+class ReconciledSessionOriginal(MaintenanceValue):
+    session_nonce: Nonce
+    verification_hash: Hash
+    event_hash: Hash
+
+
 class IndependentReleaseOriginal(MaintenanceValue):
     contract: Literal["t18.personal-independent-release-verification@2"]
     gate_contract: Literal["t18.personal-maintenance@2"]
@@ -61,9 +67,11 @@ class IndependentReleaseOriginal(MaintenanceValue):
     measured_release_hash: Hash
     verified_at: Timestamp
     recovery_originals: tuple[VerifiedRecoveryOriginal, ...]
+    reconciled_session: ReconciledSessionOriginal | None = None
 
     def original_bytes(self) -> bytes:
-        return canonical_bytes(self.model_dump(mode="json"))
+        exclude = {"reconciled_session"} if self.reconciled_session is None else set()
+        return canonical_bytes(self.model_dump(mode="json", exclude=exclude))
 
 
 def verify_release_original(
@@ -78,12 +86,7 @@ def verify_release_original(
     measured = ReleaseManifest.model_validate(measured.model_dump())
     message = "Release does not match the recorded READY verification"
     if not (
-        gate.state == "READY_TO_RELEASE"
-        and gate.last_verified_hash == sha256(original).hexdigest()
-        and (
-            gate.runtime_session.outcome != "RECONCILED"
-            or gate.runtime_session.verification_hash == gate.last_verified_hash
-        )
+        gate.state == "READY_TO_RELEASE" and gate.last_verified_hash == sha256(original).hexdigest()
     ):
         raise ValueError(message)
     _require_release_binding(gate, release, measured, message)
@@ -112,10 +115,6 @@ def verify_verifying_original(
     if gate.state != "VERIFYING":
         raise ValueError(message)
     _require_release_binding(gate, release, measured, message)
-    if gate.runtime_session.outcome == "RECONCILED":
-        raise ValueError(
-            "VERIFYING cannot bind a RECONCILED session summary without circular evidence"
-        )
     result = _verified_original(gate, release, measured, original)
     _require_recovery_originals(result, release, measured)
     return result
@@ -164,6 +163,18 @@ def _verified_original(
         and compare_release(release, measured).matches
     ):
         raise ValueError("Independent original does not verify the exact measured release")
+    session = gate.runtime_session
+    reconciliation = result.reconciled_session
+    if session.outcome == "RECONCILED":
+        if (
+            reconciliation is None
+            or reconciliation.session_nonce != session.nonce
+            or reconciliation.verification_hash != session.verification_hash
+            or reconciliation.verification_hash == sha256(original).hexdigest()
+        ):
+            raise ValueError("Original must reference the prior RECONCILED session verification")
+    elif reconciliation is not None:
+        raise ValueError("Unexpected RECONCILED evidence for this session")
     return result
 
 

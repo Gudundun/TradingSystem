@@ -1,7 +1,6 @@
 """Render the T18 v2 release transport SQL as installation text only.
 
-The rendered interface exposes the unchanged owner-only issue/consume
-functions to the existing ``t18p_operator`` role through narrow
+The rendered interface keeps the owner-only functions behind narrow
 ``SECURITY DEFINER`` wrappers. Each wrapper requires:
 
 * the exact TEST database ``ai_investment_test`` on loopback ``127.0.0.1``
@@ -186,12 +185,6 @@ REVOKE ALL ON FUNCTION
     {CONSUME_TRANSPORT}(text, text, text),
     {READY_TRANSPORT}(uuid, bigint, uuid, text, text)
     FROM PUBLIC, ts_test, t18p_session, t18p_observer, {OPERATOR};
-
-GRANT EXECUTE ON FUNCTION
-    {ISSUE_TRANSPORT}(text, text, text),
-    {CONSUME_TRANSPORT}(text, text, text),
-    {READY_TRANSPORT}(uuid, bigint, uuid, text, text)
-    TO {OPERATOR};
 
 -- The original inner functions stay owner-only and are never re-granted.
 REVOKE ALL ON FUNCTION

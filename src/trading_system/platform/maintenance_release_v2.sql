@@ -47,6 +47,39 @@ CREATE TRIGGER maintenance_release_record_authority
     BEFORE INSERT ON platform.maintenance_events FOR EACH ROW
     EXECUTE FUNCTION platform.maintenance_require_release_owner_v2();
 
+CREATE FUNCTION platform.maintenance_reconciled_original_matches_v2(
+    gate platform.maintenance_gate, document jsonb
+) RETURNS boolean
+LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' AS $fn$
+    SELECT CASE
+        WHEN (gate).runtime_session->>'outcome' IS DISTINCT FROM 'RECONCILED'
+            THEN NOT (document ? 'reconciled_session')
+        ELSE (
+            document->'reconciled_session'->>'session_nonce' = (gate).runtime_session->>'nonce'
+            AND document->'reconciled_session'->>'verification_hash'
+                = (gate).runtime_session->>'verification_hash'
+            AND (
+                SELECT count(*) = 1 AND bool_and(
+                    e.event_hash = document->'reconciled_session'->>'event_hash'
+                    AND e.evidence_sha256 = (gate).runtime_session->>'verification_hash'
+                    AND e.root_process_identity = (gate).runtime_session->'root_process_identity'
+                    AND e.backend_identity = (gate).runtime_session->'backend_identity'
+                    AND e.session_start_epoch::text = (gate).runtime_session->>'start_epoch'
+                    AND e.from_state = 'CLOSED' AND e.to_state = 'CLOSED'
+                    AND e.expected_epoch = e.actual_epoch
+                    AND e.actual_epoch < (gate).epoch
+                    AND e.recorded_at <= (document->>'verified_at')::timestamptz
+                ) IS TRUE
+                FROM platform.maintenance_events AS e
+                WHERE e.gate_contract = (gate).gate_contract
+                  AND e.resource_incarnation = (gate).resource_incarnation
+                  AND e.session_nonce::text = (gate).runtime_session->>'nonce'
+                  AND e.event_kind = 'SESSION_RECONCILED' AND e.result = 'APPLIED'
+            )
+        ) IS TRUE
+    END;
+$fn$;
+
 -- The outer controller owns the lifecycle, DB and CAS barriers. This SQL is
 -- intentionally invoker-only and provides no proof about Windows or live CAS.
 CREATE FUNCTION platform.maintenance_verify_ready_original_v2(
@@ -56,8 +89,7 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' A
     SELECT (
         (gate).state = 'READY_TO_RELEASE'
         AND (gate).runtime_session->>'state' IN ('NONE', 'CLEAN')
-        AND ((gate).runtime_session->>'outcome' IS DISTINCT FROM 'RECONCILED'
-             OR (gate).runtime_session->>'verification_hash' = (gate).last_verified_hash)
+        AND platform.maintenance_reconciled_original_matches_v2(gate, original_verification::jsonb)
         AND (gate).last_verified_hash = encode(
             sha256(convert_to(original_verification, 'UTF8')), 'hex'
         )
@@ -87,20 +119,22 @@ LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp SET TimeZone = 'UTC' A
     ) IS TRUE;
 $fn$;
 
--- pg_locks proves backend ownership, not transaction scope. The controlled
--- caller must reject existing ownership and acquire the transaction-scoped
--- barrier on this exact connection before invoking either staged function.
+-- Keep the controller's pre-acquired barrier requirement. Also acquire it
+-- for this transaction so pg_locks cannot mistake a session-only lock for
+-- a transaction-scoped lock that survives until the gate change commits.
 CREATE FUNCTION platform.maintenance_release_holds_database_barrier_v2(
     resource uuid
-) RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $fn$
-    SELECT EXISTS (
+) RETURNS boolean LANGUAGE sql VOLATILE SET search_path = pg_catalog, pg_temp AS $fn$
+    SELECT CASE WHEN EXISTS (
         SELECT 1 FROM pg_locks
         WHERE locktype = 'advisory' AND pid = pg_backend_pid()
           AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
           AND objsubid = 1 AND mode = 'ExclusiveLock' AND granted
           AND classid::bigint = ((hashtextextended(resource::text, 1802) >> 32) & 4294967295)
           AND objid::bigint = (hashtextextended(resource::text, 1802) & 4294967295)
-    );
+    ) THEN pg_try_advisory_xact_lock(hashtextextended(resource::text, 1802))
+      ELSE FALSE
+    END;
 $fn$;
 
 -- Record only an already checked original and separate one-shot authorization.
@@ -289,6 +323,8 @@ END;
 $fn$;
 
 ALTER FUNCTION platform.maintenance_require_release_owner_v2() OWNER TO t18p_gate_owner;
+ALTER FUNCTION platform.maintenance_reconciled_original_matches_v2(platform.maintenance_gate, jsonb)
+    OWNER TO t18p_gate_owner;
 ALTER FUNCTION platform.maintenance_verify_ready_original_v2(platform.maintenance_gate, text)
     OWNER TO t18p_gate_owner;
 ALTER FUNCTION platform.maintenance_release_holds_database_barrier_v2(uuid)
@@ -298,6 +334,7 @@ ALTER FUNCTION platform.maintenance_issue_release_v2(text, text, text)
 ALTER FUNCTION platform.maintenance_consume_release_v2(text, text, text)
     OWNER TO t18p_gate_owner;
 REVOKE ALL ON FUNCTION platform.maintenance_require_release_owner_v2(),
+    platform.maintenance_reconciled_original_matches_v2(platform.maintenance_gate, jsonb),
     platform.maintenance_verify_ready_original_v2(platform.maintenance_gate, text),
     platform.maintenance_release_holds_database_barrier_v2(uuid),
     platform.maintenance_issue_release_v2(text, text, text),

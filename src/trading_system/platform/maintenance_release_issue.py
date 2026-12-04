@@ -15,6 +15,7 @@ from trading_system.platform.maintenance_close import (
 )
 from trading_system.platform.maintenance_contracts import GateSnapshot
 from trading_system.platform.maintenance_io import MaintenanceFiles
+from trading_system.platform.maintenance_observer import verify_reconciled_release_history
 from trading_system.platform.maintenance_release import (
     IndependentReleaseOriginal,
     ReleaseAuthorization,
@@ -85,6 +86,8 @@ def preflight_release_authorization(
         raise ValueError("Release preflight does not match the admitted maintenance control root")
     with hold_drained_maintenance_snapshot(engine, files, identity_digest, expected) as c:
         observed_at = c.execute(text("SELECT clock_timestamp()")).scalar_one()
+        original = verify_release_original(expected, release, measured, original_verification)
+        verify_reconciled_release_history(c, expected, original)
         return prepare_release_authorization(
             expected,
             release,
@@ -120,4 +123,5 @@ def preflight_verifying_original(
         verified = verify_verifying_original(expected, release, measured, original_verification)
         if not verified.verified_at <= observed_at:
             raise ValueError("Independent original is dated after the database clock")
+        verify_reconciled_release_history(c, expected, verified)
         return verified

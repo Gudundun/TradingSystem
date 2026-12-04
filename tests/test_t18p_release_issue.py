@@ -14,6 +14,7 @@ from trading_system.platform import maintenance_release_issue
 from trading_system.platform.maintenance_contracts import GateSnapshot, RuntimeSession
 from trading_system.platform.maintenance_release import (
     IndependentReleaseOriginal,
+    ReconciledSessionOriginal,
     VerifiedRecoveryOriginal,
     verify_release_original,
     verify_verifying_original,
@@ -156,6 +157,30 @@ def test_verifying_gate_rejects_unbound_reconciled_summary() -> None:
     verifying = _verifying(declared, runtime_session=reconciled.model_dump())
     with pytest.raises(ValueError, match="RECONCILED"):
         verify_verifying_original(verifying, declared, actual, original)
+
+
+def test_reconciled_original_pins_prior_verification_separately_from_release() -> None:
+    declared, actual = _manifests()
+    session = gate().runtime_session.model_copy(
+        update={"state": "CLEAN", "outcome": "RECONCILED", "verification_hash": HASH}
+    )
+    assert session.nonce is not None
+    verifying = _verifying(declared, runtime_session=session.model_dump())
+    reference = ReconciledSessionOriginal(
+        session_nonce=session.nonce, verification_hash=HASH, event_hash="6" * 64
+    )
+    evidence = _evidence(actual, declared).model_copy(update={"reconciled_session": reference})
+    original = evidence.original_bytes()
+    assert verify_verifying_original(verifying, declared, actual, original) == evidence
+    ready = _ready(declared, original).model_copy(update={"runtime_session": session})
+    assert verify_release_original(ready, declared, actual, original) == evidence
+
+    wrong_session = reference.model_copy(update={"verification_hash": "7" * 64})
+    wrong_original = evidence.model_copy(update={"reconciled_session": wrong_session})
+    with pytest.raises(ValueError, match="prior RECONCILED"):
+        verify_verifying_original(verifying, declared, actual, wrong_original.original_bytes())
+    with pytest.raises(ValueError, match="Unexpected RECONCILED"):
+        verify_verifying_original(_verifying(declared), declared, actual, original)
 
 
 @pytest.mark.parametrize("field", ["to_release_hash", "operation_id", "from_release_hash"])

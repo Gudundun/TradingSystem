@@ -24,6 +24,7 @@ from trading_system.platform.maintenance_lifecycle import (
 )
 from trading_system.platform.maintenance_physical import verify_maintenance_cluster
 from trading_system.platform.maintenance_release import (
+    IndependentReleaseOriginal,
     ReleaseAuthorization,
     ReleaseReceipt,
     release_receipt,
@@ -251,6 +252,26 @@ def _session_events(gate: GateSnapshot, events: Sequence[Event]) -> tuple[Event,
     ):
         raise ValueError("Session reconciliation does not match the recorded verification")
     return begin, terminal
+
+
+def verify_reconciled_release_history(
+    connection: Connection, expected: GateSnapshot, original: IndependentReleaseOriginal
+) -> None:
+    """Check the previously committed session evidence in the caller's snapshot."""
+    reference = original.reconciled_session
+    if reference is None:
+        return
+    observed, events = _read_history(connection, expected.resource)
+    if observed != expected:
+        raise ValueError("Maintenance gate changed before reconciliation readback")
+    _, terminal = _session_events(observed, events)
+    if (
+        terminal is None
+        or terminal["event_hash"] != reference.event_hash
+        or terminal["actual_epoch"] >= expected.epoch
+        or terminal["recorded_at"] > original.verified_at
+    ):
+        raise ValueError("Original does not reference the prior durable RECONCILED event")
 
 
 def _writers_ended(
