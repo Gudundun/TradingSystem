@@ -238,3 +238,89 @@ def test_ready_release_preflight_rolls_back_and_releases_barriers(
         "release lifecycle",
         "release operator",
     ]
+
+
+@pytest.mark.parametrize("gate_changed", [False, True])
+def test_verifying_preflight_rolls_back_and_releases_the_same_barriers(
+    monkeypatch: pytest.MonkeyPatch, gate_changed: bool
+) -> None:
+    verifying = gate().model_copy(update={"state": "VERIFYING", "last_verified_hash": None})
+    drifted = verifying.model_copy(update={"epoch": verifying.epoch + 1})
+    files, engine, connection = Mock(), Mock(), Mock()
+    files.expected.incarnation = verifying.resource.incarnation
+    trace: list[str] = []
+
+    @contextmanager
+    def lock(kind: str, digest: str) -> Iterator[None]:
+        assert digest == HASH
+        trace.append(kind)
+        try:
+            yield
+        finally:
+            trace.append(f"release {kind}")
+
+    @contextmanager
+    def begin() -> Iterator[None]:
+        try:
+            yield
+        except ValueError:
+            trace.append("rollback")
+            raise
+
+    def observe(_: object, __: object) -> object:
+        if "cas" in trace:
+            assert "release cas" not in trace
+            return drifted if gate_changed else verifying
+        return verifying
+
+    files.lock.side_effect = lock
+    engine.connect.return_value = nullcontext(connection)
+    connection.begin.side_effect = begin
+    connection.scalar.side_effect = [False, True]
+    monkeypatch.setattr(maintenance_close, "_read_operator", observe)
+    verify = Mock()
+    drain = Mock(return_value=True)
+    monkeypatch.setattr(maintenance_close, "verify_maintenance_cas", verify)
+    monkeypatch.setattr(maintenance_close, "windows_processes_ended", Mock(return_value=True))
+    monkeypatch.setattr(maintenance_close, "_database_drained", drain)
+    prepare = Mock(side_effect=ValueError("prepare failed"))
+
+    message = "VERIFYING maintenance observation changed" if gate_changed else "prepare failed"
+    with pytest.raises(ValueError, match=message):
+        with maintenance_close.hold_verifying_snapshot(engine, files, HASH, verifying) as observed:
+            assert observed is connection
+            prepare()
+
+    connection.commit.assert_not_called()
+    assert [str(call.args[0]) for call in connection.execute.call_args_list] == [
+        "SET TRANSACTION READ ONLY"
+    ]
+    assert verify.call_count == drain.call_count == prepare.call_count == int(not gate_changed)
+    assert trace == [
+        "operator",
+        "lifecycle",
+        "cas",
+        "release cas",
+        "rollback",
+        "release lifecycle",
+        "release operator",
+    ]
+
+
+def test_drained_snapshot_entry_keeps_closed_ready_only_semantics() -> None:
+    expected = gate().model_copy(update={"state": "VERIFYING"})
+    files = Mock()
+    files.expected.incarnation = expected.resource.incarnation
+    with pytest.raises(ValueError, match="approved non-open"):
+        with maintenance_close.hold_drained_maintenance_snapshot(Mock(), files, HASH, expected):
+            pytest.fail("VERIFYING must not enter the drained CLOSED/READY entry")
+
+
+@pytest.mark.parametrize("state", ["CLOSED", "READY_TO_RELEASE"])
+def test_verifying_snapshot_rejects_non_verifying_states(state: str) -> None:
+    expected = gate().model_copy(update={"state": state})
+    files = Mock()
+    files.expected.incarnation = expected.resource.incarnation
+    with pytest.raises(ValueError, match="approved non-open"):
+        with maintenance_close.hold_verifying_snapshot(Mock(), files, HASH, expected):
+            pytest.fail("unexpected snapshot entry")

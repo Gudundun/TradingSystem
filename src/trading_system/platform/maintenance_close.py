@@ -235,14 +235,14 @@ def _verify_drained(c: Connection, snapshot: GateSnapshot) -> None:
 
 
 @contextmanager
-def hold_drained_maintenance_snapshot(
-    engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
+def _hold_drained_snapshot(
+    engine: Engine,
+    files: MaintenanceFiles,
+    digest: str,
+    expected: GateSnapshot,
+    states: frozenset[str],
 ) -> Iterator[Connection]:
-    """Hold the file and DB barriers over an exact, read-only drained snapshot."""
-    if files.expected.incarnation != expected.resource.incarnation or expected.state not in {
-        "CLOSED",
-        "READY_TO_RELEASE",
-    }:
+    if files.expected.incarnation != expected.resource.incarnation or expected.state not in states:
         raise ValueError("Maintenance verification requires an approved non-open resource")
     changed = f"{expected.state} maintenance observation changed"
     with files.lock("operator", digest), files.lock("lifecycle", digest):
@@ -257,6 +257,30 @@ def hold_drained_maintenance_snapshot(
                 _verify_drained(c, expected)
                 yield c
                 c.commit()
+
+
+@contextmanager
+def hold_drained_maintenance_snapshot(
+    engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
+) -> Iterator[Connection]:
+    """Hold the file and DB barriers over an exact, read-only drained snapshot."""
+    with _hold_drained_snapshot(
+        engine,
+        files,
+        digest,
+        expected,
+        frozenset({"CLOSED", "READY_TO_RELEASE"}),
+    ) as c:
+        yield c
+
+
+@contextmanager
+def hold_verifying_snapshot(
+    engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
+) -> Iterator[Connection]:
+    """Hold the same barriers over an exact, read-only VERIFYING snapshot."""
+    with _hold_drained_snapshot(engine, files, digest, expected, frozenset({"VERIFYING"})) as c:
+        yield c
 
 
 def verify_closed_maintenance_source(

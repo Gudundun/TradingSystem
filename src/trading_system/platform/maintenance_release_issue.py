@@ -4,16 +4,22 @@ import re
 from datetime import datetime
 from hashlib import sha256
 from pathlib import Path
+from typing import cast
 from uuid import uuid4
 
 from sqlalchemy import Engine, text
 
-from trading_system.platform.maintenance_close import hold_drained_maintenance_snapshot
+from trading_system.platform.maintenance_close import (
+    hold_drained_maintenance_snapshot,
+    hold_verifying_snapshot,
+)
 from trading_system.platform.maintenance_contracts import GateSnapshot
 from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.maintenance_release import (
+    IndependentReleaseOriginal,
     ReleaseAuthorization,
     verify_release_original,
+    verify_verifying_original,
 )
 from trading_system.platform.maintenance_release_checkout import maintenance_checkout_identity
 from trading_system.platform.maintenance_windows import observe_windows_root, verify_windows_root
@@ -87,3 +93,31 @@ def preflight_release_authorization(
             observed_at=observed_at,
             expires_at=expires_at,
         )
+
+
+def preflight_verifying_original(
+    engine: Engine,
+    files: MaintenanceFiles,
+    identity_digest: str,
+    expected: GateSnapshot,
+    release: ReleaseManifest,
+    measured: ReleaseManifest,
+    original_verification: bytes,
+) -> IndependentReleaseOriginal:
+    """Match supplied original bytes against one exact VERIFYING snapshot.
+
+    The result is evidence-content validation only. It does not authenticate the
+    original's source, mark the gate READY, issue an authorization or grant any
+    release permission.
+    """
+    if expected.state != "VERIFYING":
+        raise ValueError("Original preflight requires VERIFYING")
+    control_root = Path(expected.resource.cluster.data_directory).parent / "maintenance-control"
+    if files.root != control_root:
+        raise ValueError("Original preflight does not match the admitted maintenance control root")
+    with hold_verifying_snapshot(engine, files, identity_digest, expected) as c:
+        observed_at = cast(datetime, c.execute(text("SELECT clock_timestamp()")).scalar_one())
+        verified = verify_verifying_original(expected, release, measured, original_verification)
+        if not verified.verified_at <= observed_at:
+            raise ValueError("Independent original is dated after the database clock")
+        return verified

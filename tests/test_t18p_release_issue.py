@@ -387,3 +387,101 @@ def test_release_preflight_rejects_unrelated_control_root_before_locking(
             expires_at=evidence.verified_at + timedelta(minutes=1),
         )
     drained.assert_not_called()
+
+
+def test_verifying_preflight_reads_one_snapshot_connection_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    declared, measured = _manifests()
+    evidence = _evidence(measured, declared)
+    original = evidence.original_bytes()
+    verifying = _verifying(declared)
+    engine, files, conn = Mock(), Mock(), Mock()
+    files.root = Path(verifying.resource.cluster.data_directory).parent / "maintenance-control"
+    conn.execute.return_value.scalar_one.return_value = evidence.verified_at
+    steps: list[str] = []
+
+    @contextmanager
+    def snapshot(
+        actual_engine: object, actual_files: object, digest: str, expected: GateSnapshot
+    ) -> Iterator[Mock]:
+        assert (actual_engine, actual_files, digest, expected) == (
+            engine,
+            files,
+            HASH,
+            verifying,
+        )
+        steps.append("locked")
+        try:
+            yield conn
+        finally:
+            steps.append("unlocked")
+
+    monkeypatch.setattr(maintenance_release_issue, "hold_verifying_snapshot", snapshot)
+    actual = maintenance_release_issue.preflight_verifying_original(
+        engine, files, HASH, verifying, declared, measured, original
+    )
+    assert actual == evidence
+    assert steps == ["locked", "unlocked"]
+    assert conn.execute.call_count == 1
+    assert str(conn.execute.call_args.args[0]) == "SELECT clock_timestamp()"
+
+
+def test_verifying_preflight_rejects_original_after_database_clock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    declared, measured = _manifests()
+    evidence = _evidence(measured, declared)
+    original = evidence.original_bytes()
+    verifying = _verifying(declared)
+    engine, files, conn = Mock(), Mock(), Mock()
+    files.root = Path(verifying.resource.cluster.data_directory).parent / "maintenance-control"
+    conn.execute.return_value.scalar_one.return_value = evidence.verified_at - timedelta(seconds=1)
+
+    @contextmanager
+    def snapshot(*_: object) -> Iterator[Mock]:
+        yield conn
+
+    monkeypatch.setattr(maintenance_release_issue, "hold_verifying_snapshot", snapshot)
+    with pytest.raises(ValueError, match="database clock"):
+        maintenance_release_issue.preflight_verifying_original(
+            engine, files, HASH, verifying, declared, measured, original
+        )
+
+
+def test_verifying_preflight_requires_exact_state_before_locking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    declared, measured = _manifests()
+    original = _evidence(measured, declared).original_bytes()
+    files = Mock()
+    snapshot = Mock()
+    monkeypatch.setattr(maintenance_release_issue, "hold_verifying_snapshot", snapshot)
+    with pytest.raises(ValueError, match="requires VERIFYING"):
+        maintenance_release_issue.preflight_verifying_original(
+            Mock(),
+            files,
+            HASH,
+            _verifying(declared, state="CLOSED"),
+            declared,
+            measured,
+            original,
+        )
+    snapshot.assert_not_called()
+
+
+def test_verifying_preflight_rejects_unrelated_control_root_before_locking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    declared, measured = _manifests()
+    original = _evidence(measured, declared).original_bytes()
+    verifying = _verifying(declared)
+    files = Mock()
+    files.root = Path(verifying.resource.cluster.data_directory).parent / "unrelated-control"
+    snapshot = Mock()
+    monkeypatch.setattr(maintenance_release_issue, "hold_verifying_snapshot", snapshot)
+    with pytest.raises(ValueError, match="admitted maintenance control root"):
+        maintenance_release_issue.preflight_verifying_original(
+            Mock(), files, HASH, verifying, declared, measured, original
+        )
+    snapshot.assert_not_called()
