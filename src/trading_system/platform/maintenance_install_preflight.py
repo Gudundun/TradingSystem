@@ -130,6 +130,7 @@ def observe_release_overlay(
     if files.root != control_root:
         raise ValueError("Overlay observation does not match the admitted maintenance control root")
     with hold_drained_maintenance_snapshot(engine, files, identity_digest, expected) as c:
+        c.execute(text("SET LOCAL TIME ZONE 'UTC'"))
         gate, events = _read_history(c, expected.resource)
         if gate != expected:
             raise ValueError("Maintenance gate changed during overlay observation")

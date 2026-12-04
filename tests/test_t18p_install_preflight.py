@@ -122,7 +122,7 @@ def _wired(
         assert state["open"] is True, "readback must hold the drained snapshot"
         sql = str(statement)
         state["sql"].append(sql)
-        if "SET TRANSACTION READ ONLY" in sql:
+        if sql in {"SET TRANSACTION READ ONLY", "SET LOCAL TIME ZONE 'UTC'"}:
             return _Rows([])
         if "FROM platform.maintenance_gate WHERE gate_id = 1" in sql:
             return _Rows([_gate_row(gate)])
@@ -194,14 +194,16 @@ def test_complete_overlay_is_read_from_one_drained_connection(
     assert observation.event_kind_constraint == _constraint_definition(True)
     assert engine.connect.call_count == 1
     assert connection.commit.call_count == 1
-    assert state["sql"][0] == "SET TRANSACTION READ ONLY"
+    assert state["sql"][:2] == ["SET TRANSACTION READ ONLY", "SET LOCAL TIME ZONE 'UTC'"]
     history = next(
         index for index, sql in enumerate(state["sql"]) if "maintenance_events AS e" in sql
     )
     catalog = [index for index, sql in enumerate(state["sql"]) if "pg_catalog.pg_" in sql]
     assert catalog and min(catalog) > history
     assert all(
-        sql.strip().upper().startswith(("SELECT", "SET TRANSACTION READ ONLY"))
+        sql.strip()
+        .upper()
+        .startswith(("SELECT", "SET TRANSACTION READ ONLY", "SET LOCAL TIME ZONE"))
         for sql in state["sql"]
     )
 
