@@ -3,6 +3,7 @@
 import re
 from datetime import datetime
 from hashlib import sha256
+from pathlib import Path
 from uuid import uuid4
 
 from sqlalchemy import Engine, text
@@ -67,9 +68,15 @@ def preflight_release_authorization(
     *,
     expires_at: datetime,
 ) -> ReleaseAuthorization:
-    """Prepare a release candidate under the operator's read-only drain barriers."""
+    """Prepare candidate bytes from an admitted control identity and a read-only snapshot.
+
+    Issuance must remeasure the live inputs under its own barriers before writing.
+    """
     if expected.state != "READY_TO_RELEASE":
         raise ValueError("Release preflight requires READY_TO_RELEASE")
+    control_root = Path(expected.resource.cluster.data_directory).parent / "maintenance-control"
+    if files.root != control_root:
+        raise ValueError("Release preflight does not match the admitted maintenance control root")
     with hold_drained_maintenance_snapshot(engine, files, identity_digest, expected) as c:
         observed_at = c.execute(text("SELECT clock_timestamp()")).scalar_one()
         return prepare_release_authorization(

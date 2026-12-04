@@ -2,6 +2,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timedelta
 from hashlib import sha256
+from pathlib import Path
 from typing import Any
 from unittest.mock import Mock
 
@@ -218,6 +219,7 @@ def test_release_preflight_pins_database_clock_and_releases_barriers(
     original = evidence.original_bytes()
     ready = _ready(declared, original)
     engine, files, conn = Mock(), Mock(), Mock()
+    files.root = Path(ready.resource.cluster.data_directory).parent / "maintenance-control"
     conn.execute.return_value.scalar_one.return_value = evidence.verified_at
     steps: list[str] = []
 
@@ -256,3 +258,29 @@ def test_release_preflight_pins_database_clock_and_releases_barriers(
     assert actual is expected_auth
     assert steps == ["locked", "unlocked"]
     assert str(conn.execute.call_args.args[0]) == "SELECT clock_timestamp()"
+
+
+def test_release_preflight_rejects_unrelated_control_root_before_locking(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    declared, measured = _manifests()
+    evidence = _evidence(measured, declared)
+    original = evidence.original_bytes()
+    ready = _ready(declared, original)
+    engine, files = Mock(), Mock()
+    files.expected.incarnation = ready.resource.incarnation
+    files.root = Path(ready.resource.cluster.data_directory).parent / "unrelated-control"
+    drained = Mock()
+    monkeypatch.setattr(maintenance_release_issue, "hold_drained_maintenance_snapshot", drained)
+    with pytest.raises(ValueError, match="admitted maintenance control root"):
+        maintenance_release_issue.preflight_release_authorization(
+            engine,
+            files,
+            HASH,
+            ready,
+            declared,
+            measured,
+            original,
+            expires_at=evidence.verified_at + timedelta(minutes=1),
+        )
+    drained.assert_not_called()
