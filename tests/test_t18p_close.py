@@ -167,3 +167,74 @@ def test_operator_does_not_combine_session_and_transaction_advisory_locks() -> N
 
     connection.scalar.assert_called_once()
     assert "pg_locks" in str(connection.scalar.call_args.args[0])
+
+
+@pytest.mark.parametrize("gate_changed", [False, True])
+def test_ready_release_preflight_rolls_back_and_releases_barriers(
+    monkeypatch: pytest.MonkeyPatch, gate_changed: bool
+) -> None:
+    ready = gate().model_copy(update={"state": "READY_TO_RELEASE"})
+    drifted = ready.model_copy(update={"epoch": ready.epoch + 1})
+    files, engine, connection = Mock(), Mock(), Mock()
+    files.expected.incarnation = ready.resource.incarnation
+    trace: list[str] = []
+
+    @contextmanager
+    def lock(kind: str, digest: str) -> Iterator[None]:
+        assert digest == HASH
+        trace.append(kind)
+        try:
+            yield
+        finally:
+            trace.append(f"release {kind}")
+
+    @contextmanager
+    def begin() -> Iterator[None]:
+        try:
+            yield
+        except ValueError:
+            trace.append("rollback")
+            raise
+
+    def observe(_: object, __: object) -> object:
+        if "cas" in trace:
+            assert "release cas" not in trace
+            return drifted if gate_changed else ready
+        return ready
+
+    files.lock.side_effect = lock
+    engine.connect.return_value = nullcontext(connection)
+    connection.begin.side_effect = begin
+    connection.scalar.side_effect = [False, True]
+    monkeypatch.setattr(maintenance_close, "_read_operator", observe)
+    verify = Mock()
+    drain = Mock(return_value=True)
+    monkeypatch.setattr(maintenance_close, "verify_maintenance_cas", verify)
+    monkeypatch.setattr(maintenance_close, "windows_processes_ended", Mock(return_value=True))
+    monkeypatch.setattr(maintenance_close, "_database_drained", drain)
+    prepare = Mock(side_effect=ValueError("prepare failed"))
+
+    message = (
+        "READY_TO_RELEASE maintenance observation changed" if gate_changed else "prepare failed"
+    )
+    with pytest.raises(ValueError, match=message):
+        with maintenance_close.hold_drained_maintenance_snapshot(
+            engine, files, HASH, ready
+        ) as observed:
+            assert observed is connection
+            prepare()
+
+    connection.commit.assert_not_called()
+    assert [str(call.args[0]) for call in connection.execute.call_args_list] == [
+        "SET TRANSACTION READ ONLY"
+    ]
+    assert verify.call_count == drain.call_count == prepare.call_count == int(not gate_changed)
+    assert trace == [
+        "operator",
+        "lifecycle",
+        "cas",
+        "release cas",
+        "rollback",
+        "release lifecycle",
+        "release operator",
+    ]
