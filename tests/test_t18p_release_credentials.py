@@ -397,7 +397,7 @@ def test_module_has_no_environment_fallback_or_file_content_reads() -> None:
         ".read_text(",
         ".read_bytes(",
         "open(",
-        "CreateFile",
+        "ReadFile",
     ):
         assert forbidden not in source
     assert source.count("subprocess.run") == 1

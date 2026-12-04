@@ -18,12 +18,10 @@ No environment variable, user profile, working directory or other implicit
 location is consulted. Both the admitted directory and the recorded owner SID
 must be supplied by the controller.
 
-Trust limitation: this implements the approved T18 v2 single-user model. It
-does not isolate the controller from arbitrary code that runs under the same
-Windows SID as the recorded owner. Such code can change the files, their ACLs
-or this metadata between the observation and the later connection. The check
-is a cooperative gate, not a sandbox; the controller must keep the dedicated
-directory protected by protocol.
+Use hold_release_credentials for the TLS connection. It keeps Windows handles
+open across inspection and connection so the admitted paths cannot be renamed
+or written through ordinary Windows file operations. The T18 v2 single-user
+model still trusts code running under the recorded Windows SID.
 """
 
 import base64
@@ -33,7 +31,9 @@ import os
 import re
 import stat
 import subprocess
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import ExitStack, contextmanager
+from ctypes import wintypes
 from dataclasses import dataclass
 from pathlib import Path, PureWindowsPath
 from typing import Literal
@@ -255,6 +255,66 @@ def validate_release_credentials(
         private_key_file=private_key_file,
         owner_sid=expected,
     )
+
+
+@contextmanager
+def _hold_windows_path(path: Path, *, directory: bool) -> Iterator[None]:
+    """Hold name stability on a directory or read stability on a regular file."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = kernel.CreateFileW
+    create.argtypes = (
+        wintypes.LPCWSTR,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.LPVOID,
+        wintypes.DWORD,
+        wintypes.DWORD,
+        wintypes.HANDLE,
+    )
+    create.restype = wintypes.HANDLE
+    close = kernel.CloseHandle
+    close.argtypes = (wintypes.HANDLE,)
+    close.restype = wintypes.BOOL
+    list_directory, generic_read = 1, 0x80000000
+    share_read, share_write = 1, 2
+    open_existing = 3
+    open_reparse_point, backup_semantics = 0x00200000, 0x02000000
+    handle = create(
+        str(path),
+        list_directory if directory else generic_read,
+        share_read | share_write if directory else share_read,
+        None,
+        open_existing,
+        open_reparse_point | (backup_semantics if directory else 0),
+        None,
+    )
+    if handle == ctypes.c_void_p(-1).value:
+        raise ValueError("Release credential path cannot be held for TLS") from ctypes.WinError()
+    try:
+        yield
+    finally:
+        close(handle)
+
+
+@contextmanager
+def hold_release_credentials(
+    admitted_root: str | os.PathLike[str], *, expected_owner_sid: str
+) -> Iterator[ReleaseCredentials]:
+    """Validate and hold the credential paths until the caller finishes using them."""
+    root = _root_path(admitted_root)
+    owner = _expected_owner(expected_owner_sid)
+    if os.name != "nt" or ctypes.windll.kernel32.GetDriveTypeW(root.anchor) != 3:
+        raise ValueError("Release credential validation requires a fixed local Windows drive")
+    directory = Path(root / CREDENTIAL_DIRECTORY)
+    with ExitStack() as stack:
+        # Open ancestors first so a checked parent cannot change names while
+        # opening its child. Also keep files stable during libpq's own opens.
+        for parent in (*reversed(directory.parents), directory):
+            stack.enter_context(_hold_windows_path(parent, directory=True))
+            _checked_root(parent)
+        for name in (CA_FILENAME, CERTIFICATE_FILENAME, PRIVATE_KEY_FILENAME):
+            stack.enter_context(_hold_windows_path(directory / name, directory=False))
+        yield validate_release_credentials(root, expected_owner_sid=owner)
 
 
 @dataclass(frozen=True)
