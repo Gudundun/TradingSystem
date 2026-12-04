@@ -10,7 +10,7 @@ import pytest
 
 from tests.test_t18p_contracts import HASH, NONCE, gate, resource, root
 from tests.test_t18p_manifest import contents, refresh_synthetic_evidence
-from trading_system.platform import maintenance_release_issue
+from trading_system.platform import maintenance_observer, maintenance_release_issue
 from trading_system.platform.maintenance_contracts import GateSnapshot, RuntimeSession
 from trading_system.platform.maintenance_release import (
     IndependentReleaseOriginal,
@@ -181,6 +181,40 @@ def test_reconciled_original_pins_prior_verification_separately_from_release() -
         verify_verifying_original(verifying, declared, actual, wrong_original.original_bytes())
     with pytest.raises(ValueError, match="Unexpected RECONCILED"):
         verify_verifying_original(_verifying(declared), declared, actual, original)
+
+
+def test_reconciled_history_uses_utc_before_hash_readback(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    declared, actual = _manifests()
+    verify = _verifying(declared)
+    session_nonce = gate().runtime_session.nonce
+    assert session_nonce is not None
+    evidence = _evidence(actual, declared).model_copy(
+        update={
+            "reconciled_session": ReconciledSessionOriginal(
+                session_nonce=session_nonce, verification_hash=HASH, event_hash="6" * 64
+            )
+        }
+    )
+    connection = Mock()
+
+    def read_history(conn: object, _: object) -> tuple[object, list[object]]:
+        assert conn is connection
+        assert str(connection.execute.call_args.args[0]) == "SET LOCAL TIME ZONE 'UTC'"
+        return verify, []
+
+    monkeypatch.setattr(maintenance_observer, "_read_history", read_history)
+    terminal = {
+        "event_hash": "6" * 64,
+        "actual_epoch": verify.epoch - 1,
+        "recorded_at": evidence.verified_at,
+    }
+    monkeypatch.setattr(maintenance_observer, "_session_events", lambda *_: ({}, terminal))
+    maintenance_observer.verify_reconciled_release_history(connection, verify, evidence)
+    terminal["actual_epoch"] = verify.epoch
+    with pytest.raises(ValueError, match="prior durable RECONCILED"):
+        maintenance_observer.verify_reconciled_release_history(connection, verify, evidence)
 
 
 @pytest.mark.parametrize("field", ["to_release_hash", "operation_id", "from_release_hash"])

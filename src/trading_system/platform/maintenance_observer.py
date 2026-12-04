@@ -261,6 +261,7 @@ def verify_reconciled_release_history(
     reference = original.reconciled_session
     if reference is None:
         return
+    connection.execute(text("SET LOCAL TIME ZONE 'UTC'"))
     observed, events = _read_history(connection, expected.resource)
     if observed != expected:
         raise ValueError("Maintenance gate changed before reconciliation readback")
