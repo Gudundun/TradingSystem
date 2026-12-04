@@ -1,5 +1,6 @@
 """Read-only entry regression: evidence only, never admission authority."""
 
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
 from pathlib import Path
@@ -8,10 +9,10 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.test_t18p_contracts import HASH, NONCE, resource
+from tests.test_t18p_contracts import HASH, NONCE, backend, resource, root
 from trading_system.platform import maintenance_close
 from trading_system.platform import maintenance_install_preflight as module
-from trading_system.platform.maintenance_contracts import GateSnapshot, RuntimeSession
+from trading_system.platform.maintenance_contracts import GateSnapshot, GateState, RuntimeSession
 from trading_system.platform.maintenance_install_preflight import (
     OVERLAY_FUNCTIONS,
     OVERLAY_TRIGGERS,
@@ -20,6 +21,14 @@ from trading_system.platform.maintenance_install_preflight import (
 )
 
 EVENT_HASH = "1" * 64
+
+
+def test_diagnostic_edges_match_the_gate_trigger() -> None:
+    sql = (Path(module.__file__).with_name("maintenance_gate_v2.sql")).read_text(encoding="utf-8")
+    match = re.search(r"\(OLD\.state,\s*NEW\.state\)\s+NOT\s+IN\s*\((.*?)\)\s+OR", sql, re.DOTALL)
+    assert match is not None
+    edges = re.findall(r"\('([A-Z_]+)'\s*,\s*'([A-Z_]+)'\)", match[1])
+    assert set(edges) == module.LEGAL_STATE_TRANSITIONS
 
 
 class _Rows:
@@ -93,6 +102,150 @@ def _event_row(*, verified: bool = True) -> dict[str, Any]:
         "actual_epoch": 0,
         "event_hash": EVENT_HASH,
     }
+
+
+def _none_session() -> RuntimeSession:
+    return RuntimeSession(
+        nonce=None,
+        root_process_identity=None,
+        backend_identity=None,
+        start_epoch=None,
+        state="NONE",
+        outcome=None,
+        verification_hash=None,
+    )
+
+
+def _clean_session(epoch: int) -> RuntimeSession:
+    return RuntimeSession(
+        nonce=NONCE,
+        root_process_identity=root(),
+        backend_identity=backend(),
+        start_epoch=epoch,
+        state="CLEAN",
+        outcome="COMPLETED",
+        verification_hash=None,
+    )
+
+
+def _gate_at(state: GateState, epoch: int, session: RuntimeSession | None = None) -> GateSnapshot:
+    return GateSnapshot(
+        gate_contract="t18.personal-maintenance@2",
+        state=state,
+        epoch=epoch,
+        resource=resource(),
+        operation_id=NONCE,
+        from_release_hash=None,
+        to_release_hash=HASH,
+        last_verified_hash=HASH,
+        runtime_session=session or _none_session(),
+    )
+
+
+def _event(
+    seq: int,
+    kind: str,
+    from_state: str | None,
+    to_state: str,
+    actual_epoch: int,
+    *,
+    result: str = "APPLIED",
+    session: bool = False,
+) -> dict[str, Any]:
+    return {
+        "event_seq": seq,
+        "operation_key": NONCE,
+        "resource_key": NONCE,
+        "gate_contract": "t18.personal-maintenance@2",
+        "prev_event_hash": None,
+        "verified_hash": True,
+        "result": result,
+        "event_kind": kind,
+        "from_state": from_state,
+        "to_state": to_state,
+        "expected_epoch": actual_epoch - 1 if kind == "STATE_TRANSITION" else actual_epoch,
+        "actual_epoch": actual_epoch,
+        "event_hash": f"{seq:064x}",
+        "release_hash": HASH,
+        "evidence_sha256": HASH if kind == "STATE_TRANSITION" else None,
+        "authorization_id": NONCE if to_state == "OPEN" else None,
+        "nonce_key": NONCE if session else None,
+        "session_start_epoch": actual_epoch if session else None,
+        "root_process_identity": root().model_dump(mode="json") if session else None,
+        "backend_identity": backend().model_dump(mode="json") if session else None,
+    }
+
+
+def _linked(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    predecessor: str | None = None
+    for event in events:
+        event["prev_event_hash"] = predecessor
+        predecessor = str(event["event_hash"])
+    return events
+
+
+def _rotation(*, session: bool = False) -> list[dict[str, Any]]:
+    events = [
+        _event(1, "INSTALL", None, "CLOSED", 0),
+        _event(2, "STATE_TRANSITION", "CLOSED", "MIGRATING", 1),
+        _event(3, "STATE_TRANSITION", "MIGRATING", "VERIFYING", 2),
+        _event(4, "STATE_TRANSITION", "VERIFYING", "READY_TO_RELEASE", 3),
+        _event(5, "STATE_TRANSITION", "READY_TO_RELEASE", "OPEN", 4),
+    ]
+    if session:
+        events.extend(
+            [
+                _event(6, "SESSION_BEGIN", "OPEN", "OPEN", 4, session=True),
+                _event(7, "SESSION_END", "OPEN", "OPEN", 4, session=True),
+            ]
+        )
+    start = 8 if session else 6
+    events.extend(
+        [
+            _event(start, "STATE_TRANSITION", "OPEN", "CLOSING", 5),
+            _event(start + 1, "STATE_TRANSITION", "CLOSING", "CLOSED", 6),
+        ]
+    )
+    return _linked(events)
+
+
+def _synthetic_old_edge() -> list[dict[str, Any]]:
+    return _linked(
+        [
+            _event(1, "INSTALL", None, "CLOSED", 0),
+            _event(2, "STATE_TRANSITION", "CLOSED", "OPEN", 1),
+            _event(3, "STATE_TRANSITION", "OPEN", "CLOSING", 2),
+            _event(4, "STATE_TRANSITION", "CLOSING", "CLOSED", 3),
+        ]
+    )
+
+
+def _unknown_edge() -> list[dict[str, Any]]:
+    return _linked(
+        [
+            _event(1, "INSTALL", None, "CLOSED", 0),
+            _event(2, "STATE_TRANSITION", "CLOSED", "VERIFYING", 1),
+            _event(3, "STATE_TRANSITION", "VERIFYING", "READY_TO_RELEASE", 2),
+            _event(4, "STATE_TRANSITION", "READY_TO_RELEASE", "OPEN", 3),
+            _event(5, "STATE_TRANSITION", "OPEN", "CLOSING", 4),
+            _event(6, "STATE_TRANSITION", "CLOSING", "CLOSED", 5),
+        ]
+    )
+
+
+def _rejected_old_edge() -> list[dict[str, Any]]:
+    return _linked(
+        [
+            _event(1, "INSTALL", None, "CLOSED", 0),
+            _event(2, "STATE_TRANSITION", "CLOSED", "OPEN", 1, result="REJECTED"),
+            _event(3, "STATE_TRANSITION", "CLOSED", "MIGRATING", 1),
+            _event(4, "STATE_TRANSITION", "MIGRATING", "VERIFYING", 2),
+            _event(5, "STATE_TRANSITION", "VERIFYING", "READY_TO_RELEASE", 3),
+            _event(6, "STATE_TRANSITION", "READY_TO_RELEASE", "OPEN", 4),
+            _event(7, "STATE_TRANSITION", "OPEN", "CLOSING", 5),
+            _event(8, "STATE_TRANSITION", "CLOSING", "CLOSED", 6),
+        ]
+    )
 
 
 def _constraint_definition(allows_release: bool) -> str:
@@ -192,6 +345,7 @@ def test_complete_overlay_is_read_from_one_drained_connection(
         + [f"trigger:{table}:{trigger}" for table, trigger in OVERLAY_TRIGGERS]
     )
     assert observation.event_kind_constraint == _constraint_definition(True)
+    assert observation.invalid_transitions == ()
     assert engine.connect.call_count == 1
     assert connection.commit.call_count == 1
     assert state["sql"][:2] == ["SET TRANSACTION READ ONLY", "SET LOCAL TIME ZONE 'UTC'"]
@@ -333,6 +487,7 @@ def test_result_carries_no_install_or_admission_authority(
         "last_event_hash",
         "present",
         "event_kind_constraint",
+        "invalid_transitions",
     }
     for name in ("decision", "admit", "install", "compatible", "available", "call"):
         assert not hasattr(observation, name)
@@ -350,3 +505,85 @@ def test_result_carries_no_install_or_admission_authority(
         "OVERLAY_MEMBERS",
     ):
         assert not hasattr(module, name)
+
+
+def test_normal_rotation_has_no_invalid_transitions(monkeypatch: pytest.MonkeyPatch) -> None:
+    gate = _gate_at("CLOSED", 6)
+    engine, files, _, _ = _wired(monkeypatch, gate=gate, events=_rotation())
+
+    observation = observe_release_overlay(engine, files, HASH, gate)
+
+    assert observation.event_count == 7
+    assert observation.invalid_transitions == ()
+
+
+def test_synthetic_closed_to_open_edge_is_reported_exactly(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gate = _gate_at("CLOSED", 3)
+    engine, files, _, _ = _wired(monkeypatch, gate=gate, events=_synthetic_old_edge())
+
+    observation = observe_release_overlay(engine, files, HASH, gate)
+
+    assert len(observation.invalid_transitions) == 1
+    invalid = observation.invalid_transitions[0]
+    assert invalid.event_seq == 2
+    assert invalid.from_state == "CLOSED"
+    assert invalid.to_state == "OPEN"
+    assert invalid.expected_epoch == 0
+    assert invalid.actual_epoch == 1
+    assert invalid.event_hash == f"{2:064x}"
+
+
+def test_unknown_edge_is_reported_exactly(monkeypatch: pytest.MonkeyPatch) -> None:
+    gate = _gate_at("CLOSED", 5)
+    engine, files, _, _ = _wired(monkeypatch, gate=gate, events=_unknown_edge())
+
+    observation = observe_release_overlay(engine, files, HASH, gate)
+
+    assert len(observation.invalid_transitions) == 1
+    invalid = observation.invalid_transitions[0]
+    assert invalid.event_seq == 2
+    assert invalid.from_state == "CLOSED"
+    assert invalid.to_state == "VERIFYING"
+    assert invalid.expected_epoch == 0
+    assert invalid.actual_epoch == 1
+    assert invalid.event_hash == f"{2:064x}"
+
+
+def test_same_state_session_events_are_not_invalid_transitions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gate = _gate_at("CLOSED", 6, session=_clean_session(4))
+    engine, files, _, _ = _wired(monkeypatch, gate=gate, events=_rotation(session=True))
+
+    observation = observe_release_overlay(engine, files, HASH, gate)
+
+    assert observation.event_count == 9
+    assert observation.invalid_transitions == ()
+
+
+def test_non_applied_transition_is_not_an_invalid_transition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gate = _gate_at("CLOSED", 6)
+    engine, files, _, _ = _wired(monkeypatch, gate=gate, events=_rejected_old_edge())
+
+    observation = observe_release_overlay(engine, files, HASH, gate)
+
+    assert observation.invalid_transitions == ()
+
+
+def test_missing_event_column_keeps_existing_strict_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    gate = _gate_at("CLOSED", 3)
+    events = _synthetic_old_edge()
+    del events[1]["from_state"]
+    engine, files, connection, state = _wired(monkeypatch, gate=gate, events=events)
+
+    with pytest.raises(KeyError, match="from_state"):
+        observe_release_overlay(engine, files, HASH, gate)
+
+    assert not any("pg_catalog.pg_" in sql for sql in state["sql"])
+    connection.commit.assert_not_called()

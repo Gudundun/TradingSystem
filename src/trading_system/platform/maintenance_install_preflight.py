@@ -12,9 +12,15 @@ Presence is name level only: signatures, ownership, definitions, dependencies,
 indexes, sequences and ACLs are not asserted, and a renamed constraint is
 reported absent. The event count and last digest come from the same verified
 chain, not from caller input.
+
+An applied state transition outside the gate trigger's six legal edges is
+reported as a read-only finding. Neither its presence nor its absence grants
+installation, release or any other authority.
 """
 
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from pydantic import Field
 from sqlalchemy import Connection, Engine, bindparam, text
@@ -22,6 +28,7 @@ from sqlalchemy import Connection, Engine, bindparam, text
 from trading_system.platform.maintenance_close import hold_drained_maintenance_snapshot
 from trading_system.platform.maintenance_contracts import (
     GateSnapshot,
+    GateState,
     Hash,
     MaintenanceValue,
 )
@@ -40,6 +47,27 @@ OVERLAY_TRIGGERS = (
     ("platform.maintenance_events", "maintenance_release_record_authority"),
 )
 EVENT_KIND_CONSTRAINT = "maintenance_events_event_kind_check"
+LEGAL_STATE_TRANSITIONS = frozenset(
+    {
+        ("OPEN", "CLOSING"),
+        ("CLOSING", "CLOSED"),
+        ("CLOSED", "MIGRATING"),
+        ("MIGRATING", "VERIFYING"),
+        ("VERIFYING", "READY_TO_RELEASE"),
+        ("READY_TO_RELEASE", "OPEN"),
+    }
+)
+
+
+class InvalidStateTransition(MaintenanceValue):
+    """One applied transition outside the gate trigger's six legal edges."""
+
+    event_seq: int = Field(ge=1)
+    from_state: GateState
+    to_state: GateState
+    expected_epoch: int = Field(ge=0)
+    actual_epoch: int = Field(ge=0)
+    event_hash: Hash
 
 
 class ReleaseOverlayObservation(MaintenanceValue):
@@ -50,6 +78,7 @@ class ReleaseOverlayObservation(MaintenanceValue):
     last_event_hash: Hash
     present: tuple[str, ...]
     event_kind_constraint: str | None
+    invalid_transitions: tuple[InvalidStateTransition, ...]
 
 
 def _present_functions(connection: Connection) -> set[str]:
@@ -122,6 +151,25 @@ def _present_members(connection: Connection) -> tuple[str, ...]:
     return tuple(present)
 
 
+def _invalid_state_transitions(
+    events: Sequence[Mapping[str, Any]],
+) -> tuple[InvalidStateTransition, ...]:
+    return tuple(
+        InvalidStateTransition(
+            event_seq=event["event_seq"],
+            from_state=event["from_state"],
+            to_state=event["to_state"],
+            expected_epoch=event["expected_epoch"],
+            actual_epoch=event["actual_epoch"],
+            event_hash=str(event["event_hash"]),
+        )
+        for event in events
+        if event["result"] == "APPLIED"
+        and event["event_kind"] == "STATE_TRANSITION"
+        and (event["from_state"], event["to_state"]) not in LEGAL_STATE_TRANSITIONS
+    )
+
+
 def observe_release_overlay(
     engine: Engine, files: MaintenanceFiles, identity_digest: str, expected: GateSnapshot
 ) -> ReleaseOverlayObservation:
@@ -134,10 +182,12 @@ def observe_release_overlay(
         gate, events = _read_history(c, expected.resource)
         if gate != expected:
             raise ValueError("Maintenance gate changed during overlay observation")
+        invalid_transitions = _invalid_state_transitions(events)
         return ReleaseOverlayObservation(
             gate=gate,
             event_count=len(events),
             last_event_hash=str(events[-1]["event_hash"]),
             present=_present_members(c),
             event_kind_constraint=_event_kind_constraint(c),
+            invalid_transitions=invalid_transitions,
         )
