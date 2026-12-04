@@ -137,6 +137,20 @@ CREATE FUNCTION platform.maintenance_release_holds_database_barrier_v2(
     END;
 $fn$;
 
+-- The two provisioned writer roles use direct privileges. An unexpected role
+-- attribute or membership can bypass the gate after their LOGIN is restored.
+CREATE FUNCTION platform.maintenance_release_writer_role_state_v2(restored boolean)
+RETURNS boolean LANGUAGE sql STABLE SET search_path = pg_catalog, pg_temp AS $fn$
+    SELECT (
+        SELECT count(*) FROM pg_roles AS role
+         WHERE role.rolname IN ('ts_test', 't18p_session')
+           AND role.rolcanlogin = restored
+           AND NOT role.rolsuper AND NOT role.rolcreaterole AND NOT role.rolcreatedb
+           AND NOT role.rolreplication AND NOT role.rolbypassrls
+           AND NOT EXISTS (SELECT 1 FROM pg_auth_members AS m WHERE m.member = role.oid)
+    ) = 2;
+$fn$;
+
 -- Record only an already checked original and separate one-shot authorization.
 -- The future controlled caller must establish actual SID/code and original file
 -- provenance under OS locks before entering this owner-only SQL.
@@ -180,8 +194,7 @@ BEGIN
         AND document->>'principal' = verified_principal
         AND authorization_key IS NOT NULL
         AND isfinite(expires_at) AND expires_at > clock_timestamp()
-        AND (SELECT count(*) = 2 FROM pg_roles
-              WHERE rolname IN ('ts_test', 't18p_session') AND NOT rolcanlogin)
+        AND platform.maintenance_release_writer_role_state_v2(false)
         AND NOT EXISTS (
             SELECT 1 FROM pg_stat_activity
             WHERE datname = current_database() AND pid <> pg_backend_pid()
@@ -282,8 +295,7 @@ BEGIN
         AND issuance.log_sha256 = original_hash
         AND issuance.actor = verified_principal
         AND isfinite(expires_at)
-        AND (SELECT count(*) = 2 FROM pg_roles
-              WHERE rolname IN ('ts_test', 't18p_session') AND rolcanlogin)
+        AND platform.maintenance_release_writer_role_state_v2(true)
         AND NOT EXISTS (
             SELECT 1 FROM pg_stat_activity
             WHERE datname = current_database() AND pid <> pg_backend_pid()
@@ -329,6 +341,8 @@ ALTER FUNCTION platform.maintenance_verify_ready_original_v2(platform.maintenanc
     OWNER TO t18p_gate_owner;
 ALTER FUNCTION platform.maintenance_release_holds_database_barrier_v2(uuid)
     OWNER TO t18p_gate_owner;
+ALTER FUNCTION platform.maintenance_release_writer_role_state_v2(boolean)
+    OWNER TO t18p_gate_owner;
 ALTER FUNCTION platform.maintenance_issue_release_v2(text, text, text)
     OWNER TO t18p_gate_owner;
 ALTER FUNCTION platform.maintenance_consume_release_v2(text, text, text)
@@ -337,6 +351,7 @@ REVOKE ALL ON FUNCTION platform.maintenance_require_release_owner_v2(),
     platform.maintenance_reconciled_original_matches_v2(platform.maintenance_gate, jsonb),
     platform.maintenance_verify_ready_original_v2(platform.maintenance_gate, text),
     platform.maintenance_release_holds_database_barrier_v2(uuid),
+    platform.maintenance_release_writer_role_state_v2(boolean),
     platform.maintenance_issue_release_v2(text, text, text),
     platform.maintenance_consume_release_v2(text, text, text)
     FROM PUBLIC, ts_test, t18p_session, t18p_observer, t18p_operator;

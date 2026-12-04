@@ -40,6 +40,7 @@ OVERLAY_FUNCTIONS = (
     "maintenance_reconciled_original_matches_v2",
     "maintenance_verify_ready_original_v2",
     "maintenance_release_holds_database_barrier_v2",
+    "maintenance_release_writer_role_state_v2",
     "maintenance_issue_release_v2",
     "maintenance_consume_release_v2",
 )

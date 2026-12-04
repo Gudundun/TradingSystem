@@ -170,7 +170,11 @@ def observe_maintenance_release(
 def observe_maintenance_issuance(
     connection: Connection, authorization: ReleaseAuthorization
 ) -> str | None:
-    """Find the committed issuance even if the controller lost the commit response."""
+    """Find the committed issuance after a lost response.
+
+    None means absent in this read snapshot. While a commit is unresolved the
+    controller must retain its original authorization and must not issue again.
+    """
     with _observer_snapshot(connection, authorization.resource):
         verify_maintenance_cluster(connection, authorization.resource.cluster)
         _, events = _read_history(connection, authorization.resource)
@@ -181,7 +185,11 @@ def observe_maintenance_issuance(
 def observe_maintenance_ready(
     connection: Connection, expected: GateSnapshot, event_hash: str
 ) -> str | None:
-    """Confirm the exact READY event without a second write after commit ambiguity."""
+    """Confirm the exact READY event after commit ambiguity.
+
+    None only describes visibility in this snapshot and is not permission to
+    retry an unresolved transaction.
+    """
     if expected.state != "VERIFYING" or expected.operation_id is None:
         raise ValueError("READY readback requires the original VERIFYING gate")
     _event_hash(event_hash)

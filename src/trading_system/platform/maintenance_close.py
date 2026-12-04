@@ -167,7 +167,14 @@ def _database_drained(
             SELECT (
                 SELECT count(*) FROM pg_catalog.pg_roles
                 WHERE rolname IN (:app, 't18p_session') AND rolcanlogin = :restored
+                  AND NOT rolsuper AND NOT rolcreaterole AND NOT rolcreatedb
+                  AND NOT rolreplication AND NOT rolbypassrls
             ) = 2
+            AND NOT EXISTS (
+                SELECT 1 FROM pg_catalog.pg_auth_members AS member
+                JOIN pg_catalog.pg_roles AS role ON role.oid = member.member
+                WHERE role.rolname IN (:app, 't18p_session')
+            )
             AND NOT EXISTS (
                 SELECT 1 FROM pg_catalog.pg_roles r JOIN writers w USING (oid)
                 WHERE rolcanlogin AND (NOT :restored OR rolname NOT IN (:app, 't18p_session'))

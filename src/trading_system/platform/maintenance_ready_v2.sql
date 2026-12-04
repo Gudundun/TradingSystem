@@ -47,8 +47,7 @@ BEGIN
         AND gate.database_identity->>'name' = current_database()
         AND gate.database_identity->>'oid' = (SELECT oid::text FROM pg_database
                                               WHERE datname = current_database())
-        AND (SELECT count(*) = 2 FROM pg_roles
-              WHERE rolname IN ('ts_test', 't18p_session') AND NOT rolcanlogin)
+        AND platform.maintenance_release_writer_role_state_v2(false)
         AND NOT EXISTS (
             SELECT 1 FROM pg_stat_activity
             WHERE datname = current_database() AND pid <> pg_backend_pid()
