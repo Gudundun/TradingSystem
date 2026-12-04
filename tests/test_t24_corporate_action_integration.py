@@ -289,22 +289,80 @@ def test_owner_economic_writes_recheck_published_company_actions(
         )
 
         store.publish(c, proof)
+
+    revised = event.model_copy(
+        update={
+            "ref": ExactRef(object_id=event.ref.object_id, version="2"),
+            "previous": event.ref,
+            "effective_session": fill_day,
+        }
+    )
+    worker_pid: Queue[int] = Queue()
+
+    def publish_while_revision_held(claim: Claim) -> None:
+        with research.engine.begin() as c:
+            worker_pid.put(cast(int, c.scalar(text("SELECT pg_backend_pid()"))))
+            h.runtime.publish_in(c, claim, research.clock.now())
+
+    with ThreadPoolExecutor(max_workers=1) as worker:
+        pending: Future[None]
+        with research.engine.begin() as publishing:
+            publisher_pid = publishing.scalar(text("SELECT pg_backend_pid()"))
+            store.publish(publishing, revised)
+            pending = worker.submit(publish_while_revision_held, claim)
+            pid = worker_pid.get(timeout=5)
+            until = monotonic() + 5
+            while monotonic() < until:
+                with research.engine.connect() as observer:
+                    blockers = observer.scalar(text("SELECT pg_blocking_pids(:p)"), {"p": pid})
+                if publisher_pid in blockers:
+                    break
+                Event().wait(0.01)
+            else:
+                pytest.fail("FILL did not block on the uncommitted company-action revision")
+        with pytest.raises(CorporateActionBlocked) as fill_blocked:
+            pending.result(timeout=5)
+        assert (fill_blocked.value.stage, fill_blocked.value.outcome) == ("FILL", "EVENT")
+    with research.engine.begin() as c:
+        assert (
+            c.scalar(
+                text("SELECT id FROM execution.fill_results WHERE id=:id"),
+                {"id": cmd["execution_id"]},
+            )
+            is None
+        )
+
+        assert (
+            c.scalar(
+                text("SELECT id FROM execution.fill_outbox WHERE id=:id"),
+                {"id": claim.completion_id},
+            )
+            is None
+        )
+
+    corrected = revised.model_copy(
+        update={
+            "ref": ExactRef(object_id=event.ref.object_id, version="3"),
+            "previous": revised.ref,
+            "effective_session": event.effective_session,
+        }
+    )
+    with research.engine.begin() as c:
+        store.publish(c, corrected)
     h.runtime.publish(claim, research.clock.now())
     h.runtime.complete(claim, research.clock.now())
     second = h.fills.result(cmd["execution_id"])
     assert second["fill_count"] == 1
 
+    restored = corrected.model_copy(
+        update={
+            "ref": ExactRef(object_id=event.ref.object_id, version="4"),
+            "previous": corrected.ref,
+            "effective_session": fill_day,
+        }
+    )
     with research.engine.begin() as c:
-        store.publish(
-            c,
-            event.model_copy(
-                update={
-                    "ref": ExactRef(object_id=event.ref.object_id, version="2"),
-                    "previous": event.ref,
-                    "effective_session": fill_day,
-                }
-            ),
-        )
+        store.publish(c, restored)
     h.now = h.now.astimezone(UTC) + timedelta(seconds=1)
     with pytest.raises(CorporateActionBlocked) as blocked:
         h.book(second, 1)
@@ -348,7 +406,7 @@ def test_owner_economic_writes_recheck_published_company_actions(
     assert held["receipt"] is None
     assert held["hold"]["fill_ref"] == second["execution_ref"]
     assert held["hold"]["company_action"]["event_refs"] == [
-        {"object_id": event.ref.object_id, "version": "2"}
+        {"object_id": event.ref.object_id, "version": "4"}
     ]
     assert held["hold"]["disposition"] == ("HOLD_UNBOOKED" if receipt_readable else "HOLD_UNKNOWN")
     retry = FillDeliveryStore(research.engine, "TEST", h.fills, h.accounting, runtime)
