@@ -11,10 +11,16 @@ from sqlalchemy import Connection
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_recovery_checks import (
     LEARNING_REVISION,
+    SCHEDULE_EVENTS_REVISION,
     LearningInputIntegrity,
     LearningInputIntegrityError,
+    ScheduleEventSequence,
+    ScheduleEventSequenceError,
     verify_learning_inputs,
+    verify_schedule_event_sequence,
 )
+
+BIGINT_MAX = 2**63 - 1
 
 
 class _Scalars:
@@ -67,6 +73,10 @@ class FakeConnection:
         read_only: bool = True,
         autocommit: bool = False,
         isolation: str = "repeatable read",
+        schedule_table: bool = True,
+        schedule_identity: Sequence[Mapping[str, Any]] | None = None,
+        schedule_sequence: Mapping[str, Any] | None = None,
+        max_event_id: int | None = None,
     ) -> None:
         self.active, self.read_only = active, read_only
         self.dialect = SimpleNamespace(name="postgresql")
@@ -76,6 +86,14 @@ class FakeConnection:
         self.table = table
         self.rows = rows
         self.on_rows = on_rows
+        self.schedule_table = schedule_table
+        self.schedule_identity = (
+            (_default_schedule_identity(),) if schedule_identity is None else schedule_identity
+        )
+        self.schedule_sequence = (
+            _default_schedule_sequence() if schedule_sequence is None else dict(schedule_sequence)
+        )
+        self.max_event_id = max_event_id
         self.statements: list[str] = []
 
     def in_transaction(self) -> bool:
@@ -97,6 +115,18 @@ class FakeConnection:
                 self.on_rows()
             ordered = tuple(sorted(self.rows, key=lambda row: str(row["id"])))
             return _Result(rows=ordered)
+        if "to_regclass('workflow.schedule_events')" in sql:
+            return _Result(scalar_value=self.schedule_table)
+        if "FROM pg_catalog.pg_attribute a" in sql:
+            return _Result(rows=self.schedule_identity)
+        if "FROM pg_catalog.pg_sequence AS p" in sql:
+            assert "CROSS JOIN workflow.schedule_events_event_id_seq AS s" in sql
+            assert (
+                "p.seqrelid = 'workflow.schedule_events_event_id_seq'::pg_catalog.regclass" in sql
+            )
+            return _Result(rows=(self.schedule_sequence,))
+        if "max(event_id) FROM workflow.schedule_events" in sql:
+            return _Result(scalar_value=self.max_event_id)
         raise AssertionError(f"unexpected SQL: {sql}")
 
     def scalar(self, statement: object, params: object = None) -> object:
@@ -118,6 +148,34 @@ def _row(cas: LocalCAS, input_id: str, data: bytes) -> dict[str, str]:
 
 def _verify(connection: FakeConnection, cas: LocalCAS) -> LearningInputIntegrity:
     return verify_learning_inputs(cast(Connection, connection), cas)
+
+
+def _default_schedule_identity() -> dict[str, Any]:
+    return {
+        "table_kind": "r",
+        "identity_kind": "a",
+        "is_bigint": True,
+        "sequence_schema": "workflow",
+        "sequence_name": "schedule_events_event_id_seq",
+        "dependency_type": "i",
+    }
+
+
+def _default_schedule_sequence(*, last_value: int = 1, is_called: bool = False) -> dict[str, Any]:
+    return {
+        "seqincrement": 1,
+        "seqmin": 1,
+        "seqmax": BIGINT_MAX,
+        "seqstart": 1,
+        "seqcache": 1,
+        "seqcycle": False,
+        "last_value": last_value,
+        "is_called": is_called,
+    }
+
+
+def _verify_schedule(connection: FakeConnection) -> ScheduleEventSequence:
+    return verify_schedule_event_sequence(cast(Connection, connection))
 
 
 @pytest.mark.parametrize("revision", [LEARNING_REVISION, "0026_scheduler"])
@@ -299,4 +357,218 @@ def test_rejects_a_snapshot_that_can_change_between_queries(tmp_path: Path) -> N
     connection = FakeConnection(isolation="read committed")
     with pytest.raises(LearningInputIntegrityError, match="consistent DB snapshot"):
         _verify(connection, _cas(tmp_path))
+    assert not any("alembic_version" in statement for statement in connection.statements)
+
+
+def test_schedule_sequence_is_allocatable_for_an_empty_table() -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        schedule_sequence=_default_schedule_sequence(),
+        max_event_id=None,
+    )
+
+    result = _verify_schedule(connection)
+
+    assert result == ScheduleEventSequence(
+        revision=SCHEDULE_EVENTS_REVISION,
+        last_value=1,
+        is_called=False,
+        max_event_id=None,
+        next_event_id=1,
+    )
+    assert all(statement.lstrip().startswith("SELECT") for statement in connection.statements)
+    assert not any(
+        token in statement.lower()
+        for statement in connection.statements
+        for token in ("nextval", "setval")
+    )
+
+
+def test_schedule_sequence_advances_past_used_events() -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        schedule_sequence=_default_schedule_sequence(last_value=7, is_called=True),
+        max_event_id=7,
+    )
+
+    result = _verify_schedule(connection)
+
+    assert (result.last_value, result.is_called, result.next_event_id) == (7, True, 8)
+    assert result.max_event_id == 7
+
+
+def test_schedule_sequence_respects_an_uncalled_last_value() -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        schedule_sequence=_default_schedule_sequence(last_value=9, is_called=False),
+        max_event_id=5,
+    )
+
+    result = _verify_schedule(connection)
+
+    assert (result.last_value, result.is_called, result.next_event_id) == (9, False, 9)
+
+
+@pytest.mark.parametrize("max_event_id", [11, 12])
+def test_schedule_sequence_rejects_a_conflicting_next_id(max_event_id: int) -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        schedule_sequence=_default_schedule_sequence(last_value=10, is_called=True),
+        max_event_id=max_event_id,
+    )
+
+    with pytest.raises(ScheduleEventSequenceError, match="does not exceed"):
+        _verify_schedule(connection)
+
+
+def test_schedule_sequence_rejects_bigint_overflow() -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        schedule_sequence=_default_schedule_sequence(last_value=BIGINT_MAX, is_called=True),
+        max_event_id=None,
+    )
+
+    with pytest.raises(ScheduleEventSequenceError, match="bigint maximum"):
+        _verify_schedule(connection)
+
+
+def test_schedule_sequence_allows_the_last_uncalled_value() -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        schedule_sequence=_default_schedule_sequence(last_value=BIGINT_MAX, is_called=False),
+        max_event_id=None,
+    )
+
+    result = _verify_schedule(connection)
+
+    assert result.next_event_id == BIGINT_MAX
+
+
+@pytest.mark.parametrize(
+    "revisions",
+    [
+        (),
+        ("0025_learning_review",),
+        ("0026_unknown",),
+        (SCHEDULE_EVENTS_REVISION, SCHEDULE_EVENTS_REVISION),
+    ],
+)
+def test_schedule_sequence_requires_the_exact_0026_revision(
+    revisions: Sequence[str],
+) -> None:
+    connection = FakeConnection(revisions=revisions)
+
+    with pytest.raises(ScheduleEventSequenceError, match="exactly one supported revision"):
+        _verify_schedule(connection)
+
+    assert not any(
+        "to_regclass('workflow.schedule_events')" in statement
+        for statement in connection.statements
+    )
+
+
+def test_schedule_sequence_rejects_an_absent_table() -> None:
+    connection = FakeConnection(revisions=(SCHEDULE_EVENTS_REVISION,), schedule_table=False)
+
+    with pytest.raises(ScheduleEventSequenceError, match="is absent"):
+        _verify_schedule(connection)
+
+    assert not any(
+        "FROM pg_catalog.pg_attribute a" in statement for statement in connection.statements
+    )
+
+
+@pytest.mark.parametrize(
+    ("field", "value", "match"),
+    [
+        ("table_kind", "v", "ordinary table"),
+        ("identity_kind", "d", "GENERATED ALWAYS"),
+        ("identity_kind", "", "GENERATED ALWAYS"),
+        ("is_bigint", False, "not bigint"),
+        ("dependency_type", "a", "does not own"),
+        ("sequence_schema", "public", "does not own"),
+        ("sequence_name", "other_event_id_seq", "does not own"),
+    ],
+)
+def test_schedule_sequence_rejects_wrong_identity_ownership(
+    field: str, value: object, match: str
+) -> None:
+    identity = _default_schedule_identity()
+    identity[field] = value
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,), schedule_identity=(identity,)
+    )
+
+    with pytest.raises(ScheduleEventSequenceError, match=match):
+        _verify_schedule(connection)
+
+
+@pytest.mark.parametrize("rows", [(), (_default_schedule_identity(), _default_schedule_identity())])
+def test_schedule_sequence_rejects_an_ambiguous_identity(
+    rows: Sequence[Mapping[str, Any]],
+) -> None:
+    connection = FakeConnection(revisions=(SCHEDULE_EVENTS_REVISION,), schedule_identity=rows)
+
+    with pytest.raises(ScheduleEventSequenceError, match="absent or ambiguous"):
+        _verify_schedule(connection)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("seqincrement", 2),
+        ("seqmin", 0),
+        ("seqmax", BIGINT_MAX - 1),
+        ("seqstart", 2),
+        ("seqcache", 10),
+        ("seqcycle", True),
+    ],
+)
+def test_schedule_sequence_rejects_nondefault_parameters(field: str, value: object) -> None:
+    sequence = _default_schedule_sequence()
+    sequence[field] = value
+    connection = FakeConnection(revisions=(SCHEDULE_EVENTS_REVISION,), schedule_sequence=sequence)
+
+    with pytest.raises(ScheduleEventSequenceError, match="0026 defaults"):
+        _verify_schedule(connection)
+
+
+def test_schedule_sequence_rejects_an_out_of_range_last_value() -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        schedule_sequence=_default_schedule_sequence(last_value=0, is_called=False),
+        max_event_id=None,
+    )
+
+    with pytest.raises(ScheduleEventSequenceError, match="out of range"):
+        _verify_schedule(connection)
+
+
+@pytest.mark.parametrize(
+    ("active", "autocommit", "read_only", "isolation", "match"),
+    [
+        (False, False, True, "repeatable read", "transaction is required"),
+        (True, True, True, "repeatable read", "non-autocommit"),
+        (True, False, False, "repeatable read", "transaction is required"),
+        (True, False, True, "read committed", "consistent DB snapshot"),
+    ],
+)
+def test_schedule_sequence_rejects_an_unqualified_snapshot(
+    active: bool,
+    autocommit: bool,
+    read_only: bool,
+    isolation: str,
+    match: str,
+) -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        active=active,
+        autocommit=autocommit,
+        read_only=read_only,
+        isolation=isolation,
+    )
+
+    with pytest.raises(ScheduleEventSequenceError, match=match):
+        _verify_schedule(connection)
+
     assert not any("alembic_version" in statement for statement in connection.statements)
