@@ -76,9 +76,59 @@ def verify_release_original(
     gate = GateSnapshot.model_validate(gate.model_dump())
     release = ReleaseManifest.model_validate(release.model_dump())
     measured = ReleaseManifest.model_validate(measured.model_dump())
+    message = "Release does not match the recorded READY verification"
     if not (
         gate.state == "READY_TO_RELEASE"
-        and gate.runtime_session.state in {"NONE", "CLEAN"}
+        and gate.last_verified_hash == sha256(original).hexdigest()
+        and (
+            gate.runtime_session.outcome != "RECONCILED"
+            or gate.runtime_session.verification_hash == gate.last_verified_hash
+        )
+    ):
+        raise ValueError(message)
+    _require_release_binding(gate, release, measured, message)
+    result = _verified_original(gate, release, measured, original)
+    _require_recovery_originals(result, release, measured)
+    return result
+
+
+def verify_verifying_original(
+    gate: GateSnapshot,
+    release: ReleaseManifest,
+    measured: ReleaseManifest,
+    original: bytes,
+) -> IndependentReleaseOriginal:
+    """Match supplied original bytes to an actual VERIFYING gate and release.
+
+    This is evidence-content validation only. It grants no authority, writes no
+    event and says nothing about whether the original was produced independently
+    of the gate owner. A VERIFYING gate has no release-verification pin yet, so
+    the original is bound through the target manifest and exact resource instead.
+    """
+    gate = GateSnapshot.model_validate(gate.model_dump())
+    release = ReleaseManifest.model_validate(release.model_dump())
+    measured = ReleaseManifest.model_validate(measured.model_dump())
+    message = "Release does not match the recorded VERIFYING gate"
+    if gate.state != "VERIFYING":
+        raise ValueError(message)
+    _require_release_binding(gate, release, measured, message)
+    if gate.runtime_session.outcome == "RECONCILED":
+        raise ValueError(
+            "VERIFYING cannot bind a RECONCILED session summary without circular evidence"
+        )
+    result = _verified_original(gate, release, measured, original)
+    _require_recovery_originals(result, release, measured)
+    return result
+
+
+def _require_release_binding(
+    gate: GateSnapshot,
+    release: ReleaseManifest,
+    measured: ReleaseManifest,
+    message: str,
+) -> None:
+    if not (
+        gate.runtime_session.state in {"NONE", "CLEAN"}
         and gate.operation_id is not None
         and gate.operation_id == release.operation_id == measured.operation_id
         and gate.from_release_hash
@@ -87,13 +137,16 @@ def verify_release_original(
         and gate.to_release_hash == release.manifest_hash
         and gate.resource == release.config_profile.resource == measured.config_profile.resource
         and gate.resource.cluster.host == "127.0.0.1"
-        and gate.last_verified_hash == sha256(original).hexdigest()
-        and (
-            gate.runtime_session.outcome != "RECONCILED"
-            or gate.runtime_session.verification_hash == gate.last_verified_hash
-        )
     ):
-        raise ValueError("Release does not match the recorded READY verification")
+        raise ValueError(message)
+
+
+def _verified_original(
+    gate: GateSnapshot,
+    release: ReleaseManifest,
+    measured: ReleaseManifest,
+    original: bytes,
+) -> IndependentReleaseOriginal:
     result = IndependentReleaseOriginal.model_validate_json(
         canonical_bytes(decode_document(original.decode("utf-8")))
     )
@@ -111,6 +164,14 @@ def verify_release_original(
         and compare_release(release, measured).matches
     ):
         raise ValueError("Independent original does not verify the exact measured release")
+    return result
+
+
+def _require_recovery_originals(
+    result: IndependentReleaseOriginal,
+    release: ReleaseManifest,
+    measured: ReleaseManifest,
+) -> None:
     for manifest in (release, measured):
         expected_recoveries = tuple(
             VerifiedRecoveryOriginal(
@@ -122,7 +183,6 @@ def verify_release_original(
         )
         if result.recovery_originals != expected_recoveries:
             raise ValueError("Independent original does not verify the exact recovery originals")
-    return result
 
 
 class ReleaseReceipt(MaintenanceValue):

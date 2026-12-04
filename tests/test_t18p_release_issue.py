@@ -16,6 +16,7 @@ from trading_system.platform.maintenance_release import (
     IndependentReleaseOriginal,
     VerifiedRecoveryOriginal,
     verify_release_original,
+    verify_verifying_original,
 )
 from trading_system.platform.release_manifest import (
     ReleaseContents,
@@ -72,6 +73,29 @@ def _ready(declared: ReleaseManifest, original: bytes) -> GateSnapshot:
     )
 
 
+def _verifying(declared: ReleaseManifest, **updates: Any) -> GateSnapshot:
+    session = RuntimeSession(
+        nonce=None,
+        root_process_identity=None,
+        backend_identity=None,
+        start_epoch=None,
+        state="NONE",
+        outcome=None,
+        verification_hash=None,
+    )
+    data: dict[str, Any] = {
+        **gate().model_dump(),
+        "state": "VERIFYING",
+        "operation_id": declared.operation_id,
+        "to_release_hash": declared.manifest_hash,
+        "last_verified_hash": None,
+        "resource": declared.config_profile.resource.model_dump(),
+        "runtime_session": session.model_dump(),
+    }
+    data.update(updates)
+    return GateSnapshot.model_validate(data)
+
+
 def test_exact_durable_ready_verification_is_rechecked() -> None:
     declared, actual = _manifests()
     evidence = _evidence(actual, declared)
@@ -83,6 +107,82 @@ def test_exact_durable_ready_verification_is_rechecked() -> None:
         verify_release_original(ready, declared, actual, original + b" ")
     with pytest.raises(ValueError, match="exact measured release"):
         verify_release_original(ready, declared, declared, original)
+
+
+def test_verifying_gate_verifies_exact_original_without_ready_pin() -> None:
+    declared, actual = _manifests()
+    evidence = _evidence(actual, declared)
+    original = evidence.original_bytes()
+    verifying = _verifying(declared)
+    assert verifying.last_verified_hash is None
+    assert verify_verifying_original(verifying, declared, actual, original) == evidence
+
+
+def test_verifying_gate_accepts_clean_completed_session() -> None:
+    declared, actual = _manifests()
+    evidence = _evidence(actual, declared)
+    original = evidence.original_bytes()
+    completed = gate().runtime_session.model_copy(update={"state": "CLEAN", "outcome": "COMPLETED"})
+    verifying = _verifying(declared, runtime_session=completed.model_dump())
+    assert verify_verifying_original(verifying, declared, actual, original) == evidence
+
+
+def test_verifying_gate_rejects_other_states_and_active_sessions() -> None:
+    declared, actual = _manifests()
+    original = _evidence(actual, declared).original_bytes()
+    with pytest.raises(ValueError, match="recorded VERIFYING gate"):
+        verify_verifying_original(_ready(declared, original), declared, actual, original)
+    with pytest.raises(ValueError, match="recorded VERIFYING gate"):
+        verify_verifying_original(_verifying(declared, state="CLOSED"), declared, actual, original)
+    with pytest.raises(ValueError, match="recorded VERIFYING gate"):
+        verify_verifying_original(
+            _verifying(declared, runtime_session=gate().runtime_session.model_dump()),
+            declared,
+            actual,
+            original,
+        )
+
+
+def test_verifying_gate_rejects_unbound_reconciled_summary() -> None:
+    declared, actual = _manifests()
+    original = _evidence(actual, declared).original_bytes()
+    reconciled = gate().runtime_session.model_copy(
+        update={
+            "state": "CLEAN",
+            "outcome": "RECONCILED",
+            "verification_hash": HASH,
+        }
+    )
+    verifying = _verifying(declared, runtime_session=reconciled.model_dump())
+    with pytest.raises(ValueError, match="RECONCILED"):
+        verify_verifying_original(verifying, declared, actual, original)
+
+
+@pytest.mark.parametrize("field", ["to_release_hash", "operation_id", "from_release_hash"])
+def test_verifying_gate_requires_exact_target_and_source_binding(field: str) -> None:
+    declared, actual = _manifests()
+    original = _evidence(actual, declared).original_bytes()
+    values: dict[str, object] = {
+        "to_release_hash": "f" * 64,
+        "operation_id": "00000000-0000-0000-0000-000000000009",
+        "from_release_hash": "b" * 64,
+    }
+    with pytest.raises(ValueError, match="recorded VERIFYING gate"):
+        verify_verifying_original(
+            _verifying(declared, **{field: values[field]}), declared, actual, original
+        )
+
+
+def test_verifying_gate_keeps_shared_measurement_and_date_checks() -> None:
+    declared, actual = _manifests()
+    original = _evidence(actual, declared).original_bytes()
+    with pytest.raises(ValueError, match="exact measured release"):
+        verify_verifying_original(_verifying(declared), declared, declared, original)
+    early = _evidence(actual, declared).model_copy(
+        update={"verified_at": actual.created_at - timedelta(seconds=1)}
+    )
+    with pytest.raises(ValueError, match="exact measured release"):
+        verify_verifying_original(_verifying(declared), declared, actual, early.original_bytes())
 
 
 def test_noncanonical_original_cannot_be_verified_even_if_digest_is_pinned() -> None:
@@ -153,6 +253,9 @@ def test_original_recovery_set_and_verification_receipt_cannot_be_omitted() -> N
     assert verify_release_original(
         _ready(measured, with_recovery), measured, measured, with_recovery
     )
+    with pytest.raises(ValueError, match="exact recovery originals"):
+        verify_verifying_original(_verifying(measured), measured, measured, without)
+    assert verify_verifying_original(_verifying(measured), measured, measured, with_recovery)
 
 
 def test_prepared_authorization_derives_sid_from_observed_checkout(
