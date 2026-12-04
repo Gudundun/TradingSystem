@@ -2,6 +2,7 @@
 
 import json
 import secrets
+import subprocess
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -18,7 +19,6 @@ from tests.test_learning_workflow_integration import existing_research as existi
 from tests.test_learning_workflow_integration import learning_env as learning_env
 from tests.test_monitoring_integration import Harness
 from tests.test_research_integration import BUDGET, ResearchHarness
-from trading_system.cli import main
 from trading_system.de.application import ExactRef
 from trading_system.monitoring.contracts import ObservationCommand, digest
 from trading_system.monitoring.replay import ReplayCorrection, ReplayRequest, replay
@@ -78,7 +78,6 @@ def test_original_byd_cause_survives_late_close_correction(
     monkeypatch: pytest.MonkeyPatch,
     learning_env: dict[str, str],
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     research = existing_research
     h = Harness(research, monkeypatch)
@@ -225,7 +224,6 @@ def test_original_byd_cause_survives_late_close_correction(
         corrected_cutoff,
         monkeypatch,
         tmp_path,
-        capsys,
     )
     assert h.runner.status(run) == original_result
     assert frozen_rows(research, PUBLISHED_CAUSE_TABLES) == original_publications
@@ -243,7 +241,6 @@ def _exercise_formal_replays(
     cutoff: datetime,
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
     # The existing CI fixture owns an isolated TEST-only database, never a local/shared source.
     url = research.engine.url
@@ -255,14 +252,24 @@ def _exercise_formal_replays(
     monkeypatch.setenv("TS_DB_REPLAY_PASSWORD", password)
 
     def replay_cli(command: str, *arguments: str) -> dict[str, Any]:
-        monkeypatch.setattr(
-            sys, "argv", ["system", command, "--producer-registry", str(registry), *arguments]
+        cli = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "from trading_system.cli import main; raise SystemExit(main())",
+                command,
+                "--producer-registry",
+                str(registry),
+                *arguments,
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+            timeout=30,
         )
-        capsys.readouterr()
-        code = main()
-        output = json.loads(capsys.readouterr().out)
-        assert code == 0, output.get("failure_category", "Replay did not complete")
+        output = json.loads(cli.stdout)
         assert isinstance(output, dict)
+        assert cli.returncode == 0, output.get("failure_category", "Replay did not complete")
         return output
 
     with psycopg.connect(
@@ -351,10 +358,7 @@ def _exercise_formal_replays(
 
         first = runner.submit(command, BUDGET)
         assert runner.submit(command, BUDGET) == first
-        corrected_run = runner.submit(corrected_command, BUDGET)
-        assert corrected_run != first
-
-        before_recovery = runner.status(corrected_run)
+        before_recovery = ordinary.status(ordinary_id)
         original_claim = runner.runtime.claim(first, cutoff)
         assert original_claim is not None
         assert runner.runtime.publish(original_claim, cutoff) == original_claim.completion_id
@@ -367,7 +371,7 @@ def _exercise_formal_replays(
         assert original_result["workflow"]["state"] == "SUCCEEDED"
         assert original_result["workflow"]["requests"][0]["attempts"] == 1
         assert original_result["publication"]["receipt"]["conditions"] == ["FALSE", "TRUE"]
-        assert runner.status(corrected_run) == before_recovery
+        assert ordinary.status(ordinary_id) == before_recovery
         with pytest.raises(DBAPIError), writer.begin() as c:
             c.execute(text("UPDATE replay.publications SET content_hash=content_hash WHERE FALSE"))
         with pytest.raises(DBAPIError), writer.begin() as c:
@@ -388,6 +392,8 @@ def _exercise_formal_replays(
             "--backoff-seconds",
             str(BUDGET.backoff_seconds),
         )
+        corrected_run = submitted["workflow"]["run_id"]
+        assert corrected_run != first
         corrected = runner.status(corrected_run)
         assert submitted == json.loads(json.dumps(corrected, default=str))
         assert replay_cli("replay-status", "--run-id", corrected_run) == submitted
