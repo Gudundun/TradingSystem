@@ -145,7 +145,9 @@ def disable_maintenance_writers(
             raise ValueError("Writer login shutdown could not be verified")
 
 
-def _database_drained(c: Connection, gate: GateSnapshot) -> bool:
+def _database_drained(
+    c: Connection, gate: GateSnapshot, *, writer_logins_restored: bool = False
+) -> bool:
     return (
         c.scalar(
             text("""
@@ -156,16 +158,19 @@ def _database_drained(c: Connection, gate: GateSnapshot) -> bool:
             ), eligible_roles(oid) AS (
                 SELECT oid FROM pg_catalog.pg_roles
                  WHERE rolcanlogin AND rolname NOT IN ('t18p_operator','ts_bootstrap_admin')
+                   AND (NOT :restored OR rolname NOT IN (:app, 't18p_session'))
                    AND has_database_privilege(oid, :oid, 'CONNECT')
                 UNION
                 SELECT m.roleid FROM pg_catalog.pg_auth_members m
                 JOIN eligible_roles r ON m.member=r.oid
             )
             SELECT (
-                SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname IN (:app, 't18p_session')
+                SELECT count(*) FROM pg_catalog.pg_roles
+                WHERE rolname IN (:app, 't18p_session') AND rolcanlogin = :restored
             ) = 2
             AND NOT EXISTS (
-                SELECT 1 FROM pg_catalog.pg_roles r JOIN writers w USING (oid) WHERE rolcanlogin
+                SELECT 1 FROM pg_catalog.pg_roles r JOIN writers w USING (oid)
+                WHERE rolcanlogin AND (NOT :restored OR rolname NOT IN (:app, 't18p_session'))
             )
             AND NOT EXISTS (
                 SELECT 1 FROM eligible_roles r
@@ -191,7 +196,11 @@ def _database_drained(c: Connection, gate: GateSnapshot) -> bool:
                 SELECT 1 FROM pg_catalog.pg_prepared_xacts WHERE database=current_database()
             )
         """),
-            {"app": gate.resource.database.app_role, "oid": gate.resource.database.oid},
+            {
+                "app": gate.resource.database.app_role,
+                "oid": gate.resource.database.oid,
+                "restored": writer_logins_restored,
+            },
         )
         is True
     )
@@ -223,14 +232,16 @@ def _lock_database_barrier(c: Connection, resource_incarnation: str) -> None:
         raise ValueError("Maintenance database barrier is still busy")
 
 
-def _verify_drained(c: Connection, snapshot: GateSnapshot) -> None:
+def _verify_drained(
+    c: Connection, snapshot: GateSnapshot, *, writer_logins_restored: bool = False
+) -> None:
     verify_maintenance_cas(snapshot.resource.cas)
     root = snapshot.runtime_session.root_process_identity
     if root is not None:
         process = ProcessIdentity.model_validate(root.model_dump(exclude={"workers"}))
         if not windows_processes_ended((process, *root.workers)):
             raise ValueError("Registered maintenance writers are still present")
-    if not _database_drained(c, snapshot):
+    if not _database_drained(c, snapshot, writer_logins_restored=writer_logins_restored):
         raise ValueError("Maintenance database identities or transactions are not drained")
 
 

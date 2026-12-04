@@ -204,25 +204,8 @@ class ReleaseReceipt(MaintenanceValue):
     recorded_at: Timestamp
 
 
-def release_receipt(
-    events: Sequence[Mapping[str, object]], authorization: ReleaseAuthorization
-) -> ReleaseReceipt | None:
-    """Find exact consumption in already verified, append-only resource history."""
-    authorization_id = authorization.authorization_id
-    consumed = [
-        event
-        for event in events
-        if event["authorization_id"] is not None
-        and str(event["authorization_id"]) == authorization_id
-        and event["result"] == "APPLIED"
-    ]
-    if not consumed:
-        return None
-    issued = [event for event in events if str(event["event_id"]) == authorization_id]
-    if len(issued) != 1 or len(consumed) != 1:
-        raise ValueError("Release history does not match the original authorization")
-    issue, use = issued[0], consumed[0]
-    expected = {
+def _authorization_event_fields(authorization: ReleaseAuthorization) -> dict[str, object]:
+    return {
         "operation_key": authorization.operation_id,
         "resource_key": authorization.resource.incarnation,
         "release_hash": authorization.release_hash,
@@ -233,12 +216,61 @@ def release_receipt(
         "expected_epoch": authorization.ready_epoch,
         "result": "APPLIED",
     }
+
+
+def release_issuance(
+    events: Sequence[Mapping[str, object]], authorization: ReleaseAuthorization
+) -> Mapping[str, object] | None:
+    """Read exact issuance from already verified, append-only resource history."""
+    issued = [event for event in events if str(event["event_id"]) == authorization.authorization_id]
+    if not issued:
+        return None
+    if len(issued) != 1:
+        raise ValueError("Release history does not match the original authorization")
+    event = issued[0]
+    recorded = event["recorded_at"]
     if (
-        any(event.get(key) != value for event in (issue, use) for key, value in expected.items())
-        or issue["event_kind"] != "RELEASE_AUTHORIZED"
-        or issue["to_state"] != "READY_TO_RELEASE"
-        or issue["actual_epoch"] != authorization.ready_epoch
-        or issue["authorization_id"] is not None
+        any(
+            event.get(key) != value
+            for key, value in _authorization_event_fields(authorization).items()
+        )
+        or event["event_kind"] != "RELEASE_AUTHORIZED"
+        or event["to_state"] != "READY_TO_RELEASE"
+        or event["actual_epoch"] != authorization.ready_epoch
+        or event["authorization_id"] is not None
+    ):
+        raise ValueError("Release history does not match the original authorization")
+    if (
+        not isinstance(recorded, datetime)
+        or recorded.utcoffset() is None
+        or recorded >= authorization.expires_at
+    ):
+        raise ValueError("Release authorization was not valid at issuance")
+    return event
+
+
+def release_receipt(
+    events: Sequence[Mapping[str, object]], authorization: ReleaseAuthorization
+) -> ReleaseReceipt | None:
+    """Find exact consumption in already verified, append-only resource history."""
+    consumed = [
+        event
+        for event in events
+        if event["authorization_id"] is not None
+        and str(event["authorization_id"]) == authorization.authorization_id
+        and event["result"] == "APPLIED"
+    ]
+    if not consumed:
+        return None
+    issue = release_issuance(events, authorization)
+    if issue is None or len(consumed) != 1:
+        raise ValueError("Release history does not match the original authorization")
+    use = consumed[0]
+    if (
+        any(
+            use.get(key) != value
+            for key, value in _authorization_event_fields(authorization).items()
+        )
         or use["event_kind"] != "STATE_TRANSITION"
         or use["to_state"] != "OPEN"
         or use["actual_epoch"] != authorization.ready_epoch + 1

@@ -8,9 +8,12 @@ import pytest
 from sqlalchemy.exc import DBAPIError
 
 from tests.test_t18p_contracts import HASH
-from tests.test_t18p_release_issue import SID, _manifests, _verifying
+from tests.test_t18p_release_issue import SID, _manifests, _ready, _verifying
 from trading_system.platform import maintenance_release_controller as controller
+from trading_system.platform.maintenance_release import ReleaseAuthorization
 from trading_system.platform.maintenance_release_transport import (
+    CONSUME_TRANSPORT,
+    ISSUE_TRANSPORT,
     READY_TRANSPORT,
     TEST_DATABASE,
     TEST_HOST,
@@ -18,12 +21,14 @@ from trading_system.platform.maintenance_release_transport import (
 )
 
 
+@pytest.mark.parametrize("operation", ["ready", "issue", "consume"])
 @pytest.mark.parametrize("failure", [None, "sid", "original", "clock", "commit"])
 def test_ready_writer_keeps_all_checks_and_commit_on_the_controlled_path(
-    monkeypatch: pytest.MonkeyPatch, failure: str | None
+    monkeypatch: pytest.MonkeyPatch, failure: str | None, operation: str
 ) -> None:
     release, measured = _manifests()
-    expected = _verifying(release)
+    original = b'{"original":"from CAS"}'
+    expected = _verifying(release) if operation == "ready" else _ready(release, original)
     resource = expected.resource.model_copy(
         update={
             "cluster": expected.resource.cluster.model_copy(update={"port": TEST_PORT}),
@@ -63,21 +68,40 @@ def test_ready_writer_keeps_all_checks_and_commit_on_the_controlled_path(
         yield connection
 
     now = datetime(2026, 12, 4, tzinfo=UTC)
-    original = b'{"original":"from CAS"}'
-    proof = Mock(verified_at=now + timedelta(seconds=int(failure == "clock")))
+    proof = Mock(
+        verified_at=now + timedelta(seconds=int(failure == "clock")),
+        operation_id=expected.operation_id,
+    )
+    authority = ReleaseAuthorization(
+        contract="t18.personal-release-authorization@2",
+        authorization_id=release.operation_id,
+        resource=resource,
+        ready_epoch=expected.epoch,
+        operation_id=release.operation_id,
+        release_hash=release.manifest_hash,
+        verification_hash=expected.last_verified_hash or HASH,
+        principal=SID,
+        expires_at=now + timedelta(minutes=5),
+    )
+    transport = {"ready": READY_TRANSPORT, "issue": ISSUE_TRANSPORT, "consume": CONSUME_TRANSPORT}[
+        operation
+    ]
 
     def scalar(statement: object, params: object = None) -> object:
         assert held == ["operator", "lifecycle", "tls", "cas"]
         if "clock_timestamp()" in str(statement):
             return now
-        assert READY_TRANSPORT in str(statement)
-        assert params == {
-            "resource": resource.incarnation,
-            "epoch": expected.epoch,
-            "operation": expected.operation_id,
-            "original": original.decode(),
-            "principal": SID,
-        }
+        assert transport in str(statement)
+        bound: dict[str, object] = {"original": original.decode(), "principal": SID}
+        if operation == "ready":
+            bound.update(
+                resource=resource.incarnation,
+                epoch=expected.epoch,
+                operation=expected.operation_id,
+            )
+        else:
+            bound["authorization"] = authority.original_bytes().decode()
+        assert params == bound
         return HASH
 
     def commit() -> None:
@@ -106,7 +130,8 @@ def test_ready_writer_keeps_all_checks_and_commit_on_the_controlled_path(
     monkeypatch.setattr(controller, "verify_windows_root", Mock())
     monkeypatch.setattr(controller, "_read_operator", lambda *_: expected)
     monkeypatch.setattr(controller, "_lock_database_barrier", barrier)
-    monkeypatch.setattr(controller, "_verify_drained", Mock())
+    drain = Mock()
+    monkeypatch.setattr(controller, "_verify_drained", drain)
     monkeypatch.setattr(
         controller, "verify_maintenance_cas", lambda _: Mock(read=Mock(return_value=original))
     )
@@ -114,23 +139,47 @@ def test_ready_writer_keeps_all_checks_and_commit_on_the_controlled_path(
     if failure == "original":
         verify.side_effect = ValueError("original mismatch")
     monkeypatch.setattr(controller, "verify_verifying_original", verify)
+    monkeypatch.setattr(controller, "verify_release_original", verify)
+    monkeypatch.setattr(controller, "prepare_release_authorization", Mock(return_value=authority))
     monkeypatch.setattr(controller, "verify_reconciled_release_history", Mock())
     ready = controller.ReleaseController(files, HASH, SID, "fixture")
+
+    def run() -> str:
+        if operation == "issue":
+            result, event = ready.issue_release(
+                expected,
+                release,
+                measured,
+                verification_receipt_digest=HASH,
+                expires_at=authority.expires_at,
+            )
+            assert result == authority
+            return event
+        if operation == "consume":
+            return ready.consume_release(
+                expected, release, measured, authority, verification_receipt_digest=HASH
+            )
+        return ready.record_ready(expected, release, measured, verification_receipt_digest=HASH)
+
     if failure == "commit":
-        with pytest.raises(controller.ReadyCommitUnknown) as result:
-            ready.record_ready(expected, release, measured, verification_receipt_digest=HASH)
-        assert result.value.operation_id == expected.operation_id
-        assert result.value.event_hash == HASH
+        if operation == "ready":
+            with pytest.raises(controller.ReadyCommitUnknown) as result:
+                run()
+            assert result.value.operation_id == expected.operation_id
+            assert result.value.event_hash == HASH
+        else:
+            with pytest.raises(controller.ReleaseCommitUnknown) as release_result:
+                run()
+            assert release_result.value.authorization == authority
+            assert release_result.value.event_hash == HASH
+            assert release_result.value.consumed is (operation == "consume")
         connection.commit.assert_called_once_with()
     elif failure:
         with pytest.raises(ValueError):
-            ready.record_ready(expected, release, measured, verification_receipt_digest=HASH)
+            run()
         connection.commit.assert_not_called()
     else:
-        assert (
-            ready.record_ready(expected, release, measured, verification_receipt_digest=HASH)
-            == HASH
-        )
+        assert run() == HASH
         connection.commit.assert_called_once_with()
     if failure == "sid":
         connect.assert_not_called()
@@ -138,10 +187,11 @@ def test_ready_writer_keeps_all_checks_and_commit_on_the_controlled_path(
         assert connect.call_args.kwargs["connect_args"]["sslmode"] == "verify-full"
         assert connect.call_args.kwargs["connect_args"]["hostaddr"] == TEST_HOST
         barrier.assert_called_once_with(connection, resource.incarnation)
+        drain.assert_called_once_with(
+            connection, expected, writer_logins_restored=operation == "consume"
+        )
         files.read_receipt.assert_called_once_with(expected.operation_id, HASH, HASH)
         engine.dispose.assert_called_once_with()
     if failure in {"sid", "original", "clock"}:
-        assert not any(
-            READY_TRANSPORT in str(call.args[0]) for call in connection.scalar.call_args_list
-        )
+        assert not any(transport in str(call.args[0]) for call in connection.scalar.call_args_list)
     assert not held

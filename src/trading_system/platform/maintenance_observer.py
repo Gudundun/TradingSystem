@@ -27,9 +27,10 @@ from trading_system.platform.maintenance_release import (
     IndependentReleaseOriginal,
     ReleaseAuthorization,
     ReleaseReceipt,
+    release_issuance,
     release_receipt,
 )
-from trading_system.platform.maintenance_session import read_gate
+from trading_system.platform.maintenance_session import _event_hash, read_gate
 from trading_system.platform.maintenance_windows import (
     observe_windows_root,
     windows_processes_ended,
@@ -164,6 +165,49 @@ def observe_maintenance_release(
         verify_maintenance_cluster(connection, authorization.resource.cluster)
         _, events = _read_history(connection, authorization.resource)
         return release_receipt(events, authorization)
+
+
+def observe_maintenance_issuance(
+    connection: Connection, authorization: ReleaseAuthorization
+) -> str | None:
+    """Find the committed issuance even if the controller lost the commit response."""
+    with _observer_snapshot(connection, authorization.resource):
+        verify_maintenance_cluster(connection, authorization.resource.cluster)
+        _, events = _read_history(connection, authorization.resource)
+        issued = release_issuance(events, authorization)
+        return None if issued is None else _event_hash(issued["event_hash"])
+
+
+def observe_maintenance_ready(
+    connection: Connection, expected: GateSnapshot, event_hash: str
+) -> str | None:
+    """Confirm the exact READY event without a second write after commit ambiguity."""
+    if expected.state != "VERIFYING" or expected.operation_id is None:
+        raise ValueError("READY readback requires the original VERIFYING gate")
+    _event_hash(event_hash)
+    with _observer_snapshot(connection, expected.resource):
+        verify_maintenance_cluster(connection, expected.resource.cluster)
+        _, events = _read_history(connection, expected.resource)
+        transitions = [
+            event
+            for event in events
+            if event["event_kind"] == "STATE_TRANSITION"
+            and event["result"] == "APPLIED"
+            and event["expected_epoch"] == expected.epoch
+        ]
+        if not transitions:
+            return None
+        event = _one(transitions)
+        if (
+            event["event_hash"] != event_hash
+            or event["operation_key"] != expected.operation_id
+            or event["from_state"] != "VERIFYING"
+            or event["to_state"] != "READY_TO_RELEASE"
+            or event["actual_epoch"] != expected.epoch + 1
+            or event["release_hash"] != expected.to_release_hash
+        ):
+            raise ValueError("Durable READY event does not match the attempted release")
+        return _event_hash(event["evidence_sha256"])
 
 
 def _one(events: Sequence[Event]) -> Event:

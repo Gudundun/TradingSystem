@@ -8,7 +8,11 @@ import pytest
 
 from tests.test_t18p_contracts import HASH, NONCE, OTHER, resource
 from tests.test_t18p_observer import Harness
-from trading_system.platform.maintenance_observer import observe_maintenance_release
+from trading_system.platform.maintenance_observer import (
+    observe_maintenance_issuance,
+    observe_maintenance_ready,
+    observe_maintenance_release,
+)
 from trading_system.platform.maintenance_release import ReleaseAuthorization
 
 NOW = datetime(2026, 12, 1, 4, tzinfo=UTC)
@@ -137,3 +141,37 @@ def test_release_authorization_requires_the_exact_ipv4_endpoint() -> None:
     original["resource"]["cluster"]["host"] = "::1"
     with pytest.raises(ValueError, match="IPv4 TEST endpoint"):
         ReleaseAuthorization.model_validate(original)
+
+
+def test_issuance_readback_resolves_exact_authority_before_consumption(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = Harness(monkeypatch)
+    authorization = _authorization()
+    _history(harness, authorization)
+    harness.snapshot = harness.snapshot.model_copy(update={"state": "READY_TO_RELEASE", "epoch": 3})
+    del harness.rows[5:]
+    assert observe_maintenance_issuance(harness.connection, authorization) == "f" * 64
+    assert observe_maintenance_release(harness.connection, authorization) is None
+    with pytest.raises(ValueError, match="original authorization"):
+        observe_maintenance_issuance(
+            harness.connection, authorization.model_copy(update={"principal": "different"})
+        )
+    del harness.rows[4:]
+    assert observe_maintenance_issuance(harness.connection, authorization) is None
+
+
+def test_ready_readback_resolves_exact_operation_and_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = Harness(monkeypatch)
+    transition = harness.rows[3]
+    expected = harness.snapshot.model_copy(
+        update={"state": "VERIFYING", "epoch": 2, "last_verified_hash": None}
+    )
+    assert observe_maintenance_ready(harness.connection, expected, transition["event_hash"]) == HASH
+    with pytest.raises(ValueError, match="attempted release"):
+        observe_maintenance_ready(harness.connection, expected, "0" * 64)
+    del harness.rows[3:]
+    harness.snapshot = expected
+    assert observe_maintenance_ready(harness.connection, expected, "0" * 64) is None
