@@ -1,4 +1,4 @@
-"""Read-only integrity evidence for frozen Learning inputs and the schedule sequence.
+"""Read-only integrity evidence for frozen Learning inputs and Scheduler state.
 
 The caller supplies an already-open PostgreSQL connection for the maintenance
 resource, and the exact LocalCAS when verifying Learning inputs. This module
@@ -11,11 +11,13 @@ from __future__ import annotations
 import hashlib
 import re
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import Connection, text
 
 from trading_system.platform.cas import IntegrityError, LocalCAS
+from trading_system.workflow.scheduling.infrastructure import ScheduleStore
 
 LEARNING_REVISION = "0025_learning_review"
 SCHEDULE_EVENTS_REVISION = "0026_scheduler"
@@ -44,6 +46,10 @@ class ScheduleEventSequenceError(ValueError):
     """The schedule event identity sequence is not safe for continued allocation."""
 
 
+class ScheduleDefinitionIntegrityError(ValueError):
+    """The restored schedule definitions are not a complete, readable frozen set."""
+
+
 @dataclass(frozen=True)
 class InputFailure:
     input_id: str
@@ -69,6 +75,29 @@ class ScheduleEventSequence:
     is_called: bool
     max_event_id: int | None
     next_event_id: int
+
+
+@dataclass(frozen=True)
+class FrozenScheduleDefinition:
+    schedule_id: str
+    version: int
+    content_hash: str
+    registered_at: datetime
+
+
+@dataclass(frozen=True)
+class FrozenScheduleDefinitions:
+    revision: str
+    records: tuple[FrozenScheduleDefinition, ...]
+
+    @property
+    def schedule_ids(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(record.schedule_id for record in self.records))
+
+    @property
+    def empty(self) -> bool:
+        """True only when the restored definition table genuinely has no rows."""
+        return not self.records
 
 
 def verify_learning_inputs(connection: Connection, cas: LocalCAS) -> LearningInputIntegrity:
@@ -122,6 +151,73 @@ def verify_schedule_event_sequence(connection: Connection) -> ScheduleEventSeque
             f"next schedule event ID {next_event_id} does not exceed {max_event_id}"
         )
     return ScheduleEventSequence(revision, last_value, is_called, max_event_id, next_event_id)
+
+
+def verify_schedule_definitions(connection: Connection) -> FrozenScheduleDefinitions:
+    """Enumerate every restored schedule version through the Scheduler Owner.
+
+    The caller must hold a consistent read-only snapshot. The result is evidence
+    for source/target comparison only: it starts no tick, writes no Scheduler
+    state, and does not establish P3 acceptance. An empty definition table is
+    reported explicitly instead of being treated as verified.
+    """
+    _require_read_only_snapshot(
+        connection, ScheduleDefinitionIntegrityError, "Schedule definitions"
+    )
+    revision = _require_supported_revision(
+        connection,
+        frozenset({SCHEDULE_EVENTS_REVISION}),
+        ScheduleDefinitionIntegrityError,
+        "Schedule definitions",
+    )
+    _require_schedule_definitions_table(connection)
+    schedule_ids = tuple(
+        connection.execute(
+            text(
+                'SELECT DISTINCT schedule_id COLLATE pg_catalog."C" AS schedule_id '
+                "FROM workflow.schedule_definitions "
+                "ORDER BY schedule_id"
+            )
+        ).scalars()
+    )
+    seen: set[str] = set()
+    records: list[FrozenScheduleDefinition] = []
+    for schedule_id in schedule_ids:
+        if not isinstance(schedule_id, str) or not schedule_id:
+            raise ScheduleDefinitionIntegrityError("schedule_id is not a non-empty string")
+        if schedule_id in seen:
+            raise ScheduleDefinitionIntegrityError(f"schedule {schedule_id!r} is enumerated twice")
+        seen.add(schedule_id)
+        try:
+            saved = ScheduleStore.definitions(connection, schedule_id)
+        except (TypeError, ValueError) as exc:
+            raise ScheduleDefinitionIntegrityError(
+                f"schedule {schedule_id!r} failed the Scheduler Owner integrity read"
+            ) from exc
+        if not saved:
+            raise ScheduleDefinitionIntegrityError(
+                f"schedule {schedule_id!r} was enumerated but has no definition"
+            )
+        versions: set[int] = set()
+        for definition, registered_at in saved:
+            if definition.schedule_id != schedule_id:
+                raise ScheduleDefinitionIntegrityError(
+                    f"schedule {schedule_id!r} returned a different schedule ID"
+                )
+            if definition.version in versions:
+                raise ScheduleDefinitionIntegrityError(
+                    f"schedule {schedule_id!r} version {definition.version} is duplicated"
+                )
+            versions.add(definition.version)
+            records.append(
+                FrozenScheduleDefinition(
+                    schedule_id=definition.schedule_id,
+                    version=definition.version,
+                    content_hash=definition.content_hash(),
+                    registered_at=registered_at,
+                )
+            )
+    return FrozenScheduleDefinitions(revision, tuple(records))
 
 
 def _require_read_only_snapshot(
@@ -202,6 +298,41 @@ def _require_schedule_table(connection: Connection) -> None:
     )
     if present is not True:
         raise ScheduleEventSequenceError("workflow.schedule_events is absent")
+
+
+def _require_schedule_definitions_table(connection: Connection) -> None:
+    rows = (
+        connection.execute(
+            text("""
+            SELECT c.relkind, c.relrowsecurity
+            FROM pg_catalog.pg_class AS c
+            JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'workflow' AND c.relname = 'schedule_definitions'
+        """)
+        )
+        .mappings()
+        .all()
+    )
+    if not rows:
+        raise ScheduleDefinitionIntegrityError("workflow.schedule_definitions is absent")
+    if len(rows) != 1 or rows[0]["relkind"] != "r":
+        raise ScheduleDefinitionIntegrityError(
+            "workflow.schedule_definitions is not an ordinary table"
+        )
+    if rows[0]["relrowsecurity"] is not False:
+        raise ScheduleDefinitionIntegrityError(
+            "schedule definitions may be filtered by row security"
+        )
+    timestamp_is_zoned = connection.scalar(
+        text("""
+            SELECT a.atttypid = 'pg_catalog.timestamptz'::pg_catalog.regtype
+            FROM pg_catalog.pg_attribute AS a
+            WHERE a.attrelid = 'workflow.schedule_definitions'::pg_catalog.regclass
+              AND a.attname = 'registered_at' AND a.attnum > 0 AND NOT a.attisdropped
+        """)
+    )
+    if timestamp_is_zoned is not True:
+        raise ScheduleDefinitionIntegrityError("schedule registration time is not timestamptz")
 
 
 def _require_schedule_identity(connection: Connection) -> None:

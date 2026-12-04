@@ -1,6 +1,7 @@
 """Pure checks for the bounded Learning input integrity primitive."""
 
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from datetime import UTC, date, datetime, time
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -8,17 +9,24 @@ from typing import Any, cast
 import pytest
 from sqlalchemy import Connection
 
+from trading_system.de.verified_contracts import ExactRef
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_recovery_checks import (
     LEARNING_REVISION,
     SCHEDULE_EVENTS_REVISION,
+    FrozenScheduleDefinition,
+    FrozenScheduleDefinitions,
     LearningInputIntegrity,
     LearningInputIntegrityError,
+    ScheduleDefinitionIntegrityError,
     ScheduleEventSequence,
     ScheduleEventSequenceError,
     verify_learning_inputs,
+    verify_schedule_definitions,
     verify_schedule_event_sequence,
 )
+from trading_system.workflow.scheduler import ScheduleDefinition, ScheduleRuleRef
+from trading_system.workflow.scheduling.infrastructure import ScheduleStore
 
 BIGINT_MAX = 2**63 - 1
 
@@ -34,6 +42,9 @@ class _Scalars:
 class _Mappings:
     def __init__(self, rows: Sequence[Mapping[str, Any]]) -> None:
         self._rows = rows
+
+    def __iter__(self) -> Iterator[Mapping[str, Any]]:
+        return iter(self._rows)
 
     def all(self) -> Sequence[Mapping[str, Any]]:
         return self._rows
@@ -77,6 +88,11 @@ class FakeConnection:
         schedule_identity: Sequence[Mapping[str, Any]] | None = None,
         schedule_sequence: Mapping[str, Any] | None = None,
         max_event_id: int | None = None,
+        schedule_definitions_kind: str | None = "r",
+        schedule_definitions_rls: bool = False,
+        schedule_registration_zoned: bool = True,
+        definition_ids: Sequence[str] = (),
+        definition_rows: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
     ) -> None:
         self.active, self.read_only = active, read_only
         self.dialect = SimpleNamespace(name="postgresql")
@@ -94,6 +110,13 @@ class FakeConnection:
             _default_schedule_sequence() if schedule_sequence is None else dict(schedule_sequence)
         )
         self.max_event_id = max_event_id
+        self.schedule_definitions_kind = schedule_definitions_kind
+        self.schedule_definitions_rls = schedule_definitions_rls
+        self.schedule_registration_zoned = schedule_registration_zoned
+        self.definition_ids = tuple(definition_ids)
+        self.definition_rows: dict[str, Sequence[Mapping[str, Any]]] = (
+            {} if definition_rows is None else dict(definition_rows)
+        )
         self.statements: list[str] = []
 
     def in_transaction(self) -> bool:
@@ -115,6 +138,26 @@ class FakeConnection:
                 self.on_rows()
             ordered = tuple(sorted(self.rows, key=lambda row: str(row["id"])))
             return _Result(rows=ordered)
+        if "pg_catalog.pg_class AS c" in sql and "schedule_definitions" in sql:
+            return _Result(
+                rows=()
+                if self.schedule_definitions_kind is None
+                else (
+                    {
+                        "relkind": self.schedule_definitions_kind,
+                        "relrowsecurity": self.schedule_definitions_rls,
+                    },
+                )
+            )
+        if "a.attname = 'registered_at'" in sql:
+            return _Result(scalar_value=self.schedule_registration_zoned)
+        if 'SELECT DISTINCT schedule_id COLLATE pg_catalog."C" AS schedule_id' in sql:
+            return _Result(scalar_values=tuple(sorted(self.definition_ids)))
+        if "FROM workflow.schedule_definitions" in sql:
+            assert "WHERE schedule_id=:id" in sql
+            assert "ORDER BY first_date, version" in sql
+            assert isinstance(params, dict)
+            return _Result(rows=self.definition_rows.get(str(params["id"]), ()))
         if "to_regclass('workflow.schedule_events')" in sql:
             return _Result(scalar_value=self.schedule_table)
         if "FROM pg_catalog.pg_attribute a" in sql:
@@ -572,3 +615,232 @@ def test_schedule_sequence_rejects_an_unqualified_snapshot(
         _verify_schedule(connection)
 
     assert not any("alembic_version" in statement for statement in connection.statements)
+
+
+REGISTERED_AT = datetime(2026, 11, 1, 8, tzinfo=UTC)
+
+
+def _schedule_definition(schedule_id: str, version: int, first_date: date) -> ScheduleDefinition:
+    return ScheduleDefinition.model_validate(
+        {
+            "contract_version": "schedule.definition@1",
+            "schedule_id": schedule_id,
+            "version": version,
+            "environment": "TEST",
+            "portfolio_mode": "SHADOW",
+            "portfolio_id": "test-portfolio",
+            "instrument": "002594.SZ",
+            "calendar_ref": ExactRef(object_id="test-calendar", version="1"),
+            "rule_ref": ScheduleRuleRef(
+                producer="TEST:portfolio-operator", rule_id="r", version="1", content_hash="a" * 64
+            ),
+            "venue": "TEST",
+            "timezone": "Asia/Shanghai",
+            "first_date": first_date,
+            "last_date": first_date,
+            "local_due_time": time(15, 30),
+            "on_time_seconds": 60,
+            "catch_up_seconds": 3600,
+            "catch_up_policy": "RUN_ALL",
+        }
+    )
+
+
+def _schedule_row(definition: ScheduleDefinition, **overrides: object) -> dict[str, Any]:
+    row: dict[str, Any] = {
+        "schedule_id": definition.schedule_id,
+        "version": definition.version,
+        "first_date": definition.first_date,
+        "last_date": definition.last_date,
+        "definition": definition.model_dump(mode="json"),
+        "content_hash": definition.content_hash(),
+        "registered_at": REGISTERED_AT,
+    }
+    row.update(overrides)
+    return row
+
+
+def _verify_definitions(connection: FakeConnection) -> FrozenScheduleDefinitions:
+    return verify_schedule_definitions(cast(Connection, connection))
+
+
+def test_definition_inventory_reuses_the_owner_read_in_order(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    first = _schedule_definition("a", 1, date(2026, 11, 20))
+    second_v1 = _schedule_definition("b", 1, date(2026, 11, 20))
+    second_v2 = _schedule_definition("b", 2, date(2026, 12, 1))
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        definition_ids=("b", "a"),
+        definition_rows={
+            "a": (_schedule_row(first),),
+            "b": (_schedule_row(second_v1), _schedule_row(second_v2)),
+        },
+    )
+    calls: list[str] = []
+    original = ScheduleStore.definitions
+
+    def spy(c: Connection, schedule_id: str) -> list[tuple[ScheduleDefinition, datetime]]:
+        calls.append(schedule_id)
+        return original(c, schedule_id)
+
+    monkeypatch.setattr(ScheduleStore, "definitions", staticmethod(spy))
+
+    result = _verify_definitions(connection)
+
+    assert result == FrozenScheduleDefinitions(
+        revision=SCHEDULE_EVENTS_REVISION,
+        records=(
+            FrozenScheduleDefinition("a", 1, first.content_hash(), REGISTERED_AT),
+            FrozenScheduleDefinition("b", 1, second_v1.content_hash(), REGISTERED_AT),
+            FrozenScheduleDefinition("b", 2, second_v2.content_hash(), REGISTERED_AT),
+        ),
+    )
+    assert result.schedule_ids == ("a", "b")
+    assert calls == ["a", "b"]
+    assert all(statement.lstrip().startswith("SELECT") for statement in connection.statements)
+
+
+def test_empty_definition_inventory_is_explicit() -> None:
+    connection = FakeConnection(revisions=(SCHEDULE_EVENTS_REVISION,))
+
+    result = _verify_definitions(connection)
+
+    assert result == FrozenScheduleDefinitions(SCHEDULE_EVENTS_REVISION, ())
+    assert result.empty
+    assert result.schedule_ids == ()
+    assert not any(
+        "SELECT * FROM workflow.schedule_definitions" in statement
+        for statement in connection.statements
+    )
+
+
+def test_definition_inventory_rejects_a_different_returned_schedule() -> None:
+    other = _schedule_definition("b", 1, date(2026, 11, 20))
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        definition_ids=("a",),
+        definition_rows={"a": (_schedule_row(other),)},
+    )
+
+    with pytest.raises(ScheduleDefinitionIntegrityError, match="different schedule ID"):
+        _verify_definitions(connection)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("content_hash", "0" * 64),
+        ("version", 2),
+        ("first_date", date(2026, 11, 21)),
+        ("schedule_id", "other"),
+    ],
+)
+def test_definition_inventory_rejects_tampered_rows(field: str, value: object) -> None:
+    definition = _schedule_definition("a", 1, date(2026, 11, 20))
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        definition_ids=("a",),
+        definition_rows={"a": (_schedule_row(definition, **{field: value}),)},
+    )
+
+    with pytest.raises(ScheduleDefinitionIntegrityError, match="Owner integrity read"):
+        _verify_definitions(connection)
+
+
+def test_definition_inventory_rejects_duplicate_versions() -> None:
+    first = _schedule_definition("a", 1, date(2026, 11, 20))
+    second = _schedule_definition("a", 1, date(2026, 11, 21))
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        definition_ids=("a",),
+        definition_rows={"a": (_schedule_row(first), _schedule_row(second))},
+    )
+
+    with pytest.raises(ScheduleDefinitionIntegrityError, match="duplicated"):
+        _verify_definitions(connection)
+
+
+def test_definition_inventory_rejects_an_enumerated_id_without_rows() -> None:
+    definition = _schedule_definition("a", 1, date(2026, 11, 20))
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,),
+        definition_ids=("a", "b"),
+        definition_rows={"a": (_schedule_row(definition),)},
+    )
+
+    with pytest.raises(ScheduleDefinitionIntegrityError, match="has no definition"):
+        _verify_definitions(connection)
+
+
+@pytest.mark.parametrize(
+    "revisions",
+    [
+        (),
+        ("0025_learning_review",),
+        ("0026_unknown",),
+        (SCHEDULE_EVENTS_REVISION, SCHEDULE_EVENTS_REVISION),
+    ],
+)
+def test_definition_inventory_requires_the_exact_0026_revision(
+    revisions: Sequence[str],
+) -> None:
+    connection = FakeConnection(revisions=revisions)
+
+    with pytest.raises(ScheduleDefinitionIntegrityError, match="exactly one supported revision"):
+        _verify_definitions(connection)
+
+    assert not any("schedule_definitions" in statement for statement in connection.statements)
+
+
+@pytest.mark.parametrize(
+    ("kind", "match"),
+    [(None, "is absent"), ("v", "not an ordinary table")],
+)
+def test_definition_inventory_rejects_a_wrong_definition_relation(
+    kind: str | None, match: str
+) -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,), schedule_definitions_kind=kind
+    )
+
+    with pytest.raises(ScheduleDefinitionIntegrityError, match=match):
+        _verify_definitions(connection)
+
+    assert not any(
+        "SELECT DISTINCT schedule_id" in statement for statement in connection.statements
+    )
+
+
+def test_definition_inventory_rejects_an_unqualified_snapshot() -> None:
+    connection = FakeConnection(revisions=(SCHEDULE_EVENTS_REVISION,), read_only=False)
+
+    with pytest.raises(ScheduleDefinitionIntegrityError, match="read-only"):
+        _verify_definitions(connection)
+
+    assert not any("alembic_version" in statement for statement in connection.statements)
+
+
+def test_definition_inventory_rejects_row_security_before_enumeration() -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,), schedule_definitions_rls=True
+    )
+
+    with pytest.raises(ScheduleDefinitionIntegrityError, match="row security"):
+        _verify_definitions(connection)
+
+    assert all("SELECT DISTINCT schedule_id" not in sql for sql in connection.statements)
+
+
+def test_definition_inventory_rejects_an_unzoned_registration_column() -> None:
+    connection = FakeConnection(
+        revisions=(SCHEDULE_EVENTS_REVISION,), schedule_registration_zoned=False
+    )
+
+    with pytest.raises(ScheduleDefinitionIntegrityError, match="not timestamptz"):
+        _verify_definitions(connection)
+
+    assert not any(
+        "SELECT DISTINCT schedule_id" in statement for statement in connection.statements
+    )
