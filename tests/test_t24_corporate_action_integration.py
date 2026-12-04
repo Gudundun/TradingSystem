@@ -411,6 +411,19 @@ def test_owner_economic_writes_recheck_published_company_actions(
     assert held["hold"]["disposition"] == ("HOLD_UNBOOKED" if receipt_readable else "HOLD_UNKNOWN")
     retry = FillDeliveryStore(research.engine, "TEST", h.fills, h.accounting, runtime)
     assert retry.advance(late, now) == held
+
+    cleared = restored.model_copy(
+        update={
+            "ref": ExactRef(object_id=event.ref.object_id, version="5"),
+            "previous": restored.ref,
+            "effective_session": event.effective_session,
+        }
+    )
+    with research.engine.begin() as c:
+        store.publish(c, cleared)
+    after_revision = retry.advance(late, now)
+    assert after_revision == {**held, "current_company_action": "CLEAR_ON_CURRENT_LEDGER"}
+
     h.accounting.corporate_actions = None
     with pytest.raises(CorporateActionBlocked, match="BOOK_FILL"):
         h.book(second, 1)
