@@ -1,5 +1,8 @@
 """Close a previously qualified T18 TEST resource through its drain barriers."""
 
+from collections.abc import Iterator
+from contextlib import contextmanager
+
 from sqlalchemy import Connection, Engine, text
 
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
@@ -231,25 +234,39 @@ def _verify_drained(c: Connection, snapshot: GateSnapshot) -> None:
         raise ValueError("Maintenance database identities or transactions are not drained")
 
 
+@contextmanager
+def hold_drained_maintenance_snapshot(
+    engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
+) -> Iterator[Connection]:
+    """Hold the file and DB barriers over an exact, read-only drained snapshot."""
+    if files.expected.incarnation != expected.resource.incarnation or expected.state not in {
+        "CLOSED",
+        "READY_TO_RELEASE",
+    }:
+        raise ValueError("Maintenance verification requires an approved non-open resource")
+    changed = f"{expected.state} maintenance observation changed"
+    with files.lock("operator", digest), files.lock("lifecycle", digest):
+        with engine.connect() as c, c.begin():
+            c.execute(text("SET TRANSACTION READ ONLY"))
+            if _read_operator(c, expected) != expected:
+                raise ValueError(changed)
+            _lock_database_barrier(c, expected.resource.incarnation)
+            with files.lock("cas", digest):
+                if _read_operator(c, expected) != expected:
+                    raise ValueError(changed)
+                _verify_drained(c, expected)
+                yield c
+                c.commit()
+
+
 def verify_closed_maintenance_source(
     engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
 ) -> GateSnapshot:
     """Measure physical identity and drain on an exact CLOSED source without changing it."""
     if files.expected.incarnation != expected.resource.incarnation or expected.state != "CLOSED":
         raise ValueError("Source verification requires the approved CLOSED resource")
-    with files.lock("operator", digest), files.lock("lifecycle", digest):
-        with engine.connect() as c, c.begin():
-            c.execute(text("SET TRANSACTION READ ONLY"))
-            if _read_operator(c, expected) != expected:
-                raise ValueError("CLOSED maintenance observation changed")
-            _lock_database_barrier(c, expected.resource.incarnation)
-            with files.lock("cas", digest):
-                if _read_operator(c, expected) != expected:
-                    raise ValueError("CLOSED maintenance observation changed")
-                _verify_drained(c, expected)
-                # Release the read-only DB transaction before the file barriers.
-                c.commit()
-    return expected
+    with hold_drained_maintenance_snapshot(engine, files, digest, expected):
+        return expected
 
 
 def finish_maintenance_close(

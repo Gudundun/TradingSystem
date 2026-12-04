@@ -5,7 +5,11 @@ from datetime import datetime
 from hashlib import sha256
 from uuid import uuid4
 
+from sqlalchemy import Engine, text
+
+from trading_system.platform.maintenance_close import hold_drained_maintenance_snapshot
 from trading_system.platform.maintenance_contracts import GateSnapshot
+from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.maintenance_release import (
     ReleaseAuthorization,
     verify_release_original,
@@ -50,3 +54,29 @@ def prepare_release_authorization(
         principal=root.principal,
         expires_at=expires_at,
     )
+
+
+def preflight_release_authorization(
+    engine: Engine,
+    files: MaintenanceFiles,
+    identity_digest: str,
+    expected: GateSnapshot,
+    release: ReleaseManifest,
+    measured: ReleaseManifest,
+    original_verification: bytes,
+    *,
+    expires_at: datetime,
+) -> ReleaseAuthorization:
+    """Prepare a release candidate under the operator's read-only drain barriers."""
+    if expected.state != "READY_TO_RELEASE":
+        raise ValueError("Release preflight requires READY_TO_RELEASE")
+    with hold_drained_maintenance_snapshot(engine, files, identity_digest, expected) as c:
+        observed_at = c.execute(text("SELECT clock_timestamp()")).scalar_one()
+        return prepare_release_authorization(
+            expected,
+            release,
+            measured,
+            original_verification,
+            observed_at=observed_at,
+            expires_at=expires_at,
+        )

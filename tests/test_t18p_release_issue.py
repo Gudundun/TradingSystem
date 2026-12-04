@@ -1,4 +1,6 @@
-from datetime import timedelta
+from collections.abc import Iterator
+from contextlib import contextmanager
+from datetime import datetime, timedelta
 from hashlib import sha256
 from typing import Any
 from unittest.mock import Mock
@@ -206,3 +208,51 @@ def test_original_requires_explicit_current_gate_contract(wrong_contract: str | 
     original = canonical_bytes(raw)
     with pytest.raises(ValueError, match="gate_contract"):
         verify_release_original(_ready(declared, original), declared, measured, original)
+
+
+def test_release_preflight_pins_database_clock_and_releases_barriers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    declared, measured = _manifests()
+    evidence = _evidence(measured, declared)
+    original = evidence.original_bytes()
+    ready = _ready(declared, original)
+    engine, files, conn = Mock(), Mock(), Mock()
+    conn.execute.return_value.scalar_one.return_value = evidence.verified_at
+    steps: list[str] = []
+
+    @contextmanager
+    def drained(
+        actual_engine: object, actual_files: object, digest: str, expected: GateSnapshot
+    ) -> Iterator[Mock]:
+        assert (actual_engine, actual_files, digest, expected) == (engine, files, HASH, ready)
+        steps.append("locked")
+        try:
+            yield conn
+        finally:
+            steps.append("unlocked")
+
+    expected_auth = Mock()
+
+    def prepare(*args: object, observed_at: datetime, expires_at: datetime) -> Mock:
+        assert steps == ["locked"]
+        assert args == (ready, declared, measured, original)
+        assert observed_at == evidence.verified_at
+        assert expires_at == evidence.verified_at + timedelta(minutes=1)
+        return expected_auth
+
+    monkeypatch.setattr(maintenance_release_issue, "hold_drained_maintenance_snapshot", drained)
+    monkeypatch.setattr(maintenance_release_issue, "prepare_release_authorization", prepare)
+    actual = maintenance_release_issue.preflight_release_authorization(
+        engine,
+        files,
+        HASH,
+        ready,
+        declared,
+        measured,
+        original,
+        expires_at=evidence.verified_at + timedelta(minutes=1),
+    )
+    assert actual is expected_auth
+    assert steps == ["locked", "unlocked"]
+    assert str(conn.execute.call_args.args[0]) == "SELECT clock_timestamp()"
