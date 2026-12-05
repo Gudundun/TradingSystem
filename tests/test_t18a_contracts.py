@@ -29,6 +29,7 @@ from trading_system.platform.maintenance_contracts import (
 from trading_system.platform.recovery import (
     PersonalSourceDocuments,
     backup,
+    collect_locked_maintenance_cas,
     collect_personal_source_documents,
     isolate_cas,
     provision_owner,
@@ -170,6 +171,174 @@ def test_cas_key_and_path_containment(tmp_path: Path) -> None:
     for bad in ("../../escape", "sha256/ab/" + "0" * 63, "sha256/zz/" + "a" * 64):
         with pytest.raises(ContractError):
             cas_object_path(root, bad)
+
+
+def _maintenance_cas_source(
+    tmp_path: Path, contents: tuple[bytes, ...] = (b"alpha", b"beta")
+) -> tuple[Path, CASIdentity, list[CASObject]]:
+    root = tmp_path / "source" / "objects"
+    root.mkdir(parents=True)
+    objects: list[CASObject] = []
+    for content in contents:
+        digest = hashlib.sha256(content).hexdigest()
+        key = f"sha256/{digest[:2]}/{digest}"
+        path = root / key
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(content)
+        objects.append(CASObject(key=key, sha256=digest, size=len(content)))
+    objects.sort(key=lambda item: item.key)
+    info = root.stat()
+    identity = CASIdentity(
+        root=str(root),
+        file_identity=f"{info.st_dev}:{info.st_ino}",
+        nonce=str(uuid4()),
+    )
+    return root, identity, objects
+
+
+def test_locked_maintenance_cas_stages_exact_inventory(tmp_path: Path) -> None:
+    root, identity, objects = _maintenance_cas_source(tmp_path)
+    set_path = tmp_path / "set"
+    set_path.mkdir()
+    total = sum(item.size for item in objects)
+
+    result = collect_locked_maintenance_cas(identity, set_path, byte_limit=total)
+
+    assert result.cas_path == set_path / "cas"
+    assert result.objects == tuple(objects)
+    assert result.total_bytes == total
+    assert result.inventory_sha256 == canonical_digest(
+        [item.model_dump(mode="json") for item in objects]
+    )
+    for item in objects:
+        assert (set_path / "cas" / item.key).read_bytes() == (root / item.key).read_bytes()
+    with pytest.raises(ContractError, match="already exists"):
+        collect_locked_maintenance_cas(identity, set_path, byte_limit=total)
+
+
+def test_locked_maintenance_cas_rejects_extra_source_object(tmp_path: Path) -> None:
+    root, identity, _ = _maintenance_cas_source(tmp_path)
+    (root / "extra.bin").write_bytes(b"extra")
+    set_path = tmp_path / "set"
+    set_path.mkdir()
+
+    with pytest.raises(IntegrityFailure, match="unknown object path"):
+        collect_locked_maintenance_cas(identity, set_path, byte_limit=1_000_000)
+
+    assert not (set_path / "cas").exists()
+
+
+def test_locked_maintenance_cas_refuses_existing_target(tmp_path: Path) -> None:
+    _root, identity, _ = _maintenance_cas_source(tmp_path)
+    set_path = tmp_path / "set"
+    set_path.mkdir()
+    cas = set_path / "cas"
+    cas.mkdir()
+    marker = cas / "keep.bin"
+    marker.write_bytes(b"keep")
+
+    with pytest.raises(ContractError, match="already exists"):
+        collect_locked_maintenance_cas(identity, set_path, byte_limit=1_000_000)
+
+    assert marker.read_bytes() == b"keep"
+    assert [path.name for path in cas.iterdir()] == ["keep.bin"]
+
+
+def test_locked_maintenance_cas_rejects_overlapping_paths(tmp_path: Path) -> None:
+    root, identity, _ = _maintenance_cas_source(tmp_path)
+    staging = root / "staging"
+    staging.mkdir()
+
+    with pytest.raises(PathError, match="overlap"):
+        collect_locked_maintenance_cas(identity, staging, byte_limit=1_000_000)
+
+    assert not (staging / "cas").exists()
+
+
+def test_locked_maintenance_cas_checks_byte_limit_before_writing(tmp_path: Path) -> None:
+    _root, identity, objects = _maintenance_cas_source(tmp_path)
+    set_path = tmp_path / "set"
+    set_path.mkdir()
+    total = sum(item.size for item in objects)
+
+    with pytest.raises(ContractError, match="byte limit"):
+        collect_locked_maintenance_cas(identity, set_path, byte_limit=total - 1)
+
+    assert not (set_path / "cas").exists()
+
+
+def test_locked_maintenance_cas_retains_readback_failure_and_refuses_retry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    _root, identity, objects = _maintenance_cas_source(tmp_path)
+    set_path = tmp_path / "set"
+    set_path.mkdir()
+    total = sum(item.size for item in objects)
+    original = recovery_module._copy_cas
+
+    def copy_then_corrupt(source_root: Path, destination: Path, copied: list[CASObject]) -> str:
+        digest = original(source_root, destination, copied)
+        victim = destination / copied[0].key
+        os.chmod(victim, 0o600)
+        victim.write_bytes(b"corrupt")
+        return digest
+
+    monkeypatch.setattr(recovery_module, "_copy_cas", copy_then_corrupt)
+    with pytest.raises(IntegrityFailure, match="digest"):
+        collect_locked_maintenance_cas(identity, set_path, byte_limit=total)
+
+    assert (set_path / "cas").is_dir()
+    with pytest.raises(ContractError, match="already exists"):
+        collect_locked_maintenance_cas(identity, set_path, byte_limit=total)
+
+
+def test_locked_maintenance_cas_rechecks_source_identity_after_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    root, identity, objects = _maintenance_cas_source(tmp_path)
+    set_path = tmp_path / "set"
+    set_path.mkdir()
+    total = sum(item.size for item in objects)
+    replacement = root.with_name("objects-replaced")
+    original = recovery_module._copy_cas
+
+    def copy_then_replace(source_root: Path, destination: Path, copied: list[CASObject]) -> str:
+        digest = original(source_root, destination, copied)
+        source_root.rename(replacement)
+        source_root.mkdir()
+        return digest
+
+    monkeypatch.setattr(recovery_module, "_copy_cas", copy_then_replace)
+    with pytest.raises(IntegrityFailure, match="identity changed"):
+        collect_locked_maintenance_cas(identity, set_path, byte_limit=total)
+
+    assert (set_path / "cas").is_dir()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows junction")
+def test_locked_maintenance_cas_rejects_junction_staging(tmp_path: Path) -> None:
+    _root, identity, _ = _maintenance_cas_source(tmp_path)
+    real = tmp_path / "real-set"
+    real.mkdir()
+    link = tmp_path / "linked-set"
+    created = subprocess.run(
+        ["cmd", "/d", "/c", "mklink", "/J", str(link), str(real)],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if created.returncode:
+        pytest.skip("junction creation unavailable")
+    try:
+        with pytest.raises(PathError, match="links are forbidden"):
+            collect_locked_maintenance_cas(identity, link, byte_limit=1_000_000)
+    finally:
+        if link.is_junction():
+            link.rmdir()
 
 
 def test_budget_parameters_can_only_tighten_hard_limits(tmp_path: Path) -> None:

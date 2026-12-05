@@ -32,7 +32,8 @@ from psycopg import sql
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
-from trading_system.platform.maintenance_contracts import ResourceIdentity
+from trading_system.platform.maintenance_cas import verify_maintenance_cas
+from trading_system.platform.maintenance_contracts import CASIdentity, ResourceIdentity
 from trading_system.platform.maintenance_release_transport import (
     GATE_OWNER,
     TEST_DATABASE,
@@ -1437,6 +1438,119 @@ def _copy_cas(
     if copied != list(objects) or total != sum(item.size for item in objects):
         raise IntegrityFailure("CAS copy inventory mismatch")
     return _cas_inventory_digest(copied)
+
+
+@dataclass(frozen=True)
+class MaintenanceCASCollection:
+    """Exact CAS bytes staged below one caller-admitted backup set."""
+
+    identity: CASIdentity
+    set_path: Path
+    cas_path: Path
+    objects: tuple[CASObject, ...]
+    total_bytes: int
+    inventory_sha256: str
+    source_file_identity: str
+    target_file_identity: str
+
+
+def _directory_file_identity(path: Path) -> str:
+    info = path.stat()
+    return f"{info.st_dev}:{info.st_ino}"
+
+
+def _directory_paths_overlap(left: Path, right: Path) -> bool:
+    return left == right or left in right.parents or right in left.parents
+
+
+def collect_locked_maintenance_cas(
+    identity: CASIdentity,
+    set_path: str | Path,
+    *,
+    byte_limit: int,
+) -> MaintenanceCASCollection:
+    """Copy one admitted, already-closed CAS into ``<set_path>/cas``.
+
+    The caller must already hold the CLOSED maintenance lock and must have
+    admitted both ``identity`` and ``set_path``. This function neither reads
+    the gate nor acquires a lock. It stages only the fixed ``cas`` member and
+    never writes a manifest, completion marker, authorization or closure, and
+    never publishes a set. Any failure leaves the target residue in place; a
+    retry therefore cannot overwrite an earlier attempt.
+    """
+    if not isinstance(identity, CASIdentity):
+        raise ContractError("maintenance CAS collection requires an admitted CAS identity")
+    if isinstance(byte_limit, bool) or not isinstance(byte_limit, int) or byte_limit < 0:
+        raise ContractError("maintenance CAS byte limit is invalid")
+    candidate = Path(set_path)
+    if not candidate.is_absolute():
+        raise PathError("maintenance CAS staging set must be absolute")
+    staging = ensure_no_symlink(candidate, "maintenance CAS staging set")
+    if not staging.is_dir():
+        raise PathError("maintenance CAS staging set must be a directory")
+
+    try:
+        source = verify_maintenance_cas(identity).root
+    except ValueError as exc:
+        raise IntegrityFailure("maintenance CAS source identity does not match") from exc
+    if _directory_paths_overlap(source, staging):
+        raise PathError("maintenance CAS source and staging set overlap")
+    source_identity = _directory_file_identity(source)
+    if source_identity == _directory_file_identity(staging):
+        raise PathError("maintenance CAS source and staging set are the same directory")
+
+    target = staging / "cas"
+    if target.exists() or target.is_symlink() or target.is_junction():
+        raise ContractError("maintenance CAS staging target already exists")
+
+    objects, total = _cas_inventory(source, strict=True)
+    if total > byte_limit:
+        raise ContractError("maintenance CAS collection exceeds the caller byte limit")
+    inventory_sha256 = _cas_inventory_digest(objects)
+
+    try:
+        os.mkdir(target, 0o700)
+    except FileExistsError as exc:
+        raise ContractError("maintenance CAS staging target already exists") from exc
+    if target.is_symlink() or target.is_junction():
+        raise PathError("maintenance CAS target links are forbidden")
+    target_identity = _directory_file_identity(target)
+    if target_identity == source_identity:
+        raise PathError("maintenance CAS target aliases the source")
+
+    _copy_cas(source, target, objects)
+    if target.is_symlink() or target.is_junction():
+        raise PathError("maintenance CAS target links are forbidden")
+    if _directory_file_identity(target) != target_identity:
+        raise IntegrityFailure("maintenance CAS target identity changed during collection")
+
+    try:
+        verify_maintenance_cas(identity)
+    except ValueError as exc:
+        raise IntegrityFailure("maintenance CAS source identity changed during collection") from exc
+    if _directory_file_identity(source) != source_identity:
+        raise IntegrityFailure("maintenance CAS source identity changed during collection")
+    current_objects, current_total = _cas_inventory(source, strict=True)
+    if current_objects != objects or current_total != total:
+        raise IntegrityFailure("maintenance CAS source changed during collection")
+
+    copied, copied_total = _cas_inventory(target, strict=True)
+    if copied != objects:
+        raise IntegrityFailure("maintenance CAS target inventory mismatch")
+    if copied_total != total:
+        raise IntegrityFailure("maintenance CAS target total size mismatch")
+    if _cas_inventory_digest(copied) != inventory_sha256:
+        raise IntegrityFailure("maintenance CAS target digest mismatch")
+    return MaintenanceCASCollection(
+        identity=identity,
+        set_path=staging,
+        cas_path=target,
+        objects=tuple(copied),
+        total_bytes=copied_total,
+        inventory_sha256=inventory_sha256,
+        source_file_identity=source_identity,
+        target_file_identity=target_identity,
+    )
 
 
 def _verify_read_only_role(admin: Any, app_admin: Any, role: str) -> None:
