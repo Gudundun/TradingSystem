@@ -6,10 +6,10 @@ role/privilege change. A caller must supply an exact, approved target release
 manifest and an exact migration intent; a boolean "approved" or "verified"
 input is deliberately not part of the interface.
 
-The approval digest is an external evidence reference. This module checks its
-shape and binds it to the exact resource, operation, epoch, release and schema
-scope, but cannot prove who produced the approval. Missing or malformed
-approval evidence fails closed. Full release verification and the later
+The controlled caller must obtain the approval pin independently of the
+migration intent. The original is read from the bound CAS and checked before
+registration. The source of that trusted pin is the caller's responsibility.
+Full release verification and the later
 ``READY_TO_RELEASE`` transition remain outside this module.
 
 The existing release manifest does not carry a separate expected database
@@ -122,6 +122,12 @@ class MigrationIntent(MaintenanceValue):
 
     def evidence_sha256(self) -> str:
         return canonical_digest(self.model_dump(mode="json"))
+
+
+class MigrationApprovalOriginal(MaintenanceValue):
+    contract: Literal["t18.personal-migration-approval@2"]
+    approval_id: Nonce
+    scope_sha256: Hash
 
 
 class MigrationOutcome(MaintenanceValue):
@@ -491,6 +497,24 @@ def _verify_registered_intent(
         raise ValueError("Migration intent does not match its durable registration")
 
 
+def _verify_approval_original(
+    expected: GateSnapshot, intent: MigrationIntent, approved_digest: str
+) -> None:
+    # This pin must come from the controlled launcher's trusted approval input.
+    if _event_hash(approved_digest) != intent.approval.sha256:
+        raise ValueError("Migration intent does not match the pinned approval")
+    cas = verify_maintenance_cas(expected.resource.cas)
+    content = cas.read(f"sha256/{approved_digest[:2]}/{approved_digest}")
+    original = MigrationApprovalOriginal.model_validate_json(content)
+    scope_sha256 = canonical_digest(intent.model_dump(mode="json", exclude={"approval"}))
+    if (
+        original.approval_id != intent.approval.approval_id
+        or original.scope_sha256 != scope_sha256
+        or content != canonical_bytes(original.model_dump(mode="json"))
+    ):
+        raise ValueError("Pinned approval original does not bind the exact migration intent")
+
+
 def _retain_phase_original(expected: GateSnapshot, value: dict[str, Any], digest: str) -> None:
     content = canonical_bytes(value)
     if canonical_digest(value) != digest:
@@ -540,11 +564,13 @@ def record_closed_to_migrating(
     intent: MigrationIntent,
     release: ReleaseManifest,
     schema_engine: Engine,
+    approved_digest: str,
 ) -> MigrationStageReceipt:
     """Persist the approved migration intent before any external migration work."""
     validated = _validate_intent(expected, intent, release, source_state="CLOSED")
     receipt: MigrationStageReceipt
     with _locked_operator(engine, files, identity_digest, expected) as connection:
+        _verify_approval_original(expected, validated, approved_digest)
         with _schema_snapshot(schema_engine, expected) as measurement:
             if _read_schema_revision(measurement) != validated.observed_schema_revision:
                 raise ValueError("Actual schema revision does not match the approved CLOSED source")
@@ -572,11 +598,13 @@ def record_migrating_to_verifying(
     intent: MigrationIntent,
     release: ReleaseManifest,
     schema_engine: Engine,
+    approved_digest: str,
 ) -> tuple[MigrationStageReceipt, MigrationOutcome]:
     """Measure the actual schema and persist VERIFYING without running the migration."""
     validated = _validate_intent(expected, intent, release, source_state="MIGRATING")
     receipt: MigrationStageReceipt
     with _locked_operator(engine, files, identity_digest, expected) as connection:
+        _verify_approval_original(expected, validated, approved_digest)
         _verify_registered_intent(connection, expected, validated)
         with _schema_snapshot(schema_engine, expected) as measurement:
             outcome, inventory = _measure_migration_outcome(measurement, validated)
@@ -596,10 +624,13 @@ def observe_migration_stage(
     *,
     intent: MigrationIntent,
     to_state: Literal["MIGRATING", "VERIFYING"],
-    expected_evidence_sha256: str,
+    expected_evidence_sha256: str | None = None,
     event_hash: str | None = None,
 ) -> MigrationStageReceipt | None:
     """Resolve an unknown commit using one independent read-only observer snapshot.
+
+    With no in-memory attempt digest after a restart, the unique applied event
+    supplies the digest, but its original still has to bind the exact intent.
 
     ``None`` only means the exact source phase is still visible in this snapshot;
     it is not permission to retry the unresolved write.
@@ -610,9 +641,13 @@ def observe_migration_stage(
     intent = MigrationIntent.model_validate(intent.model_dump())
     _verify_intent_scope(expected, intent)
     authorization_id = intent.approval.approval_id if source_state == "CLOSED" else None
-    if source_state == "CLOSED" and expected_evidence_sha256 != intent.evidence_sha256():
-        raise ValueError("Observer evidence must identify the exact migration intent")
-    _event_hash(expected_evidence_sha256)
+    if source_state == "CLOSED":
+        intent_digest = intent.evidence_sha256()
+        if expected_evidence_sha256 is not None and expected_evidence_sha256 != intent_digest:
+            raise ValueError("Observer evidence must identify the exact migration intent")
+        expected_evidence_sha256 = intent_digest
+    if expected_evidence_sha256 is not None:
+        _event_hash(expected_evidence_sha256)
     if event_hash is not None:
         _event_hash(event_hash)
     with _observer_snapshot(connection, expected.resource):
@@ -636,6 +671,7 @@ def observe_migration_stage(
         if len(matches) != 1:
             raise ValueError("Durable migration phase has multiple matching events")
         event = matches[0]
+        evidence_digest = _event_hash(event["evidence_sha256"])
         event_authorization = event["authorization_id"]
         if event_authorization is not None:
             event_authorization = str(event_authorization)
@@ -643,7 +679,9 @@ def observe_migration_stage(
             (event_hash is not None and event["event_hash"] != event_hash)
             or event["actual_epoch"] != expected.epoch + 1
             or event["release_hash"] != intent.to_release_hash
-            or event["evidence_sha256"] != expected_evidence_sha256
+            or (
+                expected_evidence_sha256 is not None and evidence_digest != expected_evidence_sha256
+            )
             or event_authorization != authorization_id
             or gate.state != to_state
             or gate.epoch != expected.epoch + 1
@@ -655,7 +693,7 @@ def observe_migration_stage(
             or gate.runtime_session != expected.runtime_session
         ):
             raise ValueError("Durable migration phase does not match the attempted write")
-        _verify_observed_original(expected, intent, expected_evidence_sha256)
+        _verify_observed_original(expected, intent, evidence_digest)
         return MigrationStageReceipt(
             resource=gate.resource,
             operation_id=intent.operation_id,
@@ -664,5 +702,5 @@ def observe_migration_stage(
             expected_epoch=expected.epoch,
             actual_epoch=gate.epoch,
             event_hash=event["event_hash"],
-            evidence_sha256=event["evidence_sha256"],
+            evidence_sha256=evidence_digest,
         )

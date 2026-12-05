@@ -199,6 +199,7 @@ def test_closed_registration_rejects_actual_revision_outside_intent(
     engine.begin.side_effect = begin
     measurement = Mock()
     monkeypatch.setattr(stage, "_schema_snapshot", lambda *_: nullcontext(measurement))
+    monkeypatch.setattr(stage, "_verify_approval_original", Mock())
     monkeypatch.setattr(stage, "_read_operator", Mock(return_value=expected))
     monkeypatch.setattr(stage, "_lock_database_barrier", Mock())
     monkeypatch.setattr(stage, "_verify_drained", Mock())
@@ -208,7 +209,14 @@ def test_closed_registration_rejects_actual_revision_outside_intent(
 
     with pytest.raises(ValueError, match="approved CLOSED source"):
         stage.record_closed_to_migrating(
-            engine, files, HASH, expected, intent=intent, release=release, schema_engine=Mock()
+            engine,
+            files,
+            HASH,
+            expected,
+            intent=intent,
+            release=release,
+            schema_engine=Mock(),
+            approved_digest=intent.approval.sha256,
         )
     advance.assert_not_called()
     connection.commit.assert_not_called()
@@ -238,7 +246,14 @@ def test_drain_failure_stops_before_the_phase_write(
 
     with pytest.raises(ValueError, match="not drained"):
         stage.record_closed_to_migrating(
-            engine, files, HASH, expected, intent=intent, release=release, schema_engine=Mock()
+            engine,
+            files,
+            HASH,
+            expected,
+            intent=intent,
+            release=release,
+            schema_engine=Mock(),
+            approved_digest=intent.approval.sha256,
         )
     advance.assert_not_called()
     connection.commit.assert_not_called()
@@ -265,6 +280,7 @@ def test_closed_to_migrating_holds_locks_and_records_exact_intent(
     engine.begin.side_effect = begin
     measurement = Mock()
     monkeypatch.setattr(stage, "_schema_snapshot", lambda *_: nullcontext(measurement))
+    monkeypatch.setattr(stage, "_verify_approval_original", Mock())
     monkeypatch.setattr(stage, "_read_operator", Mock(return_value=expected))
     monkeypatch.setattr(
         stage,
@@ -290,7 +306,14 @@ def test_closed_to_migrating_holds_locks_and_records_exact_intent(
 
     assert (
         stage.record_closed_to_migrating(
-            engine, files, HASH, expected, intent=intent, release=release, schema_engine=Mock()
+            engine,
+            files,
+            HASH,
+            expected,
+            intent=intent,
+            release=release,
+            schema_engine=Mock(),
+            approved_digest=intent.approval.sha256,
         )
         == receipt
     )
@@ -322,7 +345,14 @@ def test_closed_to_migrating_rejects_wrong_phase_before_locks() -> None:
     files = Mock()
     with pytest.raises(ValueError, match="requires CLOSED"):
         stage.record_closed_to_migrating(
-            Mock(), files, HASH, gate(), intent=intent, release=release, schema_engine=Mock()
+            Mock(),
+            files,
+            HASH,
+            gate(),
+            intent=intent,
+            release=release,
+            schema_engine=Mock(),
+            approved_digest=intent.approval.sha256,
         )
     files.lock.assert_not_called()
 
@@ -350,6 +380,7 @@ def test_migrating_to_verifying_measures_and_records_the_actual_outcome(
     engine.begin.side_effect = begin
     measurement = Mock()
     monkeypatch.setattr(stage, "_schema_snapshot", lambda *_: nullcontext(measurement))
+    monkeypatch.setattr(stage, "_verify_approval_original", Mock())
     monkeypatch.setattr(stage, "_read_operator", Mock(return_value=expected))
     monkeypatch.setattr(
         stage,
@@ -378,7 +409,14 @@ def test_migrating_to_verifying_measures_and_records_the_actual_outcome(
     connection.commit.side_effect = lambda: trace.append("commit")
 
     actual_receipt, actual_outcome = stage.record_migrating_to_verifying(
-        engine, files, HASH, expected, intent=intent, release=release, schema_engine=Mock()
+        engine,
+        files,
+        HASH,
+        expected,
+        intent=intent,
+        release=release,
+        schema_engine=Mock(),
+        approved_digest=intent.approval.sha256,
     )
     assert (actual_receipt, actual_outcome) == (receipt, outcome)
     assert retain.call_args.args == (
@@ -688,3 +726,61 @@ def test_observer_checks_original_inventory_for_an_applied_stage(
     assert cas.read.call_args_list[-1].args == (
         f"sha256/{inventory_digest[:2]}/{inventory_digest}",
     )
+
+
+def test_approval_requires_pinned_original_for_the_exact_scope(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = _release()
+    expected = _closed(release)
+    intent = _intent(release, expected)
+    original = stage.MigrationApprovalOriginal(
+        contract="t18.personal-migration-approval@2",
+        approval_id=intent.approval.approval_id,
+        scope_sha256=canonical_digest(intent.model_dump(mode="json", exclude={"approval"})),
+    )
+    record = original.model_dump(mode="json")
+    approved_digest = canonical_digest(record)
+    intent = intent.model_copy(
+        update={"approval": intent.approval.model_copy(update={"sha256": approved_digest})}
+    )
+    cas = Mock()
+    cas.read.return_value = canonical_bytes(record)
+    monkeypatch.setattr(stage, "verify_maintenance_cas", Mock(return_value=cas))
+
+    with pytest.raises(ValueError, match="pinned approval"):
+        stage._verify_approval_original(expected, intent, "d" * 64)
+    cas.read.assert_not_called()
+    stage._verify_approval_original(expected, intent, approved_digest)
+    substituted = intent.model_copy(update={"approved_by": "other"})
+    with pytest.raises(ValueError, match="exact migration intent"):
+        stage._verify_approval_original(expected, substituted, approved_digest)
+
+
+def test_verify_commit_can_be_read_after_restart_without_an_attempt_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = _release()
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    expected = _migrating(closed, intent)
+    verifying = expected.model_copy(update={"state": "VERIFYING", "epoch": expected.epoch + 1})
+    digest = _outcome(release, intent).evidence_sha256()
+    event = _history_event(expected, "VERIFYING", digest)
+    connection = Mock()
+    check_original = Mock()
+    monkeypatch.setattr(stage, "_observer_snapshot", lambda *_: nullcontext())
+    monkeypatch.setattr(stage, "verify_maintenance_cluster", Mock())
+    monkeypatch.setattr(stage, "_read_history", Mock(return_value=(verifying, [event])))
+    monkeypatch.setattr(stage, "_verify_observed_original", check_original)
+
+    receipt = stage.observe_migration_stage(
+        connection, expected, intent=intent, to_state="VERIFYING"
+    )
+    assert receipt is not None
+    assert receipt.evidence_sha256 == digest
+    check_original.assert_called_once_with(expected, intent, digest)
+
+    check_original.side_effect = FileNotFoundError("original not retained")
+    with pytest.raises(FileNotFoundError, match="original not retained"):
+        stage.observe_migration_stage(connection, expected, intent=intent, to_state="VERIFYING")
