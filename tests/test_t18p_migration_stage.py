@@ -7,15 +7,18 @@ from typing import Any, Literal, cast
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import Connection, Engine
 from sqlalchemy.exc import DBAPIError
 
 from tests.test_t18p_contracts import NOW, gate
 from tests.test_t18p_manifest import contents
+from trading_system.platform import maintenance_close
 from trading_system.platform import maintenance_migration_stage as stage
 from trading_system.platform.maintenance_contracts import (
     GateSnapshot,
     RuntimeSession,
 )
+from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.release_manifest import (
     ReleaseManifest,
     canonical_bytes,
@@ -132,6 +135,75 @@ def _receipt(
     )
 
 
+@contextmanager
+def _test_operator_transaction(
+    engine: Engine,
+    files: MaintenanceFiles,
+    identity_digest: str,
+    expected: GateSnapshot,
+) -> Iterator[Connection]:
+    if files.expected.incarnation != expected.resource.incarnation or files.root != (
+        Path(expected.resource.cluster.data_directory).parent / "maintenance-control"
+    ):
+        raise ValueError("Migration phase requires the admitted maintenance control root")
+    with files.lock("operator", identity_digest), files.lock("lifecycle", identity_digest):
+        with engine.begin() as connection:
+            if maintenance_close._read_operator(connection, expected) != expected:
+                raise ValueError("Migration gate changed before the transaction barrier")
+            maintenance_close._lock_database_barrier(connection, expected.resource.incarnation)
+            with files.lock("cas", identity_digest):
+                if maintenance_close._read_operator(connection, expected) != expected:
+                    raise ValueError("Migration gate changed under the database barrier")
+                maintenance_close._verify_drained(connection, expected)
+                yield connection
+
+
+def _record_closed(
+    engine: Any,
+    files: Any,
+    expected: GateSnapshot,
+    intent: stage.MigrationIntent,
+    release: ReleaseManifest,
+    *,
+    schema_engine: Any,
+    approved_digest: str,
+    before_write: Callable[[], None],
+) -> stage.MigrationStageReceipt:
+    validated = stage._validate_intent(expected, intent, release, source_state="CLOSED")
+    with _test_operator_transaction(engine, files, HASH, expected) as connection:
+        return stage._record_closed_to_migrating_locked(
+            connection,
+            expected,
+            validated,
+            schema_engine=schema_engine,
+            approved_digest=approved_digest,
+            before_write=before_write,
+        )
+
+
+def _record_verifying(
+    engine: Any,
+    files: Any,
+    expected: GateSnapshot,
+    intent: stage.MigrationIntent,
+    release: ReleaseManifest,
+    *,
+    schema_engine: Any,
+    approved_digest: str,
+    before_write: Callable[[], None],
+) -> tuple[stage.MigrationStageReceipt, stage.MigrationOutcome]:
+    validated = stage._validate_intent(expected, intent, release, source_state="MIGRATING")
+    with _test_operator_transaction(engine, files, HASH, expected) as connection:
+        return stage._record_migrating_to_verifying_locked(
+            connection,
+            expected,
+            validated,
+            schema_engine=schema_engine,
+            approved_digest=approved_digest,
+            before_write=before_write,
+        )
+
+
 def _trace_lock(
     trace: list[str],
 ) -> Callable[[str, str], AbstractContextManager[None]]:
@@ -200,23 +272,23 @@ def test_closed_registration_rejects_actual_revision_outside_intent(
     measurement = Mock()
     monkeypatch.setattr(stage, "_schema_snapshot", lambda *_: nullcontext(measurement))
     monkeypatch.setattr(stage, "_verify_approval_original", Mock())
-    monkeypatch.setattr(stage, "_read_operator", Mock(return_value=expected))
-    monkeypatch.setattr(stage, "_lock_database_barrier", Mock())
-    monkeypatch.setattr(stage, "_verify_drained", Mock())
+    monkeypatch.setattr(maintenance_close, "_read_operator", Mock(return_value=expected))
+    monkeypatch.setattr(maintenance_close, "_lock_database_barrier", Mock())
+    monkeypatch.setattr(maintenance_close, "_verify_drained", Mock())
     monkeypatch.setattr(stage, "_read_schema_revision", Mock(return_value=release.target_revision))
     advance = Mock()
     monkeypatch.setattr(stage, "_advance_migration_stage", advance)
 
     with pytest.raises(ValueError, match="approved CLOSED source"):
-        stage.record_closed_to_migrating(
+        _record_closed(
             engine,
             files,
-            HASH,
             expected,
-            intent=intent,
-            release=release,
+            intent,
+            release,
             schema_engine=Mock(),
             approved_digest=intent.approval.sha256,
+            before_write=lambda: None,
         )
     advance.assert_not_called()
     connection.commit.assert_not_called()
@@ -238,22 +310,24 @@ def test_drain_failure_stops_before_the_phase_write(
         yield connection
 
     engine.begin.side_effect = begin
-    monkeypatch.setattr(stage, "_read_operator", Mock(return_value=expected))
-    monkeypatch.setattr(stage, "_lock_database_barrier", Mock())
-    monkeypatch.setattr(stage, "_verify_drained", Mock(side_effect=ValueError("not drained")))
+    monkeypatch.setattr(maintenance_close, "_read_operator", Mock(return_value=expected))
+    monkeypatch.setattr(maintenance_close, "_lock_database_barrier", Mock())
+    monkeypatch.setattr(
+        maintenance_close, "_verify_drained", Mock(side_effect=ValueError("not drained"))
+    )
     advance = Mock()
     monkeypatch.setattr(stage, "_advance_migration_stage", advance)
 
     with pytest.raises(ValueError, match="not drained"):
-        stage.record_closed_to_migrating(
+        _record_closed(
             engine,
             files,
-            HASH,
             expected,
-            intent=intent,
-            release=release,
+            intent,
+            release,
             schema_engine=Mock(),
             approved_digest=intent.approval.sha256,
+            before_write=lambda: None,
         )
     advance.assert_not_called()
     connection.commit.assert_not_called()
@@ -281,14 +355,14 @@ def test_closed_to_migrating_holds_locks_and_records_exact_intent(
     measurement = Mock()
     monkeypatch.setattr(stage, "_schema_snapshot", lambda *_: nullcontext(measurement))
     monkeypatch.setattr(stage, "_verify_approval_original", Mock())
-    monkeypatch.setattr(stage, "_read_operator", Mock(return_value=expected))
+    monkeypatch.setattr(maintenance_close, "_read_operator", Mock(return_value=expected))
     monkeypatch.setattr(
-        stage,
+        maintenance_close,
         "_lock_database_barrier",
         Mock(side_effect=lambda *_: trace.append("db barrier")),
     )
     monkeypatch.setattr(
-        stage, "_verify_drained", Mock(side_effect=lambda *_: trace.append("drained"))
+        maintenance_close, "_verify_drained", Mock(side_effect=lambda *_: trace.append("drained"))
     )
     monkeypatch.setattr(
         stage, "_read_schema_revision", Mock(return_value=intent.observed_schema_revision)
@@ -305,15 +379,15 @@ def test_closed_to_migrating_holds_locks_and_records_exact_intent(
     connection.commit.side_effect = lambda: trace.append("commit")
 
     assert (
-        stage.record_closed_to_migrating(
+        _record_closed(
             engine,
             files,
-            HASH,
             expected,
-            intent=intent,
-            release=release,
+            intent,
+            release,
             schema_engine=Mock(),
             approved_digest=intent.approval.sha256,
+            before_write=lambda: trace.append("before_write"),
         )
         == receipt
     )
@@ -325,6 +399,7 @@ def test_closed_to_migrating_holds_locks_and_records_exact_intent(
         "cas",
         "drained",
         "drained",
+        "before_write",
         "retain",
         "advance",
         "commit",
@@ -344,15 +419,15 @@ def test_closed_to_migrating_rejects_wrong_phase_before_locks() -> None:
     intent = _intent(release, _closed(release))
     files = Mock()
     with pytest.raises(ValueError, match="requires CLOSED"):
-        stage.record_closed_to_migrating(
+        _record_closed(
             Mock(),
             files,
-            HASH,
             gate(),
-            intent=intent,
-            release=release,
+            intent,
+            release,
             schema_engine=Mock(),
             approved_digest=intent.approval.sha256,
+            before_write=lambda: None,
         )
     files.lock.assert_not_called()
 
@@ -381,14 +456,14 @@ def test_migrating_to_verifying_measures_and_records_the_actual_outcome(
     measurement = Mock()
     monkeypatch.setattr(stage, "_schema_snapshot", lambda *_: nullcontext(measurement))
     monkeypatch.setattr(stage, "_verify_approval_original", Mock())
-    monkeypatch.setattr(stage, "_read_operator", Mock(return_value=expected))
+    monkeypatch.setattr(maintenance_close, "_read_operator", Mock(return_value=expected))
     monkeypatch.setattr(
-        stage,
+        maintenance_close,
         "_lock_database_barrier",
         Mock(side_effect=lambda *_: trace.append("db barrier")),
     )
     monkeypatch.setattr(
-        stage, "_verify_drained", Mock(side_effect=lambda *_: trace.append("drained"))
+        maintenance_close, "_verify_drained", Mock(side_effect=lambda *_: trace.append("drained"))
     )
 
     def measure(*_: object) -> tuple[stage.MigrationOutcome, dict[str, str]]:
@@ -408,15 +483,15 @@ def test_migrating_to_verifying_measures_and_records_the_actual_outcome(
     monkeypatch.setattr(stage, "_retain_phase_original", retain)
     connection.commit.side_effect = lambda: trace.append("commit")
 
-    actual_receipt, actual_outcome = stage.record_migrating_to_verifying(
+    actual_receipt, actual_outcome = _record_verifying(
         engine,
         files,
-        HASH,
         expected,
-        intent=intent,
-        release=release,
+        intent,
+        release,
         schema_engine=Mock(),
         approved_digest=intent.approval.sha256,
+        before_write=lambda: trace.append("before_write"),
     )
     assert (actual_receipt, actual_outcome) == (receipt, outcome)
     assert retain.call_args.args == (
@@ -435,6 +510,7 @@ def test_migrating_to_verifying_measures_and_records_the_actual_outcome(
         "drained",
         "measure",
         "drained",
+        "before_write",
         "retain",
         "retain",
         "advance",
@@ -702,6 +778,34 @@ def test_schema_snapshot_rejects_a_pool_that_can_leave_sessions_alive() -> None:
         with stage._schema_snapshot(engine, gate()):
             pytest.fail("Pooled connection passed schema measurement preflight")
     engine.connect.assert_not_called()
+
+
+def test_stage_writers_are_not_exposed_as_bare_engine_product_paths() -> None:
+    assert not hasattr(stage, "record_closed_to_migrating")
+    assert not hasattr(stage, "record_migrating_to_verifying")
+
+
+@pytest.mark.parametrize("core", ["closed", "verifying"])
+def test_locked_stage_cores_require_the_in_lock_recheck(core: str) -> None:
+    release = _release()
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    expected = closed if core == "closed" else _migrating(closed, intent)
+    target = getattr(
+        stage,
+        "_record_closed_to_migrating_locked"
+        if core == "closed"
+        else "_record_migrating_to_verifying_locked",
+    )
+
+    with pytest.raises(TypeError, match="before_write"):
+        target(
+            Mock(),
+            expected,
+            intent,
+            schema_engine=Mock(),
+            approved_digest=intent.approval.sha256,
+        )
 
 
 def test_observer_checks_original_inventory_for_an_applied_stage(

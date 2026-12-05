@@ -30,11 +30,15 @@ from trading_system.platform.maintenance_release import (
     verify_verifying_original,
 )
 from trading_system.platform.maintenance_release_checkout import maintenance_checkout_identity
-from trading_system.platform.maintenance_release_credentials import hold_release_credentials
+from trading_system.platform.maintenance_release_credentials import (
+    ReleaseCredentials,
+    hold_release_credentials,
+)
 from trading_system.platform.maintenance_release_issue import prepare_release_authorization
 from trading_system.platform.maintenance_release_transport import (
     CONSUME_TRANSPORT,
     ISSUE_TRANSPORT,
+    OPERATOR,
     READY_TRANSPORT,
     RECONCILE_TRANSPORT,
     TEST_DATABASE,
@@ -48,6 +52,42 @@ from trading_system.platform.release_manifest import (
     canonical_bytes,
     decode_document,
 )
+
+SCHEMA_ROLE = "ts_bootstrap_admin"
+_CONNECT_TIMEOUT_SECONDS = 5
+
+
+def _measurement_password(value: object) -> str:
+    """Require the existing provision password without accepting an address or role."""
+    if not isinstance(value, str) or not value:
+        raise ValueError("Schema measurement requires the existing provision password")
+    return value
+
+
+def _tls_engine(role: str, password: str, tls: ReleaseCredentials) -> Engine:
+    """Build one connection that reuses the held TLS credential set and exact TEST endpoint."""
+    return create_engine(
+        URL.create(
+            "postgresql+psycopg",
+            username=role,
+            password=password,
+            host=TEST_HOST,
+            port=TEST_PORT,
+            database=TEST_DATABASE,
+        ),
+        connect_args={
+            "hostaddr": TEST_HOST,
+            "sslmode": "verify-full",
+            "sslrootcert": str(tls.ca_file),
+            "sslcert": str(tls.certificate_file),
+            "sslkey": str(tls.private_key_file),
+            "gssencmode": "disable",
+            "channel_binding": "require",
+            "connect_timeout": _CONNECT_TIMEOUT_SECONDS,
+        },
+        poolclass=NullPool,
+        hide_parameters=True,
+    )
 
 
 class ReadyCommitUnknown(RuntimeError):
@@ -99,7 +139,7 @@ class ReleaseController:
         *,
         state: str,
         writer_logins_restored: bool = False,
-    ) -> Iterator[tuple[Connection, RootIdentity, tuple[str, str]]]:
+    ) -> Iterator[tuple[Connection, RootIdentity, tuple[str, str], ReleaseCredentials]]:
         resource = expected.resource
         cluster = resource.cluster
         resource_root = Path(cluster.data_directory).parent
@@ -127,28 +167,7 @@ class ReleaseController:
             self.files.lock("lifecycle", self.identity_digest),
             hold_release_credentials(resource_root, expected_owner_sid=actor.principal) as tls,
         ):
-            engine = create_engine(
-                URL.create(
-                    "postgresql+psycopg",
-                    username="t18p_operator",
-                    password=self.operator_password,
-                    host=TEST_HOST,
-                    port=TEST_PORT,
-                    database=TEST_DATABASE,
-                ),
-                connect_args={
-                    "hostaddr": TEST_HOST,
-                    "sslmode": "verify-full",
-                    "sslrootcert": str(tls.ca_file),
-                    "sslcert": str(tls.certificate_file),
-                    "sslkey": str(tls.private_key_file),
-                    "gssencmode": "disable",
-                    "channel_binding": "require",
-                    "connect_timeout": 5,
-                },
-                poolclass=NullPool,
-                hide_parameters=True,
-            )
+            engine = _tls_engine(OPERATOR, self.operator_password, tls)
             try:
                 with engine.begin() as connection:
                     if _read_operator(connection, expected) != expected:
@@ -160,7 +179,7 @@ class ReleaseController:
                         _verify_drained(
                             connection, expected, writer_logins_restored=writer_logins_restored
                         )
-                        yield connection, actor, (commit, tree)
+                        yield connection, actor, (commit, tree), tls
             finally:
                 engine.dispose()
 
@@ -217,16 +236,18 @@ class ReleaseController:
         release: ReleaseManifest,
         *,
         intent: migration_stage.MigrationIntent,
-        schema_engine: Engine,
+        provision_password: str,
         approved_digest: str,
     ) -> migration_stage.MigrationStageReceipt:
         """Register the approved migration intent through the trusted operator path.
 
-        ``schema_engine`` must be the existing provision identity's independent
-        NullPool engine; it is used only for the read-only repeatable-read
-        measurement. ``approved_digest`` must come from the controlled launcher,
-        not from the migration intent itself.
+        ``provision_password`` is the existing provision identity's secret. The
+        controller builds its own read-only NullPool measurement engine for the
+        fixed ``ts_bootstrap_admin`` role and admitted TEST endpoint while the
+        same TLS credentials are held. ``approved_digest`` must come from the
+        controlled launcher, not from the migration intent itself.
         """
+        password = _measurement_password(provision_password)
         validated = migration_stage._validate_intent(
             expected, intent, release, source_state="CLOSED"
         )
@@ -234,15 +255,20 @@ class ReleaseController:
             connection,
             actor,
             checkout,
+            tls,
         ):
-            return migration_stage._record_closed_to_migrating_locked(
-                connection,
-                expected,
-                validated,
-                schema_engine=schema_engine,
-                approved_digest=approved_digest,
-                before_write=lambda: self._before_write(connection, actor, checkout),
-            )
+            schema_engine = _tls_engine(SCHEMA_ROLE, password, tls)
+            try:
+                return migration_stage._record_closed_to_migrating_locked(
+                    connection,
+                    expected,
+                    validated,
+                    schema_engine=schema_engine,
+                    approved_digest=approved_digest,
+                    before_write=lambda: self._before_write(connection, actor, checkout),
+                )
+            finally:
+                schema_engine.dispose()
 
     def record_migrating_to_verifying(
         self,
@@ -250,10 +276,11 @@ class ReleaseController:
         release: ReleaseManifest,
         *,
         intent: migration_stage.MigrationIntent,
-        schema_engine: Engine,
+        provision_password: str,
         approved_digest: str,
     ) -> tuple[migration_stage.MigrationStageReceipt, migration_stage.MigrationOutcome]:
         """Measure and register VERIFYING through the trusted operator path."""
+        password = _measurement_password(provision_password)
         validated = migration_stage._validate_intent(
             expected, intent, release, source_state="MIGRATING"
         )
@@ -261,15 +288,20 @@ class ReleaseController:
             connection,
             actor,
             checkout,
+            tls,
         ):
-            return migration_stage._record_migrating_to_verifying_locked(
-                connection,
-                expected,
-                validated,
-                schema_engine=schema_engine,
-                approved_digest=approved_digest,
-                before_write=lambda: self._before_write(connection, actor, checkout),
-            )
+            schema_engine = _tls_engine(SCHEMA_ROLE, password, tls)
+            try:
+                return migration_stage._record_migrating_to_verifying_locked(
+                    connection,
+                    expected,
+                    validated,
+                    schema_engine=schema_engine,
+                    approved_digest=approved_digest,
+                    before_write=lambda: self._before_write(connection, actor, checkout),
+                )
+            finally:
+                schema_engine.dispose()
 
     def record_ready(
         self,
@@ -284,6 +316,7 @@ class ReleaseController:
             connection,
             actor,
             checkout,
+            _tls,
         ):
             original, verified, _ = self._read_original(
                 connection, expected, release, measured, verification_receipt_digest
@@ -329,7 +362,12 @@ class ReleaseController:
             or release.config_profile.resource != expected.resource
         ):
             raise ValueError("Reconciliation requires the exact CLOSED ACTIVE release session")
-        with self._locked_gate(expected, release, state="CLOSED") as (connection, actor, checkout):
+        with self._locked_gate(expected, release, state="CLOSED") as (
+            connection,
+            actor,
+            checkout,
+            _tls,
+        ):
             cas, original = self._read_pinned_original(
                 expected, verification_receipt_digest, reconciliation_nonce=session.nonce
             )
@@ -384,6 +422,7 @@ class ReleaseController:
             connection,
             actor,
             checkout,
+            _tls,
         ):
             original, _, observed_at = self._read_original(
                 connection, expected, release, measured, verification_receipt_digest
@@ -415,7 +454,7 @@ class ReleaseController:
         """Consume an issued authorization after the provisioner restores writer LOGIN."""
         with self._locked_gate(
             expected, release, state="READY_TO_RELEASE", writer_logins_restored=True
-        ) as (connection, actor, checkout):
+        ) as (connection, actor, checkout, _tls):
             original, _, observed_at = self._read_original(
                 connection, expected, release, measured, verification_receipt_digest
             )

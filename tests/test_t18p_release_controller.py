@@ -3,11 +3,12 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal, cast
 from unittest.mock import Mock
 
 import pytest
 from sqlalchemy.exc import DBAPIError
+from sqlalchemy.pool import NullPool
 
 from tests.test_t18p_contracts import HASH, active
 from tests.test_t18p_migration_stage import (
@@ -242,7 +243,9 @@ def test_reconciliation_uses_its_own_receipt_and_verifies_every_cas_proof(
     monkeypatch.setattr(controller, "verify_maintenance_cas", lambda _: cas)
     files = Mock()
     files.read_receipt.return_value.evidence_sha256 = sha256(original).hexdigest()
-    gate = Mock(return_value=nullcontext((connection, Mock(principal=SID), ("code", "tree"))))
+    gate = Mock(
+        return_value=nullcontext((connection, Mock(principal=SID), ("code", "tree"), Mock()))
+    )
     monkeypatch.setattr(controller.ReleaseController, "_locked_gate", gate)
     monkeypatch.setattr(controller.ReleaseController, "_before_write", Mock())
     writer = controller.ReleaseController(files, HASH, SID, "fixture")
@@ -312,17 +315,26 @@ def test_migration_registration_uses_the_locked_controller_connection(
     connection.commit.side_effect = lambda: trace.append("commit")
     actor = Mock(principal=SID)
     checkout = (release.code_commit, release.code_tree)
+    tls = Mock(
+        ca_file="held-ca.crt",
+        certificate_file="held-client.crt",
+        private_key_file="held-client.key",
+    )
+    schema_engine = Mock()
+    schema_engine.dispose.side_effect = lambda: trace.append("dispose")
+    measured_engines: list[object] = []
 
     @contextmanager
     def locked(
         _self: object, _expected: object, _release: object, *, state: str
-    ) -> Iterator[tuple[Mock, Mock, tuple[str, str]]]:
+    ) -> Iterator[tuple[Mock, Mock, tuple[str, str], Mock]]:
         states.append(state)
         trace.append("locked")
-        yield connection, actor, checkout
+        yield connection, actor, checkout, tls
 
     @contextmanager
-    def measured(*_: object) -> Iterator[Mock]:
+    def measured(*args: object) -> Iterator[Mock]:
+        measured_engines.append(args[0])
         trace.append("measure")
         try:
             yield Mock()
@@ -342,6 +354,13 @@ def test_migration_registration_uses_the_locked_controller_connection(
         return outcome, {"synthetic": "schema"}
 
     monkeypatch.setattr(controller.ReleaseController, "_locked_gate", locked)
+
+    def build(*_: object, **__: object) -> Mock:
+        trace.append("engine")
+        return schema_engine
+
+    connect = Mock(side_effect=build)
+    monkeypatch.setattr(controller, "create_engine", connect)
     monkeypatch.setattr(
         controller.ReleaseController,
         "_before_write",
@@ -366,11 +385,6 @@ def test_migration_registration_uses_the_locked_controller_connection(
     monkeypatch.setattr(
         stage, "_retain_phase_original", Mock(side_effect=lambda *_: trace.append("retain"))
     )
-    monkeypatch.setattr(
-        stage,
-        "_locked_operator",
-        Mock(side_effect=AssertionError("migration must not reacquire its own locks")),
-    )
     advance_mock = Mock(side_effect=advance)
     monkeypatch.setattr(stage, "_advance_migration_stage", advance_mock)
     files = Mock()
@@ -382,13 +396,14 @@ def test_migration_registration_uses_the_locked_controller_connection(
                 expected,
                 release,
                 intent=intent,
-                schema_engine=Mock(),
+                provision_password="provision-secret",
                 approved_digest=intent.approval.sha256,
             )
             == receipt
         )
         assert trace == [
             "locked",
+            "engine",
             "approval",
             "measure",
             "revision",
@@ -398,18 +413,20 @@ def test_migration_registration_uses_the_locked_controller_connection(
             "retain",
             "advance",
             "commit",
+            "dispose",
         ]
     else:
         actual_receipt, actual_outcome = writer.record_migrating_to_verifying(
             expected,
             release,
             intent=intent,
-            schema_engine=Mock(),
+            provision_password="provision-secret",
             approved_digest=intent.approval.sha256,
         )
         assert (actual_receipt, actual_outcome) == (receipt, outcome)
         assert trace == [
             "locked",
+            "engine",
             "approval",
             "registered",
             "measure",
@@ -421,11 +438,21 @@ def test_migration_registration_uses_the_locked_controller_connection(
             "retain",
             "advance",
             "commit",
+            "dispose",
         ]
     assert states == [expected.state]
     assert advance_mock.call_args.args[0] is connection
     assert advance_mock.call_args.args[2] == to_state
     connection.commit.assert_called_once_with()
+    assert connect.call_count == 1
+    url = connect.call_args.args[0]
+    assert url.username == controller.SCHEMA_ROLE
+    assert url.password == "provision-secret"
+    assert (url.host, url.port, url.database) == (TEST_HOST, TEST_PORT, TEST_DATABASE)
+    assert connect.call_args.kwargs["connect_args"]["sslrootcert"] == str(tls.ca_file)
+    assert connect.call_args.kwargs["poolclass"] is NullPool
+    assert measured_engines == [schema_engine]
+    schema_engine.dispose.assert_called_once_with()
     files.lock.assert_not_called()
 
 
@@ -438,16 +465,24 @@ def test_migration_registration_rejects_drift_before_any_write(
     intent = _intent(release, expected)
     connection = Mock()
     checkout = (release.code_commit, release.code_tree)
+    tls = Mock(
+        ca_file="held-ca.crt",
+        certificate_file="held-client.crt",
+        private_key_file="held-client.key",
+    )
+    schema_engine = Mock()
 
     @contextmanager
-    def locked(*_: object, **__: object) -> Iterator[tuple[Mock, Mock, tuple[str, str]]]:
-        yield connection, Mock(principal=SID), checkout
+    def locked(*_: object, **__: object) -> Iterator[tuple[Mock, Mock, tuple[str, str], Mock]]:
+        yield connection, Mock(principal=SID), checkout, tls
 
     @contextmanager
     def measured(*_: object) -> Iterator[Mock]:
         yield Mock()
 
     monkeypatch.setattr(controller.ReleaseController, "_locked_gate", locked)
+    connect = Mock(return_value=schema_engine)
+    monkeypatch.setattr(controller, "create_engine", connect)
     monkeypatch.setattr(stage, "_verify_approval_original", Mock())
     monkeypatch.setattr(stage, "_schema_snapshot", measured)
     monkeypatch.setattr(
@@ -475,12 +510,13 @@ def test_migration_registration_rejects_drift_before_any_write(
             expected,
             release,
             intent=intent,
-            schema_engine=Mock(),
+            provision_password="provision-secret",
             approved_digest=intent.approval.sha256,
         )
     retain.assert_not_called()
     advance.assert_not_called()
     connection.commit.assert_not_called()
+    schema_engine.dispose.assert_called_once_with()
 
 
 @pytest.mark.parametrize("phase", ["closed", "verifying"])
@@ -492,7 +528,9 @@ def test_migration_registration_rejects_a_missing_phase_before_locking(
     intent = _intent(release, closed)
     expected = _migrating(closed, intent) if phase == "closed" else closed
     enter = Mock()
+    connect = Mock()
     monkeypatch.setattr(controller.ReleaseController, "_locked_gate", enter)
+    monkeypatch.setattr(controller, "create_engine", connect)
     writer = controller.ReleaseController(Mock(), HASH, SID, "fixture")
     method = (
         writer.record_closed_to_migrating
@@ -505,7 +543,135 @@ def test_migration_registration_rejects_a_missing_phase_before_locking(
             expected,
             release,
             intent=intent,
-            schema_engine=Mock(),
+            provision_password="provision-secret",
             approved_digest=intent.approval.sha256,
         )
     enter.assert_not_called()
+    connect.assert_not_called()
+
+
+def test_migration_schema_engine_uses_the_fixed_bootstrap_endpoint_and_held_tls(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = _release()
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    receipt = _receipt(closed, "MIGRATING", intent.evidence_sha256())
+    connection = Mock()
+    schema_engine = Mock()
+    tls = Mock(
+        ca_file="held-ca.crt",
+        certificate_file="held-client.crt",
+        private_key_file="held-client.key",
+    )
+    connect = Mock(return_value=schema_engine)
+
+    @contextmanager
+    def locked(*_: object, **__: object) -> Iterator[tuple[Mock, Mock, tuple[str, str], Mock]]:
+        yield connection, Mock(principal=SID), (release.code_commit, release.code_tree), tls
+
+    monkeypatch.setattr(controller.ReleaseController, "_locked_gate", locked)
+    monkeypatch.setattr(controller, "create_engine", connect)
+    monkeypatch.setattr(stage, "_validate_intent", Mock(return_value=intent))
+    monkeypatch.setattr(stage, "_record_closed_to_migrating_locked", Mock(return_value=receipt))
+    writer = controller.ReleaseController(Mock(), HASH, SID, "fixture")
+
+    assert (
+        writer.record_closed_to_migrating(
+            closed,
+            release,
+            intent=intent,
+            provision_password="provision-secret",
+            approved_digest=intent.approval.sha256,
+        )
+        == receipt
+    )
+    connect.assert_called_once()
+    url = connect.call_args.args[0]
+    assert (url.username, url.host, url.port, url.database) == (
+        "ts_bootstrap_admin",
+        TEST_HOST,
+        TEST_PORT,
+        TEST_DATABASE,
+    )
+    assert url.password == "provision-secret"
+    assert connect.call_args.kwargs["connect_args"] == {
+        "hostaddr": TEST_HOST,
+        "sslmode": "verify-full",
+        "sslrootcert": str(tls.ca_file),
+        "sslcert": str(tls.certificate_file),
+        "sslkey": str(tls.private_key_file),
+        "gssencmode": "disable",
+        "channel_binding": "require",
+        "connect_timeout": 5,
+    }
+    assert connect.call_args.kwargs["poolclass"] is NullPool
+    assert connect.call_args.kwargs["hide_parameters"] is True
+    schema_engine.dispose.assert_called_once_with()
+
+
+@pytest.mark.parametrize("phase", ["closed", "verifying"])
+def test_migration_registration_rejects_a_missing_password_before_locking(
+    monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    release = _release()
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    expected = closed if phase == "closed" else _migrating(closed, intent)
+    gate = Mock()
+    connect = Mock()
+    monkeypatch.setattr(controller.ReleaseController, "_locked_gate", gate)
+    monkeypatch.setattr(controller, "create_engine", connect)
+    writer = controller.ReleaseController(Mock(), HASH, SID, "fixture")
+    method = getattr(
+        writer,
+        "record_closed_to_migrating" if phase == "closed" else "record_migrating_to_verifying",
+    )
+
+    for password in ("", None):
+        with pytest.raises(ValueError, match="provision password"):
+            method(
+                expected,
+                release,
+                intent=intent,
+                provision_password=cast(Any, password),
+                approved_digest=intent.approval.sha256,
+            )
+    gate.assert_not_called()
+    connect.assert_not_called()
+
+
+@pytest.mark.parametrize("field", ["host", "port", "database", "app_role"])
+def test_locked_gate_rejects_a_non_admitted_endpoint_before_engine_creation(
+    monkeypatch: pytest.MonkeyPatch, field: str
+) -> None:
+    release = _release()
+    expected = _closed(release)
+    resource = expected.resource
+    if field == "host":
+        resource = resource.model_copy(
+            update={"cluster": resource.cluster.model_copy(update={"host": "::1"})}
+        )
+    elif field == "port":
+        resource = resource.model_copy(
+            update={"cluster": resource.cluster.model_copy(update={"port": TEST_PORT + 1})}
+        )
+    elif field == "database":
+        resource = resource.model_copy(
+            update={
+                "database": resource.database.model_copy(update={"name": "not_the_test_database"})
+            }
+        )
+    else:
+        resource = resource.model_copy(
+            update={"database": resource.database.model_copy(update={"app_role": "not_ts_test"})}
+        )
+    expected = expected.model_copy(update={"resource": resource})
+    connect = Mock()
+    monkeypatch.setattr(controller, "create_engine", connect)
+    writer = controller.ReleaseController(Mock(), HASH, SID, "fixture")
+
+    with pytest.raises(ValueError, match="exact admitted CLOSED source"):
+        with writer._locked_gate(expected, release, state="CLOSED"):
+            pytest.fail("Non-admitted endpoint entered the release gate")
+    connect.assert_not_called()

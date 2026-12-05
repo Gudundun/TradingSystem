@@ -17,11 +17,14 @@ schema-inventory digest. The ``MIGRATING -> VERIFYING`` step therefore binds
 the measured revision and canonical inventory digest to the approved chain,
 but it does not claim full target-schema equivalence. That comparison remains
 part of the independent VERIFYING/READY work.
+
+The product write path is the certificate-bound ``ReleaseController``. The
+internal locked cores are not standalone entries and require the caller's
+in-lock recheck callback before any phase write.
 """
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
-from pathlib import Path
 from typing import Any, Literal, Self
 
 from pydantic import field_validator, model_validator
@@ -29,12 +32,8 @@ from sqlalchemy import Connection, Engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 
+from trading_system.platform import maintenance_close
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
-from trading_system.platform.maintenance_close import (
-    _lock_database_barrier,
-    _read_operator,
-    _verify_drained,
-)
 from trading_system.platform.maintenance_contracts import (
     Epoch,
     GateSnapshot,
@@ -45,7 +44,6 @@ from trading_system.platform.maintenance_contracts import (
     ResourceIdentity,
     Timestamp,
 )
-from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.maintenance_observer import Event, _observer_snapshot, _read_history
 from trading_system.platform.maintenance_physical import verify_maintenance_cluster
 from trading_system.platform.maintenance_session import _event_hash, read_gate
@@ -187,10 +185,6 @@ class MigrationStageCommitUnknown(RuntimeError):
         self.receipt = receipt
 
 
-def _control_root(expected: GateSnapshot) -> Path:
-    return Path(expected.resource.cluster.data_directory).parent / "maintenance-control"
-
-
 def _validate_intent(
     expected: GateSnapshot,
     intent: MigrationIntent,
@@ -308,29 +302,6 @@ def _measure_migration_outcome(
 
 
 @contextmanager
-def _locked_operator(
-    engine: Engine,
-    files: MaintenanceFiles,
-    identity_digest: str,
-    expected: GateSnapshot,
-) -> Iterator[Connection]:
-    if files.expected.incarnation != expected.resource.incarnation or files.root != _control_root(
-        expected
-    ):
-        raise ValueError("Migration phase requires the admitted maintenance control root")
-    with files.lock("operator", identity_digest), files.lock("lifecycle", identity_digest):
-        with engine.begin() as connection:
-            if _read_operator(connection, expected) != expected:
-                raise ValueError("Migration gate changed before the transaction barrier")
-            _lock_database_barrier(connection, expected.resource.incarnation)
-            with files.lock("cas", identity_digest):
-                if _read_operator(connection, expected) != expected:
-                    raise ValueError("Migration gate changed under the database barrier")
-                _verify_drained(connection, expected)
-                yield connection
-
-
-@contextmanager
 def _schema_snapshot(engine: Engine, expected: GateSnapshot) -> Iterator[Connection]:
     """Measure with the existing provision identity while the operator holds the barrier."""
     if not isinstance(engine.pool, NullPool):
@@ -367,7 +338,7 @@ def _schema_snapshot(engine: Engine, expected: GateSnapshot) -> Iterator[Connect
 
 def _verify_after_measurement(connection: Connection, expected: GateSnapshot) -> None:
     connection.execute(text("SELECT pg_catalog.pg_stat_clear_snapshot()"))
-    _verify_drained(connection, expected)
+    maintenance_close._verify_drained(connection, expected)
 
 
 def _advance_migration_stage(
@@ -570,7 +541,7 @@ def _record_closed_to_migrating_locked(
     *,
     schema_engine: Engine,
     approved_digest: str,
-    before_write: Callable[[], None] | None = None,
+    before_write: Callable[[], None],
 ) -> MigrationStageReceipt:
     """Register the intent on an already-locked operator connection.
 
@@ -583,8 +554,7 @@ def _record_closed_to_migrating_locked(
         if _read_schema_revision(measurement) != intent.observed_schema_revision:
             raise ValueError("Actual schema revision does not match the approved CLOSED source")
     _verify_after_measurement(connection, expected)
-    if before_write is not None:
-        before_write()
+    before_write()
     _retain_phase_original(expected, intent.model_dump(mode="json"), intent.evidence_sha256())
     receipt = _advance_migration_stage(
         connection,
@@ -604,7 +574,7 @@ def _record_migrating_to_verifying_locked(
     *,
     schema_engine: Engine,
     approved_digest: str,
-    before_write: Callable[[], None] | None = None,
+    before_write: Callable[[], None],
 ) -> tuple[MigrationStageReceipt, MigrationOutcome]:
     """Measure and register VERIFYING on an already-locked operator connection."""
     _verify_approval_original(expected, intent, approved_digest)
@@ -612,8 +582,7 @@ def _record_migrating_to_verifying_locked(
     with _schema_snapshot(schema_engine, expected) as measurement:
         outcome, inventory = _measure_migration_outcome(measurement, intent)
     _verify_after_measurement(connection, expected)
-    if before_write is not None:
-        before_write()
+    before_write()
     _retain_phase_original(expected, inventory, outcome.schema_inventory_sha256)
     _retain_phase_original(expected, outcome.model_dump(mode="json"), outcome.evidence_sha256())
     receipt = _advance_migration_stage(
@@ -621,52 +590,6 @@ def _record_migrating_to_verifying_locked(
     )
     _commit_phase(connection, receipt)
     return receipt, outcome
-
-
-def record_closed_to_migrating(
-    engine: Engine,
-    files: MaintenanceFiles,
-    identity_digest: str,
-    expected: GateSnapshot,
-    *,
-    intent: MigrationIntent,
-    release: ReleaseManifest,
-    schema_engine: Engine,
-    approved_digest: str,
-) -> MigrationStageReceipt:
-    """Persist the approved migration intent before any external migration work."""
-    validated = _validate_intent(expected, intent, release, source_state="CLOSED")
-    with _locked_operator(engine, files, identity_digest, expected) as connection:
-        return _record_closed_to_migrating_locked(
-            connection,
-            expected,
-            validated,
-            schema_engine=schema_engine,
-            approved_digest=approved_digest,
-        )
-
-
-def record_migrating_to_verifying(
-    engine: Engine,
-    files: MaintenanceFiles,
-    identity_digest: str,
-    expected: GateSnapshot,
-    *,
-    intent: MigrationIntent,
-    release: ReleaseManifest,
-    schema_engine: Engine,
-    approved_digest: str,
-) -> tuple[MigrationStageReceipt, MigrationOutcome]:
-    """Measure the actual schema and persist VERIFYING without running the migration."""
-    validated = _validate_intent(expected, intent, release, source_state="MIGRATING")
-    with _locked_operator(engine, files, identity_digest, expected) as connection:
-        return _record_migrating_to_verifying_locked(
-            connection,
-            expected,
-            validated,
-            schema_engine=schema_engine,
-            approved_digest=approved_digest,
-        )
 
 
 def observe_migration_stage(
