@@ -18,6 +18,7 @@ from trading_system.platform.maintenance_contracts import (
 )
 from trading_system.platform.release_manifest import (
     ReleaseManifest,
+    canonical_bytes,
     canonical_digest,
     seal_release,
 )
@@ -576,6 +577,8 @@ def test_observer_readback_distinguishes_absence_from_exact_commit(
         ]
     )
     monkeypatch.setattr(stage, "_read_history", read)
+    check_original = Mock()
+    monkeypatch.setattr(stage, "_verify_observed_original", check_original)
 
     assert (
         stage.observe_migration_stage(
@@ -587,6 +590,7 @@ def test_observer_readback_distinguishes_absence_from_exact_commit(
         )
         is None
     )
+    check_original.assert_not_called()
     receipt = stage.observe_migration_stage(
         connection,
         closed,
@@ -598,6 +602,7 @@ def test_observer_readback_distinguishes_absence_from_exact_commit(
     assert receipt is not None
     assert receipt.event_hash == EVENT_HASH
     assert receipt.evidence_sha256 == evidence
+    check_original.assert_called_once_with(closed, intent, evidence)
 
 
 def test_observer_does_not_treat_missing_event_as_success(
@@ -659,3 +664,27 @@ def test_schema_snapshot_rejects_a_pool_that_can_leave_sessions_alive() -> None:
         with stage._schema_snapshot(engine, gate()):
             pytest.fail("Pooled connection passed schema measurement preflight")
     engine.connect.assert_not_called()
+
+
+def test_observer_checks_original_inventory_for_an_applied_stage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = _release()
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    expected = _migrating(closed, intent)
+    outcome = _outcome(release, intent)
+    digest = outcome.evidence_sha256()
+    inventory_digest = outcome.schema_inventory_sha256
+    cas = Mock()
+    cas.read.side_effect = [
+        canonical_bytes(outcome.model_dump(mode="json")),
+        FileNotFoundError("missing inventory"),
+    ]
+    monkeypatch.setattr(stage, "verify_maintenance_cas", Mock(return_value=cas))
+
+    with pytest.raises(FileNotFoundError, match="missing inventory"):
+        stage._verify_observed_original(expected, intent, digest)
+    assert cas.read.call_args_list[-1].args == (
+        f"sha256/{inventory_digest[:2]}/{inventory_digest}",
+    )

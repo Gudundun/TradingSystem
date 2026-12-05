@@ -501,6 +501,21 @@ def _retain_phase_original(expected: GateSnapshot, value: dict[str, Any], digest
         raise ValueError("Migration evidence could not be read back before phase registration")
 
 
+def _verify_observed_original(expected: GateSnapshot, intent: MigrationIntent, digest: str) -> None:
+    cas = verify_maintenance_cas(expected.resource.cas)
+    content = cas.read(f"sha256/{digest[:2]}/{digest}")
+    if expected.state == "CLOSED":
+        if content != canonical_bytes(intent.model_dump(mode="json")):
+            raise ValueError("Durable migration intent differs from its approved original")
+        return
+    outcome = MigrationOutcome.model_validate_json(content)
+    _validate_outcome(intent, outcome)
+    if content != canonical_bytes(outcome.model_dump(mode="json")):
+        raise ValueError("Durable migration outcome differs from its canonical original")
+    inventory_digest = outcome.schema_inventory_sha256
+    cas.read(f"sha256/{inventory_digest[:2]}/{inventory_digest}")
+
+
 def _commit_phase(connection: Connection, receipt: MigrationStageReceipt) -> None:
     try:
         connection.commit()
@@ -640,6 +655,7 @@ def observe_migration_stage(
             or gate.runtime_session != expected.runtime_session
         ):
             raise ValueError("Durable migration phase does not match the attempted write")
+        _verify_observed_original(expected, intent, expected_evidence_sha256)
         return MigrationStageReceipt(
             resource=gate.resource,
             operation_id=intent.operation_id,
