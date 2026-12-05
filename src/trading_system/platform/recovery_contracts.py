@@ -16,13 +16,31 @@ import stat
 import tempfile
 from collections.abc import Mapping
 from datetime import datetime
-from pathlib import Path
-from typing import Any, Literal, cast
+from pathlib import Path, PureWindowsPath
+from typing import Any, Literal, Self, cast
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
+
+from trading_system.platform.maintenance_contracts import (
+    Epoch,
+    GitSHA,
+    Hash,
+    Identifier,
+    Nonce,
+    ResourceIdentity,
+    Timestamp,
+)
+from trading_system.platform.maintenance_release_transport import (
+    TEST_DATABASE,
+    TEST_HOST,
+    TEST_PORT,
+)
 
 RECOVERY_SET_VERSION: Literal["t18a.recovery-set@1"] = "t18a.recovery-set@1"
 RESTORE_RECEIPT_VERSION: Literal["t18a.restore-receipt@1"] = "t18a.restore-receipt@1"
+PERSONAL_RECOVERY_SET_VERSION: Literal["t18p.recovery-set@1"] = "t18p.recovery-set@1"
+PERSONAL_RECOVERY_PROFILE: Literal["t18p.recovery-profile@1"] = "t18p.recovery-profile@1"
+_PERSONAL_SOURCE_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-source")
 SCHEMA_REVISION = "0023_fill_delivery"
 AUTHORIZED_WINDOWS_ROOT = Path(r"D:\TradingSystem_Development\T18-A-runtime-20261102")
 SOURCE_PORT = 63181
@@ -521,6 +539,82 @@ class RecoveryManifest(FrozenModel):
     manifest_sha256: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class PersonalRecoverySource(FrozenModel):
+    """The exact v2 TEST source at the CLOSED boundary; no target is implied."""
+
+    resource: ResourceIdentity
+    state: Literal["CLOSED"]
+    epoch: Epoch
+    operation_id: Nonce
+    closed_at: Timestamp
+    code_commit: GitSHA
+    code_tree: GitSHA
+    revision: Literal["0025_learning_review", "0026_scheduler"]
+    migration_chain_sha256: Hash
+
+    @model_validator(mode="after")
+    def dedicated_source(self) -> Self:
+        database, cluster = self.resource.database, self.resource.cluster
+        if (database.name, database.app_role, cluster.host, cluster.port) != (
+            TEST_DATABASE,
+            "ts_test",
+            TEST_HOST,
+            TEST_PORT,
+        ):
+            raise ValueError("RecoverySet requires the dedicated TEST source endpoint")
+        if (
+            PureWindowsPath(cluster.data_directory) != _PERSONAL_SOURCE_ROOT / "cluster"
+            or PureWindowsPath(self.resource.cas.root)
+            != _PERSONAL_SOURCE_ROOT / "storage" / "objects"
+        ):
+            raise ValueError("RecoverySet requires the dedicated source data and CAS paths")
+        return self
+
+
+class PersonalRecoveryManifest(FrozenModel):
+    """Draft `t18p.recovery-set@1` shape only; it is not a backup or a PASS."""
+
+    recovery_set_version: Literal["t18p.recovery-set@1"]
+    profile: Literal["t18p.recovery-profile@1"]
+    gate_contract: Literal["t18.personal-maintenance@2"]
+    set_id: Nonce
+    run_id: Nonce
+    created_at: Timestamp
+    source: PersonalRecoverySource
+    database: DatabaseArtifact
+    cas: CASInventory
+    structure_sha256: Hash
+    content_sha256: Hash
+    roles_sha256: Hash
+    sequences_sha256: Hash
+    closure_sha256: Hash
+    authority_directory_version: Identifier
+    coordination_evidence_sha256: Hash
+    manifest_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_members(self) -> Self:
+        if self.source.closed_at > self.created_at:
+            raise ValueError("RecoverySet source closure follows manifest creation")
+        if self.database.file != "db.dump" or self.database.size == 0:
+            raise ValueError("RecoverySet requires a nonempty db.dump member")
+        keys = [item.key for item in self.cas.objects]
+        if keys != sorted(keys) or len(keys) != len(set(keys)):
+            raise ValueError("CAS members must be unique and ordered")
+        if self.cas.object_count != len(keys):
+            raise ValueError("CAS object count does not match members")
+        if self.cas.total_bytes != sum(item.size for item in self.cas.objects):
+            raise ValueError("CAS total bytes do not match members")
+        for item in self.cas.objects:
+            if item.key != f"sha256/{item.sha256[:2]}/{item.sha256}":
+                raise ValueError("CAS member address does not match its digest")
+        if self.cas.inventory_sha256 != canonical_digest(
+            [item.model_dump(mode="json") for item in self.cas.objects]
+        ):
+            raise ValueError("CAS inventory digest does not match members")
+        return self
+
+
 class CreationIntent(FrozenModel):
     intent_version: Literal["t18a.creation-intent@1"]
     run_id: str
@@ -966,6 +1060,27 @@ def load_manifest(path: Path) -> RecoveryManifest:
     return manifest
 
 
+def load_personal_manifest(
+    path: Path,
+    *,
+    expected_resource: ResourceIdentity | None = None,
+    expected_revision: str | None = None,
+) -> PersonalRecoveryManifest:
+    """Parse only a strict `t18p.recovery-set@1` document; perform no recovery."""
+    raw, _ = _json_document_bytes(path)
+    try:
+        manifest = PersonalRecoveryManifest.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError("manifest does not match the t18p.recovery-set@1 contract") from exc
+    if manifest.manifest_sha256 != document_digest(manifest, exclude="manifest_sha256"):
+        raise IntegrityFailure("manifest digest mismatch")
+    if expected_resource is not None and manifest.source.resource != expected_resource:
+        raise IntegrityFailure("manifest source resource mismatch")
+    if expected_revision is not None and manifest.source.revision != expected_revision:
+        raise IntegrityFailure("manifest source revision mismatch")
+    return manifest
+
+
 def load_completion(path: Path, manifest: RecoveryManifest) -> CompletionMarker:
     raw, _ = _json_document_bytes(path)
     try:
@@ -1088,6 +1203,10 @@ __all__ = [
     "MAX_RUNTIME_BYTES",
     "NESTED_CAS_KEYS",
     "PathError",
+    "PERSONAL_RECOVERY_PROFILE",
+    "PERSONAL_RECOVERY_SET_VERSION",
+    "PersonalRecoveryManifest",
+    "PersonalRecoverySource",
     "RECOVERY_SET_VERSION",
     "RESTORE_RECEIPT_VERSION",
     "RESTORE_STAGE_NAMES",
@@ -1129,6 +1248,7 @@ __all__ = [
     "is_regular_file",
     "load_completion",
     "load_manifest",
+    "load_personal_manifest",
     "load_restore_receipt",
     "new_run_dir",
     "owner_dir",

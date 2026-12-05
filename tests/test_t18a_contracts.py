@@ -9,15 +9,22 @@ import re
 import subprocess
 import sys
 import time
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 import pytest
 from psycopg.pq import TransactionStatus
 
+from trading_system.platform.maintenance_contracts import (
+    GATE_CONTRACT,
+    CASIdentity,
+    ClusterIdentity,
+    DatabaseIdentity,
+    ResourceIdentity,
+)
 from trading_system.platform.recovery import (
     backup,
     isolate_cas,
@@ -29,6 +36,8 @@ from trading_system.platform.recovery import (
 from trading_system.platform.recovery_contracts import (
     AUTHORIZED_RUNTIME_STOP_BYTES,
     CLOSURE_MODE_LEARNING_V2,
+    PERSONAL_RECOVERY_PROFILE,
+    PERSONAL_RECOVERY_SET_VERSION,
     RECOVERY_SET_VERSION,
     RESTORE_RECEIPT_VERSION,
     CASInventory,
@@ -40,6 +49,8 @@ from trading_system.platform.recovery_contracts import (
     IntegrityFailure,
     IsolationFailure,
     PathError,
+    PersonalRecoveryManifest,
+    PersonalRecoverySource,
     RecoveryManifest,
     RestoreReceipt,
     SourceIdentity,
@@ -51,6 +62,7 @@ from trading_system.platform.recovery_contracts import (
     document_digest,
     load_completion,
     load_manifest,
+    load_personal_manifest,
     load_restore_receipt,
     read_environment_file,
     validate_owner_environment,
@@ -1000,3 +1012,203 @@ def test_learning_v2_closure_rejects_inconsistent_cas_inventory() -> None:
 def test_learning_v2_closure_rejects_an_unknown_mode() -> None:
     with pytest.raises(ContractError, match="unknown closure mode"):
         reference_closure(_ClosureConnection(), {}, closure_mode="0024")
+
+
+def _personal_manifest(tmp_path: Path) -> PersonalRecoveryManifest:
+    now = datetime.now(UTC)
+    assert GATE_CONTRACT == "t18.personal-maintenance@2"
+    dump = tmp_path / "db.dump"
+    dump.write_bytes(b"synthetic personal dump")
+    object_bytes = b"synthetic personal CAS member"
+    object_sha = hashlib.sha256(object_bytes).hexdigest()
+    cas_object = CASObject(
+        key=f"sha256/{object_sha[:2]}/{object_sha}",
+        sha256=object_sha,
+        size=len(object_bytes),
+    )
+    manifest = PersonalRecoveryManifest(
+        recovery_set_version=PERSONAL_RECOVERY_SET_VERSION,
+        profile=PERSONAL_RECOVERY_PROFILE,
+        gate_contract=cast(Literal["t18.personal-maintenance@2"], GATE_CONTRACT),
+        set_id=str(uuid4()),
+        run_id=str(uuid4()),
+        created_at=now,
+        source=PersonalRecoverySource(
+            resource=ResourceIdentity(
+                environment="TEST",
+                incarnation=str(uuid4()),
+                database=DatabaseIdentity(name="ai_investment_test", oid=1, app_role="ts_test"),
+                cluster=ClusterIdentity(
+                    system_identifier="12345",
+                    data_directory="D:/TradingSystem_Development/T18-v2-TEST-source/cluster",
+                    host="127.0.0.1",
+                    port=63371,
+                ),
+                cas=CASIdentity(
+                    root="D:/TradingSystem_Development/T18-v2-TEST-source/storage/objects",
+                    file_identity="synthetic-cas",
+                    nonce=str(uuid4()),
+                ),
+            ),
+            state="CLOSED",
+            epoch=4,
+            operation_id=str(uuid4()),
+            closed_at=now,
+            code_commit="a" * 40,
+            code_tree="b" * 40,
+            revision="0025_learning_review",
+            migration_chain_sha256="c" * 64,
+        ),
+        database=DatabaseArtifact(
+            file=dump.name,
+            format="custom",
+            sha256=hashlib.sha256(dump.read_bytes()).hexdigest(),
+            size=dump.stat().st_size,
+        ),
+        cas=CASInventory(
+            object_count=1,
+            total_bytes=len(object_bytes),
+            inventory_sha256=canonical_digest([cas_object.model_dump(mode="json")]),
+            objects=[cas_object],
+        ),
+        structure_sha256="d" * 64,
+        content_sha256="e" * 64,
+        roles_sha256="f" * 64,
+        sequences_sha256="1" * 64,
+        closure_sha256="2" * 64,
+        authority_directory_version="t18p.authority-directory@1",
+        coordination_evidence_sha256="3" * 64,
+        manifest_sha256="0" * 64,
+    )
+    digest = document_digest(manifest, exclude="manifest_sha256")
+    return manifest.model_copy(update={"manifest_sha256": digest})
+
+
+def test_personal_recovery_manifest_positive_and_bound(tmp_path: Path) -> None:
+    manifest = _personal_manifest(tmp_path)
+    path = tmp_path / "personal.json"
+    write_json_new(path, manifest)
+
+    loaded = load_personal_manifest(
+        path,
+        expected_resource=manifest.source.resource,
+        expected_revision=manifest.source.revision,
+    )
+
+    assert loaded.recovery_set_version == PERSONAL_RECOVERY_SET_VERSION
+    assert loaded.source.state == "CLOSED"
+    assert loaded.source.epoch == 4
+    assert loaded.source.operation_id == manifest.source.operation_id
+    assert loaded.manifest_sha256 == manifest.manifest_sha256
+
+
+def test_personal_and_legacy_manifests_remain_separate(tmp_path: Path) -> None:
+    legacy = _manifest(tmp_path)
+    legacy_path = tmp_path / "legacy.json"
+    write_json_new(legacy_path, legacy)
+
+    assert load_manifest(legacy_path).recovery_set_version == RECOVERY_SET_VERSION
+    with pytest.raises(ContractError):
+        load_personal_manifest(legacy_path)
+
+    personal = _personal_manifest(tmp_path)
+    personal_path = tmp_path / "personal.json"
+    write_json_new(personal_path, personal)
+
+    with pytest.raises(ContractError):
+        load_manifest(personal_path)
+
+
+@pytest.mark.parametrize(
+    "member,value",
+    [
+        ("port", 63372),
+        ("revision", "0023_fill_delivery"),
+        ("cas_root", "D:/TradingSystem_Development/T18-v2-TEST-target/storage/objects"),
+        ("dump", r"C:db.dump"),
+        ("cas_shard", "zz"),
+    ],
+)
+def test_personal_recovery_manifest_rejects_out_of_scope_members(
+    tmp_path: Path, member: str, value: str | int
+) -> None:
+    document = _personal_manifest(tmp_path).model_dump(mode="json")
+    if member == "port":
+        document["source"]["resource"]["cluster"]["port"] = value
+    elif member == "revision":
+        document["source"]["revision"] = value
+    elif member == "cas_root":
+        document["source"]["resource"]["cas"]["root"] = value
+    elif member == "dump":
+        document["database"]["file"] = value
+    else:
+        item = document["cas"]["objects"][0]
+        item["key"] = f"sha256/{value}/{item['sha256']}"
+        document["cas"]["inventory_sha256"] = canonical_digest(document["cas"]["objects"])
+    document.pop("manifest_sha256")
+    document["manifest_sha256"] = canonical_digest(document)
+    path = tmp_path / "invalid.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(ContractError, match="t18p.recovery-set@1"):
+        load_personal_manifest(path)
+
+
+def test_personal_recovery_manifest_rejects_incomplete_unknown_tampered_and_wrong(
+    tmp_path: Path,
+) -> None:
+    manifest = _personal_manifest(tmp_path)
+    path = tmp_path / "personal.json"
+    write_json_new(path, manifest)
+    original = path.read_bytes()
+
+    def reset() -> dict[str, Any]:
+        path.write_bytes(original)
+        return cast(dict[str, Any], json.loads(original))
+
+    document = reset()
+    del document["roles_sha256"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ContractError):
+        load_personal_manifest(path)
+
+    document = reset()
+    document["status"] = "PASS"
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ContractError):
+        load_personal_manifest(path)
+
+    document = reset()
+    document["content_sha256"] = "0" * 64
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(IntegrityFailure):
+        load_personal_manifest(path)
+
+    document = reset()
+    document["source"]["closed_at"] = (datetime.now(UTC) + timedelta(days=1)).isoformat()
+    document.pop("manifest_sha256")
+    document["manifest_sha256"] = canonical_digest(document)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ContractError) as closure_error:
+        load_personal_manifest(path)
+    assert "source closure" in str(closure_error.value.__cause__)
+
+    document = reset()
+    document["cas"]["object_count"] = 2
+    document.pop("manifest_sha256")
+    document["manifest_sha256"] = canonical_digest(document)
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(ContractError) as count_error:
+        load_personal_manifest(path)
+    assert "CAS object count" in str(count_error.value.__cause__)
+
+    reset()
+    with pytest.raises(IntegrityFailure, match="source resource"):
+        load_personal_manifest(
+            path,
+            expected_resource=manifest.source.resource.model_copy(
+                update={"incarnation": str(uuid4())}
+            ),
+        )
+    with pytest.raises(IntegrityFailure, match="source revision"):
+        load_personal_manifest(path, expected_revision="other_revision")
