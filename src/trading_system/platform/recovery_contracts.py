@@ -40,6 +40,10 @@ RECOVERY_SET_VERSION: Literal["t18a.recovery-set@1"] = "t18a.recovery-set@1"
 RESTORE_RECEIPT_VERSION: Literal["t18a.restore-receipt@1"] = "t18a.restore-receipt@1"
 PERSONAL_RECOVERY_SET_VERSION: Literal["t18p.recovery-set@1"] = "t18p.recovery-set@1"
 PERSONAL_RECOVERY_PROFILE: Literal["t18p.recovery-profile@1"] = "t18p.recovery-profile@1"
+PERSONAL_COORDINATION_VERSION: Literal["t18p.coordination-evidence@1"] = (
+    "t18p.coordination-evidence@1"
+)
+PERSONAL_COORDINATION_MEMBER = "coordination.json"
 _PERSONAL_SOURCE_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-source")
 SCHEMA_REVISION = "0023_fill_delivery"
 AUTHORIZED_WINDOWS_ROOT = Path(r"D:\TradingSystem_Development\T18-A-runtime-20261102")
@@ -615,6 +619,32 @@ class PersonalRecoveryManifest(FrozenModel):
         return self
 
 
+class PersonalCoordinationEvidence(FrozenModel):
+    """Fixed `coordination.json` member: the CLOSED boundary and collection interval.
+
+    It binds only facts that are checkable against the manifest source and
+    creation time. It is not lock evidence, a completion marker, an approval,
+    or proof that restore or Owner verification passed.
+    """
+
+    coordination_version: Literal["t18p.coordination-evidence@1"]
+    resource: ResourceIdentity
+    state: Literal["CLOSED"]
+    epoch: Epoch
+    operation_id: Nonce
+    closed_at: Timestamp
+    started_at: Timestamp
+    ended_at: Timestamp
+
+    @model_validator(mode="after")
+    def ordered_interval(self) -> Self:
+        if self.started_at < self.closed_at:
+            raise ValueError("coordination collection starts before the source closed")
+        if self.ended_at < self.started_at:
+            raise ValueError("coordination collection ends before it starts")
+        return self
+
+
 class CreationIntent(FrozenModel):
     intent_version: Literal["t18a.creation-intent@1"]
     run_id: str
@@ -1081,6 +1111,30 @@ def load_personal_manifest(
     return manifest
 
 
+def load_personal_coordination(path: Path, *, expected_sha256: str) -> PersonalCoordinationEvidence:
+    """Read the fixed coordination.json member and bind it to the manifest digest.
+
+    ``expected_sha256`` is ``manifest.coordination_evidence_sha256``, computed
+    over this file's exact bytes. The member must also be the canonical document
+    produced by ``write_json_new``.
+    """
+    if re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None:
+        raise ContractError("expected coordination digest is invalid")
+    raw, _ = _json_document_bytes(path)
+    if hashlib.sha256(raw).hexdigest() != expected_sha256:
+        raise IntegrityFailure("coordination evidence digest mismatch")
+    try:
+        evidence = PersonalCoordinationEvidence.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError(
+            f"coordination evidence does not match the {PERSONAL_COORDINATION_VERSION} contract"
+        ) from exc
+    canonical = canonical_bytes(evidence.model_dump(mode="json"))
+    if raw not in (canonical, canonical + b"\n"):
+        raise IntegrityFailure("coordination evidence is not canonical")
+    return evidence
+
+
 def load_completion(path: Path, manifest: RecoveryManifest) -> CompletionMarker:
     raw, _ = _json_document_bytes(path)
     try:
@@ -1203,8 +1257,11 @@ __all__ = [
     "MAX_RUNTIME_BYTES",
     "NESTED_CAS_KEYS",
     "PathError",
+    "PERSONAL_COORDINATION_MEMBER",
+    "PERSONAL_COORDINATION_VERSION",
     "PERSONAL_RECOVERY_PROFILE",
     "PERSONAL_RECOVERY_SET_VERSION",
+    "PersonalCoordinationEvidence",
     "PersonalRecoveryManifest",
     "PersonalRecoverySource",
     "RECOVERY_SET_VERSION",
@@ -1248,6 +1305,7 @@ __all__ = [
     "is_regular_file",
     "load_completion",
     "load_manifest",
+    "load_personal_coordination",
     "load_personal_manifest",
     "load_restore_receipt",
     "new_run_dir",

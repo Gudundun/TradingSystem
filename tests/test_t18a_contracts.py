@@ -50,6 +50,7 @@ from trading_system.platform.recovery_contracts import (
     IntegrityFailure,
     IsolationFailure,
     PathError,
+    PersonalCoordinationEvidence,
     PersonalRecoveryManifest,
     PersonalRecoverySource,
     RecoveryManifest,
@@ -58,6 +59,7 @@ from trading_system.platform.recovery_contracts import (
     StageRecord,
     ToolFailure,
     authorized_runtime_root,
+    canonical_bytes,
     canonical_digest,
     cas_object_path,
     document_digest,
@@ -1219,6 +1221,19 @@ def _personal_set(tmp_path: Path) -> tuple[Path, PersonalRecoveryManifest]:
     base = _personal_manifest(tmp_path)
     set_path = tmp_path / "set"
     set_path.mkdir()
+    closed_at = base.created_at - timedelta(hours=1)
+    coordination = PersonalCoordinationEvidence(
+        coordination_version="t18p.coordination-evidence@1",
+        resource=base.source.resource,
+        state="CLOSED",
+        epoch=base.source.epoch,
+        operation_id=base.source.operation_id,
+        closed_at=closed_at,
+        started_at=closed_at + timedelta(minutes=1),
+        ended_at=base.created_at - timedelta(minutes=1),
+    )
+    write_json_new(set_path / "coordination.json", coordination)
+    coordination_sha256 = hashlib.sha256((set_path / "coordination.json").read_bytes()).hexdigest()
     dump_bytes = b"synthetic sealed db.dump"
     (set_path / "db.dump").write_bytes(dump_bytes)
     artifact_bytes = {
@@ -1242,6 +1257,7 @@ def _personal_set(tmp_path: Path) -> tuple[Path, PersonalRecoveryManifest]:
     cas_object = CASObject(key=object_key, sha256=object_sha, size=len(cas_bytes))
     manifest = base.model_copy(
         update={
+            "source": base.source.model_copy(update={"closed_at": closed_at}),
             "database": DatabaseArtifact(
                 file="db.dump",
                 format="custom",
@@ -1259,6 +1275,7 @@ def _personal_set(tmp_path: Path) -> tuple[Path, PersonalRecoveryManifest]:
             "roles_sha256": artifact_sha256["permissions.json"],
             "sequences_sha256": artifact_sha256["sequences.json"],
             "closure_sha256": artifact_sha256["closure.json"],
+            "coordination_evidence_sha256": coordination_sha256,
             "manifest_sha256": "0" * 64,
         }
     )
@@ -1276,6 +1293,36 @@ def _read_personal_set(set_path: Path, manifest: PersonalRecoveryManifest) -> An
         expected_resource=manifest.source.resource,
         expected_revision=manifest.source.revision,
     )
+
+
+def _coordination_document(set_path: Path) -> dict[str, Any]:
+    return cast(
+        dict[str, Any],
+        json.loads((set_path / "coordination.json").read_text(encoding="utf-8")),
+    )
+
+
+def _reseal_personal_set(
+    set_path: Path,
+    manifest: PersonalRecoveryManifest,
+    evidence: dict[str, Any],
+) -> PersonalRecoveryManifest:
+    normalized = PersonalCoordinationEvidence.model_validate_json(canonical_bytes(evidence))
+    data = canonical_bytes(normalized.model_dump(mode="json")) + b"\n"
+    (set_path / "coordination.json").write_bytes(data)
+    resealed = manifest.model_copy(
+        update={
+            "coordination_evidence_sha256": hashlib.sha256(data).hexdigest(),
+            "manifest_sha256": "0" * 64,
+        }
+    )
+    resealed = resealed.model_copy(
+        update={"manifest_sha256": document_digest(resealed, exclude="manifest_sha256")}
+    )
+    (set_path / "manifest.json").write_bytes(
+        canonical_bytes(resealed.model_dump(mode="json")) + b"\n"
+    )
+    return resealed
 
 
 def _make_directory_link(target: Path, link: Path) -> None:
@@ -1312,6 +1359,9 @@ def test_personal_recovery_set_readback_accepts_exact_members(tmp_path: Path) ->
     }
     assert readback.cas_objects == tuple(manifest.cas.objects)
     assert readback.cas_total_bytes == manifest.cas.total_bytes
+    assert readback.coordination_path == readback.set_path / "coordination.json"
+    assert readback.coordination_evidence.state == "CLOSED"
+    assert readback.coordination_evidence.closed_at == manifest.source.closed_at
     assert (
         readback.manifest_file_sha256
         == hashlib.sha256((set_path / "manifest.json").read_bytes()).hexdigest()
@@ -1418,6 +1468,71 @@ def test_personal_recovery_set_rejects_tampered_artifact(tmp_path: Path) -> None
 
     with pytest.raises(IntegrityFailure, match="permissions.json digest"):
         _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_absent_coordination_evidence(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    (set_path / "coordination.json").unlink()
+
+    with pytest.raises(IntegrityFailure, match="coordination.json is missing"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_tampered_coordination_bytes(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    path = set_path / "coordination.json"
+    path.write_bytes(b"{}")
+
+    with pytest.raises(IntegrityFailure, match="coordination evidence digest"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_resealed_coordination_wrong_source(
+    tmp_path: Path,
+) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    evidence = _coordination_document(set_path)
+    evidence["resource"]["incarnation"] = str(uuid4())
+    resealed = _reseal_personal_set(set_path, manifest, evidence)
+
+    with pytest.raises(IntegrityFailure, match="coordination resource"):
+        _read_personal_set(set_path, resealed)
+
+
+def test_personal_recovery_set_rejects_resealed_coordination_wrong_epoch(
+    tmp_path: Path,
+) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    evidence = _coordination_document(set_path)
+    evidence["epoch"] = manifest.source.epoch + 1
+    resealed = _reseal_personal_set(set_path, manifest, evidence)
+
+    with pytest.raises(IntegrityFailure, match="coordination epoch"):
+        _read_personal_set(set_path, resealed)
+
+
+def test_personal_recovery_set_rejects_resealed_coordination_wrong_closed_at(
+    tmp_path: Path,
+) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    evidence = _coordination_document(set_path)
+    evidence["closed_at"] = (manifest.source.closed_at - timedelta(minutes=5)).isoformat()
+    resealed = _reseal_personal_set(set_path, manifest, evidence)
+
+    with pytest.raises(IntegrityFailure, match="coordination closed_at"):
+        _read_personal_set(set_path, resealed)
+
+
+def test_personal_recovery_set_rejects_coordination_after_manifest_creation(
+    tmp_path: Path,
+) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    evidence = _coordination_document(set_path)
+    evidence["ended_at"] = (manifest.created_at + timedelta(seconds=1)).isoformat()
+    resealed = _reseal_personal_set(set_path, manifest, evidence)
+
+    with pytest.raises(IntegrityFailure, match="collection ends after manifest creation"):
+        _read_personal_set(set_path, resealed)
 
 
 def test_personal_recovery_set_rejects_dump_mismatch(tmp_path: Path) -> None:

@@ -56,6 +56,7 @@ from trading_system.platform.recovery_contracts import (
     LOGICAL_REF_PREFIXES,
     MAX_ROUND_BYTES,
     NESTED_CAS_KEYS,
+    PERSONAL_COORDINATION_MEMBER,
     RECOVERY_SET_VERSION,
     REF_SUFFIX,
     REF_TABLE_REGISTRY,
@@ -74,6 +75,7 @@ from trading_system.platform.recovery_contracts import (
     IntegrityFailure,
     IsolationFailure,
     PathError,
+    PersonalCoordinationEvidence,
     PersonalRecoveryManifest,
     RecoveryError,
     SessionFailure,
@@ -102,6 +104,7 @@ from trading_system.platform.recovery_contracts import (
     load_creation_intent,
     load_creation_receipt,
     load_manifest,
+    load_personal_coordination,
     load_personal_manifest,
     load_restore_receipt,
     read_environment_file,
@@ -3095,9 +3098,9 @@ def _fault(
     exit_fn(17)
 
 
-# Only members whose names are already fixed by the A set layout are read. The
-# personal manifest has no artifact-name map, and no filename is defined for
-# coordination_evidence_sha256, so that digest is deliberately not opened here.
+# Only members whose names are already fixed by the layout are read. The
+# personal manifest has no artifact-name map; its coordination evidence member
+# is the single fixed name below rather than a caller-supplied path.
 _PERSONAL_SET_ARTIFACTS: tuple[tuple[str, str], ...] = (
     ("schema.json", "structure_sha256"),
     ("content.json", "content_sha256"),
@@ -3116,6 +3119,8 @@ class PersonalRecoveryReadback:
     database_path: Path
     cas_path: Path
     artifact_paths: dict[str, Path]
+    coordination_path: Path
+    coordination_evidence: PersonalCoordinationEvidence
     cas_objects: tuple[CASObject, ...]
     cas_total_bytes: int
 
@@ -3158,11 +3163,15 @@ def read_personal_recovery_set(
 
     ``expected_manifest_sha256`` is the independent copy of the typed canonical
     ``manifest.manifest_sha256``. It is checked after the embedded digest and
-    before any artifact member is opened. The five fixed artifact names map to
-    ``structure_sha256`` (schema.json), ``content_sha256`` (content.json),
-    ``roles_sha256`` (permissions.json), ``sequences_sha256`` (sequences.json),
-    and ``closure_sha256`` (closure.json); each expected value is the member's
-    raw file SHA-256.
+    before any other member is opened. The fixed ``coordination.json`` member
+    binds the CLOSED boundary and collection interval to the manifest source,
+    and its raw bytes must match ``manifest.coordination_evidence_sha256``.
+    A correct read of that member does not prove the coordination lock was
+    held, that the completion marker exists, or that approval was granted.
+    The five fixed artifact names map to ``structure_sha256`` (schema.json),
+    ``content_sha256`` (content.json), ``roles_sha256`` (permissions.json),
+    ``sequences_sha256`` (sequences.json), and ``closure_sha256``
+    (closure.json); each expected value is the member's raw file SHA-256.
     """
     if re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None:
         raise ContractError("expected manifest digest is invalid")
@@ -3189,6 +3198,25 @@ def read_personal_recovery_set(
     if manifest.manifest_sha256 != expected_manifest_sha256:
         raise IntegrityFailure("personal RecoverySet manifest digest does not match")
     manifest_file_sha256 = hashlib.sha256(raw).hexdigest()
+
+    coordination_path = _personal_member_file(root, PERSONAL_COORDINATION_MEMBER)
+    coordination = load_personal_coordination(
+        coordination_path,
+        expected_sha256=manifest.coordination_evidence_sha256,
+    )
+    source = manifest.source
+    if coordination.resource != source.resource:
+        raise IntegrityFailure("coordination resource does not match the manifest source")
+    if coordination.state != source.state:
+        raise IntegrityFailure("coordination state does not match the manifest source")
+    if coordination.epoch != source.epoch:
+        raise IntegrityFailure("coordination epoch does not match the manifest source")
+    if coordination.operation_id != source.operation_id:
+        raise IntegrityFailure("coordination operation does not match the manifest source")
+    if coordination.closed_at != source.closed_at:
+        raise IntegrityFailure("coordination closed_at does not match the manifest source")
+    if coordination.ended_at > manifest.created_at:
+        raise IntegrityFailure("coordination collection ends after manifest creation")
 
     artifact_paths: dict[str, Path] = {}
     for name, field in _PERSONAL_SET_ARTIFACTS:
@@ -3222,6 +3250,8 @@ def read_personal_recovery_set(
         database_path=database_path,
         cas_path=cas_path,
         artifact_paths=artifact_paths,
+        coordination_path=coordination_path,
+        coordination_evidence=coordination,
         cas_objects=tuple(cas_objects),
         cas_total_bytes=cas_total,
     )
