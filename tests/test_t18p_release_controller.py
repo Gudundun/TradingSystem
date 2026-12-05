@@ -3,13 +3,23 @@ from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import Path
+from typing import Literal
 from unittest.mock import Mock
 
 import pytest
 from sqlalchemy.exc import DBAPIError
 
 from tests.test_t18p_contracts import HASH, active
+from tests.test_t18p_migration_stage import (
+    _closed,
+    _intent,
+    _migrating,
+    _outcome,
+    _receipt,
+    _release,
+)
 from tests.test_t18p_release_issue import SID, _manifests, _ready, _verifying
+from trading_system.platform import maintenance_migration_stage as stage
 from trading_system.platform import maintenance_release_controller as controller
 from trading_system.platform.maintenance_release import ReleaseAuthorization
 from trading_system.platform.maintenance_release_transport import (
@@ -280,5 +290,222 @@ def test_reconciliation_rejects_a_changed_manifest_with_the_old_digest(
             expected,
             altered,
             verification_receipt_digest=HASH,
+        )
+    enter.assert_not_called()
+
+
+@pytest.mark.parametrize("phase", ["closed", "verifying"])
+def test_migration_registration_uses_the_locked_controller_connection(
+    monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    release = _release()
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    expected = closed if phase == "closed" else _migrating(closed, intent)
+    outcome = _outcome(release, intent)
+    evidence = intent.evidence_sha256() if phase == "closed" else outcome.evidence_sha256()
+    to_state: Literal["MIGRATING", "VERIFYING"] = "MIGRATING" if phase == "closed" else "VERIFYING"
+    receipt = _receipt(expected, to_state, evidence)
+    trace: list[str] = []
+    states: list[str] = []
+    connection = Mock()
+    connection.commit.side_effect = lambda: trace.append("commit")
+    actor = Mock(principal=SID)
+    checkout = (release.code_commit, release.code_tree)
+
+    @contextmanager
+    def locked(
+        _self: object, _expected: object, _release: object, *, state: str
+    ) -> Iterator[tuple[Mock, Mock, tuple[str, str]]]:
+        states.append(state)
+        trace.append("locked")
+        yield connection, actor, checkout
+
+    @contextmanager
+    def measured(*_: object) -> Iterator[Mock]:
+        trace.append("measure")
+        try:
+            yield Mock()
+        finally:
+            trace.append("measure_exit")
+
+    def advance(*_: object, **__: object) -> stage.MigrationStageReceipt:
+        trace.append("advance")
+        return receipt
+
+    def revision(*_: object) -> str:
+        trace.append("revision")
+        return intent.observed_schema_revision
+
+    def measure(*_: object) -> tuple[stage.MigrationOutcome, dict[str, str]]:
+        trace.append("outcome")
+        return outcome, {"synthetic": "schema"}
+
+    monkeypatch.setattr(controller.ReleaseController, "_locked_gate", locked)
+    monkeypatch.setattr(
+        controller.ReleaseController,
+        "_before_write",
+        staticmethod(lambda *_: trace.append("before_write")),
+    )
+    monkeypatch.setattr(
+        stage, "_verify_approval_original", Mock(side_effect=lambda *_: trace.append("approval"))
+    )
+    monkeypatch.setattr(
+        stage,
+        "_verify_registered_intent",
+        Mock(side_effect=lambda *_: trace.append("registered")),
+    )
+    monkeypatch.setattr(stage, "_schema_snapshot", measured)
+    monkeypatch.setattr(stage, "_read_schema_revision", Mock(side_effect=revision))
+    monkeypatch.setattr(
+        stage,
+        "_verify_after_measurement",
+        Mock(side_effect=lambda *_: trace.append("redrain")),
+    )
+    monkeypatch.setattr(stage, "_measure_migration_outcome", Mock(side_effect=measure))
+    monkeypatch.setattr(
+        stage, "_retain_phase_original", Mock(side_effect=lambda *_: trace.append("retain"))
+    )
+    monkeypatch.setattr(
+        stage,
+        "_locked_operator",
+        Mock(side_effect=AssertionError("migration must not reacquire its own locks")),
+    )
+    advance_mock = Mock(side_effect=advance)
+    monkeypatch.setattr(stage, "_advance_migration_stage", advance_mock)
+    files = Mock()
+    writer = controller.ReleaseController(files, HASH, SID, "fixture")
+
+    if phase == "closed":
+        assert (
+            writer.record_closed_to_migrating(
+                expected,
+                release,
+                intent=intent,
+                schema_engine=Mock(),
+                approved_digest=intent.approval.sha256,
+            )
+            == receipt
+        )
+        assert trace == [
+            "locked",
+            "approval",
+            "measure",
+            "revision",
+            "measure_exit",
+            "redrain",
+            "before_write",
+            "retain",
+            "advance",
+            "commit",
+        ]
+    else:
+        actual_receipt, actual_outcome = writer.record_migrating_to_verifying(
+            expected,
+            release,
+            intent=intent,
+            schema_engine=Mock(),
+            approved_digest=intent.approval.sha256,
+        )
+        assert (actual_receipt, actual_outcome) == (receipt, outcome)
+        assert trace == [
+            "locked",
+            "approval",
+            "registered",
+            "measure",
+            "outcome",
+            "measure_exit",
+            "redrain",
+            "before_write",
+            "retain",
+            "retain",
+            "advance",
+            "commit",
+        ]
+    assert states == [expected.state]
+    assert advance_mock.call_args.args[0] is connection
+    assert advance_mock.call_args.args[2] == to_state
+    connection.commit.assert_called_once_with()
+    files.lock.assert_not_called()
+
+
+@pytest.mark.parametrize("drift", ["sid", "checkout"])
+def test_migration_registration_rejects_drift_before_any_write(
+    monkeypatch: pytest.MonkeyPatch, drift: str
+) -> None:
+    release = _release()
+    expected = _closed(release)
+    intent = _intent(release, expected)
+    connection = Mock()
+    checkout = (release.code_commit, release.code_tree)
+
+    @contextmanager
+    def locked(*_: object, **__: object) -> Iterator[tuple[Mock, Mock, tuple[str, str]]]:
+        yield connection, Mock(principal=SID), checkout
+
+    @contextmanager
+    def measured(*_: object) -> Iterator[Mock]:
+        yield Mock()
+
+    monkeypatch.setattr(controller.ReleaseController, "_locked_gate", locked)
+    monkeypatch.setattr(stage, "_verify_approval_original", Mock())
+    monkeypatch.setattr(stage, "_schema_snapshot", measured)
+    monkeypatch.setattr(
+        stage, "_read_schema_revision", Mock(return_value=intent.observed_schema_revision)
+    )
+    monkeypatch.setattr(stage, "_verify_after_measurement", Mock())
+    retain = Mock()
+    advance = Mock()
+    monkeypatch.setattr(stage, "_retain_phase_original", retain)
+    monkeypatch.setattr(stage, "_advance_migration_stage", advance)
+    monkeypatch.setattr(
+        controller,
+        "verify_windows_root",
+        Mock(side_effect=ValueError("Windows SID is missing") if drift == "sid" else None),
+    )
+    monkeypatch.setattr(
+        controller,
+        "maintenance_checkout_identity",
+        lambda: (release.code_commit, "0" * 40) if drift == "checkout" else checkout,
+    )
+    writer = controller.ReleaseController(Mock(), HASH, SID, "fixture")
+
+    with pytest.raises(ValueError):
+        writer.record_closed_to_migrating(
+            expected,
+            release,
+            intent=intent,
+            schema_engine=Mock(),
+            approved_digest=intent.approval.sha256,
+        )
+    retain.assert_not_called()
+    advance.assert_not_called()
+    connection.commit.assert_not_called()
+
+
+@pytest.mark.parametrize("phase", ["closed", "verifying"])
+def test_migration_registration_rejects_a_missing_phase_before_locking(
+    monkeypatch: pytest.MonkeyPatch, phase: str
+) -> None:
+    release = _release()
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    expected = _migrating(closed, intent) if phase == "closed" else closed
+    enter = Mock()
+    monkeypatch.setattr(controller.ReleaseController, "_locked_gate", enter)
+    writer = controller.ReleaseController(Mock(), HASH, SID, "fixture")
+    method = (
+        writer.record_closed_to_migrating
+        if phase == "closed"
+        else writer.record_migrating_to_verifying
+    )
+
+    with pytest.raises(ValueError, match="requires"):
+        method(
+            expected,
+            release,
+            intent=intent,
+            schema_engine=Mock(),
+            approved_digest=intent.approval.sha256,
         )
     enter.assert_not_called()

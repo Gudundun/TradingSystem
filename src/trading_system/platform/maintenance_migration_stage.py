@@ -19,7 +19,7 @@ but it does not claim full target-schema equivalence. That comparison remains
 part of the independent VERIFYING/READY work.
 """
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Literal, Self
@@ -563,6 +563,66 @@ def _commit_phase(connection: Connection, receipt: MigrationStageReceipt) -> Non
         raise
 
 
+def _record_closed_to_migrating_locked(
+    connection: Connection,
+    expected: GateSnapshot,
+    intent: MigrationIntent,
+    *,
+    schema_engine: Engine,
+    approved_digest: str,
+    before_write: Callable[[], None] | None = None,
+) -> MigrationStageReceipt:
+    """Register the intent on an already-locked operator connection.
+
+    The caller owns the operator/lifecycle OS locks, the database barrier and
+    the CAS lock on this same connection. This internal entry is reused by the
+    trusted local release controller and is not a standalone write path.
+    """
+    _verify_approval_original(expected, intent, approved_digest)
+    with _schema_snapshot(schema_engine, expected) as measurement:
+        if _read_schema_revision(measurement) != intent.observed_schema_revision:
+            raise ValueError("Actual schema revision does not match the approved CLOSED source")
+    _verify_after_measurement(connection, expected)
+    if before_write is not None:
+        before_write()
+    _retain_phase_original(expected, intent.model_dump(mode="json"), intent.evidence_sha256())
+    receipt = _advance_migration_stage(
+        connection,
+        expected,
+        "MIGRATING",
+        intent.evidence_sha256(),
+        intent=intent,
+    )
+    _commit_phase(connection, receipt)
+    return receipt
+
+
+def _record_migrating_to_verifying_locked(
+    connection: Connection,
+    expected: GateSnapshot,
+    intent: MigrationIntent,
+    *,
+    schema_engine: Engine,
+    approved_digest: str,
+    before_write: Callable[[], None] | None = None,
+) -> tuple[MigrationStageReceipt, MigrationOutcome]:
+    """Measure and register VERIFYING on an already-locked operator connection."""
+    _verify_approval_original(expected, intent, approved_digest)
+    _verify_registered_intent(connection, expected, intent)
+    with _schema_snapshot(schema_engine, expected) as measurement:
+        outcome, inventory = _measure_migration_outcome(measurement, intent)
+    _verify_after_measurement(connection, expected)
+    if before_write is not None:
+        before_write()
+    _retain_phase_original(expected, inventory, outcome.schema_inventory_sha256)
+    _retain_phase_original(expected, outcome.model_dump(mode="json"), outcome.evidence_sha256())
+    receipt = _advance_migration_stage(
+        connection, expected, "VERIFYING", outcome.evidence_sha256(), intent=intent
+    )
+    _commit_phase(connection, receipt)
+    return receipt, outcome
+
+
 def record_closed_to_migrating(
     engine: Engine,
     files: MaintenanceFiles,
@@ -576,25 +636,14 @@ def record_closed_to_migrating(
 ) -> MigrationStageReceipt:
     """Persist the approved migration intent before any external migration work."""
     validated = _validate_intent(expected, intent, release, source_state="CLOSED")
-    receipt: MigrationStageReceipt
     with _locked_operator(engine, files, identity_digest, expected) as connection:
-        _verify_approval_original(expected, validated, approved_digest)
-        with _schema_snapshot(schema_engine, expected) as measurement:
-            if _read_schema_revision(measurement) != validated.observed_schema_revision:
-                raise ValueError("Actual schema revision does not match the approved CLOSED source")
-        _verify_after_measurement(connection, expected)
-        _retain_phase_original(
-            expected, validated.model_dump(mode="json"), validated.evidence_sha256()
-        )
-        receipt = _advance_migration_stage(
+        return _record_closed_to_migrating_locked(
             connection,
             expected,
-            "MIGRATING",
-            validated.evidence_sha256(),
-            intent=validated,
+            validated,
+            schema_engine=schema_engine,
+            approved_digest=approved_digest,
         )
-        _commit_phase(connection, receipt)
-    return receipt
 
 
 def record_migrating_to_verifying(
@@ -610,20 +659,14 @@ def record_migrating_to_verifying(
 ) -> tuple[MigrationStageReceipt, MigrationOutcome]:
     """Measure the actual schema and persist VERIFYING without running the migration."""
     validated = _validate_intent(expected, intent, release, source_state="MIGRATING")
-    receipt: MigrationStageReceipt
     with _locked_operator(engine, files, identity_digest, expected) as connection:
-        _verify_approval_original(expected, validated, approved_digest)
-        _verify_registered_intent(connection, expected, validated)
-        with _schema_snapshot(schema_engine, expected) as measurement:
-            outcome, inventory = _measure_migration_outcome(measurement, validated)
-        _verify_after_measurement(connection, expected)
-        _retain_phase_original(expected, inventory, outcome.schema_inventory_sha256)
-        _retain_phase_original(expected, outcome.model_dump(mode="json"), outcome.evidence_sha256())
-        receipt = _advance_migration_stage(
-            connection, expected, "VERIFYING", outcome.evidence_sha256(), intent=validated
+        return _record_migrating_to_verifying_locked(
+            connection,
+            expected,
+            validated,
+            schema_engine=schema_engine,
+            approved_digest=approved_digest,
         )
-        _commit_phase(connection, receipt)
-    return receipt, outcome
 
 
 def observe_migration_stage(

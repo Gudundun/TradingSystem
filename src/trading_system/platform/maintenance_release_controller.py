@@ -8,10 +8,11 @@ from hashlib import sha256
 from pathlib import Path
 from typing import cast
 
-from sqlalchemy import URL, Connection, create_engine, text
+from sqlalchemy import URL, Connection, Engine, create_engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 
+from trading_system.platform import maintenance_migration_stage as migration_stage
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
 from trading_system.platform.maintenance_close import (
@@ -209,6 +210,66 @@ class ReleaseController:
         if maintenance_checkout_identity() != checkout:
             raise ValueError("Actual maintenance checkout changed before release write")
         connection.execute(text("SET LOCAL synchronous_commit = on"))
+
+    def record_closed_to_migrating(
+        self,
+        expected: GateSnapshot,
+        release: ReleaseManifest,
+        *,
+        intent: migration_stage.MigrationIntent,
+        schema_engine: Engine,
+        approved_digest: str,
+    ) -> migration_stage.MigrationStageReceipt:
+        """Register the approved migration intent through the trusted operator path.
+
+        ``schema_engine`` must be the existing provision identity's independent
+        NullPool engine; it is used only for the read-only repeatable-read
+        measurement. ``approved_digest`` must come from the controlled launcher,
+        not from the migration intent itself.
+        """
+        validated = migration_stage._validate_intent(
+            expected, intent, release, source_state="CLOSED"
+        )
+        with self._locked_gate(expected, release, state="CLOSED") as (
+            connection,
+            actor,
+            checkout,
+        ):
+            return migration_stage._record_closed_to_migrating_locked(
+                connection,
+                expected,
+                validated,
+                schema_engine=schema_engine,
+                approved_digest=approved_digest,
+                before_write=lambda: self._before_write(connection, actor, checkout),
+            )
+
+    def record_migrating_to_verifying(
+        self,
+        expected: GateSnapshot,
+        release: ReleaseManifest,
+        *,
+        intent: migration_stage.MigrationIntent,
+        schema_engine: Engine,
+        approved_digest: str,
+    ) -> tuple[migration_stage.MigrationStageReceipt, migration_stage.MigrationOutcome]:
+        """Measure and register VERIFYING through the trusted operator path."""
+        validated = migration_stage._validate_intent(
+            expected, intent, release, source_state="MIGRATING"
+        )
+        with self._locked_gate(expected, release, state="MIGRATING") as (
+            connection,
+            actor,
+            checkout,
+        ):
+            return migration_stage._record_migrating_to_verifying_locked(
+                connection,
+                expected,
+                validated,
+                schema_engine=schema_engine,
+                approved_digest=approved_digest,
+                before_write=lambda: self._before_write(connection, actor, checkout),
+            )
 
     def record_ready(
         self,
