@@ -2213,6 +2213,7 @@ def collect_personal_source_documents(
     connection.execute("SET LOCAL IntervalStyle = 'postgres'")
     connection.execute("SET LOCAL extra_float_digits = 3")
     connection.execute("SET LOCAL bytea_output = 'hex'")
+    connection.execute("SET LOCAL client_encoding = 'UTF8'")
     try:
         schema = schema_inventory(connection, t18p_tls_overlay=True)
         content = content_inventory(connection)

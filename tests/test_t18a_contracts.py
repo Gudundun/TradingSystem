@@ -1176,12 +1176,13 @@ def test_personal_source_documents_share_one_verified_snapshot(
     )
     assert connection.statements.index("SELECT version_num FROM public.alembic_version") > set_local
     assert connection.row_security == "off"
-    assert connection.statements[-6:-1] == [
+    assert connection.statements[-7:-1] == [
         "SET LOCAL TIME ZONE 'UTC'",
         "SET LOCAL DateStyle = 'ISO, YMD'",
         "SET LOCAL IntervalStyle = 'postgres'",
         "SET LOCAL extra_float_digits = 3",
         "SET LOCAL bytea_output = 'hex'",
+        "SET LOCAL client_encoding = 'UTF8'",
     ]
 
 
