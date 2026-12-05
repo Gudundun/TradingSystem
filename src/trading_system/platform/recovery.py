@@ -1948,7 +1948,9 @@ def _normalize_database_acl(value: Any) -> str | None:
     return "{" + ",".join(entries) + "}"
 
 
-def permission_inventory(connection: Any) -> dict[str, Any]:
+def permission_inventory(
+    connection: Any, *, normalize_legacy_database_acl: bool = True
+) -> dict[str, Any]:
     database = _table_rows(
         connection,
         """
@@ -1999,8 +2001,9 @@ def permission_inventory(connection: Any) -> dict[str, Any]:
         ORDER BY n.nspname NULLS FIRST, d.defaclobjtype
         """,
     )
-    for row in database:
-        row["acl"] = _normalize_database_acl(row.get("acl"))
+    if normalize_legacy_database_acl:
+        for row in database:
+            row["acl"] = _normalize_database_acl(row.get("acl"))
     return {
         "database": database,
         "schemas": schemas,
@@ -2133,6 +2136,26 @@ def _verify_personal_source_revision(
         raise EnvironmentError("personal source revision differs from the designated revision")
 
 
+def _require_supported_personal_source_objects(connection: psycopg.Connection[Any]) -> None:
+    row = connection.execute("""
+        SELECT EXISTS (
+            SELECT 1 FROM pg_catalog.pg_class AS relation
+            JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+            WHERE namespace.nspname NOT IN ('pg_catalog', 'information_schema')
+              AND namespace.nspname NOT LIKE 'pg_toast%'
+              AND namespace.nspname NOT LIKE 'pg_temp%'
+              AND (relation.relkind IN ('m', 'f')
+                   OR relation.relrowsecurity OR relation.relforcerowsecurity
+                   OR EXISTS (SELECT 1 FROM pg_catalog.pg_policy
+                              WHERE polrelid = relation.oid)
+                   OR EXISTS (SELECT 1 FROM pg_catalog.pg_attribute
+                              WHERE attrelid = relation.oid AND attacl IS NOT NULL))
+        )
+    """).fetchone()
+    if row is None or row[0] is not False:
+        raise ContractError("personal source contains unsupported data relations or permissions")
+
+
 def collect_personal_source_documents(
     connection: psycopg.Connection[Any],
     *,
@@ -2140,7 +2163,7 @@ def collect_personal_source_documents(
     expected_database_oid: int,
     expected_revision: str,
 ) -> PersonalSourceDocuments:
-    """Collect the four personal v2 source documents without writing anything.
+    """Collect the four personal v2 source documents from the closed boundary.
 
     The caller owns, authenticates and closes ``connection``; this function
     never creates a connection, begins or commits a transaction, or writes a
@@ -2148,6 +2171,9 @@ def collect_personal_source_documents(
     transaction.  The endpoint, database and one supported Alembic revision
     must match the dedicated personal source, while the login identity is the
     caller's independently designated role.
+
+    The caller holds the CLOSED coordination barrier. A database snapshot
+    alone does not freeze sequences.
 
     ``row_security=off`` is fixed inside that transaction and verified.  Any
     PostgreSQL error that can hide rows then aborts collection instead of
@@ -2181,11 +2207,17 @@ def collect_personal_source_documents(
     if _personal_source_row_security(connection) != "off":
         raise IntegrityFailure("personal source row_security=off is not effective")
     _verify_personal_source_revision(connection, expected_revision)
+    _require_supported_personal_source_objects(connection)
+    connection.execute("SET LOCAL TIME ZONE 'UTC'")
+    connection.execute("SET LOCAL DateStyle = 'ISO, YMD'")
+    connection.execute("SET LOCAL IntervalStyle = 'postgres'")
+    connection.execute("SET LOCAL extra_float_digits = 3")
+    connection.execute("SET LOCAL bytea_output = 'hex'")
     try:
         schema = schema_inventory(connection, t18p_tls_overlay=True)
         content = content_inventory(connection)
         sequences = sequence_inventory(connection)
-        permissions = permission_inventory(connection)
+        permissions = permission_inventory(connection, normalize_legacy_database_acl=False)
     except psycopg.Error as exc:
         raise IntegrityFailure("personal source inventory is incomplete") from exc
     if _personal_source_row_security(connection) != "off":

@@ -1038,6 +1038,7 @@ class _PersonalSourceConnection:
         isolation: str = "repeatable read",
         revisions: tuple[str, ...] = ("0025_learning_review",),
         apply_row_security: bool = True,
+        unsupported_objects: bool = False,
     ) -> None:
         self.autocommit = autocommit
         self.info = SimpleNamespace(transaction_status=status)
@@ -1051,6 +1052,7 @@ class _PersonalSourceConnection:
         self.isolation = isolation
         self.revisions = revisions
         self.apply_row_security = apply_row_security
+        self.unsupported_objects = unsupported_objects
         self.row_security = "on"
         self.statements: list[str] = []
 
@@ -1083,6 +1085,13 @@ class _PersonalSourceConnection:
         if "FROM public.alembic_version" in statement_text:
             assert self.row_security == "off"
             return _ClosureRows([(revision,) for revision in self.revisions])
+        if "pg_catalog.pg_class AS relation" in statement_text:
+            assert "relation.relkind IN ('m', 'f')" in statement_text
+            assert "pg_catalog.pg_policy" in statement_text
+            assert "attacl IS NOT NULL" in statement_text
+            return _ClosureRows([(self.unsupported_objects,)])
+        if statement_text.startswith("SET LOCAL "):
+            return _ClosureRows()
         raise AssertionError(f"unexpected personal source SQL: {statement_text}")
 
 
@@ -1155,7 +1164,8 @@ def test_personal_source_documents_share_one_verified_snapshot(
     assert [name for name, _, _ in calls] == ["schema", "content", "sequences", "permissions"]
     assert all(shared is connection for _, shared, _ in calls)
     assert calls[0][2] == {"t18p_tls_overlay": True}
-    assert all(kwargs == {} for _, _, kwargs in calls[1:])
+    assert all(kwargs == {} for _, _, kwargs in calls[1:3])
+    assert calls[3][2] == {"normalize_legacy_database_acl": False}
     assert connection.statements[0].startswith(
         "SELECT pg_catalog.current_setting('transaction_read_only')"
     )
@@ -1166,6 +1176,43 @@ def test_personal_source_documents_share_one_verified_snapshot(
     )
     assert connection.statements.index("SELECT version_num FROM public.alembic_version") > set_local
     assert connection.row_security == "off"
+    assert connection.statements[-6:-1] == [
+        "SET LOCAL TIME ZONE 'UTC'",
+        "SET LOCAL DateStyle = 'ISO, YMD'",
+        "SET LOCAL IntervalStyle = 'postgres'",
+        "SET LOCAL extra_float_digits = 3",
+        "SET LOCAL bytea_output = 'hex'",
+    ]
+
+
+def test_personal_source_documents_reject_unsupported_objects_before_inventory(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, calls)
+
+    with pytest.raises(ContractError, match="unsupported data relations or permissions"):
+        _collect_personal(_PersonalSourceConnection(unsupported_objects=True))
+
+    assert calls == []
+
+
+def test_personal_permission_inventory_preserves_database_acl(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    raw_acl = "{t18a_backup=c/ts_test,ts_test=CTc/ts_test}"
+
+    def table_rows(_: object, query: str) -> list[dict[str, Any]]:
+        return [{"acl": raw_acl}] if "FROM pg_database" in query else []
+
+    monkeypatch.setattr(recovery_module, "_table_rows", table_rows)
+    exact = recovery_module.permission_inventory(object(), normalize_legacy_database_acl=False)
+    assert exact["database"] == [{"acl": raw_acl}]
+    assert recovery_module.permission_inventory(object())["database"] == [
+        {"acl": "{ts_test=CTc/ts_test}"}
+    ]
 
 
 @pytest.mark.parametrize(
