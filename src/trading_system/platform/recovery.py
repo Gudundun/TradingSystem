@@ -131,20 +131,19 @@ T18P_TLS_EXTENSION = "sslinfo"
 T18P_TLS_EXTENSION_VERSION = "1.2"
 # PostgreSQL 18 ships sslinfo 1.2 (share/extension/sslinfo--1.2.sql); a bare
 # CREATE EXTENSION sslinfo installs exactly these native routines.
-T18P_TLS_ROUTINES = frozenset(
-    {
-        ("ssl_client_serial", ""),
-        ("ssl_is_used", ""),
-        ("ssl_version", ""),
-        ("ssl_cipher", ""),
-        ("ssl_client_cert_present", ""),
-        ("ssl_client_dn_field", "text"),
-        ("ssl_issuer_field", "text"),
-        ("ssl_client_dn", ""),
-        ("ssl_issuer_dn", ""),
-        ("ssl_extension_info", "OUT name text, OUT value text, OUT critical boolean"),
-    }
-)
+_T18P_TLS_RESULTS = {
+    ("ssl_client_serial", ""): "numeric",
+    ("ssl_is_used", ""): "boolean",
+    ("ssl_version", ""): "text",
+    ("ssl_cipher", ""): "text",
+    ("ssl_client_cert_present", ""): "boolean",
+    ("ssl_client_dn_field", "text"): "text",
+    ("ssl_issuer_field", "text"): "text",
+    ("ssl_client_dn", ""): "text",
+    ("ssl_issuer_dn", ""): "text",
+    ("ssl_extension_info", "OUT name text, OUT value text, OUT critical boolean"): "SETOF record",
+}
+_T18P_TLS_ROUTINES = frozenset(_T18P_TLS_RESULTS)
 _T18P_TLS_SCHEMA_ACL = frozenset(
     {
         (ADMIN_ROLE, "USAGE", False),
@@ -1613,6 +1612,24 @@ def _check_t18p_tls_overlay(connection: Any) -> dict[str, Any]:
     if actual_schema_acl != _T18P_TLS_SCHEMA_ACL:
         raise ContractError("t18p_tls schema ACL is not the approved set")
 
+    effective_access = _table_rows(
+        connection,
+        """
+        SELECT gate.rolcanlogin, count(candidate.oid) = 4 AND count(*) FILTER (
+            WHERE has_schema_privilege(candidate.oid, n.oid, 'USAGE, CREATE')
+               OR pg_has_role(candidate.oid, gate.oid, 'MEMBER')
+        ) = 0 AS restricted
+        FROM pg_namespace n
+        CROSS JOIN pg_roles gate
+        LEFT JOIN pg_roles candidate
+          ON candidate.rolname IN ('ts_test', 't18p_session', 't18p_observer', 't18p_operator')
+        WHERE n.nspname = 't18p_tls' AND gate.rolname = 't18p_gate_owner'
+        GROUP BY gate.rolcanlogin
+        """,
+    )
+    if effective_access != [{"rolcanlogin": False, "restricted": True}]:
+        raise ContractError("t18p_tls effective access is not restricted to the approved roles")
+
     extensions = _table_rows(
         connection,
         """
@@ -1639,7 +1656,12 @@ def _check_t18p_tls_overlay(connection: Any) -> dict[str, Any]:
                pg_get_function_identity_arguments(p.oid) AS arguments,
                n.nspname AS schema, pg_get_userbyid(p.proowner) AS owner,
                l.lanname AS language, p.prosecdef AS security_definer,
-               p.probin AS module, p.prosrc AS symbol
+               p.probin AS module, p.prosrc AS symbol,
+               pg_get_function_result(p.oid) AS result,
+               (p.prokind = 'f' AND p.proisstrict AND p.provolatile = 'v'
+                    AND p.proparallel = 'r' AND NOT p.proleakproof
+                    AND p.proconfig IS NULL AND p.pronargdefaults = 0
+                    AND p.provariadic = 0 AND p.prosupport = 0) AS approved_execution
         FROM pg_depend d
         JOIN pg_extension e ON e.oid = d.refobjid
         LEFT JOIN pg_proc p ON d.classid = 'pg_proc'::regclass AND p.oid = d.objid
@@ -1664,8 +1686,15 @@ def _check_t18p_tls_overlay(connection: Any) -> dict[str, Any]:
             raise ContractError("sslinfo extension member is not the native module")
         if member["symbol"] != member["name"]:
             raise ContractError("sslinfo extension member symbol is not native")
-        member_routines.add((str(member["name"]), str(member["arguments"])))
-    if member_routines != T18P_TLS_ROUTINES:
+        key = (str(member["name"]), str(member["arguments"]))
+        if key not in _T18P_TLS_ROUTINES:
+            raise ContractError("sslinfo extension members are not the approved natives")
+        if member["approved_execution"] is not True or member["result"] != _T18P_TLS_RESULTS[key]:
+            raise ContractError(
+                "sslinfo routine execution attributes do not match the approved asset"
+            )
+        member_routines.add(key)
+    if member_routines != _T18P_TLS_ROUTINES:
         raise ContractError("sslinfo extension members are not the approved natives")
 
     routines = _table_rows(
@@ -1678,7 +1707,7 @@ def _check_t18p_tls_overlay(connection: Any) -> dict[str, Any]:
         """,
     )
     routine_keys = {(str(row["name"]), str(row["arguments"])) for row in routines}
-    if routine_keys != T18P_TLS_ROUTINES:
+    if routine_keys != _T18P_TLS_ROUTINES:
         raise ContractError("t18p_tls contains an unknown routine")
 
     routine_acl = _table_rows(
@@ -1700,7 +1729,7 @@ def _check_t18p_tls_overlay(connection: Any) -> dict[str, Any]:
         actual_routine_acl.setdefault(key, set()).add(
             (str(entry["grantee"]), str(entry["privilege"]), bool(entry["grantable"]))
         )
-    if actual_routine_acl != {key: set(_T18P_TLS_ROUTINE_ACL) for key in T18P_TLS_ROUTINES}:
+    if actual_routine_acl != {key: set(_T18P_TLS_ROUTINE_ACL) for key in _T18P_TLS_ROUTINES}:
         raise ContractError("sslinfo routine ACL is not the approved default")
 
     others = _table_rows(

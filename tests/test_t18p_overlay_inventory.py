@@ -62,6 +62,7 @@ class _Catalog:
     types: list[tuple[Any, ...]] = field(default_factory=list)
     tls_schema: list[tuple[Any, ...]] = field(default_factory=list)
     tls_schema_acl: list[tuple[Any, ...]] = field(default_factory=list)
+    tls_effective_access: list[tuple[Any, ...]] = field(default_factory=list)
     tls_extension: list[tuple[Any, ...]] = field(default_factory=list)
     tls_members: list[tuple[Any, ...]] = field(default_factory=list)
     tls_routines: list[tuple[Any, ...]] = field(default_factory=list)
@@ -167,6 +168,7 @@ def _routes(catalog: _Catalog) -> list[tuple[str, tuple[str, ...], list[tuple[An
             ("grantee", "privilege", "grantable"),
             catalog.tls_schema_acl,
         ),
+        ("SELECT gate.rolcanlogin", ("rolcanlogin", "restricted"), catalog.tls_effective_access),
         (
             "SELECT e.extversion AS version",
             ("version", "owner", "schema"),
@@ -184,6 +186,8 @@ def _routes(catalog: _Catalog) -> list[tuple[str, tuple[str, ...], list[tuple[An
                 "security_definer",
                 "module",
                 "symbol",
+                "result",
+                "approved_execution",
             ),
             catalog.tls_members,
         ),
@@ -202,7 +206,23 @@ def _routes(catalog: _Catalog) -> list[tuple[str, tuple[str, ...], list[tuple[An
 
 
 def _installed_catalog() -> _Catalog:
-    routines = sorted(recovery.T18P_TLS_ROUTINES)
+    signatures = [
+        ("ssl_cipher", "", "text"),
+        ("ssl_client_cert_present", "", "boolean"),
+        ("ssl_client_dn", "", "text"),
+        ("ssl_client_dn_field", "text", "text"),
+        ("ssl_client_serial", "", "numeric"),
+        (
+            "ssl_extension_info",
+            "OUT name text, OUT value text, OUT critical boolean",
+            "SETOF record",
+        ),
+        ("ssl_is_used", "", "boolean"),
+        ("ssl_issuer_dn", "", "text"),
+        ("ssl_issuer_field", "text", "text"),
+        ("ssl_version", "", "text"),
+    ]
+    routines = [(name, arguments) for name, arguments, _ in signatures]
     return _Catalog(
         user_schemas=("platform", "public", TLS),
         schema_rows=[
@@ -233,7 +253,8 @@ def _installed_catalog() -> _Catalog:
             (ADMIN_ROLE, "USAGE", False),
             (GATE_OWNER, "USAGE", False),
         ],
-        tls_extension=[(recovery.T18P_TLS_EXTENSION_VERSION, ADMIN_ROLE, TLS)],
+        tls_effective_access=[(False, True)],
+        tls_extension=[("1.2", ADMIN_ROLE, TLS)],
         tls_members=[
             (
                 "pg_proc",
@@ -245,8 +266,10 @@ def _installed_catalog() -> _Catalog:
                 False,
                 "$libdir/sslinfo",
                 name,
+                result,
+                True,
             )
-            for name, arguments in routines
+            for name, arguments, result in signatures
         ],
         tls_routines=[(name, arguments) for name, arguments in routines],
         tls_routine_acl=[
@@ -294,7 +317,7 @@ def test_opt_in_accepts_the_exact_installed_sslinfo_overlay() -> None:
         {"name": "sslinfo", "version": "1.2", "owner": ADMIN_ROLE, "schema": TLS}
     ]
     assert {(row["name"], row["arguments"]) for row in result["routines"]} == (
-        recovery.T18P_TLS_ROUTINES
+        {(name, args) for name, args in _installed_catalog().tls_routines}
     )
     assert result["relations"] == []
     assert result["types"] == []
@@ -329,6 +352,14 @@ def _schema_acl_missing(catalog: _Catalog) -> _Catalog:
         catalog,
         tls_schema_acl=[row for row in catalog.tls_schema_acl if row[0] != GATE_OWNER],
     )
+
+
+def _inherited_schema_access(catalog: _Catalog) -> _Catalog:
+    return replace(catalog, tls_effective_access=[(False, False)])
+
+
+def _gate_owner_login(catalog: _Catalog) -> _Catalog:
+    return replace(catalog, tls_effective_access=[(True, True)])
 
 
 def _extension_missing(catalog: _Catalog) -> _Catalog:
@@ -368,6 +399,8 @@ def _member_extra(catalog: _Catalog) -> _Catalog:
                 False,
                 "$libdir/sslinfo",
                 "ssl_extra",
+                "text",
+                True,
             ),
         ],
     )
@@ -376,7 +409,7 @@ def _member_extra(catalog: _Catalog) -> _Catalog:
 def _member_not_routine(catalog: _Catalog) -> _Catalog:
     return replace(
         catalog,
-        tls_members=[("pg_class", None, None, TLS, ADMIN_ROLE, None, None, None, None)],
+        tls_members=[("pg_class", None, None, TLS, ADMIN_ROLE, None, None, None, None, None, None)],
     )
 
 
@@ -412,7 +445,19 @@ def _member_module(catalog: _Catalog) -> _Catalog:
 
 def _member_symbol(catalog: _Catalog) -> _Catalog:
     members = list(catalog.tls_members)
-    members[0] = (*members[0][:8], "other_symbol")
+    members[0] = (*members[0][:8], "other_symbol", *members[0][9:])
+    return replace(catalog, tls_members=members)
+
+
+def _member_execution_drift(catalog: _Catalog) -> _Catalog:
+    members = list(catalog.tls_members)
+    members[0] = (*members[0][:-1], False)
+    return replace(catalog, tls_members=members)
+
+
+def _member_result_drift(catalog: _Catalog) -> _Catalog:
+    members = list(catalog.tls_members)
+    members[0] = (*members[0][:-2], "bytea", members[0][-1])
     return replace(catalog, tls_members=members)
 
 
@@ -445,6 +490,8 @@ def _unknown_type(catalog: _Catalog) -> _Catalog:
         (_schema_missing, "missing or duplicated"),
         (_schema_acl_extra, "schema ACL"),
         (_schema_acl_missing, "schema ACL"),
+        (_inherited_schema_access, "effective access"),
+        (_gate_owner_login, "effective access"),
         (_extension_missing, "extension is missing"),
         (_extension_namespace, "not installed in t18p_tls"),
         (_extension_owner, "extension owner"),
@@ -457,6 +504,8 @@ def _unknown_type(catalog: _Catalog) -> _Catalog:
         (_member_security_definer, "not a native C routine"),
         (_member_module, "native module"),
         (_member_symbol, "symbol is not native"),
+        (_member_execution_drift, "execution attributes"),
+        (_member_result_drift, "execution attributes"),
         (_routine_extra, "unknown routine"),
         (_routine_acl_extra, "routine ACL"),
         (_unknown_relation, "unknown object"),
