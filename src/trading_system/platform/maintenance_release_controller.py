@@ -66,6 +66,13 @@ def _measurement_password(value: object) -> str:
 
 def _tls_engine(role: str, password: str, tls: ReleaseCredentials) -> Engine:
     """Build one connection that reuses the held TLS credential set and exact TEST endpoint."""
+    # Override libpq environment defaults before SQLAlchemy initializes the connection.
+    options = "-c search_path=pg_catalog"
+    if role == SCHEMA_ROLE:
+        options += (
+            " -c default_transaction_read_only=on"
+            r" -c default_transaction_isolation=repeatable\ read"
+        )
     return create_engine(
         URL.create(
             "postgresql+psycopg",
@@ -81,9 +88,11 @@ def _tls_engine(role: str, password: str, tls: ReleaseCredentials) -> Engine:
             "sslrootcert": str(tls.ca_file),
             "sslcert": str(tls.certificate_file),
             "sslkey": str(tls.private_key_file),
+            "sslcertmode": "require",
             "gssencmode": "disable",
             "channel_binding": "require",
             "connect_timeout": _CONNECT_TIMEOUT_SECONDS,
+            "options": options,
         },
         poolclass=NullPool,
         hide_parameters=True,

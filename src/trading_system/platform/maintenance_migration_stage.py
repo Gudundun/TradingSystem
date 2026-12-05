@@ -317,7 +317,9 @@ def _schema_snapshot(engine: Engine, expected: GateSnapshot) -> Iterator[Connect
                 SELECT current_user, session_user, current_database(),
                        inet_server_addr()::text, inet_server_port(),
                        (SELECT oid::bigint FROM pg_catalog.pg_database
-                        WHERE datname=current_database())
+                        WHERE datname=current_database()),
+                       current_setting('transaction_isolation'),
+                       current_setting('transaction_read_only')
             """)
         ).one()
         resource = expected.resource
@@ -328,6 +330,8 @@ def _schema_snapshot(engine: Engine, expected: GateSnapshot) -> Iterator[Connect
             resource.cluster.host + "/32",
             resource.cluster.port,
             resource.database.oid,
+            "repeatable read",
+            "on",
         ):
             raise ValueError("Schema measurement provision identity or physical endpoint mismatch")
         verify_maintenance_cluster(connection, resource.cluster)

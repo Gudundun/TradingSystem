@@ -200,6 +200,7 @@ def test_ready_writer_keeps_all_checks_and_commit_on_the_controlled_path(
     else:
         assert connect.call_args.kwargs["connect_args"]["sslmode"] == "verify-full"
         assert connect.call_args.kwargs["connect_args"]["hostaddr"] == TEST_HOST
+        assert connect.call_args.kwargs["connect_args"]["options"] == "-c search_path=pg_catalog"
         barrier.assert_called_once_with(connection, resource.incarnation)
         drain.assert_called_once_with(
             connection, expected, writer_logins_restored=operation == "consume"
@@ -601,9 +602,14 @@ def test_migration_schema_engine_uses_the_fixed_bootstrap_endpoint_and_held_tls(
         "sslrootcert": str(tls.ca_file),
         "sslcert": str(tls.certificate_file),
         "sslkey": str(tls.private_key_file),
+        "sslcertmode": "require",
         "gssencmode": "disable",
         "channel_binding": "require",
         "connect_timeout": 5,
+        "options": (
+            "-c search_path=pg_catalog -c default_transaction_read_only=on"
+            r" -c default_transaction_isolation=repeatable\ read"
+        ),
     }
     assert connect.call_args.kwargs["poolclass"] is NullPool
     assert connect.call_args.kwargs["hide_parameters"] is True
