@@ -1481,7 +1481,7 @@ def test_personal_recovery_set_rejects_absent_coordination_evidence(tmp_path: Pa
 def test_personal_recovery_set_rejects_tampered_coordination_bytes(tmp_path: Path) -> None:
     set_path, manifest = _personal_set(tmp_path)
     path = set_path / "coordination.json"
-    path.write_bytes(b"{}")
+    path.write_bytes(b'{"nested":' + b"[" * 3000 + b"0" + b"]" * 3000 + b"}")
 
     with pytest.raises(IntegrityFailure, match="coordination evidence digest"):
         _read_personal_set(set_path, manifest)

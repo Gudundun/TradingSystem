@@ -1120,7 +1120,15 @@ def load_personal_coordination(path: Path, *, expected_sha256: str) -> PersonalC
     """
     if re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None:
         raise ContractError("expected coordination digest is invalid")
-    raw, _ = _json_document_bytes(path)
+    if path.is_symlink() or not path.is_file():
+        raise ContractError("coordination evidence must be a regular file")
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_DOCUMENT_BYTES + 1)
+    except OSError as exc:
+        raise ContractError("coordination evidence cannot be read") from exc
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        raise ContractError("coordination evidence is too large")
     if hashlib.sha256(raw).hexdigest() != expected_sha256:
         raise IntegrityFailure("coordination evidence digest mismatch")
     try:
@@ -1130,6 +1138,7 @@ def load_personal_coordination(path: Path, *, expected_sha256: str) -> PersonalC
             f"coordination evidence does not match the {PERSONAL_COORDINATION_VERSION} contract"
         ) from exc
     canonical = canonical_bytes(evidence.model_dump(mode="json"))
+    # Comparing against the typed serialization also rejects duplicate JSON keys.
     if raw not in (canonical, canonical + b"\n"):
         raise IntegrityFailure("coordination evidence is not canonical")
     return evidence
