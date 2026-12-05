@@ -59,6 +59,11 @@ from trading_system.platform.maintenance_observer import Event, _observer_snapsh
 from trading_system.platform.maintenance_overlay_install import _read_provision
 from trading_system.platform.maintenance_physical import verify_maintenance_cluster
 from trading_system.platform.maintenance_release_checkout import maintenance_checkout_identity
+from trading_system.platform.maintenance_release_transport import (
+    TEST_DATABASE,
+    TEST_HOST,
+    TEST_PORT,
+)
 from trading_system.platform.maintenance_session import _event_hash, read_gate
 from trading_system.platform.release_manifest import (
     MigrationEntry,
@@ -715,7 +720,7 @@ class FixedMigrationReceipt(MaintenanceValue):
     migration_asset_sha256: Hash
     provision_identity: Literal["ts_bootstrap_admin"]
     migration_role: Literal["ts_test"]
-    applied_at: Timestamp
+    executed_at_in_transaction: Timestamp
 
 
 def _fixed_scheduler_entry(chain: tuple[MigrationEntry, ...]) -> MigrationEntry:
@@ -831,6 +836,13 @@ def _apply_fixed_scheduler_migration_locked(
         raise ValueError("Fixed SQL unit only supports 0025_learning_review -> 0026_scheduler")
     if expected.resource.database.app_role != _MIGRATION_ROLE:
         raise ValueError("Fixed SQL unit requires the admitted ts_test app role")
+    resource = expected.resource
+    if (resource.database.name, resource.cluster.host, resource.cluster.port) != (
+        TEST_DATABASE,
+        TEST_HOST,
+        TEST_PORT,
+    ):
+        raise ValueError("Fixed SQL unit requires the exact dedicated TEST endpoint")
     entry = _fixed_scheduler_entry(validated.migration_chain)
     if maintenance_checkout_identity() != (release.code_commit, release.code_tree):
         raise ValueError("Actual maintenance checkout differs from the approved release")
@@ -855,7 +867,7 @@ def _apply_fixed_scheduler_migration_locked(
     _restore_local_provision_role(connection)
     if _read_schema_revision(connection) != FIXED_TO_REVISION:
         raise ValueError("Actual schema revision is not the fixed 0026 target")
-    applied_at = connection.scalar(text("SELECT clock_timestamp()"))
+    executed_at = connection.scalar(text("SELECT clock_timestamp()"))
     return FixedMigrationReceipt(
         operation_id=validated.operation_id,
         from_revision=FIXED_FROM_REVISION,
@@ -863,5 +875,5 @@ def _apply_fixed_scheduler_migration_locked(
         migration_asset_sha256=entry.source_sha256,
         provision_identity=_PROVISION_ROLE,
         migration_role=_MIGRATION_ROLE,
-        applied_at=applied_at,
+        executed_at_in_transaction=executed_at,
     )

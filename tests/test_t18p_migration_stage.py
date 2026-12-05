@@ -920,6 +920,8 @@ def _fixed_release(
     observed: str = "0025_learning_review",
     target: str = "0026_scheduler",
     app_role: str = "ts_test",
+    database_name: str = "ai_investment_test",
+    port: int = 63371,
 ) -> ReleaseManifest:
     root = Path(__file__).resolve().parents[1]
     prior = sha256((root / "migrations/versions/0025_learning_review.py").read_bytes()).hexdigest()
@@ -932,6 +934,8 @@ def _fixed_release(
         MigrationEntry(revision=target, parent=observed, source_sha256=asset),
     )
     data["config_profile"]["resource"]["database"]["app_role"] = app_role
+    data["config_profile"]["resource"]["database"]["name"] = database_name
+    data["config_profile"]["resource"]["cluster"]["port"] = port
     refresh_synthetic_evidence(data)
     return seal_release(ReleaseContents.model_validate(data))
 
@@ -1014,7 +1018,7 @@ def test_fixed_scheduler_unit_runs_official_asset_without_committing(
     assert receipt.migration_asset_sha256 == sha256(_fixed_source()).hexdigest()
     assert receipt.provision_identity == "ts_bootstrap_admin"
     assert receipt.migration_role == "ts_test"
-    assert receipt.applied_at == NOW
+    assert receipt.executed_at_in_transaction == NOW
     assert trace == [
         "provision",
         "approval",
@@ -1241,6 +1245,33 @@ def test_fixed_scheduler_unit_requires_the_admitted_ts_test_app_role() -> None:
     before_write.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "database_name,port", [("other_test", 63371), ("ai_investment_test", 63372)]
+)
+def test_fixed_scheduler_unit_rejects_an_unapproved_endpoint(
+    monkeypatch: pytest.MonkeyPatch, database_name: str, port: int
+) -> None:
+    release = _fixed_release(database_name=database_name, port=port)
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    connection = Mock()
+    read_asset = Mock()
+    monkeypatch.setattr(stage, "_read_fixed_asset", read_asset)
+
+    with pytest.raises(ValueError, match="exact dedicated TEST endpoint"):
+        stage._apply_fixed_scheduler_migration_locked(
+            connection,
+            _migrating(closed, intent),
+            intent,
+            release,
+            approved_digest=intent.approval.sha256,
+            before_write=Mock(),
+        )
+
+    read_asset.assert_not_called()
+    assert not connection.mock_calls
+
+
 def test_fixed_scheduler_entry_requires_the_exact_parent_and_one_entry() -> None:
     entry = MigrationEntry(
         revision="0026_scheduler", parent="0025_learning_review", source_sha256="a" * 64
@@ -1343,7 +1374,7 @@ def test_fixed_receipt_rejects_another_revision_shape() -> None:
             migration_asset_sha256=HASH,
             provision_identity="ts_bootstrap_admin",
             migration_role="ts_test",
-            applied_at=NOW,
+            executed_at_in_transaction=NOW,
         )
 
 
