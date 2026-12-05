@@ -267,6 +267,97 @@ def test_locked_maintenance_cas_checks_byte_limit_before_writing(tmp_path: Path)
     assert not (set_path / "cas").exists()
 
 
+def test_locked_maintenance_cas_rejects_growth_without_exceeding_byte_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    root, identity, objects = _maintenance_cas_source(tmp_path)
+    set_path = tmp_path / "set"
+    set_path.mkdir()
+    total = sum(item.size for item in objects)
+    original = recovery_module._copy_cas
+
+    def grow_then_copy(
+        source_root: Path, destination: Path, copied: list[CASObject], *, bound_member_size: bool
+    ) -> str:
+        with (root / copied[0].key).open("ab") as stream:
+            stream.write(b"x" * (total + 1))
+        return original(source_root, destination, copied, bound_member_size=bound_member_size)
+
+    monkeypatch.setattr(recovery_module, "_copy_cas", grow_then_copy)
+    with pytest.raises(IntegrityFailure, match="grew beyond its inventoried size"):
+        collect_locked_maintenance_cas(identity, set_path, byte_limit=total)
+
+    files = [path for path in (set_path / "cas").rglob("*") if path.is_file()]
+    assert files
+    assert sum(path.stat().st_size for path in files) <= total
+
+
+def test_locked_maintenance_cas_rejects_alias_of_source_ancestor(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    _root, identity, _objects = _maintenance_cas_source(tmp_path)
+    alias = tmp_path / "alias"
+    staging = alias / "set"
+    staging.mkdir(parents=True)
+    original = recovery_module._directory_file_identity
+
+    def file_identity(path: Path) -> str:
+        return identity.file_identity if path == alias else original(path)
+
+    monkeypatch.setattr(recovery_module, "_directory_file_identity", file_identity)
+    with pytest.raises(PathError, match="physically overlap"):
+        collect_locked_maintenance_cas(identity, staging, byte_limit=1_000_000)
+
+    assert not (staging / "cas").exists()
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows extended paths")
+def test_locked_maintenance_cas_rejects_extended_path_inside_source(tmp_path: Path) -> None:
+    root, identity, _objects = _maintenance_cas_source(tmp_path)
+    staging = root / "set"
+    staging.mkdir()
+    extended = Path("\\\\?\\" + str(staging))
+
+    with pytest.raises(PathError, match="overlap"):
+        collect_locked_maintenance_cas(identity, extended, byte_limit=1_000_000)
+
+    assert not (staging / "cas").exists()
+
+
+def test_locked_maintenance_cas_rechecks_staging_before_first_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    _root, identity, _objects = _maintenance_cas_source(tmp_path)
+    staging = tmp_path / "set"
+    staging.mkdir()
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    original = recovery_module._cas_inventory
+
+    def inventory_then_replace(root: Path, *, strict: bool) -> tuple[list[CASObject], int]:
+        objects = original(root, strict=strict)
+        staging.rename(tmp_path / "original-set")
+        _make_directory_link(elsewhere, staging)
+        return objects
+
+    monkeypatch.setattr(recovery_module, "_cas_inventory", inventory_then_replace)
+    try:
+        with pytest.raises(PathError, match="links are forbidden"):
+            collect_locked_maintenance_cas(identity, staging, byte_limit=1_000_000)
+        assert not (elsewhere / "cas").exists()
+    finally:
+        if staging.is_junction():
+            staging.rmdir()
+        elif staging.is_symlink():
+            staging.unlink()
+
+
 def test_locked_maintenance_cas_retains_readback_failure_and_refuses_retry(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -278,8 +369,10 @@ def test_locked_maintenance_cas_retains_readback_failure_and_refuses_retry(
     total = sum(item.size for item in objects)
     original = recovery_module._copy_cas
 
-    def copy_then_corrupt(source_root: Path, destination: Path, copied: list[CASObject]) -> str:
-        digest = original(source_root, destination, copied)
+    def copy_then_corrupt(
+        source_root: Path, destination: Path, copied: list[CASObject], *, bound_member_size: bool
+    ) -> str:
+        digest = original(source_root, destination, copied, bound_member_size=bound_member_size)
         victim = destination / copied[0].key
         os.chmod(victim, 0o600)
         victim.write_bytes(b"corrupt")
@@ -306,8 +399,10 @@ def test_locked_maintenance_cas_rechecks_source_identity_after_copy(
     replacement = root.with_name("objects-replaced")
     original = recovery_module._copy_cas
 
-    def copy_then_replace(source_root: Path, destination: Path, copied: list[CASObject]) -> str:
-        digest = original(source_root, destination, copied)
+    def copy_then_replace(
+        source_root: Path, destination: Path, copied: list[CASObject], *, bound_member_size: bool
+    ) -> str:
+        digest = original(source_root, destination, copied, bound_member_size=bound_member_size)
         source_root.rename(replacement)
         source_root.mkdir()
         return digest

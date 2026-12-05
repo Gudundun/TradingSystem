@@ -1395,6 +1395,7 @@ def _copy_cas(
     run_dir: Path | None = None,
     operation_id: str | None = None,
     exit_fn: Callable[[int], Any] | None = None,
+    bound_member_size: bool = False,
 ) -> str:
     destination.mkdir(mode=0o700, parents=True, exist_ok=True)
     for index, item in enumerate(objects, start=1):
@@ -1405,10 +1406,17 @@ def _copy_cas(
         digest = hashlib.sha256()
         size = 0
         with os.fdopen(descriptor, "wb") as output, source.open("rb") as input_stream:
-            while chunk := input_stream.read(1024 * 1024):
+            chunk_size = 1024 * 1024
+            if bound_member_size:
+                chunk_size = min(chunk_size, item.size + 1)
+            while chunk := input_stream.read(chunk_size):
+                size += len(chunk)
+                if bound_member_size and size > item.size:
+                    raise IntegrityFailure("CAS object grew beyond its inventoried size")
                 digest.update(chunk)
                 output.write(chunk)
-                size += len(chunk)
+                if bound_member_size:
+                    chunk_size = min(chunk_size, item.size - size + 1)
             output.flush()
             os.fsync(output.fileno())
         if digest.hexdigest() != item.sha256 or size != item.size:
@@ -1463,6 +1471,15 @@ def _directory_paths_overlap(left: Path, right: Path) -> bool:
     return left == right or left in right.parents or right in left.parents
 
 
+def _verify_directory_identity(path: Path, expected_identity: str, label: str) -> None:
+    if (
+        ensure_no_symlink(path, label) != path
+        or not path.is_dir()
+        or _directory_file_identity(path) != expected_identity
+    ):
+        raise IntegrityFailure(f"{label} identity changed during collection")
+
+
 def collect_locked_maintenance_cas(
     identity: CASIdentity,
     set_path: str | Path,
@@ -1495,9 +1512,12 @@ def collect_locked_maintenance_cas(
         raise IntegrityFailure("maintenance CAS source identity does not match") from exc
     if _directory_paths_overlap(source, staging):
         raise PathError("maintenance CAS source and staging set overlap")
-    source_identity = _directory_file_identity(source)
-    if source_identity == _directory_file_identity(staging):
-        raise PathError("maintenance CAS source and staging set are the same directory")
+    source_identity = identity.file_identity
+    staging_identity = _directory_file_identity(staging)
+    if source_identity in {
+        _directory_file_identity(path) for path in (staging, *staging.parents)
+    } or staging_identity in {_directory_file_identity(path) for path in source.parents}:
+        raise PathError("maintenance CAS source and staging set physically overlap")
 
     target = staging / "cas"
     if target.exists() or target.is_symlink() or target.is_junction():
@@ -1508,6 +1528,8 @@ def collect_locked_maintenance_cas(
         raise ContractError("maintenance CAS collection exceeds the caller byte limit")
     inventory_sha256 = _cas_inventory_digest(objects)
 
+    _verify_directory_identity(source, source_identity, "maintenance CAS source")
+    _verify_directory_identity(staging, staging_identity, "maintenance CAS staging set")
     try:
         os.mkdir(target, 0o700)
     except FileExistsError as exc:
@@ -1518,18 +1540,13 @@ def collect_locked_maintenance_cas(
     if target_identity == source_identity:
         raise PathError("maintenance CAS target aliases the source")
 
-    _copy_cas(source, target, objects)
-    if target.is_symlink() or target.is_junction():
-        raise PathError("maintenance CAS target links are forbidden")
-    if _directory_file_identity(target) != target_identity:
-        raise IntegrityFailure("maintenance CAS target identity changed during collection")
+    _copy_cas(source, target, objects, bound_member_size=True)
+    _verify_directory_identity(target, target_identity, "maintenance CAS target")
 
     try:
         verify_maintenance_cas(identity)
     except ValueError as exc:
         raise IntegrityFailure("maintenance CAS source identity changed during collection") from exc
-    if _directory_file_identity(source) != source_identity:
-        raise IntegrityFailure("maintenance CAS source identity changed during collection")
     current_objects, current_total = _cas_inventory(source, strict=True)
     if current_objects != objects or current_total != total:
         raise IntegrityFailure("maintenance CAS source changed during collection")
@@ -1541,6 +1558,9 @@ def collect_locked_maintenance_cas(
         raise IntegrityFailure("maintenance CAS target total size mismatch")
     if _cas_inventory_digest(copied) != inventory_sha256:
         raise IntegrityFailure("maintenance CAS target digest mismatch")
+    _verify_directory_identity(source, source_identity, "maintenance CAS source")
+    _verify_directory_identity(staging, staging_identity, "maintenance CAS staging set")
+    _verify_directory_identity(target, target_identity, "maintenance CAS target")
     return MaintenanceCASCollection(
         identity=identity,
         set_path=staging,
