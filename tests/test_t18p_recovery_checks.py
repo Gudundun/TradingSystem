@@ -1,7 +1,9 @@
 """Pure checks for the bounded Learning input integrity primitive."""
 
+import hashlib
+import json
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
@@ -10,21 +12,29 @@ import pytest
 from sqlalchemy import Connection
 
 from trading_system.de.verified_contracts import ExactRef
+from trading_system.learning.contracts import EvaluationHorizon
+from trading_system.learning.infrastructure import encoded
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_recovery_checks import (
     LEARNING_REVISION,
     SCHEDULE_EVENTS_REVISION,
+    FrozenLearningHorizon,
     FrozenScheduleDefinition,
     FrozenScheduleDefinitions,
+    LearningHorizonIntegrity,
+    LearningHorizonIntegrityError,
     LearningInputIntegrity,
     LearningInputIntegrityError,
     ScheduleDefinitionIntegrityError,
     ScheduleEventSequence,
     ScheduleEventSequenceError,
+    verify_learning_horizons,
     verify_learning_inputs,
     verify_schedule_definitions,
     verify_schedule_event_sequence,
 )
+from trading_system.portfolio.contracts import PortfolioStateRef
+from trading_system.thesis.contracts import AssessmentRef
 from trading_system.workflow.scheduler import ScheduleDefinition, ScheduleRuleRef
 from trading_system.workflow.scheduling.infrastructure import ScheduleStore
 
@@ -93,6 +103,9 @@ class FakeConnection:
         schedule_registration_zoned: bool = True,
         definition_ids: Sequence[str] = (),
         definition_rows: Mapping[str, Sequence[Mapping[str, Any]]] | None = None,
+        learning_relations: Mapping[str, tuple[str, bool, bool]] | None = None,
+        horizons: Sequence[Mapping[str, Any]] = (),
+        results: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         self.active, self.read_only = active, read_only
         self.dialect = SimpleNamespace(name="postgresql")
@@ -117,6 +130,16 @@ class FakeConnection:
         self.definition_rows: dict[str, Sequence[Mapping[str, Any]]] = (
             {} if definition_rows is None else dict(definition_rows)
         )
+        self.learning_relations = (
+            {
+                "horizons": ("r", False, False),
+                "results": ("r", False, False),
+            }
+            if learning_relations is None
+            else dict(learning_relations)
+        )
+        self.horizons = tuple(horizons)
+        self.results: dict[str, Mapping[str, Any]] = {} if results is None else dict(results)
         self.statements: list[str] = []
 
     def in_transaction(self) -> bool:
@@ -138,6 +161,33 @@ class FakeConnection:
                 self.on_rows()
             ordered = tuple(sorted(self.rows, key=lambda row: str(row["id"])))
             return _Result(rows=ordered)
+        if "c.relname IN ('horizons','results')" in sql:
+            assert "n.nspname = 'learning'" in sql
+            return _Result(
+                rows=tuple(
+                    {
+                        "relation": name,
+                        "relkind": kind,
+                        "relrowsecurity": rls,
+                        "relforcerowsecurity": forced,
+                    }
+                    for name, (kind, rls, forced) in sorted(self.learning_relations.items())
+                )
+            )
+        if "FROM learning.horizons" in sql:
+            assert "ORDER BY horizon_id, version" in sql
+            return _Result(
+                rows=tuple(
+                    sorted(
+                        self.horizons,
+                        key=lambda row: (str(row["horizon_id"]), int(row["version"])),
+                    )
+                )
+            )
+        if "FROM learning.results WHERE id=:id" in sql:
+            assert isinstance(params, dict)
+            found = self.results.get(str(params["id"]))
+            return _Result(rows=() if found is None else (found,))
         if "pg_catalog.pg_class AS c" in sql and "schedule_definitions" in sql:
             return _Result(
                 rows=()
@@ -844,3 +894,383 @@ def test_definition_inventory_rejects_an_unzoned_registration_column() -> None:
     assert not any(
         "SELECT DISTINCT schedule_id" in statement for statement in connection.statements
     )
+
+
+DECLARED_AT = datetime(2026, 11, 1, 8, tzinfo=UTC)
+
+
+def _horizon(
+    *,
+    horizon_id: str = "case-1",
+    version: int = 1,
+    supersedes_key: str | None = None,
+    start_at: datetime | None = None,
+    plan_ref: AssessmentRef | None = None,
+    state_ref: PortfolioStateRef | None = None,
+) -> EvaluationHorizon:
+    start = start_at or datetime(2026, 11, 2, 8, tzinfo=UTC)
+    return EvaluationHorizon.model_validate(
+        {
+            "contract_version": "learning.horizon@1",
+            "applicability": "SYNTHETIC_TEST_ONLY",
+            "protocol_version": "learning.single-buy-mark-to-market@1",
+            "horizon_id": horizon_id,
+            "version": version,
+            "supersedes_key": supersedes_key,
+            "original_plan_ref": plan_ref or AssessmentRef(object_id="test-plan", version="1"),
+            "initial_state_ref": state_ref or PortfolioStateRef(object_id="test-state", version=0),
+            "baseline_at": datetime(2026, 11, 1, 6, tzinfo=UTC),
+            "start_at": start,
+            "end_at": start + timedelta(days=1),
+            "benchmark": "BYD_UNADJUSTED_BUY_HOLD_GROSS@1",
+            "baseline_kinds": ("NO_ACTION_HOLD", "ORIGINAL_PLAN", "SIMPLE_MARKET"),
+            "dataset_role": "SHADOW",
+            "dataset_ref": AssessmentRef(object_id="test-dataset", version="1"),
+            "experiment_ref": AssessmentRef(object_id="test-experiment", version="1"),
+        }
+    )
+
+
+def _horizon_receipt(horizon: EvaluationHorizon, declared_at: datetime) -> dict[str, Any]:
+    return {
+        "kind": "T22_HORIZON_ARTIFACT",
+        "declared_at": declared_at.isoformat(),
+        "horizon": horizon.model_dump(mode="json"),
+        "original_plan": {"plan_ref": horizon.original_plan_ref.model_dump(mode="json")},
+        "initial_state": {"state_ref": horizon.initial_state_ref.model_dump(mode="json")},
+        "baseline_market": {"published_at": declared_at.isoformat()},
+        "timestamp_assurance": "LOCAL_TEST_CLOCK_ONLY",
+    }
+
+
+def _horizon_result(
+    declaration_id: str,
+    receipt: dict[str, Any],
+    key: str,
+    declared_at: datetime,
+    generated_at: datetime,
+) -> dict[str, Any]:
+    return {
+        "owner": "learning",
+        "contract_version": "learning.result@1",
+        "applicability": "SYNTHETIC_TEST_ONLY",
+        "kind": "DECLARE",
+        "result_ref": {"object_id": declaration_id, "version": "1"},
+        "input_snapshot_ref": {"object_id": declaration_id, "version": "1"},
+        "body": {
+            "declaration": receipt,
+            "horizon_key": key,
+            "production_activation": False,
+            "execution_authority": False,
+        },
+        "frozen_at": declared_at.isoformat(),
+        "workflow_run_id": "test-run",
+        "request_id": "test-request",
+        "attempt_id": "test-attempt",
+        "generated_at": generated_at.isoformat(),
+        "production_activation": False,
+        "execution_authority": False,
+    }
+
+
+def _register_horizon(
+    cas: LocalCAS,
+    horizon: EvaluationHorizon,
+    *,
+    declared_at: datetime,
+    generated_at: datetime,
+    store_bytes: bool = True,
+) -> tuple[dict[str, Any], dict[str, Any], FrozenLearningHorizon]:
+    receipt = _horizon_receipt(horizon, declared_at)
+    raw = encoded(receipt)
+    if store_bytes:
+        key = cas.put_bytes(raw)
+    else:
+        digest = hashlib.sha256(raw).hexdigest()
+        key = f"sha256/{digest[:2]}/{digest}"
+    declaration_id = f"{horizon.horizon_id}@v{horizon.version}"
+    content = _horizon_result(declaration_id, receipt, key, declared_at, generated_at)
+    row = {
+        "horizon_id": horizon.horizon_id,
+        "version": horizon.version,
+        "declaration_id": declaration_id,
+        "horizon_key": key,
+    }
+    result = {
+        "content": content,
+        "content_hash": hashlib.sha256(encoded(content)).hexdigest(),
+        "generated_at": generated_at,
+    }
+    record = FrozenLearningHorizon(
+        horizon=horizon,
+        horizon_key=key,
+        declaration_id=declaration_id,
+        declared_at=declared_at,
+        generated_at=generated_at,
+    )
+    return row, result, record
+
+
+def _verify_horizons(connection: FakeConnection, cas: LocalCAS) -> LearningHorizonIntegrity:
+    return verify_learning_horizons(cast(Connection, connection), cas)
+
+
+def test_horizon_registry_rebinds_frozen_bytes_and_successor_lineage(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    first = _horizon()
+    row1, result1, record1 = _register_horizon(
+        cas, first, declared_at=DECLARED_AT, generated_at=DECLARED_AT
+    )
+    declared2 = DECLARED_AT + timedelta(hours=1)
+    second = _horizon(
+        version=2,
+        supersedes_key=record1.horizon_key,
+        start_at=datetime(2026, 11, 3, 8, tzinfo=UTC),
+    )
+    row2, result2, record2 = _register_horizon(
+        cas, second, declared_at=declared2, generated_at=declared2
+    )
+    connection = FakeConnection(
+        revisions=(LEARNING_REVISION,),
+        horizons=[row2, row1],
+        results={row1["declaration_id"]: result1, row2["declaration_id"]: result2},
+    )
+
+    result = _verify_horizons(connection, cas)
+
+    assert result == LearningHorizonIntegrity(LEARNING_REVISION, (record1, record2))
+    assert all(statement.lstrip().startswith("SELECT") for statement in connection.statements)
+
+
+def test_horizon_registry_rejects_missing_artifact_bytes(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    row, result, _ = _register_horizon(
+        cas, _horizon(), declared_at=DECLARED_AT, generated_at=DECLARED_AT, store_bytes=False
+    )
+    connection = FakeConnection(
+        revisions=(LEARNING_REVISION,), horizons=[row], results={row["declaration_id"]: result}
+    )
+
+    with pytest.raises(LearningHorizonIntegrityError, match="artifact bytes are absent"):
+        _verify_horizons(connection, cas)
+
+
+def test_horizon_registry_rejects_publication_generated_after_observation_start(
+    tmp_path: Path,
+) -> None:
+    cas = _cas(tmp_path)
+    horizon = _horizon()
+    row, result, _ = _register_horizon(
+        cas,
+        horizon,
+        declared_at=DECLARED_AT,
+        generated_at=horizon.start_at + timedelta(seconds=1),
+    )
+    connection = FakeConnection(
+        revisions=(LEARNING_REVISION,), horizons=[row], results={row["declaration_id"]: result}
+    )
+
+    with pytest.raises(LearningHorizonIntegrityError, match="generation time is inconsistent"):
+        _verify_horizons(connection, cas)
+
+
+def test_horizon_registry_rejects_noncanonical_original_bytes(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    horizon = _horizon()
+    receipt = _horizon_receipt(horizon, DECLARED_AT)
+    raw = json.dumps(receipt, indent=2).encode()
+    key = cas.put_bytes(raw)
+    declaration_id = "case-1@v1"
+    content = _horizon_result(declaration_id, receipt, key, DECLARED_AT, DECLARED_AT)
+    row = {
+        "horizon_id": horizon.horizon_id,
+        "version": horizon.version,
+        "declaration_id": declaration_id,
+        "horizon_key": key,
+    }
+    result = {
+        "content": content,
+        "content_hash": hashlib.sha256(encoded(content)).hexdigest(),
+        "generated_at": DECLARED_AT,
+    }
+    connection = FakeConnection(
+        revisions=(LEARNING_REVISION,), horizons=[row], results={declaration_id: result}
+    )
+
+    with pytest.raises(LearningHorizonIntegrityError, match="canonical artifact"):
+        _verify_horizons(connection, cas)
+
+
+def test_horizon_registry_rejects_a_missing_declaration_result(tmp_path: Path) -> None:
+    digest = "a" * 64
+    row = {
+        "horizon_id": "case-1",
+        "version": 1,
+        "declaration_id": "absent",
+        "horizon_key": f"sha256/{digest[:2]}/{digest}",
+    }
+    connection = FakeConnection(revisions=(LEARNING_REVISION,), horizons=[row])
+
+    with pytest.raises(LearningHorizonIntegrityError, match="no exact declaration result"):
+        _verify_horizons(connection, _cas(tmp_path))
+
+
+def test_horizon_registry_rejects_a_different_registered_prior(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    row1, result1, _ = _register_horizon(
+        cas, _horizon(), declared_at=DECLARED_AT, generated_at=DECLARED_AT
+    )
+    other_key = cas.put_bytes(b"another artifact")
+    declared2 = DECLARED_AT + timedelta(hours=1)
+    second = _horizon(
+        version=2,
+        supersedes_key=other_key,
+        start_at=datetime(2026, 11, 3, 8, tzinfo=UTC),
+    )
+    row2, result2, _ = _register_horizon(cas, second, declared_at=declared2, generated_at=declared2)
+    connection = FakeConnection(
+        revisions=(LEARNING_REVISION,),
+        horizons=[row1, row2],
+        results={row1["declaration_id"]: result1, row2["declaration_id"]: result2},
+    )
+
+    with pytest.raises(LearningHorizonIntegrityError, match="registered prior bytes"):
+        _verify_horizons(connection, cas)
+
+
+def test_horizon_registry_rejects_a_revision_without_a_registered_prior(
+    tmp_path: Path,
+) -> None:
+    cas = _cas(tmp_path)
+    declared2 = DECLARED_AT + timedelta(hours=1)
+    second = _horizon(
+        version=2,
+        supersedes_key="sha256/aa/" + "b" * 64,
+        start_at=datetime(2026, 11, 3, 8, tzinfo=UTC),
+    )
+    row2, result2, _ = _register_horizon(cas, second, declared_at=declared2, generated_at=declared2)
+    connection = FakeConnection(
+        revisions=(LEARNING_REVISION,),
+        horizons=[row2],
+        results={row2["declaration_id"]: result2},
+    )
+
+    with pytest.raises(LearningHorizonIntegrityError, match="no registered prior"):
+        _verify_horizons(connection, cas)
+
+
+def test_horizon_registry_rejects_a_changed_state_or_plan_identity(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    row1, result1, record1 = _register_horizon(
+        cas, _horizon(), declared_at=DECLARED_AT, generated_at=DECLARED_AT
+    )
+    declared2 = DECLARED_AT + timedelta(hours=1)
+    second = _horizon(
+        version=2,
+        supersedes_key=record1.horizon_key,
+        start_at=datetime(2026, 11, 3, 8, tzinfo=UTC),
+        plan_ref=AssessmentRef(object_id="other-plan", version="1"),
+    )
+    row2, result2, _ = _register_horizon(cas, second, declared_at=declared2, generated_at=declared2)
+    connection = FakeConnection(
+        revisions=(LEARNING_REVISION,),
+        horizons=[row1, row2],
+        results={row1["declaration_id"]: result1, row2["declaration_id"]: result2},
+    )
+
+    with pytest.raises(LearningHorizonIntegrityError, match="preserved state/plan identity"):
+        _verify_horizons(connection, cas)
+
+
+def test_horizon_registry_rejects_a_successor_declared_after_the_prior_start(
+    tmp_path: Path,
+) -> None:
+    cas = _cas(tmp_path)
+    row1, result1, record1 = _register_horizon(
+        cas, _horizon(), declared_at=DECLARED_AT, generated_at=DECLARED_AT
+    )
+    declared2 = datetime(2026, 11, 2, 9, tzinfo=UTC)
+    second = _horizon(
+        version=2,
+        supersedes_key=record1.horizon_key,
+        start_at=datetime(2026, 11, 3, 8, tzinfo=UTC),
+    )
+    row2, result2, _ = _register_horizon(cas, second, declared_at=declared2, generated_at=declared2)
+    connection = FakeConnection(
+        revisions=(LEARNING_REVISION,),
+        horizons=[row1, row2],
+        results={row1["declaration_id"]: result1, row2["declaration_id"]: result2},
+    )
+
+    with pytest.raises(LearningHorizonIntegrityError, match="predecessor started"):
+        _verify_horizons(connection, cas)
+
+
+def test_horizon_registry_rejects_a_successor_before_the_prior_publication(
+    tmp_path: Path,
+) -> None:
+    cas = _cas(tmp_path)
+    row1, result1, record1 = _register_horizon(
+        cas,
+        _horizon(),
+        declared_at=DECLARED_AT,
+        generated_at=DECLARED_AT + timedelta(hours=5),
+    )
+    declared2 = DECLARED_AT + timedelta(hours=1)
+    second = _horizon(
+        version=2,
+        supersedes_key=record1.horizon_key,
+        start_at=datetime(2026, 11, 3, 8, tzinfo=UTC),
+    )
+    row2, result2, _ = _register_horizon(cas, second, declared_at=declared2, generated_at=declared2)
+    connection = FakeConnection(
+        revisions=(LEARNING_REVISION,),
+        horizons=[row1, row2],
+        results={row1["declaration_id"]: result1, row2["declaration_id"]: result2},
+    )
+
+    with pytest.raises(LearningHorizonIntegrityError, match="predecessor publication"):
+        _verify_horizons(connection, cas)
+
+
+def test_horizon_registry_rejects_row_security_before_enumeration(tmp_path: Path) -> None:
+    connection = FakeConnection(
+        learning_relations={
+            "horizons": ("r", True, False),
+            "results": ("r", False, False),
+        }
+    )
+
+    with pytest.raises(LearningHorizonIntegrityError, match="row security"):
+        _verify_horizons(connection, _cas(tmp_path))
+
+    assert not any("FROM learning.horizons" in statement for statement in connection.statements)
+
+
+@pytest.mark.parametrize(
+    "revisions",
+    [
+        (),
+        ("0024_monitoring_reevaluation",),
+        ("0026_unknown",),
+        (LEARNING_REVISION, SCHEDULE_EVENTS_REVISION),
+    ],
+)
+def test_horizon_registry_requires_one_admitted_revision(
+    tmp_path: Path, revisions: Sequence[str]
+) -> None:
+    connection = FakeConnection(revisions=revisions)
+
+    with pytest.raises(LearningHorizonIntegrityError, match="exactly one supported revision"):
+        _verify_horizons(connection, _cas(tmp_path))
+
+    assert not any("FROM learning.horizons" in statement for statement in connection.statements)
+
+
+def test_horizon_registry_rejects_a_non_exact_cas_before_database_io() -> None:
+    connection = FakeConnection()
+
+    with pytest.raises(TypeError, match="Exact LocalCAS"):
+        verify_learning_horizons(cast(Connection, connection), cast(LocalCAS, object()))
+
+    assert connection.statements == []

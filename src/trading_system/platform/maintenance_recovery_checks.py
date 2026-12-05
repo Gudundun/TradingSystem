@@ -10,12 +10,17 @@ from __future__ import annotations
 
 import hashlib
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Literal
 
 from sqlalchemy import Connection, text
+from sqlalchemy.engine import RowMapping
 
+from trading_system.learning.application import instant
+from trading_system.learning.contracts import EvaluationHorizon
+from trading_system.learning.infrastructure import decode_horizon_bytes, encoded
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.workflow.scheduling.infrastructure import ScheduleStore
 
@@ -42,6 +47,10 @@ class LearningInputIntegrityError(ValueError):
     """The caller did not supply the exact known Learning source."""
 
 
+class LearningHorizonIntegrityError(ValueError):
+    """The registered Learning horizons do not close over their frozen bytes."""
+
+
 class ScheduleEventSequenceError(ValueError):
     """The schedule event identity sequence is not safe for continued allocation."""
 
@@ -66,6 +75,26 @@ class LearningInputIntegrity:
     @property
     def complete(self) -> bool:
         return not self.failures
+
+
+@dataclass(frozen=True)
+class FrozenLearningHorizon:
+    horizon: EvaluationHorizon
+    horizon_key: str
+    declaration_id: str
+    declared_at: datetime
+    generated_at: datetime
+
+
+@dataclass(frozen=True)
+class LearningHorizonIntegrity:
+    revision: str
+    horizons: tuple[FrozenLearningHorizon, ...]
+
+    @property
+    def empty(self) -> bool:
+        """True only when the restored horizon registry genuinely has no rows."""
+        return not self.horizons
 
 
 @dataclass(frozen=True)
@@ -124,6 +153,52 @@ def verify_learning_inputs(connection: Connection, cas: LocalCAS) -> LearningInp
         else:
             failures.append(failure)
     return LearningInputIntegrity(revision, tuple(verified), tuple(failures))
+
+
+def verify_learning_horizons(connection: Connection, cas: LocalCAS) -> LearningHorizonIntegrity:
+    """Rebind every registered Learning horizon to its exact frozen declaration.
+
+    The caller supplies one read-only repeatable-read snapshot and the exact
+    LocalCAS from the same recovery set. The check binds the registered
+    horizon_id/version/key to the stored declaration result, verifies the
+    original artifact bytes with the Learning Owner decoder, and replays the
+    declared predecessor chain. It does not rebuild Owner state, read plan or
+    state facts, or establish P3 completion.
+    """
+    if type(cas) is not LocalCAS:
+        raise TypeError("Exact LocalCAS required")
+    _require_read_only_snapshot(
+        connection, LearningHorizonIntegrityError, "Learning horizon integrity"
+    )
+    revision = _require_supported_revision(
+        connection,
+        _LEARNING_INPUT_REVISIONS,
+        LearningHorizonIntegrityError,
+        "Learning horizon integrity",
+    )
+    _require_horizon_relations(connection)
+    rows = (
+        connection.execute(
+            text(
+                "SELECT horizon_id, version, declaration_id, horizon_key "
+                "FROM learning.horizons ORDER BY horizon_id, version"
+            )
+        )
+        .mappings()
+        .all()
+    )
+    registered: dict[tuple[str, int], FrozenLearningHorizon] = {}
+    for row in rows:
+        record = _verify_registered_horizon(connection, cas, row)
+        identity = (record.horizon.horizon_id, record.horizon.version)
+        if identity in registered:
+            raise LearningHorizonIntegrityError(
+                f"horizon {identity[0]!r} version {identity[1]} is registered twice"
+            )
+        registered[identity] = record
+    for record in registered.values():
+        _verify_horizon_lineage(record, registered)
+    return LearningHorizonIntegrity(revision, tuple(registered.values()))
 
 
 def verify_schedule_event_sequence(connection: Connection) -> ScheduleEventSequence:
@@ -265,6 +340,222 @@ def _require_inputs_schema(connection: Connection) -> None:
     present = connection.scalar(text("SELECT to_regclass('learning.inputs') IS NOT NULL"))
     if present is not True:
         raise LearningInputIntegrityError("learning.inputs schema is absent")
+
+
+def _require_horizon_relations(connection: Connection) -> None:
+    rows = (
+        connection.execute(
+            text(
+                """
+                SELECT c.relname AS relation, c.relkind, c.relrowsecurity,
+                       c.relforcerowsecurity
+                FROM pg_catalog.pg_class AS c
+                JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'learning'
+                  AND c.relname IN ('horizons','results')
+                ORDER BY c.relname
+                """
+            )
+        )
+        .mappings()
+        .all()
+    )
+    relations = {str(row["relation"]): row for row in rows}
+    for name in ("horizons", "results"):
+        row = relations.get(name)
+        if row is None:
+            raise LearningHorizonIntegrityError(f"learning.{name} is absent")
+        if row["relkind"] != "r":
+            raise LearningHorizonIntegrityError(f"learning.{name} is not an ordinary table")
+        if row["relrowsecurity"] is not False or row["relforcerowsecurity"] is not False:
+            raise LearningHorizonIntegrityError(f"learning.{name} may be filtered by row security")
+
+
+def _verify_registered_horizon(
+    connection: Connection, cas: LocalCAS, row: RowMapping
+) -> FrozenLearningHorizon:
+    horizon_id = row["horizon_id"]
+    version = row["version"]
+    declaration_id = row["declaration_id"]
+    key = row["horizon_key"]
+    if not isinstance(horizon_id, str) or not horizon_id:
+        raise LearningHorizonIntegrityError("registered horizon_id is not a non-empty string")
+    if type(version) is not int or version < 1:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} has an unsupported registered version"
+        )
+    if not isinstance(declaration_id, str) or not declaration_id:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} has no declaration ID"
+        )
+    if not isinstance(key, str) or _CONTENT_KEY.fullmatch(key) is None:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} is not registered to a CAS key"
+        )
+    results = (
+        connection.execute(
+            text("SELECT content, content_hash, generated_at FROM learning.results WHERE id=:id"),
+            {"id": declaration_id},
+        )
+        .mappings()
+        .all()
+    )
+    if len(results) != 1:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} has no exact declaration result"
+        )
+    result = results[0]
+    content = result["content"]
+    if not isinstance(content, dict):
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} declaration content is not an object"
+        )
+    if result["content_hash"] != hashlib.sha256(encoded(content)).hexdigest():
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} declaration hash does not bind content"
+        )
+    body = content.get("body")
+    if content.get("kind") != "DECLARE" or not isinstance(body, dict):
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} result is not a DECLARE body"
+        )
+    if content.get("result_ref") != {"object_id": declaration_id, "version": "1"}:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} result identity differs from the registry"
+        )
+    if body.get("horizon_key") != key:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} result does not bind the registered key"
+        )
+    declaration = body.get("declaration")
+    if not isinstance(declaration, dict) or declaration.get("kind") != "T22_HORIZON_ARTIFACT":
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} result has no frozen receipt"
+        )
+    declared = declaration.get("horizon")
+    if (
+        not isinstance(declared, dict)
+        or declared.get("horizon_id") != horizon_id
+        or declared.get("version") != version
+    ):
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} registry differs from the declaration"
+        )
+    try:
+        raw = cas.read(key)
+    except FileNotFoundError:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} artifact bytes are absent"
+        ) from None
+    except IntegrityError:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} artifact failed CAS integrity"
+        ) from None
+    except OSError:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} artifact bytes are unreadable"
+        ) from None
+    except ValueError:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} artifact key was refused"
+        ) from None
+    try:
+        receipt, horizon = decode_horizon_bytes(raw)
+    except KeyError, TypeError, ValueError:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} artifact is not a valid declaration"
+        ) from None
+    if raw != encoded(receipt):
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} bytes are not the canonical artifact"
+        )
+    if receipt != declaration:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} artifact differs from the receipt"
+        )
+    if horizon.model_dump(mode="json") != declared:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} declaration DTO differs from the artifact"
+        )
+    if horizon.horizon_id != horizon_id or horizon.version != version:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} artifact identity differs from the registry"
+        )
+    generated_text = content.get("generated_at")
+    if not isinstance(generated_text, str):
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} timestamps are not Owner timestamps"
+        )
+    try:
+        declared_at = instant(receipt["declared_at"])
+        generated_at = instant(generated_text)
+    except TypeError, ValueError:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} timestamps are not Owner timestamps"
+        ) from None
+    if receipt["declared_at"] != content.get("frozen_at"):
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} declaration time differs from the freeze"
+        )
+    if (
+        generated_at != result["generated_at"]
+        or not declared_at <= generated_at <= horizon.start_at
+    ):
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} generation time is inconsistent"
+        )
+    return FrozenLearningHorizon(
+        horizon=horizon,
+        horizon_key=key,
+        declaration_id=declaration_id,
+        declared_at=declared_at,
+        generated_at=generated_at,
+    )
+
+
+def _verify_horizon_lineage(
+    record: FrozenLearningHorizon,
+    registered: Mapping[tuple[str, int], FrozenLearningHorizon],
+) -> None:
+    horizon = record.horizon
+    if horizon.version == 1:
+        if horizon.supersedes_key is not None:
+            raise LearningHorizonIntegrityError(
+                f"horizon {horizon.horizon_id!r} version 1 declares a predecessor"
+            )
+        return
+    if not horizon.supersedes_key:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon.horizon_id!r} version {horizon.version} has no predecessor key"
+        )
+    previous = registered.get((horizon.horizon_id, horizon.version - 1))
+    if previous is None:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon.horizon_id!r} version {horizon.version} has no registered prior"
+        )
+    if horizon.supersedes_key != previous.horizon_key:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon.horizon_id!r} version {horizon.version} "
+            "does not supersede the registered prior bytes"
+        )
+    if (
+        horizon.initial_state_ref != previous.horizon.initial_state_ref
+        or horizon.original_plan_ref != previous.horizon.original_plan_ref
+    ):
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon.horizon_id!r} version {horizon.version} "
+            "changed the preserved state/plan identity"
+        )
+    if record.declared_at < previous.generated_at:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon.horizon_id!r} version {horizon.version} "
+            "predates its predecessor publication"
+        )
+    if record.generated_at > previous.horizon.start_at:
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon.horizon_id!r} version {horizon.version} "
+            "was declared or generated after the predecessor started"
+        )
 
 
 def _verify_row(cas: LocalCAS, input_id: str, key: object, expected: object) -> InputFailure | None:
