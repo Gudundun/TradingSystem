@@ -32,6 +32,7 @@ from psycopg import sql
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
+from trading_system.platform.maintenance_contracts import ResourceIdentity
 from trading_system.platform.maintenance_release_transport import GATE_OWNER
 from trading_system.platform.recovery_contracts import (
     ADMIN_ROLE,
@@ -73,6 +74,7 @@ from trading_system.platform.recovery_contracts import (
     IntegrityFailure,
     IsolationFailure,
     PathError,
+    PersonalRecoveryManifest,
     RecoveryError,
     SessionFailure,
     SourceIdentity,
@@ -90,14 +92,17 @@ from trading_system.platform.recovery_contracts import (
     control_dir,
     directory_usage,
     document_digest,
+    ensure_no_symlink,
     evidence_dir,
     file_sha256,
     fixed_ports_for_platform,
     free_fixed_port,
+    is_regular_file,
     load_completion,
     load_creation_intent,
     load_creation_receipt,
     load_manifest,
+    load_personal_manifest,
     load_restore_receipt,
     read_environment_file,
     read_json_document,
@@ -3079,6 +3084,138 @@ def _fault(
         return
     _mark_boundary(run_dir, identity, boundary, summary)
     exit_fn(17)
+
+
+# Only members whose names are already fixed by the A set layout are read. The
+# personal manifest has no artifact-name map, and no filename is defined for
+# coordination_evidence_sha256, so that digest is deliberately not opened here.
+_PERSONAL_SET_ARTIFACTS: tuple[tuple[str, str], ...] = (
+    ("schema.json", "structure_sha256"),
+    ("content.json", "content_sha256"),
+    ("permissions.json", "roles_sha256"),
+    ("sequences.json", "sequences_sha256"),
+    ("closure.json", "closure_sha256"),
+)
+
+
+@dataclass(frozen=True)
+class PersonalRecoveryReadback:
+    manifest: PersonalRecoveryManifest
+    set_path: Path
+    manifest_path: Path
+    manifest_file_sha256: str
+    database_path: Path
+    cas_path: Path
+    artifact_paths: dict[str, Path]
+    cas_objects: tuple[CASObject, ...]
+    cas_total_bytes: int
+
+
+def _personal_member_file(root: Path, name: str) -> Path:
+    path = root / name
+    if path.is_symlink() or path.is_junction() or not is_regular_file(path):
+        raise IntegrityFailure(f"personal RecoverySet member {name} is missing")
+    try:
+        resolved = path.resolve(strict=True)
+    except OSError as exc:
+        raise IntegrityFailure(f"personal RecoverySet member {name} is missing") from exc
+    if resolved.parent != root:
+        raise PathError(f"personal RecoverySet member {name} escapes the set")
+    return resolved
+
+
+def _personal_member_directory(root: Path, name: str) -> Path:
+    path = root / name
+    if path.is_symlink() or path.is_junction() or not path.is_dir():
+        raise PathError(f"personal RecoverySet member {name} is missing")
+    resolved = ensure_no_symlink(path, f"personal RecoverySet member {name}")
+    if resolved.parent != root or not resolved.is_dir():
+        raise PathError(f"personal RecoverySet member {name} escapes the set")
+    return resolved
+
+
+def read_personal_recovery_set(
+    set_path: str | Path,
+    *,
+    expected_manifest_sha256: str,
+    expected_resource: ResourceIdentity,
+    expected_revision: str,
+) -> PersonalRecoveryReadback:
+    """Byte-check one already-admitted `t18p.recovery-set@1` directory.
+
+    This reads only the fixed members below the supplied set directory. It does
+    not discover sets, create a completion marker, sign anything, or treat a
+    successful read as RecoverySet admission, restore, or Owner verification.
+
+    ``expected_manifest_sha256`` is the independent copy of the typed canonical
+    ``manifest.manifest_sha256``. It is checked after the embedded digest and
+    before any artifact member is opened. The five fixed artifact names map to
+    ``structure_sha256`` (schema.json), ``content_sha256`` (content.json),
+    ``roles_sha256`` (permissions.json), ``sequences_sha256`` (sequences.json),
+    and ``closure_sha256`` (closure.json); each expected value is the member's
+    raw file SHA-256.
+    """
+    if re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None:
+        raise ContractError("expected manifest digest is invalid")
+    if not isinstance(expected_resource, ResourceIdentity) or not expected_revision:
+        raise ContractError("personal RecoverySet requires an independent source binding")
+    candidate = Path(set_path)
+    if not candidate.is_absolute():
+        raise PathError("personal RecoverySet path must be absolute")
+    root = ensure_no_symlink(candidate, "personal RecoverySet")
+    if not root.is_dir():
+        raise PathError("personal RecoverySet must be a directory")
+
+    manifest_path = _personal_member_file(root, "manifest.json")
+    manifest = load_personal_manifest(
+        manifest_path,
+        expected_resource=expected_resource,
+        expected_revision=expected_revision,
+    )
+    canonical = canonical_bytes(manifest.model_dump(mode="json"))
+    with manifest_path.open("rb") as stream:
+        raw = stream.read(len(canonical) + 2)
+    if raw not in (canonical, canonical + b"\n"):
+        raise IntegrityFailure("personal RecoverySet manifest is not canonical")
+    if manifest.manifest_sha256 != expected_manifest_sha256:
+        raise IntegrityFailure("personal RecoverySet manifest digest does not match")
+    manifest_file_sha256 = hashlib.sha256(raw).hexdigest()
+
+    artifact_paths: dict[str, Path] = {}
+    for name, field in _PERSONAL_SET_ARTIFACTS:
+        path = _personal_member_file(root, name)
+        if file_sha256(path) != getattr(manifest, field):
+            raise IntegrityFailure(f"personal RecoverySet {name} digest mismatch")
+        artifact_paths[name] = path
+
+    database_path = _personal_member_file(root, "db.dump")
+    if database_path.stat().st_size != manifest.database.size:
+        raise IntegrityFailure("personal RecoverySet dump size mismatch")
+    if file_sha256(database_path) != manifest.database.sha256:
+        raise IntegrityFailure("personal RecoverySet dump digest mismatch")
+
+    cas_path = _personal_member_directory(root, "cas")
+    cas_objects, cas_total = _cas_inventory(cas_path)
+    if cas_objects != list(manifest.cas.objects):
+        raise IntegrityFailure("personal RecoverySet CAS inventory mismatch")
+    if cas_total != manifest.cas.total_bytes:
+        raise IntegrityFailure("personal RecoverySet CAS total size mismatch")
+    if _cas_inventory_digest(cas_objects) != manifest.cas.inventory_sha256:
+        raise IntegrityFailure("personal RecoverySet CAS digest mismatch")
+    if len(cas_objects) != manifest.cas.object_count:
+        raise IntegrityFailure("personal RecoverySet CAS object count mismatch")
+
+    return PersonalRecoveryReadback(
+        manifest=manifest,
+        set_path=root,
+        manifest_path=manifest_path,
+        manifest_file_sha256=manifest_file_sha256,
+        database_path=database_path,
+        cas_path=cas_path,
+        artifact_paths=artifact_paths,
+        cas_objects=tuple(cas_objects),
+        cas_total_bytes=cas_total,
+    )
 
 
 def _verify_set_members(set_path: Path, manifest: Any) -> None:

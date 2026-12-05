@@ -29,6 +29,7 @@ from trading_system.platform.recovery import (
     backup,
     isolate_cas,
     provision_owner,
+    read_personal_recovery_set,
     reference_closure,
     restore,
     restore_cas_isolation,
@@ -1212,3 +1213,292 @@ def test_personal_recovery_manifest_rejects_incomplete_unknown_tampered_and_wron
         )
     with pytest.raises(IntegrityFailure, match="source revision"):
         load_personal_manifest(path, expected_revision="other_revision")
+
+
+def _personal_set(tmp_path: Path) -> tuple[Path, PersonalRecoveryManifest]:
+    base = _personal_manifest(tmp_path)
+    set_path = tmp_path / "set"
+    set_path.mkdir()
+    dump_bytes = b"synthetic sealed db.dump"
+    (set_path / "db.dump").write_bytes(dump_bytes)
+    artifact_bytes = {
+        "schema.json": b'{"synthetic":"schema"}',
+        "content.json": b'{"synthetic":"content"}',
+        "permissions.json": b'{"synthetic":"permissions"}',
+        "sequences.json": b'{"synthetic":"sequences"}',
+        "closure.json": b'{"synthetic":"closure"}',
+    }
+    artifact_sha256 = {
+        name: hashlib.sha256(data).hexdigest() for name, data in artifact_bytes.items()
+    }
+    for name, data in artifact_bytes.items():
+        (set_path / name).write_bytes(data)
+    cas_bytes = b"synthetic sealed CAS member"
+    object_sha = hashlib.sha256(cas_bytes).hexdigest()
+    object_key = f"sha256/{object_sha[:2]}/{object_sha}"
+    object_path = set_path / "cas" / object_key
+    object_path.parent.mkdir(parents=True)
+    object_path.write_bytes(cas_bytes)
+    cas_object = CASObject(key=object_key, sha256=object_sha, size=len(cas_bytes))
+    manifest = base.model_copy(
+        update={
+            "database": DatabaseArtifact(
+                file="db.dump",
+                format="custom",
+                sha256=hashlib.sha256(dump_bytes).hexdigest(),
+                size=len(dump_bytes),
+            ),
+            "cas": CASInventory(
+                object_count=1,
+                total_bytes=len(cas_bytes),
+                inventory_sha256=canonical_digest([cas_object.model_dump(mode="json")]),
+                objects=[cas_object],
+            ),
+            "structure_sha256": artifact_sha256["schema.json"],
+            "content_sha256": artifact_sha256["content.json"],
+            "roles_sha256": artifact_sha256["permissions.json"],
+            "sequences_sha256": artifact_sha256["sequences.json"],
+            "closure_sha256": artifact_sha256["closure.json"],
+            "manifest_sha256": "0" * 64,
+        }
+    )
+    manifest = manifest.model_copy(
+        update={"manifest_sha256": document_digest(manifest, exclude="manifest_sha256")}
+    )
+    write_json_new(set_path / "manifest.json", manifest)
+    return set_path, manifest
+
+
+def _read_personal_set(set_path: Path, manifest: PersonalRecoveryManifest) -> Any:
+    return read_personal_recovery_set(
+        set_path,
+        expected_manifest_sha256=manifest.manifest_sha256,
+        expected_resource=manifest.source.resource,
+        expected_revision=manifest.source.revision,
+    )
+
+
+def _make_directory_link(target: Path, link: Path) -> None:
+    try:
+        os.symlink(target, link, target_is_directory=True)
+        return
+    except OSError:
+        if os.name != "nt":
+            pytest.skip("directory links are unavailable")
+    result = subprocess.run(
+        ["cmd.exe", "/d", "/c", "mklink", "/J", str(link), str(target)],
+        capture_output=True,
+        text=True,
+    )
+    if result.returncode != 0:
+        pytest.skip("directory links are unavailable")
+
+
+def test_personal_recovery_set_readback_accepts_exact_members(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+
+    readback = _read_personal_set(set_path, manifest)
+
+    assert readback.manifest == manifest
+    assert readback.set_path == set_path.resolve()
+    assert readback.database_path == readback.set_path / "db.dump"
+    assert readback.cas_path == readback.set_path / "cas"
+    assert set(readback.artifact_paths) == {
+        "schema.json",
+        "content.json",
+        "permissions.json",
+        "sequences.json",
+        "closure.json",
+    }
+    assert readback.cas_objects == tuple(manifest.cas.objects)
+    assert readback.cas_total_bytes == manifest.cas.total_bytes
+    assert (
+        readback.manifest_file_sha256
+        == hashlib.sha256((set_path / "manifest.json").read_bytes()).hexdigest()
+    )
+
+
+def test_personal_recovery_set_rejects_separate_digest_before_members(
+    tmp_path: Path,
+) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    (set_path / "schema.json").unlink()
+
+    with pytest.raises(IntegrityFailure, match="manifest digest"):
+        read_personal_recovery_set(
+            set_path,
+            expected_manifest_sha256="0" * 64,
+            expected_resource=manifest.source.resource,
+            expected_revision=manifest.source.revision,
+        )
+
+
+def test_personal_recovery_set_rejects_invalid_expected_digest(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+
+    with pytest.raises(ContractError, match="expected manifest digest"):
+        read_personal_recovery_set(
+            set_path,
+            expected_manifest_sha256="not-a-digest",
+            expected_resource=manifest.source.resource,
+            expected_revision=manifest.source.revision,
+        )
+
+
+def test_personal_recovery_set_requires_external_source_binding(tmp_path: Path) -> None:
+    with pytest.raises(ContractError, match="requires an independent source binding"):
+        read_personal_recovery_set(
+            tmp_path / "not-opened",
+            expected_manifest_sha256="a" * 64,
+            expected_resource=cast(ResourceIdentity, None),
+            expected_revision="0025_learning_review",
+        )
+
+
+def test_personal_recovery_set_rejects_absent_manifest(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    (set_path / "manifest.json").unlink()
+
+    with pytest.raises(IntegrityFailure, match="manifest.json is missing"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_noncanonical_manifest(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    document = manifest.model_dump(mode="json")
+    (set_path / "manifest.json").write_text(json.dumps(document, indent=1), encoding="utf-8")
+
+    with pytest.raises(IntegrityFailure, match="not canonical"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_wrong_expected_identity(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+
+    with pytest.raises(IntegrityFailure, match="source resource"):
+        read_personal_recovery_set(
+            set_path,
+            expected_manifest_sha256=manifest.manifest_sha256,
+            expected_resource=manifest.source.resource.model_copy(
+                update={"incarnation": str(uuid4())}
+            ),
+            expected_revision=manifest.source.revision,
+        )
+    with pytest.raises(IntegrityFailure, match="source revision"):
+        read_personal_recovery_set(
+            set_path,
+            expected_manifest_sha256=manifest.manifest_sha256,
+            expected_resource=manifest.source.resource,
+            expected_revision="0026_scheduler",
+        )
+    with pytest.raises(IntegrityFailure, match="source revision"):
+        read_personal_recovery_set(
+            set_path,
+            expected_manifest_sha256=manifest.manifest_sha256,
+            expected_resource=manifest.source.resource,
+            expected_revision="0023_fill_delivery",
+        )
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["schema.json", "content.json", "permissions.json", "sequences.json", "closure.json"],
+)
+def test_personal_recovery_set_rejects_absent_artifact(tmp_path: Path, name: str) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    (set_path / name).unlink()
+
+    with pytest.raises(IntegrityFailure, match=name):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_tampered_artifact(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    (set_path / "permissions.json").write_bytes(b"tampered")
+
+    with pytest.raises(IntegrityFailure, match="permissions.json digest"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_dump_mismatch(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    dump_path = set_path / "db.dump"
+    original = dump_path.read_bytes()
+
+    dump_path.write_bytes(original[:-1])
+    with pytest.raises(IntegrityFailure, match="dump size"):
+        _read_personal_set(set_path, manifest)
+
+    dump_path.write_bytes(b"x" + original[1:])
+    with pytest.raises(IntegrityFailure, match="dump digest"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_absent_cas_member(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    object_path = set_path / "cas" / manifest.cas.objects[0].key
+    object_path.unlink()
+
+    with pytest.raises(IntegrityFailure, match="CAS inventory"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_extra_cas_member(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    extra = b"synthetic extra CAS member"
+    digest = hashlib.sha256(extra).hexdigest()
+    extra_path = set_path / "cas" / "sha256" / digest[:2] / digest
+    extra_path.parent.mkdir(parents=True)
+    extra_path.write_bytes(extra)
+
+    with pytest.raises(IntegrityFailure, match="CAS inventory"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_unknown_cas_path(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    (set_path / "cas" / "loose.bin").write_bytes(b"loose")
+
+    with pytest.raises(IntegrityFailure, match="unknown object path"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_noncanonical_cas_shard(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    item = manifest.cas.objects[0]
+    source = set_path / "cas" / item.key
+    target = set_path / "cas" / "sha256" / "zz" / item.sha256
+    target.parent.mkdir(parents=True)
+    source.rename(target)
+
+    with pytest.raises(IntegrityFailure, match="unknown object path"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_cas_digest_mismatch(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    item = manifest.cas.objects[0]
+    (set_path / "cas" / item.key).write_bytes(b"tampered")
+
+    with pytest.raises(IntegrityFailure, match="CAS object digest mismatch"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_linked_cas_root(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    real = set_path / "cas-real"
+    (set_path / "cas").rename(real)
+    _make_directory_link(real, set_path / "cas")
+
+    with pytest.raises(PathError, match="missing"):
+        _read_personal_set(set_path, manifest)
+
+
+def test_personal_recovery_set_rejects_linked_set_root(tmp_path: Path) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    real = tmp_path / "real-set"
+    set_path.rename(real)
+    _make_directory_link(real, set_path)
+
+    with pytest.raises(PathError, match="links"):
+        _read_personal_set(set_path, manifest)
