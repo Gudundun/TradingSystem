@@ -46,7 +46,7 @@ from trading_system.platform.maintenance_contracts import (
     Timestamp,
 )
 from trading_system.platform.maintenance_io import MaintenanceFiles
-from trading_system.platform.maintenance_observer import _observer_snapshot, _read_history
+from trading_system.platform.maintenance_observer import Event, _observer_snapshot, _read_history
 from trading_system.platform.maintenance_physical import verify_maintenance_cluster
 from trading_system.platform.maintenance_session import _event_hash, read_gate
 from trading_system.platform.release_manifest import (
@@ -475,6 +475,14 @@ def _verify_registered_intent(
 ) -> None:
     connection.execute(text("SET LOCAL TIME ZONE 'UTC'"))
     gate, history = _read_history(connection, expected.resource)
+    if gate != expected:
+        raise ValueError("Gate changed before the registered migration intent check")
+    _verify_intent_event(history, expected, intent)
+
+
+def _verify_intent_event(
+    history: list[Event], expected: GateSnapshot, intent: MigrationIntent
+) -> None:
     prior = [
         event
         for event in history
@@ -484,7 +492,7 @@ def _verify_registered_intent(
         and event["to_state"] == "MIGRATING"
         and event["actual_epoch"] == expected.epoch
     ]
-    if gate != expected or len(prior) != 1:
+    if len(prior) != 1:
         raise ValueError("MIGRATING requires the exact registered intent event")
     event = prior[0]
     if (
@@ -693,6 +701,8 @@ def observe_migration_stage(
             or gate.runtime_session != expected.runtime_session
         ):
             raise ValueError("Durable migration phase does not match the attempted write")
+        if source_state == "MIGRATING":
+            _verify_intent_event(events, expected, intent)
         _verify_observed_original(expected, intent, evidence_digest)
         return MigrationStageReceipt(
             resource=gate.resource,

@@ -767,11 +767,18 @@ def test_verify_commit_can_be_read_after_restart_without_an_attempt_digest(
     verifying = expected.model_copy(update={"state": "VERIFYING", "epoch": expected.epoch + 1})
     digest = _outcome(release, intent).evidence_sha256()
     event = _history_event(expected, "VERIFYING", digest)
+    predecessor = _history_event(
+        closed, "MIGRATING", intent.evidence_sha256(), intent.approval.approval_id
+    )
+    predecessor["operation_key"] = intent.operation_id
+    predecessor["release_hash"] = intent.to_release_hash
     connection = Mock()
     check_original = Mock()
     monkeypatch.setattr(stage, "_observer_snapshot", lambda *_: nullcontext())
     monkeypatch.setattr(stage, "verify_maintenance_cluster", Mock())
-    monkeypatch.setattr(stage, "_read_history", Mock(return_value=(verifying, [event])))
+    monkeypatch.setattr(
+        stage, "_read_history", Mock(return_value=(verifying, [predecessor, event]))
+    )
     monkeypatch.setattr(stage, "_verify_observed_original", check_original)
 
     receipt = stage.observe_migration_stage(
@@ -784,3 +791,9 @@ def test_verify_commit_can_be_read_after_restart_without_an_attempt_digest(
     check_original.side_effect = FileNotFoundError("original not retained")
     with pytest.raises(FileNotFoundError, match="original not retained"):
         stage.observe_migration_stage(connection, expected, intent=intent, to_state="VERIFYING")
+
+    check_original.reset_mock(side_effect=True)
+    predecessor["evidence_sha256"] = "c" * 64
+    with pytest.raises(ValueError, match="durable registration"):
+        stage.observe_migration_stage(connection, expected, intent=intent, to_state="VERIFYING")
+    check_original.assert_not_called()
