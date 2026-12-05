@@ -1,0 +1,621 @@
+"""Register only the bounded T18 maintenance migration phases.
+
+This module records the contract's ``CLOSED -> MIGRATING`` and
+``MIGRATING -> VERIFYING`` phases. It never runs DDL, a migration tool or a
+role/privilege change. A caller must supply an exact, approved target release
+manifest and an exact migration intent; a boolean "approved" or "verified"
+input is deliberately not part of the interface.
+
+The approval digest is an external evidence reference. This module checks its
+shape and binds it to the exact resource, operation, epoch, release and schema
+scope, but cannot prove who produced the approval. Missing or malformed
+approval evidence fails closed. Full release verification and the later
+``READY_TO_RELEASE`` transition remain outside this module.
+
+The existing release manifest does not carry a separate expected database
+schema-inventory digest. The ``MIGRATING -> VERIFYING`` step therefore binds
+the measured revision and canonical inventory digest to the approved chain,
+but it does not claim full target-schema equivalence. That comparison remains
+part of the independent VERIFYING/READY work.
+"""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from pathlib import Path
+from typing import Any, Literal, Self
+from uuid import UUID
+
+from pydantic import field_validator, model_validator
+from sqlalchemy import Connection, Engine, text
+from sqlalchemy.exc import DBAPIError
+from sqlalchemy.pool import NullPool
+
+from trading_system.platform.maintenance_close import (
+    _lock_database_barrier,
+    _read_operator,
+    _verify_drained,
+)
+from trading_system.platform.maintenance_contracts import (
+    Epoch,
+    GateSnapshot,
+    Hash,
+    Identifier,
+    MaintenanceValue,
+    Nonce,
+    ResourceIdentity,
+    Timestamp,
+)
+from trading_system.platform.maintenance_io import MaintenanceFiles
+from trading_system.platform.maintenance_observer import _observer_snapshot, _read_history
+from trading_system.platform.maintenance_physical import verify_maintenance_cluster
+from trading_system.platform.maintenance_session import _event_hash, read_gate
+from trading_system.platform.release_manifest import (
+    MigrationEntry,
+    ReleaseManifest,
+    canonical_digest,
+    compare_release,
+)
+
+INTENT_CONTRACT: Literal["t18.personal-migration-intent@2"] = "t18.personal-migration-intent@2"
+OUTCOME_CONTRACT: Literal["t18.personal-migration-outcome@2"] = "t18.personal-migration-outcome@2"
+_SOURCE_STATES = {"CLOSED": "MIGRATING", "MIGRATING": "VERIFYING"}
+
+
+def _validate_chain(chain: tuple[MigrationEntry, ...]) -> None:
+    if not chain or chain[0].parent is not None:
+        raise ValueError("Migration chain must start at its root")
+    seen: set[str] = set()
+    previous: str | None = None
+    for entry in chain:
+        if entry.parent != previous or entry.revision in seen:
+            raise ValueError("Migration chain must be a unique ordered single head")
+        seen.add(entry.revision)
+        previous = entry.revision
+
+
+def _source_state(expected: GateSnapshot) -> Literal["CLOSED", "MIGRATING"]:
+    if expected.state == "CLOSED":
+        return "CLOSED"
+    if expected.state == "MIGRATING":
+        return "MIGRATING"
+    raise ValueError("Migration phase requires a CLOSED or MIGRATING gate")
+
+
+class MigrationApprovalRef(MaintenanceValue):
+    kind: Literal["MIGRATION_APPROVAL"]
+    approval_id: Nonce
+    sha256: Hash
+
+
+class MigrationIntent(MaintenanceValue):
+    contract: Literal["t18.personal-migration-intent@2"]
+    intent_id: Nonce
+    resource: ResourceIdentity
+    operation_id: Nonce
+    from_epoch: Epoch
+    from_release_hash: Hash | None
+    to_release_hash: Hash
+    observed_schema_revision: Identifier
+    target_schema_revision: Identifier
+    migration_chain: tuple[MigrationEntry, ...]
+    approval: MigrationApprovalRef
+    approved_by: Identifier
+    approved_at: Timestamp
+
+    @model_validator(mode="after")
+    def exact_migration_scope(self) -> Self:
+        _validate_chain(self.migration_chain)
+        revisions = [entry.revision for entry in self.migration_chain]
+        if self.target_schema_revision != revisions[-1]:
+            raise ValueError("Target revision must be the migration chain head")
+        if self.observed_schema_revision == self.target_schema_revision:
+            raise ValueError("Migration intent must target a different schema revision")
+        if self.observed_schema_revision != "empty" and (
+            self.observed_schema_revision not in revisions
+            or revisions.index(self.observed_schema_revision) == len(revisions) - 1
+        ):
+            raise ValueError("Observed revision is outside the approved migration chain")
+        if self.resource.cluster.host != "127.0.0.1":
+            raise ValueError("Migration registration requires the dedicated IPv4 TEST endpoint")
+        return self
+
+    def evidence_sha256(self) -> str:
+        return canonical_digest(self.model_dump(mode="json"))
+
+
+class MigrationOutcome(MaintenanceValue):
+    contract: Literal["t18.personal-migration-outcome@2"]
+    intent_sha256: Hash
+    resource: ResourceIdentity
+    operation_id: Nonce
+    observed_schema_revision: Identifier
+    target_schema_revision: Identifier
+    migration_chain: tuple[MigrationEntry, ...]
+    schema_inventory_sha256: Hash
+    measured_at: Timestamp
+    measured_by: Identifier
+
+    @field_validator("migration_chain")
+    @classmethod
+    def ordered_chain(cls, value: tuple[MigrationEntry, ...]) -> tuple[MigrationEntry, ...]:
+        _validate_chain(value)
+        return value
+
+    @model_validator(mode="after")
+    def exact_measured_outcome(self) -> Self:
+        if self.observed_schema_revision != self.target_schema_revision:
+            raise ValueError("Measured schema revision does not equal the target revision")
+        if self.target_schema_revision != self.migration_chain[-1].revision:
+            raise ValueError("Measured target must be the approved migration chain head")
+        return self
+
+    def evidence_sha256(self) -> str:
+        return canonical_digest(self.model_dump(mode="json"))
+
+
+class MigrationStageReceipt(MaintenanceValue):
+    resource: ResourceIdentity
+    operation_id: Nonce
+    from_state: Literal["CLOSED", "MIGRATING"]
+    to_state: Literal["MIGRATING", "VERIFYING"]
+    expected_epoch: Epoch
+    actual_epoch: Epoch
+    event_hash: Hash
+    evidence_sha256: Hash
+
+    @model_validator(mode="after")
+    def direct_transition(self) -> Self:
+        if _SOURCE_STATES.get(self.from_state) != self.to_state:
+            raise ValueError("Migration receipt is not a direct phase transition")
+        if self.actual_epoch != self.expected_epoch + 1:
+            raise ValueError("Migration phase must advance exactly one epoch")
+        return self
+
+
+class MigrationStageCommitUnknown(RuntimeError):
+    """The commit response is unknown; resolve it through an observer readback."""
+
+    def __init__(self, receipt: MigrationStageReceipt) -> None:
+        super().__init__("Migration phase commit outcome requires observer readback")
+        self.receipt = receipt
+
+
+def _control_root(expected: GateSnapshot) -> Path:
+    return Path(expected.resource.cluster.data_directory).parent / "maintenance-control"
+
+
+def _validate_intent(
+    expected: GateSnapshot,
+    intent: MigrationIntent,
+    release: ReleaseManifest,
+    *,
+    source_state: Literal["CLOSED", "MIGRATING"],
+) -> MigrationIntent:
+    expected = GateSnapshot.model_validate(expected.model_dump())
+    intent = MigrationIntent.model_validate(intent.model_dump())
+    release = ReleaseManifest.model_validate(release.model_dump())
+    if expected.state != source_state:
+        raise ValueError(f"Migration registration requires {source_state}")
+    if expected.operation_id is None or expected.to_release_hash is None:
+        raise ValueError(
+            "Migration registration requires the exact maintenance operation and release"
+        )
+    if expected.runtime_session.state == "ACTIVE":
+        raise ValueError("Migration registration requires a drained, non-active session")
+    if (
+        expected.resource != intent.resource
+        or expected.operation_id != intent.operation_id
+        or expected.from_release_hash != intent.from_release_hash
+        or expected.to_release_hash != intent.to_release_hash
+    ):
+        raise ValueError("Migration intent does not match the admitted gate")
+    if source_state == "CLOSED":
+        if expected.epoch != intent.from_epoch:
+            raise ValueError("Migration intent is bound to a different CLOSED epoch")
+    elif expected.epoch != intent.from_epoch + 1:
+        raise ValueError("MIGRATING epoch does not directly follow the intent")
+    if (
+        release.manifest_hash != intent.to_release_hash
+        or release.operation_id != intent.operation_id
+        or release.config_profile.resource != intent.resource
+        or release.observed_schema_revision != intent.observed_schema_revision
+        or release.target_revision != intent.target_schema_revision
+        or release.migration_chain != intent.migration_chain
+        or release.compatibility.from_release_hash != intent.from_release_hash
+        or release.tested_sha != release.code_commit
+    ):
+        raise ValueError("Approved release manifest does not match the migration intent")
+    comparison = compare_release(release, release)
+    if not comparison.matches:
+        raise ValueError(
+            "Approved release manifest is not complete: " + ", ".join(comparison.differences)
+        )
+    if intent.approved_at < release.created_at:
+        raise ValueError("Migration approval predates the approved target release")
+    return intent
+
+
+def _validate_outcome(intent: MigrationIntent, outcome: MigrationOutcome) -> None:
+    outcome = MigrationOutcome.model_validate(outcome.model_dump())
+    if (
+        outcome.intent_sha256 != intent.evidence_sha256()
+        or outcome.resource != intent.resource
+        or outcome.operation_id != intent.operation_id
+        or outcome.target_schema_revision != intent.target_schema_revision
+        or outcome.observed_schema_revision != intent.target_schema_revision
+        or outcome.migration_chain != intent.migration_chain
+    ):
+        raise ValueError("Measured schema outcome does not match the approved migration intent")
+    if outcome.measured_at < intent.approved_at:
+        raise ValueError("Schema outcome predates the approved migration intent")
+
+
+def _read_schema_revision(connection: Connection) -> str:
+    if connection.scalar(text("SELECT to_regclass('public.alembic_version')")) is None:
+        return "empty"
+    revisions = connection.scalars(text("SELECT version_num FROM public.alembic_version")).all()
+    if len(revisions) != 1 or type(revisions[0]) is not str:
+        raise ValueError("Exactly one schema revision is required")
+    revision = revisions[0]
+    if not revision or any(character.isspace() for character in revision):
+        raise ValueError("Schema revision is not a single identifier")
+    return revision
+
+
+def _schema_inventory(connection: Connection) -> dict[str, Any]:
+    from trading_system.platform.recovery import schema_inventory
+
+    # The recovery scanner uses psycopg's raw SQL interface. Keep its reads in
+    # the same read-only transaction as the revision and timestamp.
+    return schema_inventory(connection.connection.driver_connection)
+
+
+def _measure_migration_outcome(connection: Connection, intent: MigrationIntent) -> MigrationOutcome:
+    if _read_schema_revision(connection) != intent.target_schema_revision:
+        raise ValueError("Actual schema revision is not the approved target")
+    inventory = _schema_inventory(connection)
+    if not isinstance(inventory, dict) or not inventory:
+        raise ValueError("Actual schema inventory is empty or malformed")
+    measured_at = connection.scalar(text("SELECT clock_timestamp()"))
+    measured_by = connection.scalar(text("SELECT session_user"))
+    outcome = MigrationOutcome(
+        contract=OUTCOME_CONTRACT,
+        intent_sha256=intent.evidence_sha256(),
+        resource=intent.resource,
+        operation_id=intent.operation_id,
+        observed_schema_revision=intent.target_schema_revision,
+        target_schema_revision=intent.target_schema_revision,
+        migration_chain=intent.migration_chain,
+        schema_inventory_sha256=canonical_digest(inventory),
+        measured_at=measured_at,
+        measured_by=measured_by,
+    )
+    _validate_outcome(intent, outcome)
+    return outcome
+
+
+@contextmanager
+def _locked_operator(
+    engine: Engine,
+    files: MaintenanceFiles,
+    identity_digest: str,
+    expected: GateSnapshot,
+) -> Iterator[Connection]:
+    if files.expected.incarnation != expected.resource.incarnation or files.root != _control_root(
+        expected
+    ):
+        raise ValueError("Migration phase requires the admitted maintenance control root")
+    with files.lock("operator", identity_digest), files.lock("lifecycle", identity_digest):
+        with engine.begin() as connection:
+            if _read_operator(connection, expected) != expected:
+                raise ValueError("Migration gate changed before the transaction barrier")
+            _lock_database_barrier(connection, expected.resource.incarnation)
+            with files.lock("cas", identity_digest):
+                if _read_operator(connection, expected) != expected:
+                    raise ValueError("Migration gate changed under the database barrier")
+                _verify_drained(connection, expected)
+                yield connection
+
+
+@contextmanager
+def _schema_snapshot(engine: Engine, expected: GateSnapshot) -> Iterator[Connection]:
+    """Measure with the existing provision identity while the operator holds the barrier."""
+    if not isinstance(engine.pool, NullPool):
+        raise ValueError("Schema measurement requires a dedicated non-pooled connection")
+    with engine.connect() as connection, connection.begin():
+        driver = connection.connection.driver_connection
+        if connection.dialect.name != "postgresql" or driver is None or driver.autocommit:
+            raise ValueError("Schema measurement requires a PostgreSQL transaction")
+        connection.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY"))
+        connection.execute(text("SET LOCAL search_path TO pg_catalog, public"))
+        identity = connection.execute(
+            text("""
+                SELECT current_user, session_user, current_database(),
+                       inet_server_addr()::text, inet_server_port(),
+                       (SELECT oid::bigint FROM pg_catalog.pg_database
+                        WHERE datname=current_database())
+            """)
+        ).one()
+        resource = expected.resource
+        if tuple(identity) != (
+            "ts_bootstrap_admin",
+            "ts_bootstrap_admin",
+            resource.database.name,
+            resource.cluster.host + "/32",
+            resource.cluster.port,
+            resource.database.oid,
+        ):
+            raise ValueError("Schema measurement provision identity or physical endpoint mismatch")
+        verify_maintenance_cluster(connection, resource.cluster)
+        if read_gate(connection) != expected:
+            raise ValueError("Schema measurement gate does not match the locked phase")
+        yield connection
+
+
+def _verify_after_measurement(connection: Connection, expected: GateSnapshot) -> None:
+    connection.execute(text("SELECT pg_catalog.pg_stat_clear_snapshot()"))
+    _verify_drained(connection, expected)
+
+
+def _advance_migration_stage(
+    connection: Connection,
+    expected: GateSnapshot,
+    to_state: Literal["MIGRATING", "VERIFYING"],
+    evidence_sha256: str,
+    *,
+    approval_id: str | None = None,
+) -> MigrationStageReceipt:
+    source_state = _source_state(expected)
+    if _SOURCE_STATES.get(source_state) != to_state:
+        raise ValueError("Migration phase is not a permitted direct transition")
+    if expected.operation_id is None or expected.to_release_hash is None:
+        raise ValueError("Migration phase requires the exact operation and release")
+    _event_hash(evidence_sha256)
+    connection.execute(
+        text("SELECT gate_id FROM platform.maintenance_gate WHERE gate_id=1 FOR UPDATE")
+    ).scalar_one()
+    if read_gate(connection) != expected:
+        raise ValueError("Migration gate changed before the phase write")
+    connection.execute(text("SET LOCAL synchronous_commit = on"))
+    changed = connection.execute(
+        text("""
+            UPDATE platform.maintenance_gate
+               SET state=:after, epoch=epoch+1, reason='maintenance migration phase',
+                   actor=session_user
+             WHERE gate_id=1 AND state=:before AND epoch=:epoch
+               AND gate_contract=:contract
+               AND resource_incarnation=CAST(:resource AS uuid)
+               AND operation_id=CAST(:operation AS uuid)
+               AND from_release_hash IS NOT DISTINCT FROM :from_release
+               AND to_release_hash=:release
+        """),
+        {
+            "after": to_state,
+            "before": expected.state,
+            "epoch": expected.epoch,
+            "contract": expected.gate_contract,
+            "resource": expected.resource.incarnation,
+            "operation": expected.operation_id,
+            "from_release": expected.from_release_hash,
+            "release": expected.to_release_hash,
+        },
+    )
+    if changed.rowcount != 1:
+        raise ValueError("Migration phase changed before the conditional update")
+    event_hash = _event_hash(
+        connection.scalar(
+            text("""
+                INSERT INTO platform.maintenance_events (
+                    operation_id, authorization_id, gate_contract, event_kind, from_state, to_state,
+                    expected_epoch, actual_epoch, resource_incarnation, release_hash,
+                    evidence_sha256, result, actor, reason
+                ) VALUES (
+                    CAST(:operation AS uuid), CAST(:authorization AS uuid), :contract,
+                    'STATE_TRANSITION', :before, :after, :epoch, :next_epoch,
+                    CAST(:resource AS uuid), :release,
+                    :evidence, 'APPLIED', session_user, 'maintenance migration phase'
+                ) RETURNING event_hash
+            """),
+            {
+                "operation": expected.operation_id,
+                "authorization": approval_id,
+                "contract": expected.gate_contract,
+                "before": expected.state,
+                "after": to_state,
+                "epoch": expected.epoch,
+                "next_epoch": expected.epoch + 1,
+                "resource": expected.resource.incarnation,
+                "release": expected.to_release_hash,
+                "evidence": evidence_sha256,
+            },
+        )
+    )
+    actual = read_gate(connection)
+    if (
+        actual.state != to_state
+        or actual.epoch != expected.epoch + 1
+        or actual.operation_id != expected.operation_id
+        or actual.resource != expected.resource
+        or actual.from_release_hash != expected.from_release_hash
+        or actual.to_release_hash != expected.to_release_hash
+        or actual.last_verified_hash != expected.last_verified_hash
+        or actual.runtime_session != expected.runtime_session
+    ):
+        raise ValueError("Migration phase readback does not match the atomic write")
+    return MigrationStageReceipt(
+        resource=expected.resource,
+        operation_id=expected.operation_id,
+        from_state=source_state,
+        to_state=to_state,
+        expected_epoch=expected.epoch,
+        actual_epoch=actual.epoch,
+        event_hash=event_hash,
+        evidence_sha256=evidence_sha256,
+    )
+
+
+def _verify_registered_intent(
+    connection: Connection, expected: GateSnapshot, intent: MigrationIntent
+) -> None:
+    connection.execute(text("SET LOCAL TIME ZONE 'UTC'"))
+    gate, history = _read_history(connection, expected.resource)
+    prior = [
+        event
+        for event in history
+        if event["result"] == "APPLIED"
+        and event["event_kind"] == "STATE_TRANSITION"
+        and event["from_state"] == "CLOSED"
+        and event["to_state"] == "MIGRATING"
+        and event["actual_epoch"] == expected.epoch
+    ]
+    if gate != expected or len(prior) != 1:
+        raise ValueError("MIGRATING requires the exact registered intent event")
+    event = prior[0]
+    if (
+        event["operation_key"] != intent.operation_id
+        or event["expected_epoch"] != intent.from_epoch
+        or event["release_hash"] != intent.to_release_hash
+        or str(event["authorization_id"]) != intent.approval.approval_id
+        or event["evidence_sha256"] != intent.evidence_sha256()
+    ):
+        raise ValueError("Migration intent does not match its durable registration")
+
+
+def _commit_phase(connection: Connection, receipt: MigrationStageReceipt) -> None:
+    try:
+        connection.commit()
+    except DBAPIError as error:
+        sqlstate = getattr(getattr(error, "orig", None), "sqlstate", None)
+        if error.connection_invalidated or sqlstate is None or str(sqlstate).startswith("08"):
+            raise MigrationStageCommitUnknown(receipt) from None
+        raise
+
+
+def record_closed_to_migrating(
+    engine: Engine,
+    files: MaintenanceFiles,
+    identity_digest: str,
+    expected: GateSnapshot,
+    *,
+    intent: MigrationIntent,
+    release: ReleaseManifest,
+    schema_engine: Engine,
+) -> MigrationStageReceipt:
+    """Persist the approved migration intent before any external migration work."""
+    validated = _validate_intent(expected, intent, release, source_state="CLOSED")
+    receipt: MigrationStageReceipt
+    with _locked_operator(engine, files, identity_digest, expected) as connection:
+        with _schema_snapshot(schema_engine, expected) as measurement:
+            if _read_schema_revision(measurement) != validated.observed_schema_revision:
+                raise ValueError("Actual schema revision does not match the approved CLOSED source")
+        _verify_after_measurement(connection, expected)
+        receipt = _advance_migration_stage(
+            connection,
+            expected,
+            "MIGRATING",
+            validated.evidence_sha256(),
+            approval_id=validated.approval.approval_id,
+        )
+        _commit_phase(connection, receipt)
+    return receipt
+
+
+def record_migrating_to_verifying(
+    engine: Engine,
+    files: MaintenanceFiles,
+    identity_digest: str,
+    expected: GateSnapshot,
+    *,
+    intent: MigrationIntent,
+    release: ReleaseManifest,
+    schema_engine: Engine,
+) -> tuple[MigrationStageReceipt, MigrationOutcome]:
+    """Measure the actual schema and persist VERIFYING without running the migration."""
+    validated = _validate_intent(expected, intent, release, source_state="MIGRATING")
+    receipt: MigrationStageReceipt
+    with _locked_operator(engine, files, identity_digest, expected) as connection:
+        _verify_registered_intent(connection, expected, validated)
+        with _schema_snapshot(schema_engine, expected) as measurement:
+            outcome = _measure_migration_outcome(measurement, validated)
+        _verify_after_measurement(connection, expected)
+        receipt = _advance_migration_stage(
+            connection, expected, "VERIFYING", outcome.evidence_sha256()
+        )
+        _commit_phase(connection, receipt)
+    return receipt, outcome
+
+
+def observe_migration_stage(
+    connection: Connection,
+    expected: GateSnapshot,
+    *,
+    to_state: Literal["MIGRATING", "VERIFYING"],
+    expected_evidence_sha256: str,
+    event_hash: str | None = None,
+    authorization_id: str | None = None,
+) -> MigrationStageReceipt | None:
+    """Resolve an unknown commit using one independent read-only observer snapshot.
+
+    ``None`` only means the exact source phase is still visible in this snapshot;
+    it is not permission to retry the unresolved write.
+    """
+    source_state = _source_state(expected)
+    if _SOURCE_STATES.get(source_state) != to_state:
+        raise ValueError("Observer readback does not describe a direct migration phase")
+    if expected.operation_id is None or expected.to_release_hash is None:
+        raise ValueError("Observer readback requires the exact operation and release")
+    _event_hash(expected_evidence_sha256)
+    if event_hash is not None:
+        _event_hash(event_hash)
+    if authorization_id is not None and str(UUID(authorization_id)) != authorization_id:
+        raise ValueError("Authorization identifier is not canonical")
+    with _observer_snapshot(connection, expected.resource):
+        verify_maintenance_cluster(connection, expected.resource.cluster)
+        gate, events = _read_history(connection, expected.resource)
+        matches = [
+            event
+            for event in events
+            if event["event_kind"] == "STATE_TRANSITION"
+            and event["result"] == "APPLIED"
+            and event["operation_key"] == expected.operation_id
+            and event["resource_key"] == expected.resource.incarnation
+            and event["from_state"] == expected.state
+            and event["to_state"] == to_state
+            and event["expected_epoch"] == expected.epoch
+        ]
+        if not matches:
+            if gate == expected and gate.state == expected.state and gate.epoch == expected.epoch:
+                return None
+            raise ValueError("Durable migration phase lacks its exact applied event")
+        if len(matches) != 1:
+            raise ValueError("Durable migration phase has multiple matching events")
+        event = matches[0]
+        event_authorization = event["authorization_id"]
+        if event_authorization is not None:
+            event_authorization = str(event_authorization)
+        if (
+            (event_hash is not None and event["event_hash"] != event_hash)
+            or event["actual_epoch"] != expected.epoch + 1
+            or event["release_hash"] != expected.to_release_hash
+            or event["evidence_sha256"] != expected_evidence_sha256
+            or event_authorization != authorization_id
+            or gate.state != to_state
+            or gate.epoch != expected.epoch + 1
+            or gate.operation_id != expected.operation_id
+            or gate.resource != expected.resource
+            or gate.from_release_hash != expected.from_release_hash
+            or gate.to_release_hash != expected.to_release_hash
+            or gate.last_verified_hash != expected.last_verified_hash
+            or gate.runtime_session != expected.runtime_session
+        ):
+            raise ValueError("Durable migration phase does not match the attempted write")
+        return MigrationStageReceipt(
+            resource=gate.resource,
+            operation_id=expected.operation_id,
+            from_state=source_state,
+            to_state=to_state,
+            expected_epoch=expected.epoch,
+            actual_epoch=gate.epoch,
+            event_hash=event["event_hash"],
+            evidence_sha256=event["evidence_sha256"],
+        )
