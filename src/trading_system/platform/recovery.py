@@ -2060,8 +2060,12 @@ def _walk_nested(
 ) -> None:
     if isinstance(value, dict):
         for key, item in value.items():
-            if isinstance(item, str) and CAS_KEY.fullmatch(item) is not None:
-                if key not in NESTED_CAS_KEYS and (*key_path, key) not in extra_paths:
+            registered = (*key_path, key) in extra_paths
+            valid_key = isinstance(item, str) and CAS_KEY.fullmatch(item) is not None
+            if registered and not valid_key and not (key == "supersedes_key" and item is None):
+                raise ContractError("registered nested CAS reference contains an invalid key")
+            if valid_key:
+                if key not in NESTED_CAS_KEYS and not registered:
                     raise ContractError("unknown nested CAS reference member")
                 if item not in inventory:
                     raise IntegrityFailure("nested CAS reference is missing")

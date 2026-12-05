@@ -973,6 +973,17 @@ def test_learning_v2_closure_rejects_rls_hidden_rows() -> None:
         reference_closure(connection, {}, closure_mode=CLOSURE_MODE_LEARNING_V2)
 
 
+@pytest.mark.parametrize("malformed", ["garbage", None, [KEY]])
+def test_learning_v2_closure_rejects_invalid_review_horizon_key(
+    tmp_path: Path, malformed: object
+) -> None:
+    _, inventory, connection = _learning_closure_fixture(tmp_path)
+    rows = connection.json_rows[("learning.results", "content")]
+    rows[1]["body"]["command"]["horizon_key"] = malformed
+    with pytest.raises(ContractError, match="registered nested CAS reference"):
+        reference_closure(connection, inventory, closure_mode=CLOSURE_MODE_LEARNING_V2)
+
+
 def test_learning_v2_closure_rejects_invisible_registered_json_column() -> None:
     connection = _ClosureConnection()
     connection.hidden_learning_columns = True
