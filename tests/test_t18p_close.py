@@ -30,7 +30,7 @@ class _CollectionConnection:
         self.transaction = transaction
         self.stats_failure_on = stats_failure_on
         self.stats_calls = 0
-        self.barrier_held = True
+        self.barrier_transaction: str | None = "9/1"
 
     def execute(self, statement: object, parameters: object | None = None) -> None:
         sql = str(statement)
@@ -45,10 +45,12 @@ class _CollectionConnection:
             return
         raise AssertionError(f"unexpected execute: {sql}")
 
-    def scalar(self, statement: object, parameters: object | None = None) -> bool:
-        if "pg_locks" in str(statement):
-            self.trace.append("barrier held")
-            return self.barrier_held
+    def scalar(self, statement: object, parameters: object | None = None) -> str | None:
+        sql = str(statement)
+        if "pg_locks" in sql and "virtualtransaction" in sql:
+            assert "mode = 'ExclusiveLock'" in sql and "transaction_read_only" in sql
+            self.trace.append("barrier transaction")
+            return self.barrier_transaction
         raise AssertionError(f"unexpected scalar: {statement}")
 
     def commit(self) -> None:
@@ -514,12 +516,13 @@ def test_closed_collection_holds_barriers_through_the_final_recheck(
         "db barrier",
         "cas lock",
         "gate read",
+        "barrier transaction",
         "stats clear",
         "cas verify",
         "processes",
         "database drain",
         "collect",
-        "barrier held",
+        "barrier transaction",
         "stats clear",
         "gate read",
         "cas verify",
@@ -677,3 +680,25 @@ def test_closed_collection_rejects_a_transaction_ended_by_the_collector(
         "lifecycle unlock",
         "operator unlock",
     ]
+
+
+@pytest.mark.parametrize(
+    ("replacement", "error"),
+    [("9/2", "transaction changed"), (None, "requires the exclusive database barrier")],
+)
+def test_closed_collection_rejects_a_replaced_or_lost_database_barrier(
+    monkeypatch: pytest.MonkeyPatch, replacement: str | None, error: str
+) -> None:
+    closed = gate().model_copy(update={"state": "CLOSED"})
+    engine, files, connection, trace = _collection_environment(
+        monkeypatch, closed, snapshots=[closed, closed], drained=(True,)
+    )
+
+    with pytest.raises(ValueError, match=error):
+        with maintenance_close.hold_closed_collection_snapshot(engine, files, HASH, closed):
+            # The logical SQLAlchemy transaction stays active in this counterexample.
+            cast(_CollectionConnection, connection).barrier_transaction = replacement
+
+    assert trace.count("barrier transaction") == 2
+    assert trace.count("database drain") == 1
+    assert "commit" not in trace
