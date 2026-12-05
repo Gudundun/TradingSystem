@@ -726,6 +726,7 @@ class _ClosureConnection:
         self.info = SimpleNamespace(transaction_status=TransactionStatus.INTRANS)
         self.snapshot_settings = ("repeatable read", "on")
         self.row_security_active = False
+        self.hidden_learning_columns = False
         self.registered = registered or {}
         self.typed = typed or {}
         self.json_rows = json_rows or {}
@@ -754,7 +755,12 @@ class _ClosureConnection:
             if "'text','character varying','character'" in statement_text:
                 return _ClosureRows(self.text_columns)
             if "'jsonb','json'" in statement_text:
-                return _ClosureRows(self.json_columns)
+                learning = (
+                    ()
+                    if self.hidden_learning_columns
+                    else (("learning", "inputs", "command"), ("learning", "results", "content"))
+                )
+                return _ClosureRows(tuple(dict.fromkeys((*self.json_columns, *learning))))
             return _ClosureRows()
         if statement_text.startswith("SELECT to_regclass"):
             table = str(params[0])
@@ -837,7 +843,10 @@ def _learning_closure_fixture(
         typed={"learning.inputs": ["input-1"]},
         json_rows={
             ("learning.inputs", "command"): [command],
-            ("learning.results", "content"): [{"body": body}],
+            ("learning.results", "content"): [
+                {"body": body},
+                {"kind": "REVIEW", "body": {"command": {"horizon_key": horizon_key}}},
+            ],
         },
         text_columns=(
             ("learning", "inputs", "content_key"),
@@ -897,6 +906,7 @@ def test_learning_v2_closure_binds_exact_learning_cas_keys(tmp_path: Path, revis
         "complete_recovery_set": False,
     }
     assert len(document["references"]) == 2
+    assert any(row["member"] == "body.command.horizon_key" for row in document["nested_references"])
     assert document["unreferenced"] == []
     assert document["cas_content"]["objects"] == 0
     assert document["referenced_count"] == len(inventory)
@@ -961,6 +971,19 @@ def test_learning_v2_closure_rejects_rls_hidden_rows() -> None:
     connection.row_security_active = True
     with pytest.raises(ContractError, match="cannot observe all Learning rows"):
         reference_closure(connection, {}, closure_mode=CLOSURE_MODE_LEARNING_V2)
+
+
+def test_learning_v2_closure_rejects_invisible_registered_json_column() -> None:
+    connection = _ClosureConnection()
+    connection.hidden_learning_columns = True
+    with pytest.raises(ContractError, match="visible registered JSON columns"):
+        reference_closure(connection, {}, closure_mode=CLOSURE_MODE_LEARNING_V2)
+
+
+def test_learning_v2_closure_rejects_inconsistent_cas_inventory() -> None:
+    item = CASObject(key=KEY, sha256="b" * 64, size=0)
+    with pytest.raises(IntegrityFailure, match="key and digest disagree"):
+        reference_closure(_ClosureConnection(), {KEY: item}, closure_mode=CLOSURE_MODE_LEARNING_V2)
 
 
 def test_learning_v2_closure_rejects_an_unknown_mode() -> None:

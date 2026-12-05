@@ -149,6 +149,7 @@ LEARNING_NESTED_CAS_KEYS: dict[tuple[str, str, str], frozenset[tuple[str, ...]]]
             ("body", "horizon_key"),
             ("body", "declaration", "horizon", "supersedes_key"),
             ("body", "protocol", "supersedes_key"),
+            ("body", "command", "horizon_key"),
         }
     ),
 }

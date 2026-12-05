@@ -1159,7 +1159,7 @@ def _server_identity(
 
 
 def _revision(connection: Any) -> str:
-    value = connection.execute("SELECT version_num FROM public.alembic_version").fetchone()
+    value = connection.execute("SELECT version_num FROM alembic_version").fetchone()
     if value is None:
         raise EnvironmentError("migration revision is absent")
     return str(value[0])
@@ -2601,6 +2601,9 @@ def reference_closure(
     elif closure_mode == CLOSURE_MODE_LEARNING_V2:
         if cas_path is not None:
             raise ContractError("Learning v2 closure currently supports SQL references only")
+        for key, member in inventory.items():
+            if key != member.key or key != f"sha256/{member.sha256[:2]}/{member.sha256}":
+                raise IntegrityFailure("Learning v2 CAS inventory key and digest disagree")
         if connection.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
             raise ContractError("Learning v2 closure requires an active read-only snapshot")
         isolation, read_only = connection.execute(
@@ -2706,6 +2709,8 @@ def reference_closure(
         ORDER BY table_schema, table_name, column_name
         """
     ).fetchall()
+    if learning_v2 and not LEARNING_NESTED_CAS_KEYS.keys() <= set(json_columns):
+        raise ContractError("Learning v2 closure requires visible registered JSON columns")
     for schema, table, column in json_columns:
         identifier = sql.SQL("{}.{}").format(sql.Identifier(schema), sql.Identifier(table))
         rows = connection.execute(
