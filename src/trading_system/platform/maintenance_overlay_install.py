@@ -2,8 +2,9 @@
 
 This is an offline candidate controller, not a deployment or an admission
 authority. It does not discover lineage, resource eligibility or authority:
-the caller must supply an externally pinned, exact historical source. The
-module adds only the known release/ready/reconcile/transport SQL assets. It
+the caller must supply an externally pinned, exact historical source and the
+digest of that complete pin obtained independently by the controlled launcher.
+The module adds only the known release/ready/reconcile/transport SQL assets. It
 never opens the gate, changes or creates a role, adds an EXECUTE grant of its
 own, repairs history, creates a database/resource or starts a CLI. The only
 EXECUTE statement accepted in the pinned text is the already-reviewed
@@ -62,6 +63,7 @@ from trading_system.platform.maintenance_release_transport import (
     TLS_PIN_HELPER,
     render_release_transport_sql,
 )
+from trading_system.platform.release_manifest import canonical_digest
 
 AssetName = Literal["release", "ready", "reconcile", "transport"]
 EventKind = Literal[
@@ -442,6 +444,14 @@ def _validate_pin(pin: HistoricalOverlayPin, files: MaintenanceFiles) -> None:
             raise ValueError("Pinned history tail contains an unapproved state transition")
 
 
+def _validate_approved_pin_digest(pin: HistoricalOverlayPin, approved_pin_digest: str) -> None:
+    """Require the complete canonical pin digest supplied by the controlled launcher."""
+    if not isinstance(approved_pin_digest, str) or approved_pin_digest != canonical_digest(
+        pin.model_dump(mode="json")
+    ):
+        raise ValueError("Approved digest does not match the complete historical overlay pin")
+
+
 def _project_event(event: Mapping[str, Any]) -> HistoryTailEvent:
     return HistoryTailEvent(
         event_seq=event["event_seq"],
@@ -564,6 +574,7 @@ def install_historical_overlay(
     files: MaintenanceFiles,
     *,
     identity_digest: str,
+    approved_pin_digest: str,
     pin: HistoricalOverlayPin,
 ) -> HistoricalOverlayInstall:
     """Install the pinned additive overlay without opening or changing the gate.
@@ -571,9 +582,12 @@ def install_historical_overlay(
     ``engine`` is the already admitted provision engine; ``files`` is the
     existing control-root lock set. No authority, lineage or resource evidence
     is inferred from the database. A missing or inexact pin fails before any
-    lock or connection is taken.
+    lock or connection is taken. ``approved_pin_digest`` must be obtained by
+    the controlled launcher independently of ``pin`` and must equal the
+    canonical digest of the complete revalidated pin.
     """
     pin = HistoricalOverlayPin.model_validate(pin.model_dump())
+    _validate_approved_pin_digest(pin, approved_pin_digest)
     _validate_pin(pin, files)
 
     checkout = maintenance_checkout_identity()

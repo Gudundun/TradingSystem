@@ -27,6 +27,7 @@ from trading_system.platform.maintenance_io import FileIdentity, LockBusy, Maint
 from trading_system.platform.maintenance_release_transport import (
     render_release_transport_sql,
 )
+from trading_system.platform.release_manifest import canonical_digest
 
 NOW = datetime(2026, 12, 5, 0, 0, tzinfo=UTC)
 NONCE = "00000000-0000-4000-8000-000000000001"
@@ -198,6 +199,18 @@ def _pin() -> module.HistoricalOverlayPin:
         last_event_hash=LAST_HASH,
         approved_exception=tail[1],
         assets=_assets(),
+    )
+
+
+def _digest(pin: module.HistoricalOverlayPin) -> str:
+    return canonical_digest(pin.model_dump(mode="json"))
+
+
+def _install_approved_fixture(
+    engine: Mock, files: MaintenanceFiles, pin: module.HistoricalOverlayPin
+) -> module.HistoricalOverlayInstall:
+    return module.install_historical_overlay(
+        engine, files, identity_digest=HASH, approved_pin_digest=_digest(pin), pin=pin
     )
 
 
@@ -433,12 +446,7 @@ def test_success_installs_four_assets_under_existing_locks(
     barrier.side_effect = lambda *_: state["locks"].append("db-barrier")
     drained.side_effect = lambda *_: state["locks"].append("drained")
 
-    result = module.install_historical_overlay(
-        engine,
-        files,
-        identity_digest=HASH,
-        pin=pin,
-    )
+    result = _install_approved_fixture(engine, files, pin)
 
     assert result == module.HistoricalOverlayInstall(
         reference=pin.reference,
@@ -469,6 +477,70 @@ def test_success_installs_four_assets_under_existing_locks(
     engine.connect.assert_not_called()
 
 
+def test_reused_digest_rejects_a_different_legal_pin_before_locks(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    approved = _pin()
+    tampered = approved.model_copy(update={"reference": "external-approval:substituted"})
+    assert tampered != approved
+    engine, files, _, state, checkout, _, _ = _wired(monkeypatch, tampered)
+
+    with pytest.raises(ValueError, match="Approved digest"):
+        module.install_historical_overlay(
+            engine,
+            files,
+            identity_digest=HASH,
+            approved_pin_digest=_digest(approved),
+            pin=tampered,
+        )
+
+    assert state["locks"] == []
+    assert state["began"] == 0
+    assert state["install_sql"] == []
+    checkout.assert_not_called()
+    engine.begin.assert_not_called()
+
+
+def test_missing_approved_digest_cannot_reach_any_side_effect(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pin = _pin()
+    engine, files, _, state, checkout, _, _ = _wired(monkeypatch, pin)
+
+    with pytest.raises(TypeError, match="approved_pin_digest"):
+        module.install_historical_overlay(  # type: ignore[call-arg]
+            engine, files, identity_digest=HASH, pin=pin
+        )
+
+    assert state["locks"] == []
+    assert state["began"] == 0
+    checkout.assert_not_called()
+    engine.begin.assert_not_called()
+
+
+@pytest.mark.parametrize("digest", ["0" * 64, "A" * 64, "", None])
+def test_wrong_approved_digest_fails_before_locks(
+    monkeypatch: pytest.MonkeyPatch, digest: Any
+) -> None:
+    pin = _pin()
+    engine, files, _, state, checkout, _, _ = _wired(monkeypatch, pin)
+
+    with pytest.raises(ValueError, match="Approved digest"):
+        module.install_historical_overlay(
+            engine,
+            files,
+            identity_digest=HASH,
+            approved_pin_digest=digest,
+            pin=pin,
+        )
+
+    assert state["locks"] == []
+    assert state["began"] == 0
+    assert state["install_sql"] == []
+    checkout.assert_not_called()
+    engine.begin.assert_not_called()
+
+
 @pytest.mark.parametrize(
     "change",
     [
@@ -486,7 +558,7 @@ def test_gate_must_be_the_exact_closed_operation(
     engine, files, _, state, checkout, _, _ = _wired(monkeypatch, pin)
 
     with pytest.raises(ValueError, match="CLOSED gate|exact gate"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["locks"] == []
     assert state["began"] == 0
@@ -514,7 +586,7 @@ def test_resource_must_be_the_exact_dedicated_test_source(
     engine, files, _, state, _, _, _ = _wired(monkeypatch, pin)
 
     with pytest.raises(ValueError, match="exact dedicated TEST resource"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["locks"] == []
     assert state["began"] == 0
@@ -526,14 +598,14 @@ def test_control_root_and_incarnation_must_match_the_pin(
     pin = _pin()
     engine, files, _, state, _, _, _ = _wired(monkeypatch, pin, root=Path("D:/pg/other-control"))
     with pytest.raises(ValueError, match="canonical maintenance control root"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
     assert state["locks"] == []
 
     engine, files, _, state, _, _, _ = _wired(
         monkeypatch, pin, incarnation="00000000-0000-4000-8000-000000000002"
     )
     with pytest.raises(ValueError, match="different resource"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
     assert state["locks"] == []
 
 
@@ -543,7 +615,7 @@ def test_checkout_must_match_before_locks(monkeypatch: pytest.MonkeyPatch) -> No
     checkout.return_value = ("e" * 40, CHECKOUT_TREE)
 
     with pytest.raises(ValueError, match="checkout"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["locks"] == []
     assert state["began"] == 0
@@ -565,7 +637,7 @@ def test_asset_hash_mismatch_fails_before_locks(
     engine, files, _, state, _, _, _ = _wired(monkeypatch, pin)
 
     with pytest.raises(ValueError, match="SQL asset|transport SQL"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["locks"] == []
     assert state["began"] == 0
@@ -646,7 +718,7 @@ def test_history_tail_mismatch_fails_before_install(
     engine, files, _, state, _, _, _ = _wired(monkeypatch, pin)
 
     with pytest.raises(ValueError, match="ordered maintenance history tail"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["install_sql"] == []
     assert state["committed"] == 0
@@ -681,7 +753,7 @@ def test_unapproved_illegal_transition_is_rejected_before_install(
     engine, files, _, state, _, _, _ = _wired(monkeypatch, pin, events=events)
 
     with pytest.raises(ValueError, match="one exact approved historical exception"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["install_sql"] == []
     assert state["committed"] == 0
@@ -703,7 +775,7 @@ def test_pin_rejects_an_unapproved_illegal_edge_before_locks(
     engine, files, _, state, _, _, _ = _wired(monkeypatch, pin)
 
     with pytest.raises(ValueError, match="unapproved state transition"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["locks"] == []
     assert state["began"] == 0
@@ -715,7 +787,7 @@ def test_drain_failure_prevents_install(monkeypatch: pytest.MonkeyPatch) -> None
     drained.side_effect = ValueError("not drained")
 
     with pytest.raises(ValueError, match="not drained"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["install_sql"] == []
     assert state["committed"] == 0
@@ -742,7 +814,7 @@ def test_provision_identity_mismatch_prevents_barrier_and_install(
     )
 
     with pytest.raises(ValueError, match="provision or physical endpoint"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     barrier.assert_not_called()
     assert state["install_sql"] == []
@@ -771,7 +843,7 @@ def test_post_install_gate_or_history_drift_is_rejected(
         ),
     )
     with pytest.raises(ValueError, match="immutable gate or history"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
     assert state["committed"] == 0
     assert state["rolled_back"] is True
 
@@ -794,7 +866,7 @@ def test_post_install_gate_or_history_drift_is_rejected(
         ],
     )
     with pytest.raises(ValueError, match="immutable gate or history|history count"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
     assert state["committed"] == 0
 
 
@@ -810,7 +882,7 @@ def test_role_drift_after_install_is_rejected(monkeypatch: pytest.MonkeyPatch) -
     )
 
     with pytest.raises(ValueError, match="role state"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["committed"] == 0
 
@@ -826,7 +898,7 @@ def test_privilege_activation_after_install_is_rejected(
     )
 
     with pytest.raises(ValueError, match="unexpected SQL privileges"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["committed"] == 0
 
@@ -836,7 +908,7 @@ def test_commit_failure_is_reported_as_unknown(monkeypatch: pytest.MonkeyPatch) 
     engine, files, _, state, _, _, _ = _wired(monkeypatch, pin, commit_error=True)
 
     with pytest.raises(module.InstallCommitUnknown) as captured:
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert captured.value.reference == pin.reference
     assert captured.value.gate == pin.gate
@@ -866,7 +938,7 @@ def test_invalid_tls_serial_fails_before_locks(monkeypatch: pytest.MonkeyPatch) 
     engine, files, _, state, _, _, _ = _wired(monkeypatch, pin)
 
     with pytest.raises(ValueError, match="client_serial"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["locks"] == []
 
@@ -876,7 +948,7 @@ def test_lock_busy_prevents_any_connection(monkeypatch: pytest.MonkeyPatch) -> N
     engine, files, _, state, _, _, _ = _wired(monkeypatch, pin, busy="operator")
 
     with pytest.raises(LockBusy):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
 
     assert state["began"] == 0
     assert state["install_sql"] == []
@@ -912,7 +984,7 @@ def test_existing_footprints_are_classified_before_ddl(
     pin = _pin()
     engine, files, _, state, *_ = _wired(monkeypatch, pin, before_members=members)
     with pytest.raises(ValueError, match=message):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
     assert state["install_sql"] == []
     assert state["rolled_back"] is True
 
@@ -921,7 +993,7 @@ def test_incomplete_post_install_footprint_is_rolled_back(monkeypatch: pytest.Mo
     pin = _pin()
     engine, files, _, state, *_ = _wired(monkeypatch, pin, after_members=("t18p_tls",))
     with pytest.raises(ValueError, match="footprint is incomplete"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
     assert state["rolled_back"] is True
     assert state["committed"] == 0
 
@@ -932,7 +1004,7 @@ def test_constraint_only_partial_installation_stops_before_ddl(
     pin = _pin()
     engine, files, _, state, *_ = _wired(monkeypatch, pin, changed_constraint=True)
     with pytest.raises(ValueError, match="baseline event-kind constraint"):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
     assert not state["install_sql"]
 
 
@@ -949,5 +1021,5 @@ def test_full_gate_row_and_role_membership_drift_are_rejected(
     pin = _pin()
     engine, files, _, state, *_ = _wired(monkeypatch, pin, **overrides)
     with pytest.raises(ValueError, match=message):
-        module.install_historical_overlay(engine, files, identity_digest=HASH, pin=pin)
+        _install_approved_fixture(engine, files, pin)
     assert state["committed"] == 0 and state["rolled_back"]
