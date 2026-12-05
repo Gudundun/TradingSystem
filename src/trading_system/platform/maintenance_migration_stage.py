@@ -278,7 +278,7 @@ def _schema_inventory(connection: Connection) -> dict[str, Any]:
 
     # The recovery scanner uses psycopg's raw SQL interface. Keep its reads in
     # the same read-only transaction as the revision and timestamp.
-    return schema_inventory(connection.connection.driver_connection)
+    return schema_inventory(connection.connection.driver_connection, t18p_tls_overlay=True)
 
 
 def _measure_migration_outcome(

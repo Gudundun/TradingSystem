@@ -32,6 +32,7 @@ from psycopg import sql
 from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
+from trading_system.platform.maintenance_release_transport import GATE_OWNER
 from trading_system.platform.recovery_contracts import (
     ADMIN_ROLE,
     AUTHORIZED_RUNTIME_STOP_BYTES,
@@ -124,6 +125,39 @@ RESTORE_STAGES = (
     "OWNER_REBUILD",
 )
 CAS_EXCLUDED_SCHEMAS = frozenset({"pg_catalog", "information_schema"})
+
+T18P_TLS_SCHEMA = "t18p_tls"
+T18P_TLS_EXTENSION = "sslinfo"
+T18P_TLS_EXTENSION_VERSION = "1.2"
+# PostgreSQL 18 ships sslinfo 1.2 (share/extension/sslinfo--1.2.sql); a bare
+# CREATE EXTENSION sslinfo installs exactly these native routines.
+T18P_TLS_ROUTINES = frozenset(
+    {
+        ("ssl_client_serial", ""),
+        ("ssl_is_used", ""),
+        ("ssl_version", ""),
+        ("ssl_cipher", ""),
+        ("ssl_client_cert_present", ""),
+        ("ssl_client_dn_field", "text"),
+        ("ssl_issuer_field", "text"),
+        ("ssl_client_dn", ""),
+        ("ssl_issuer_dn", ""),
+        ("ssl_extension_info", "OUT name text, OUT value text, OUT critical boolean"),
+    }
+)
+_T18P_TLS_SCHEMA_ACL = frozenset(
+    {
+        (ADMIN_ROLE, "USAGE", False),
+        (ADMIN_ROLE, "CREATE", False),
+        (GATE_OWNER, "USAGE", False),
+    }
+)
+_T18P_TLS_ROUTINE_ACL = frozenset(
+    {
+        (ADMIN_ROLE, "EXECUTE", False),
+        ("PUBLIC", "EXECUTE", False),
+    }
+)
 
 
 @dataclass(frozen=True)
@@ -1521,12 +1555,15 @@ def _user_schemas(connection: Any) -> list[str]:
     return [str(row[0]) for row in rows]
 
 
-def _check_known_schemas(connection: Any) -> None:
+def _check_known_schemas(connection: Any, *, t18p_tls_overlay: bool = False) -> None:
     from trading_system.platform.recovery_contracts import ALLOWED_EXTRA_SCHEMA, DOMAIN_SCHEMAS
 
     for schema in _user_schemas(connection):
-        if schema not in DOMAIN_SCHEMAS and schema != ALLOWED_EXTRA_SCHEMA:
-            raise ContractError("unknown user schema")
+        if schema in DOMAIN_SCHEMAS or schema == ALLOWED_EXTRA_SCHEMA:
+            continue
+        if t18p_tls_overlay and schema == T18P_TLS_SCHEMA:
+            continue
+        raise ContractError("unknown user schema")
     public_objects = connection.execute(
         """
         SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
@@ -1538,8 +1575,156 @@ def _check_known_schemas(connection: Any) -> None:
         raise ContractError("public schema contains unknown objects")
 
 
-def schema_inventory(connection: Any) -> dict[str, Any]:
-    _check_known_schemas(connection)
+def _check_t18p_tls_overlay(connection: Any) -> dict[str, Any]:
+    """Accept only the exact T18 v2 sslinfo overlay installed in ``t18p_tls``.
+
+    The approved transport asset creates the schema, revokes PUBLIC and the
+    application roles, installs PostgreSQL 18's native sslinfo 1.2 extension
+    and grants USAGE only to the NOLOGIN gate owner.  Its routines keep
+    PostgreSQL's default EXECUTE grant (owner and PUBLIC), which the revoked
+    schema USAGE makes inert.  Any other object, owner or privilege fails.
+    """
+    schemas = _table_rows(
+        connection,
+        """
+        SELECT n.oid::bigint AS oid, pg_get_userbyid(n.nspowner) AS owner
+        FROM pg_namespace n WHERE n.nspname = 't18p_tls'
+        """,
+    )
+    if len(schemas) != 1:
+        raise ContractError("t18p_tls overlay schema is missing or duplicated")
+    if schemas[0]["owner"] != ADMIN_ROLE:
+        raise ContractError("t18p_tls schema owner is not the provisioner")
+
+    schema_acl = _table_rows(
+        connection,
+        """
+        SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
+               a.privilege_type AS privilege, a.is_grantable AS grantable
+        FROM pg_namespace n
+        CROSS JOIN LATERAL aclexplode(coalesce(n.nspacl, acldefault('n', n.nspowner))) AS a
+        WHERE n.nspname = 't18p_tls'
+        ORDER BY 1, 2
+        """,
+    )
+    actual_schema_acl = {
+        (str(row["grantee"]), str(row["privilege"]), bool(row["grantable"])) for row in schema_acl
+    }
+    if actual_schema_acl != _T18P_TLS_SCHEMA_ACL:
+        raise ContractError("t18p_tls schema ACL is not the approved set")
+
+    extensions = _table_rows(
+        connection,
+        """
+        SELECT e.extversion AS version, pg_get_userbyid(e.extowner) AS owner,
+               n.nspname AS schema
+        FROM pg_extension e JOIN pg_namespace n ON n.oid = e.extnamespace
+        WHERE e.extname = 'sslinfo'
+        """,
+    )
+    if len(extensions) != 1:
+        raise ContractError("t18p_tls sslinfo extension is missing or duplicated")
+    extension = extensions[0]
+    if extension["schema"] != T18P_TLS_SCHEMA:
+        raise ContractError("sslinfo extension is not installed in t18p_tls")
+    if extension["owner"] != ADMIN_ROLE:
+        raise ContractError("sslinfo extension owner is not the provisioner")
+    if extension["version"] != T18P_TLS_EXTENSION_VERSION:
+        raise ContractError("sslinfo extension version is not the approved version")
+
+    members = _table_rows(
+        connection,
+        """
+        SELECT d.classid::regclass::text AS class_name, p.proname AS name,
+               pg_get_function_identity_arguments(p.oid) AS arguments,
+               n.nspname AS schema, pg_get_userbyid(p.proowner) AS owner,
+               l.lanname AS language, p.prosecdef AS security_definer,
+               p.probin AS module, p.prosrc AS symbol
+        FROM pg_depend d
+        JOIN pg_extension e ON e.oid = d.refobjid
+        LEFT JOIN pg_proc p ON d.classid = 'pg_proc'::regclass AND p.oid = d.objid
+        LEFT JOIN pg_language l ON l.oid = p.prolang
+        LEFT JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE e.extname = 'sslinfo' AND d.refclassid = 'pg_extension'::regclass
+          AND d.deptype = 'e'
+        ORDER BY p.proname, arguments
+        """,
+    )
+    member_routines: set[tuple[str, str]] = set()
+    for member in members:
+        if member["class_name"] != "pg_proc":
+            raise ContractError("sslinfo extension contains a non-routine member")
+        if member["schema"] != T18P_TLS_SCHEMA:
+            raise ContractError("sslinfo extension member is outside t18p_tls")
+        if member["owner"] != ADMIN_ROLE:
+            raise ContractError("sslinfo extension member owner is not the provisioner")
+        if member["language"] != "c" or member["security_definer"] is not False:
+            raise ContractError("sslinfo extension member is not a native C routine")
+        if member["module"] != "$libdir/sslinfo":
+            raise ContractError("sslinfo extension member is not the native module")
+        if member["symbol"] != member["name"]:
+            raise ContractError("sslinfo extension member symbol is not native")
+        member_routines.add((str(member["name"]), str(member["arguments"])))
+    if member_routines != T18P_TLS_ROUTINES:
+        raise ContractError("sslinfo extension members are not the approved natives")
+
+    routines = _table_rows(
+        connection,
+        """
+        SELECT p.proname AS name, pg_get_function_identity_arguments(p.oid) AS arguments
+        FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+        WHERE n.nspname = 't18p_tls'
+        ORDER BY p.proname, arguments
+        """,
+    )
+    routine_keys = {(str(row["name"]), str(row["arguments"])) for row in routines}
+    if routine_keys != T18P_TLS_ROUTINES:
+        raise ContractError("t18p_tls contains an unknown routine")
+
+    routine_acl = _table_rows(
+        connection,
+        """
+        SELECT p.proname AS name, pg_get_function_identity_arguments(p.oid) AS arguments,
+               CASE WHEN a.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(a.grantee) END AS grantee,
+               a.privilege_type AS privilege, a.is_grantable AS grantable
+        FROM pg_proc p
+        JOIN pg_namespace n ON n.oid = p.pronamespace
+        CROSS JOIN LATERAL aclexplode(coalesce(p.proacl, acldefault('f', p.proowner))) AS a
+        WHERE n.nspname = 't18p_tls'
+        ORDER BY p.proname, arguments, grantee, privilege
+        """,
+    )
+    actual_routine_acl: dict[tuple[str, str], set[tuple[str, str, bool]]] = {}
+    for entry in routine_acl:
+        key = (str(entry["name"]), str(entry["arguments"]))
+        actual_routine_acl.setdefault(key, set()).add(
+            (str(entry["grantee"]), str(entry["privilege"]), bool(entry["grantable"]))
+        )
+    if actual_routine_acl != {key: set(_T18P_TLS_ROUTINE_ACL) for key in T18P_TLS_ROUTINES}:
+        raise ContractError("sslinfo routine ACL is not the approved default")
+
+    others = _table_rows(
+        connection,
+        """
+        SELECT d.classid::regclass::text AS kind, d.objid::bigint AS oid
+        FROM pg_depend d
+        JOIN pg_namespace n ON d.refclassid = 'pg_namespace'::regclass AND d.refobjid = n.oid
+        WHERE n.nspname = 't18p_tls'
+          AND d.classid NOT IN ('pg_proc'::regclass, 'pg_extension'::regclass)
+        UNION ALL
+        SELECT 'pg_extension' AS kind, e.oid::bigint AS oid
+        FROM pg_extension e JOIN pg_namespace n ON e.extnamespace = n.oid
+        WHERE n.nspname = 't18p_tls' AND e.extname <> 'sslinfo'
+        """,
+    )
+    if others:
+        raise ContractError("t18p_tls contains an unknown object")
+    return {"name": T18P_TLS_EXTENSION, **extension}
+
+
+def schema_inventory(connection: Any, *, t18p_tls_overlay: bool = False) -> dict[str, Any]:
+    _check_known_schemas(connection, t18p_tls_overlay=t18p_tls_overlay)
+    extension = _check_t18p_tls_overlay(connection) if t18p_tls_overlay else None
     schemas = _table_rows(
         connection,
         """
@@ -1675,7 +1860,7 @@ def schema_inventory(connection: Any) -> dict[str, Any]:
         ORDER BY n.nspname, t.typname
         """,
     )
-    return {
+    inventory = {
         "schemas": schemas,
         "relations": relations,
         "columns": columns,
@@ -1686,6 +1871,9 @@ def schema_inventory(connection: Any) -> dict[str, Any]:
         "views": views,
         "types": types,
     }
+    if extension is not None:
+        inventory["extensions"] = [extension]
+    return inventory
 
 
 def _normalize_database_acl(value: Any) -> str | None:
