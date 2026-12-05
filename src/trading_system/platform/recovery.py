@@ -20,10 +20,10 @@ import subprocess
 import sys
 import tempfile
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PurePosixPath, PureWindowsPath
 from typing import Any, Literal, cast
 from uuid import uuid4
 
@@ -33,7 +33,11 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
-from trading_system.platform.maintenance_contracts import CASIdentity, ResourceIdentity
+from trading_system.platform.maintenance_contracts import (
+    CASIdentity,
+    ResourceIdentity,
+    absolute_path,
+)
 from trading_system.platform.maintenance_release_transport import (
     GATE_OWNER,
     TEST_DATABASE,
@@ -282,6 +286,164 @@ def _tool_environment(
     if read_only:
         environment["PGOPTIONS"] = "-c default_transaction_read_only=on"
     return environment
+
+
+PG_DUMP_APPLICATION_NAME = "t18-main-pg-dump"
+
+_SNAPSHOT_ID = re.compile(r"[0-9A-Fa-f]{1,16}-[0-9A-Fa-f]{1,16}-[0-9A-Fa-f]{1,16}")
+_LOGIN_ROLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+class PgDumpEnvironment(Mapping[str, str]):
+    """A child-only environment that never renders its values."""
+
+    __slots__ = ("_values",)
+
+    def __init__(self, values: Mapping[str, str]) -> None:
+        self._values = dict(values)
+
+    def __getitem__(self, key: str) -> str:
+        return self._values[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(self._values)
+
+    def __len__(self) -> int:
+        return len(self._values)
+
+    def __repr__(self) -> str:
+        return f"PgDumpEnvironment(<redacted>, keys={len(self._values)})"
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, PgDumpEnvironment):
+            return self._values == other._values
+        return NotImplemented
+
+    def as_dict(self) -> dict[str, str]:
+        """Return a copy for the process launcher; never log or persist it."""
+        return dict(self._values)
+
+
+@dataclass(frozen=True)
+class PgDumpLaunchPlan:
+    """One constructed pg_dump launch; no process starts and no DB is contacted."""
+
+    argv: tuple[str, ...]
+    environment: PgDumpEnvironment
+
+
+def _plan_absolute_text(value: str | os.PathLike[str], field: str) -> str:
+    try:
+        text = os.fspath(value)
+    except TypeError:
+        raise ValueError(f"{field} must be an absolute local path") from None
+    if not isinstance(text, str) or not text:
+        raise ValueError(f"{field} must be an absolute local path")
+    if any(ord(character) < 0x20 or ord(character) == 0x7F for character in text):
+        raise ValueError(f"{field} must not contain control characters")
+    try:
+        return absolute_path(text)
+    except ValueError:
+        raise ValueError(f"{field} must be an absolute local path") from None
+
+
+def _pg_dump_executable(directory: str) -> str:
+    windows = PureWindowsPath(directory)
+    parsed = windows if windows.drive else PurePosixPath(directory)
+    return str(parsed / ("pg_dump.exe" if os.name == "nt" else "pg_dump"))
+
+
+def _plan_login_role(value: object) -> str:
+    if not isinstance(value, str) or _LOGIN_ROLE.fullmatch(value) is None:
+        raise ValueError("pg_dump launch requires a plain existing login role name")
+    return value
+
+
+def _plan_password(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise ValueError("pg_dump launch requires a non-empty login password")
+    if "\x00" in value:
+        raise ValueError("pg_dump launch password must not contain a NUL character")
+    return value
+
+
+def _plan_snapshot(value: object) -> str:
+    if not isinstance(value, str) or _SNAPSHOT_ID.fullmatch(value) is None:
+        raise ValueError("pg_dump launch requires an exported PostgreSQL snapshot id")
+    return value
+
+
+def pg_dump_launch_plan(
+    binary: str | os.PathLike[str],
+    *,
+    role: str,
+    password: str,
+    ca_file: str | os.PathLike[str],
+    certificate_file: str | os.PathLike[str],
+    private_key_file: str | os.PathLike[str],
+    snapshot_id: str,
+    base_environment: Mapping[str, str] | None = None,
+) -> PgDumpLaunchPlan:
+    """Construct one native custom-format ``pg_dump`` launch without running it.
+
+    The caller must already be authorized, hold the CLOSED coordination lock
+    and hold the open REPEATABLE READ, READ ONLY transaction whose exported
+    snapshot is bound here, so the archive and the four inventories describe
+    one boundary. Running the plan, verifying the login and TLS identity,
+    budgets and waits stay with that caller; this function starts no process,
+    opens no connection, reads no credential file and logs nothing.
+
+    ``argv`` writes the PostgreSQL custom archive to stdout because no
+    ``--file`` or destination is accepted, and keeps pg_dump's default data,
+    owner, ACL and sequence options. The password and the TLS material paths
+    live only in ``environment``; ``repr`` never renders them. Inherited
+    ``PG*``/``TS_*`` values are dropped. Producing an archive still requires
+    the separate export authorization.
+    """
+    tool_directory = _plan_absolute_text(binary, "PG18 tool directory")
+    login = _plan_login_role(role)
+    secret = _plan_password(password)
+    ca = _plan_absolute_text(ca_file, "CA certificate path")
+    certificate = _plan_absolute_text(certificate_file, "client certificate path")
+    key = _plan_absolute_text(private_key_file, "client private key path")
+    snapshot = _plan_snapshot(snapshot_id)
+
+    argv = (
+        _pg_dump_executable(tool_directory),
+        "--format=custom",
+        "--no-password",
+        "--snapshot",
+        snapshot,
+        "--host",
+        TEST_HOST,
+        "--port",
+        str(TEST_PORT),
+        "--username",
+        login,
+        "--dbname",
+        TEST_DATABASE,
+    )
+
+    environment = _tool_environment(
+        os.environ if base_environment is None else base_environment,
+        secret,
+        read_only=True,
+        application_name=PG_DUMP_APPLICATION_NAME,
+    )
+    environment["PGOPTIONS"] = "-c default_transaction_read_only=on -c search_path=pg_catalog"
+    environment.update(
+        {
+            "PGHOSTADDR": TEST_HOST,
+            "PGSSLMODE": "verify-full",
+            "PGSSLROOTCERT": ca,
+            "PGSSLCERT": certificate,
+            "PGSSLKEY": key,
+            "PGSSLCERTMODE": "require",
+            "PGGSSENCMODE": "disable",
+            "PGCHANNELBINDING": "require",
+        }
+    )
+    return PgDumpLaunchPlan(argv=argv, environment=PgDumpEnvironment(environment))
 
 
 def _redact(text_value: str, secrets_to_hide: Sequence[str]) -> str:
@@ -5162,12 +5324,15 @@ def status(
 
 
 __all__ = [
+    "PgDumpEnvironment",
+    "PgDumpLaunchPlan",
     "backup",
     "content_inventory",
     "isolate_cas",
     "owner_rebuild",
     "permission_inventory",
     "pg_bin",
+    "pg_dump_launch_plan",
     "provision_owner",
     "reference_closure",
     "restore",
