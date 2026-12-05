@@ -405,3 +405,13 @@ def test_reconciliation_original_rejects_duplicate_keys_and_non_text_hashes() ->
     body = _function_body()
     assert "IS JSON OBJECT WITH UNIQUE KEYS" in body
     assert "jsonb_typeof(reference.value) IS DISTINCT FROM 'string'" in body
+
+
+def test_only_the_owner_can_publish_session_lifecycle_events() -> None:
+    release_sql = SQL_PATH.with_name("maintenance_release_v2.sql").read_text(encoding="utf-8")
+    branch = release_sql.split(
+        "ELSIF NEW.event_kind IN ('SESSION_BEGIN', 'SESSION_END', 'SESSION_RECONCILED') THEN",
+        maxsplit=1,
+    )[1].split("ELSIF", maxsplit=1)[0]
+    assert "current_user <> 't18p_gate_owner'" in branch
+    assert "ERRCODE = '42501'" in branch

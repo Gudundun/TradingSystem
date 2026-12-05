@@ -257,6 +257,7 @@ class ReleaseController:
         verification_receipt_digest: str,
     ) -> str:
         """Record a CLOSED session using an independently pinned original and CAS proofs."""
+        release = ReleaseManifest.model_validate(release.model_dump())
         session = expected.runtime_session
         if (
             expected.state != "CLOSED"

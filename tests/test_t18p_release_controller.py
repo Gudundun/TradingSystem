@@ -263,3 +263,22 @@ def test_reconciliation_uses_its_own_receipt_and_verifies_every_cas_proof(
     files.read_receipt.assert_called_once_with(
         expected.operation_id, HASH, HASH, reconciliation_nonce=nonce
     )
+
+
+def test_reconciliation_rejects_a_changed_manifest_with_the_old_digest(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, _ = _manifests()
+    expected = _verifying(release).model_copy(
+        update={"state": "CLOSED", "runtime_session": active()}
+    )
+    enter = Mock()
+    monkeypatch.setattr(controller.ReleaseController, "_locked_gate", enter)
+    altered = release.model_copy(update={"code_tree": "0" * 40})
+    with pytest.raises(ValueError, match="digest|hash"):
+        controller.ReleaseController(Mock(), HASH, SID, "fixture").record_reconciliation(
+            expected,
+            altered,
+            verification_receipt_digest=HASH,
+        )
+    enter.assert_not_called()
