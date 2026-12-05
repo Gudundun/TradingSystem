@@ -140,6 +140,7 @@ class FakeConnection:
         )
         self.horizons = tuple(horizons)
         self.results: dict[str, Mapping[str, Any]] = {} if results is None else dict(results)
+        self.learning_children: frozenset[str] = frozenset()
         self.statements: list[str] = []
 
     def in_transaction(self) -> bool:
@@ -170,11 +171,20 @@ class FakeConnection:
                         "relkind": kind,
                         "relrowsecurity": rls,
                         "relforcerowsecurity": forced,
+                        "has_children": name in self.learning_children,
                     }
                     for name, (kind, rls, forced) in sorted(self.learning_relations.items())
                 )
             )
-        if "FROM learning.horizons" in sql:
+        if "FROM ONLY learning.results AS result" in sql:
+            registered = {row["declaration_id"] for row in self.horizons}
+            return _Result(
+                scalar_value=any(
+                    value["content"].get("kind") == "DECLARE" and key not in registered
+                    for key, value in self.results.items()
+                )
+            )
+        if "FROM ONLY learning.horizons" in sql:
             assert "ORDER BY horizon_id, version" in sql
             return _Result(
                 rows=tuple(
@@ -184,7 +194,7 @@ class FakeConnection:
                     )
                 )
             )
-        if "FROM learning.results WHERE id=:id" in sql:
+        if "FROM ONLY learning.results WHERE id=:id" in sql:
             assert isinstance(params, dict)
             found = self.results.get(str(params["id"]))
             return _Result(rows=() if found is None else (found,))
@@ -1115,6 +1125,47 @@ def test_horizon_registry_rejects_a_missing_declaration_result(tmp_path: Path) -
         _verify_horizons(connection, _cas(tmp_path))
 
 
+def test_horizon_registry_rejects_a_declaration_missing_its_registration(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    row, stored, _ = _register_horizon(
+        cas, _horizon(), declared_at=DECLARED_AT, generated_at=DECLARED_AT
+    )
+    connection = FakeConnection(results={row["declaration_id"]: stored})
+
+    with pytest.raises(LearningHorizonIntegrityError, match="lacks its horizon registration"):
+        _verify_horizons(connection, cas)
+
+
+def test_horizon_registry_rejects_inherited_rows(tmp_path: Path) -> None:
+    connection = FakeConnection()
+    connection.learning_children = frozenset({"horizons"})
+
+    with pytest.raises(LearningHorizonIntegrityError, match="has inheritance children"):
+        _verify_horizons(connection, _cas(tmp_path))
+
+    assert not any("FROM ONLY learning.horizons" in sql for sql in connection.statements)
+
+
+@pytest.mark.parametrize("field", ["original_plan", "initial_state", "timestamp_assurance"])
+def test_horizon_registry_rejects_incomplete_owner_artifact(tmp_path: Path, field: str) -> None:
+    cas = _cas(tmp_path)
+    horizon = _horizon()
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT
+    )
+    content = result["content"]
+    artifact = content["body"]["declaration"]
+    artifact.pop(field)
+    key = cas.put_bytes(encoded(artifact))
+    row["horizon_key"] = key
+    content["body"]["horizon_key"] = key
+    result["content_hash"] = hashlib.sha256(encoded(content)).hexdigest()
+    connection = FakeConnection(horizons=[row], results={row["declaration_id"]: result})
+
+    with pytest.raises(LearningHorizonIntegrityError, match="artifact envelope"):
+        _verify_horizons(connection, cas)
+
+
 def test_horizon_registry_rejects_a_different_registered_prior(tmp_path: Path) -> None:
     cas = _cas(tmp_path)
     row1, result1, _ = _register_horizon(
@@ -1229,7 +1280,7 @@ def test_horizon_registry_rejects_a_successor_before_the_prior_publication(
         results={row1["declaration_id"]: result1, row2["declaration_id"]: result2},
     )
 
-    with pytest.raises(LearningHorizonIntegrityError, match="predecessor publication"):
+    with pytest.raises(LearningHorizonIntegrityError, match="predecessor generation"):
         _verify_horizons(connection, cas)
 
 

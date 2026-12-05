@@ -177,11 +177,26 @@ def verify_learning_horizons(connection: Connection, cas: LocalCAS) -> LearningH
         "Learning horizon integrity",
     )
     _require_horizon_relations(connection)
+    if connection.scalar(
+        text("""
+            SELECT EXISTS (
+                SELECT 1 FROM ONLY learning.results AS result
+                 WHERE result.content ->> 'kind' = 'DECLARE'
+                   AND NOT EXISTS (
+                       SELECT 1 FROM ONLY learning.horizons AS horizon
+                        WHERE horizon.declaration_id = result.id
+                   )
+            )
+        """)
+    ):
+        raise LearningHorizonIntegrityError(
+            "Learning declaration result lacks its horizon registration"
+        )
     rows = (
         connection.execute(
             text(
                 "SELECT horizon_id, version, declaration_id, horizon_key "
-                "FROM learning.horizons ORDER BY horizon_id, version"
+                "FROM ONLY learning.horizons ORDER BY horizon_id, version"
             )
         )
         .mappings()
@@ -348,7 +363,9 @@ def _require_horizon_relations(connection: Connection) -> None:
             text(
                 """
                 SELECT c.relname AS relation, c.relkind, c.relrowsecurity,
-                       c.relforcerowsecurity
+                       c.relforcerowsecurity,
+                       EXISTS (SELECT 1 FROM pg_catalog.pg_inherits AS child
+                               WHERE child.inhparent = c.oid) AS has_children
                 FROM pg_catalog.pg_class AS c
                 JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
                 WHERE n.nspname = 'learning'
@@ -367,6 +384,8 @@ def _require_horizon_relations(connection: Connection) -> None:
             raise LearningHorizonIntegrityError(f"learning.{name} is absent")
         if row["relkind"] != "r":
             raise LearningHorizonIntegrityError(f"learning.{name} is not an ordinary table")
+        if row["has_children"] is not False:
+            raise LearningHorizonIntegrityError(f"learning.{name} has inheritance children")
         if row["relrowsecurity"] is not False or row["relforcerowsecurity"] is not False:
             raise LearningHorizonIntegrityError(f"learning.{name} may be filtered by row security")
 
@@ -394,7 +413,9 @@ def _verify_registered_horizon(
         )
     results = (
         connection.execute(
-            text("SELECT content, content_hash, generated_at FROM learning.results WHERE id=:id"),
+            text(
+                "SELECT content, content_hash, generated_at FROM ONLY learning.results WHERE id=:id"
+            ),
             {"id": declaration_id},
         )
         .mappings()
@@ -473,6 +494,15 @@ def _verify_registered_horizon(
         raise LearningHorizonIntegrityError(
             f"horizon {horizon_id!r} version {version} artifact differs from the receipt"
         )
+    context_fields = {"original_plan", "initial_state", "baseline_market"}
+    if (
+        receipt.keys() != context_fields | {"kind", "declared_at", "horizon", "timestamp_assurance"}
+        or receipt["timestamp_assurance"] != "LOCAL_TEST_CLOCK_ONLY"
+        or any(not isinstance(receipt[field], dict) for field in context_fields)
+    ):
+        raise LearningHorizonIntegrityError(
+            f"horizon {horizon_id!r} version {version} has an invalid Owner artifact envelope"
+        )
     if horizon.model_dump(mode="json") != declared:
         raise LearningHorizonIntegrityError(
             f"horizon {horizon_id!r} version {version} declaration DTO differs from the artifact"
@@ -549,7 +579,7 @@ def _verify_horizon_lineage(
     if record.declared_at < previous.generated_at:
         raise LearningHorizonIntegrityError(
             f"horizon {horizon.horizon_id!r} version {horizon.version} "
-            "predates its predecessor publication"
+            "predates its predecessor generation"
         )
     if record.generated_at > previous.horizon.start_at:
         raise LearningHorizonIntegrityError(
