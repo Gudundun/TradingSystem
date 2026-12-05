@@ -6,11 +6,12 @@ from unittest.mock import Mock
 
 import pytest
 
-from tests.test_t18p_contracts import HASH, NONCE, OTHER, resource
+from tests.test_t18p_contracts import HASH, NONCE, OTHER, active, resource
 from tests.test_t18p_observer import Harness
 from trading_system.platform.maintenance_observer import (
     observe_maintenance_issuance,
     observe_maintenance_ready,
+    observe_maintenance_reconciliation,
     observe_maintenance_release,
 )
 from trading_system.platform.maintenance_release import ReleaseAuthorization
@@ -175,3 +176,36 @@ def test_ready_readback_resolves_exact_operation_and_event(
     del harness.rows[3:]
     harness.snapshot = expected
     assert observe_maintenance_ready(harness.connection, expected, "0" * 64) is None
+
+
+def test_reconciliation_readback_matches_the_exact_terminal_event(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    harness = Harness(monkeypatch)
+    expected = harness.snapshot.model_copy(
+        update={"state": "CLOSED", "epoch": 7, "runtime_session": active()}
+    )
+    events = [
+        {
+            "result": "APPLIED",
+            "nonce_key": NONCE,
+            "event_kind": "SESSION_RECONCILED",
+            "event_hash": "e" * 64,
+            "operation_key": expected.operation_id,
+            "from_state": "CLOSED",
+            "to_state": "CLOSED",
+            "expected_epoch": expected.epoch,
+            "actual_epoch": expected.epoch,
+            "release_hash": expected.to_release_hash,
+            "evidence_sha256": HASH,
+        }
+    ]
+    monkeypatch.setattr(
+        "trading_system.platform.maintenance_observer._read_history",
+        lambda *_: (harness.snapshot, events),
+    )
+    assert observe_maintenance_reconciliation(harness.connection, expected, "e" * 64) == HASH
+    with pytest.raises(ValueError, match="attempted operation"):
+        observe_maintenance_reconciliation(harness.connection, expected, "f" * 64)
+    events.clear()
+    assert observe_maintenance_reconciliation(harness.connection, expected, "e" * 64) is None

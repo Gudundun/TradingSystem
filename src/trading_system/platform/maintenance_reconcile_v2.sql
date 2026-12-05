@@ -52,6 +52,10 @@ BEGIN
             USING ERRCODE = '42501';
     END IF;
 
+    IF (original_reconciliation IS JSON OBJECT WITH UNIQUE KEYS) IS NOT TRUE THEN
+        RAISE EXCEPTION 'reconciliation original must contain unique JSON object keys'
+            USING ERRCODE = '55000';
+    END IF;
     document := original_reconciliation::jsonb;
     evidence_hash := encode(sha256(convert_to(original_reconciliation, 'UTF8')), 'hex');
 
@@ -260,6 +264,10 @@ BEGIN
         OR document->'checks'->'owner_state_verified' IS DISTINCT FROM 'true'::jsonb
         OR document->'checks'->'in_flight_verified' IS DISTINCT FROM 'true'::jsonb
         OR document->'checks'->'cas_verified' IS DISTINCT FROM 'true'::jsonb
+        OR EXISTS (
+            SELECT 1 FROM jsonb_each(document->'evidence') AS reference
+            WHERE jsonb_typeof(reference.value) IS DISTINCT FROM 'string'
+        )
         OR document->'evidence'->>'begin_event_hash' IS DISTINCT FROM begin_hash
         OR document->'evidence'->>'close_event_hash' IS DISTINCT FROM close_hash
         OR (document->'evidence'->>'writers_evidence_sha256') !~ '^[0-9a-f]{64}$'

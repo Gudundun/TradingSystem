@@ -34,6 +34,8 @@ READY_TRANSPORT = "platform.maintenance_record_ready_transport_v2"
 READY_INNER = "platform.maintenance_record_ready_v2"
 ISSUE_INNER = "platform.maintenance_issue_release_v2"
 CONSUME_INNER = "platform.maintenance_consume_release_v2"
+RECONCILE_TRANSPORT = "platform.maintenance_reconcile_session_transport_v2"
+RECONCILE_INNER = "platform.maintenance_reconcile_session_v2"
 
 _BODY_TAG = "$fn$"
 _SERIAL = re.compile(r"[1-9][0-9]{0,127}")
@@ -112,6 +114,17 @@ _READY_ARGUMENTS = (
 )
 
 
+_RECONCILE_SIGNATURE = (
+    "expected_incarnation uuid, expected_epoch bigint, expected_operation uuid, "
+    "expected_nonce uuid,\n"
+    "    original_reconciliation text, expected_evidence_sha256 text, verified_principal text"
+)
+_RECONCILE_ARGUMENTS = (
+    "expected_incarnation, expected_epoch, expected_operation, expected_nonce,\n"
+    "        original_reconciliation, expected_evidence_sha256, verified_principal"
+)
+
+
 def _render_wrapper(
     name: str,
     inner: str,
@@ -160,7 +173,7 @@ def render_release_transport_sql(*, issuer_dn: str, client_serial: str) -> str:
         (
             "-- T18 v2 release transport installation text, not a deployment.\n"
             "-- Install atomically after the original owner-only issue/consume\n"
-            "-- and READY functions. No ownership or owner role membership is granted.\n\n",
+            "-- READY and reconciliation functions. No role membership is granted.\n\n",
             render_tls_pin_helper_sql(),
             "\n",
             _render_wrapper(ISSUE_TRANSPORT, ISSUE_INNER, issuer, serial),
@@ -175,22 +188,35 @@ def render_release_transport_sql(*, issuer_dn: str, client_serial: str) -> str:
                 signature=_READY_SIGNATURE,
                 arguments=_READY_ARGUMENTS,
             ),
+            "\n",
+            _render_wrapper(
+                RECONCILE_TRANSPORT,
+                RECONCILE_INNER,
+                issuer,
+                serial,
+                signature=_RECONCILE_SIGNATURE,
+                arguments=_RECONCILE_ARGUMENTS,
+            ),
             f"""
 ALTER FUNCTION {ISSUE_TRANSPORT}(text, text, text) OWNER TO {GATE_OWNER};
 ALTER FUNCTION {CONSUME_TRANSPORT}(text, text, text) OWNER TO {GATE_OWNER};
 ALTER FUNCTION {READY_TRANSPORT}(uuid, bigint, uuid, text, text) OWNER TO {GATE_OWNER};
+ALTER FUNCTION {RECONCILE_TRANSPORT}(uuid, bigint, uuid, uuid, text, text, text)
+    OWNER TO {GATE_OWNER};
 
 REVOKE ALL ON FUNCTION
     {ISSUE_TRANSPORT}(text, text, text),
     {CONSUME_TRANSPORT}(text, text, text),
-    {READY_TRANSPORT}(uuid, bigint, uuid, text, text)
+    {READY_TRANSPORT}(uuid, bigint, uuid, text, text),
+    {RECONCILE_TRANSPORT}(uuid, bigint, uuid, uuid, text, text, text)
     FROM PUBLIC, ts_test, t18p_session, t18p_observer, {OPERATOR};
 
 -- The original inner functions stay owner-only and are never re-granted.
 REVOKE ALL ON FUNCTION
     {ISSUE_INNER}(text, text, text),
     {CONSUME_INNER}(text, text, text),
-    {READY_INNER}(uuid, bigint, uuid, text, text)
+    {READY_INNER}(uuid, bigint, uuid, text, text),
+    {RECONCILE_INNER}(uuid, bigint, uuid, uuid, text, text, text)
     FROM PUBLIC, ts_test, t18p_session, t18p_observer, {OPERATOR};
 """,
         )

@@ -1,13 +1,14 @@
 from collections.abc import Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime, timedelta
+from hashlib import sha256
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 from sqlalchemy.exc import DBAPIError
 
-from tests.test_t18p_contracts import HASH
+from tests.test_t18p_contracts import HASH, active
 from tests.test_t18p_release_issue import SID, _manifests, _ready, _verifying
 from trading_system.platform import maintenance_release_controller as controller
 from trading_system.platform.maintenance_release import ReleaseAuthorization
@@ -15,10 +16,12 @@ from trading_system.platform.maintenance_release_transport import (
     CONSUME_TRANSPORT,
     ISSUE_TRANSPORT,
     READY_TRANSPORT,
+    RECONCILE_TRANSPORT,
     TEST_DATABASE,
     TEST_HOST,
     TEST_PORT,
 )
+from trading_system.platform.release_manifest import canonical_bytes
 
 
 @pytest.mark.parametrize("operation", ["ready", "issue", "consume"])
@@ -190,8 +193,73 @@ def test_ready_writer_keeps_all_checks_and_commit_on_the_controlled_path(
         drain.assert_called_once_with(
             connection, expected, writer_logins_restored=operation == "consume"
         )
-        files.read_receipt.assert_called_once_with(expected.operation_id, HASH, HASH)
+        files.read_receipt.assert_called_once_with(
+            expected.operation_id, HASH, HASH, reconciliation_nonce=None
+        )
         engine.dispose.assert_called_once_with()
     if failure in {"sid", "original", "clock"}:
         assert not any(transport in str(call.args[0]) for call in connection.scalar.call_args_list)
     assert not held
+
+
+@pytest.mark.parametrize("failure", [None, "duplicate_json", "missing_cas", "commit"])
+def test_reconciliation_uses_its_own_receipt_and_verifies_every_cas_proof(
+    monkeypatch: pytest.MonkeyPatch, failure: str | None
+) -> None:
+    release, _ = _manifests()
+    expected = _verifying(release).model_copy(
+        update={"state": "CLOSED", "runtime_session": active()}
+    )
+    nonce = expected.runtime_session.nonce
+    original = canonical_bytes(
+        {
+            "evidence": {
+                f"{item}_evidence_sha256": str(i) * 64
+                for i, item in enumerate(("writers", "database", "owner", "in_flight", "cas"), 1)
+            },
+        }
+    )
+    if failure == "duplicate_json":
+        original = b'{"evidence":{},"evidence":{}}'
+    connection = Mock()
+    connection.scalar.return_value = HASH
+    if failure == "commit":
+        connection.commit.side_effect = DBAPIError(None, None, OSError("fixture transport loss"))
+    cas = Mock()
+    cas.read.return_value = original
+    if failure == "missing_cas":
+        cas.verify.side_effect = FileNotFoundError("fixture missing evidence")
+    monkeypatch.setattr(controller, "verify_maintenance_cas", lambda _: cas)
+    files = Mock()
+    files.read_receipt.return_value.evidence_sha256 = sha256(original).hexdigest()
+    gate = Mock(return_value=nullcontext((connection, Mock(principal=SID), ("code", "tree"))))
+    monkeypatch.setattr(controller.ReleaseController, "_locked_gate", gate)
+    monkeypatch.setattr(controller.ReleaseController, "_before_write", Mock())
+    writer = controller.ReleaseController(files, HASH, SID, "fixture")
+    if failure in {"duplicate_json", "missing_cas"}:
+        error = ValueError if failure == "duplicate_json" else FileNotFoundError
+        with pytest.raises(error):
+            writer.record_reconciliation(expected, release, verification_receipt_digest=HASH)
+        connection.scalar.assert_not_called()
+        connection.commit.assert_not_called()
+    elif failure == "commit":
+        with pytest.raises(controller.ReconciliationCommitUnknown) as result:
+            writer.record_reconciliation(expected, release, verification_receipt_digest=HASH)
+        assert result.value.nonce == nonce
+        assert result.value.event_hash == HASH
+    else:
+        assert (
+            writer.record_reconciliation(expected, release, verification_receipt_digest=HASH)
+            == HASH
+        )
+        assert [call.args[0] for call in cas.verify.call_args_list] == [
+            f"sha256/{str(i) * 2}/{str(i) * 64}" for i in range(1, 6)
+        ]
+        sql, params = connection.scalar.call_args.args
+        assert RECONCILE_TRANSPORT in str(sql)
+        assert params["nonce"] == nonce and params["evidence"] == sha256(original).hexdigest()
+        connection.commit.assert_called_once_with()
+    gate.assert_called_once_with(expected, release, state="CLOSED")
+    files.read_receipt.assert_called_once_with(
+        expected.operation_id, HASH, HASH, reconciliation_nonce=nonce
+    )

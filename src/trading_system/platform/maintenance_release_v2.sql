@@ -31,6 +31,11 @@ BEGIN
         NEW.event_hash := encode(sha256(convert_to(
             (to_jsonb(NEW) - 'event_hash')::text, 'UTF8'
         )), 'hex');
+    ELSIF NEW.event_kind = 'SESSION_RECONCILED' THEN
+        IF current_user <> 't18p_gate_owner' THEN
+            RAISE EXCEPTION 'maintenance reconciliation requires the controlled owner'
+                USING ERRCODE = '42501';
+        END IF;
     ELSIF NEW.event_kind = 'STATE_TRANSITION' AND NEW.to_state = 'READY_TO_RELEASE'
         AND current_user <> 't18p_gate_owner' THEN
         RAISE EXCEPTION 'maintenance verification history requires the controlled owner'

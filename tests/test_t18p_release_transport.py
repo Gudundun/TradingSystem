@@ -46,12 +46,13 @@ def test_sslinfo_is_private_to_the_gate_owner() -> None:
 def test_each_new_function_is_owned_and_revoked_explicitly() -> None:
     sql = _render()
 
-    assert sql.count(f"OWNER TO {transport.GATE_OWNER}") == 4
+    assert sql.count(f"OWNER TO {transport.GATE_OWNER}") == 5
     assert (
         f"""REVOKE ALL ON FUNCTION
     {transport.ISSUE_TRANSPORT}(text, text, text),
     {transport.CONSUME_TRANSPORT}(text, text, text),
-    {transport.READY_TRANSPORT}(uuid, bigint, uuid, text, text)
+    {transport.READY_TRANSPORT}(uuid, bigint, uuid, text, text),
+    {transport.RECONCILE_TRANSPORT}(uuid, bigint, uuid, uuid, text, text, text)
     FROM PUBLIC, ts_test, t18p_session, t18p_observer, {transport.OPERATOR};"""
         in sql
     )
@@ -59,7 +60,8 @@ def test_each_new_function_is_owned_and_revoked_explicitly() -> None:
         f"""REVOKE ALL ON FUNCTION
     {transport.ISSUE_INNER}(text, text, text),
     {transport.CONSUME_INNER}(text, text, text),
-    {transport.READY_INNER}(uuid, bigint, uuid, text, text)
+    {transport.READY_INNER}(uuid, bigint, uuid, text, text),
+    {transport.RECONCILE_INNER}(uuid, bigint, uuid, uuid, text, text, text)
     FROM PUBLIC, ts_test, t18p_session, t18p_observer, {transport.OPERATOR};"""
         in sql
     )
@@ -68,14 +70,14 @@ def test_each_new_function_is_owned_and_revoked_explicitly() -> None:
 def test_wrappers_require_the_exact_loopback_test_identity() -> None:
     sql = _render()
 
-    assert sql.count("session_user <> 't18p_operator'") == 3
-    assert sql.count("current_user <> 't18p_gate_owner'") == 3
-    assert sql.count("pg_catalog.current_database() <> 'ai_investment_test'") == 3
+    assert sql.count("session_user <> 't18p_operator'") == 4
+    assert sql.count("current_user <> 't18p_gate_owner'") == 4
+    assert sql.count("pg_catalog.current_database() <> 'ai_investment_test'") == 4
     assert (
         sql.count("pg_catalog.host(pg_catalog.inet_server_addr()) IS DISTINCT FROM '127.0.0.1'")
-        == 3
+        == 4
     )
-    assert sql.count("pg_catalog.inet_server_port() IS DISTINCT FROM 63371") == 3
+    assert sql.count("pg_catalog.inet_server_port() IS DISTINCT FROM 63371") == 4
 
 
 def test_helper_checks_this_backend_ssl_pin_and_fails_closed() -> None:
@@ -87,9 +89,9 @@ def test_helper_checks_this_backend_ssl_pin_and_fails_closed() -> None:
     assert "t18p_tls.ssl_client_cert_present() IS TRUE" in helper
     assert "t18p_tls.ssl_issuer_dn() = expected_issuer_dn" in helper
     assert "t18p_tls.ssl_client_serial() = expected_client_serial" in helper
-    assert sql.count(f"IF {transport.TLS_PIN_HELPER}(") == 3
-    assert sql.count(") IS NOT TRUE THEN") == 3
-    assert sql.count("ERRCODE = '42501'") == 6
+    assert sql.count(f"IF {transport.TLS_PIN_HELPER}(") == 4
+    assert sql.count(") IS NOT TRUE THEN") == 4
+    assert sql.count("ERRCODE = '42501'") == 8
 
 
 def test_pin_is_baked_in_and_never_a_wrapper_argument() -> None:
@@ -97,9 +99,9 @@ def test_pin_is_baked_in_and_never_a_wrapper_argument() -> None:
     serial = "987654321"
     sql = _render(issuer_dn=issuer, client_serial=serial)
 
-    assert sql.count("'CN=O''Brien, O=Example'") == 3
+    assert sql.count("'CN=O''Brien, O=Example'") == 4
     assert "'CN=O'Brien, O=Example'" not in sql
-    assert sql.count("'987654321'::numeric") == 3
+    assert sql.count("'987654321'::numeric") == 4
     for name in (transport.ISSUE_TRANSPORT, transport.CONSUME_TRANSPORT):
         signature = sql.split(f"CREATE FUNCTION {name}(", 1)[1].split(") RETURNS text", 1)[0]
         assert signature.strip() == (
@@ -135,7 +137,7 @@ def test_quotes_and_semicolons_stay_inside_the_literal() -> None:
 
     sql = _render(issuer_dn=payload)
 
-    assert sql.count("'CN=x''; DROP TABLE platform.maintenance_gate; --'") == 3
+    assert sql.count("'CN=x''; DROP TABLE platform.maintenance_gate; --'") == 4
 
 
 def test_open_ssl_style_pin_is_accepted() -> None:
@@ -143,8 +145,8 @@ def test_open_ssl_style_pin_is_accepted() -> None:
 
     sql = _render(issuer_dn=issuer, client_serial="4099")
 
-    assert sql.count(f"'{issuer}'") == 3
-    assert sql.count("'4099'::numeric") == 3
+    assert sql.count(f"'{issuer}'") == 4
+    assert sql.count("'4099'::numeric") == 4
 
 
 @pytest.mark.parametrize(

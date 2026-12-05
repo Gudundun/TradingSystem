@@ -398,4 +398,10 @@ def test_sample_evidence_matches_the_sql_key_sets() -> None:
 def test_disjunctive_error_guards_reject_true_or_null_but_allow_false() -> None:
     body = _function_body()
     assert body.count(") IS NOT FALSE THEN") == 4
-    assert body.count(") IS NOT TRUE THEN") == 1
+    assert body.count(") IS NOT TRUE THEN") == 2
+
+
+def test_reconciliation_original_rejects_duplicate_keys_and_non_text_hashes() -> None:
+    body = _function_body()
+    assert "IS JSON OBJECT WITH UNIQUE KEYS" in body
+    assert "jsonb_typeof(reference.value) IS DISTINCT FROM 'string'" in body

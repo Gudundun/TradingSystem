@@ -191,20 +191,39 @@ class MaintenanceFiles:
             raise ValueError("Maintenance identity record does not match the bound root")
         return identity
 
-    def create_receipt(self, receipt: FileReceipt, identity_digest: str) -> str:
+    def _receipt_path(self, operation: str, reconciliation_nonce: str | None) -> Path:
+        if str(UUID(operation)) != operation:
+            raise ValueError("Invalid maintenance operation identifier")
+        if reconciliation_nonce is None:
+            return self.root / f"receipt-{operation}.json"
+        if str(UUID(reconciliation_nonce)) != reconciliation_nonce:
+            raise ValueError("Invalid maintenance reconciliation nonce")
+        return self.root / f"reconciliation-{operation}-{reconciliation_nonce}.json"
+
+    def create_receipt(
+        self,
+        receipt: FileReceipt,
+        identity_digest: str,
+        *,
+        reconciliation_nonce: str | None = None,
+    ) -> str:
         self.verify_identity(identity_digest)
         receipt = FileReceipt.model_validate(receipt.model_dump())
         if receipt.root != self.expected:
             raise ValueError("Maintenance receipt does not match the bound root")
-        return self._publish(self.root / f"receipt-{receipt.operation}.json", receipt)
+        return self._publish(self._receipt_path(receipt.operation, reconciliation_nonce), receipt)
 
-    def read_receipt(self, operation: str, digest: str, identity_digest: str) -> FileReceipt:
+    def read_receipt(
+        self,
+        operation: str,
+        digest: str,
+        identity_digest: str,
+        *,
+        reconciliation_nonce: str | None = None,
+    ) -> FileReceipt:
         self.verify_identity(identity_digest)
-        # Validate the operation identifier before deriving a path.
-        if str(UUID(operation)) != operation:
-            raise ValueError("Invalid maintenance operation identifier")
         receipt = FileReceipt.model_validate_json(
-            self._read(self.root / f"receipt-{operation}.json", digest)
+            self._read(self._receipt_path(operation, reconciliation_nonce), digest)
         )
         if receipt.root != self.expected or receipt.operation != operation:
             raise ValueError("Maintenance receipt identity mismatch")

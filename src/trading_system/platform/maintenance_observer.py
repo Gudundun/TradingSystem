@@ -327,6 +327,43 @@ def verify_reconciled_release_history(
         raise ValueError("Original does not reference the prior durable RECONCILED event")
 
 
+def observe_maintenance_reconciliation(
+    connection: Connection, expected: GateSnapshot, event_hash: str
+) -> str | None:
+    """Read the exact attempted reconciliation. None is only absence in this snapshot."""
+    session = expected.runtime_session
+    if expected.state != "CLOSED" or session.state != "ACTIVE" or session.nonce is None:
+        raise ValueError("Reconciliation readback requires the original CLOSED ACTIVE gate")
+    if expected.operation_id is None:
+        raise ValueError("Reconciliation readback requires the original operation")
+    _event_hash(event_hash)
+    with _observer_snapshot(connection, expected.resource):
+        verify_maintenance_cluster(connection, expected.resource.cluster)
+        _, events = _read_history(connection, expected.resource)
+        terminal = [
+            event
+            for event in events
+            if event["result"] == "APPLIED"
+            and event["nonce_key"] == session.nonce
+            and event["event_kind"] in {"SESSION_RECONCILED", "SESSION_END"}
+        ]
+        if not terminal:
+            return None
+        event = _one(terminal)
+        if (
+            event["event_kind"] != "SESSION_RECONCILED"
+            or event["event_hash"] != event_hash
+            or event["operation_key"] != expected.operation_id
+            or event["from_state"] != "CLOSED"
+            or event["to_state"] != "CLOSED"
+            or event["expected_epoch"] != expected.epoch
+            or event["actual_epoch"] != expected.epoch
+            or event["release_hash"] != expected.to_release_hash
+        ):
+            raise ValueError("Durable reconciliation does not match the attempted operation")
+        return _event_hash(event["evidence_sha256"])
+
+
 def _writers_ended(
     connection: Connection,
     gate: GateSnapshot,

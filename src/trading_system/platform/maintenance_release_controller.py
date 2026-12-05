@@ -4,6 +4,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from datetime import datetime
+from hashlib import sha256
 from pathlib import Path
 from typing import cast
 
@@ -11,6 +12,7 @@ from sqlalchemy import URL, Connection, create_engine, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.pool import NullPool
 
+from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
 from trading_system.platform.maintenance_close import (
     _lock_database_barrier,
@@ -33,13 +35,18 @@ from trading_system.platform.maintenance_release_transport import (
     CONSUME_TRANSPORT,
     ISSUE_TRANSPORT,
     READY_TRANSPORT,
+    RECONCILE_TRANSPORT,
     TEST_DATABASE,
     TEST_HOST,
     TEST_PORT,
 )
 from trading_system.platform.maintenance_session import _event_hash
 from trading_system.platform.maintenance_windows import observe_windows_root, verify_windows_root
-from trading_system.platform.release_manifest import ReleaseManifest
+from trading_system.platform.release_manifest import (
+    ReleaseManifest,
+    canonical_bytes,
+    decode_document,
+)
 
 
 class ReadyCommitUnknown(RuntimeError):
@@ -48,6 +55,16 @@ class ReadyCommitUnknown(RuntimeError):
     def __init__(self, operation_id: str, event_hash: str) -> None:
         super().__init__("READY commit outcome requires observer readback")
         self.operation_id = operation_id
+        self.event_hash = event_hash
+
+
+class ReconciliationCommitUnknown(RuntimeError):
+    """An observer must resolve the attempted CLOSED reconciliation."""
+
+    def __init__(self, operation_id: str, nonce: str, event_hash: str) -> None:
+        super().__init__("Reconciliation commit outcome requires observer readback")
+        self.operation_id = operation_id
+        self.nonce = nonce
         self.event_hash = event_hash
 
 
@@ -146,6 +163,25 @@ class ReleaseController:
             finally:
                 engine.dispose()
 
+    def _read_pinned_original(
+        self,
+        expected: GateSnapshot,
+        receipt_digest: str,
+        *,
+        reconciliation_nonce: str | None = None,
+    ) -> tuple[LocalCAS, bytes]:
+        if expected.operation_id is None:
+            raise ValueError("Pinned verification requires a maintenance operation")
+        receipt = self.files.read_receipt(
+            expected.operation_id,
+            receipt_digest,
+            self.identity_digest,
+            reconciliation_nonce=reconciliation_nonce,
+        )
+        digest = receipt.evidence_sha256
+        cas = verify_maintenance_cas(expected.resource.cas)
+        return cas, cas.read(f"sha256/{digest[:2]}/{digest}")
+
     def _read_original(
         self,
         connection: Connection,
@@ -154,14 +190,7 @@ class ReleaseController:
         measured: ReleaseManifest,
         receipt_digest: str,
     ) -> tuple[bytes, IndependentReleaseOriginal, datetime]:
-        if expected.operation_id is None:
-            raise ValueError("Verified release requires a maintenance operation")
-        receipt = self.files.read_receipt(
-            expected.operation_id, receipt_digest, self.identity_digest
-        )
-        digest = receipt.evidence_sha256
-        cas = verify_maintenance_cas(expected.resource.cas)
-        original = cas.read(f"sha256/{digest[:2]}/{digest}")
+        _, original = self._read_pinned_original(expected, receipt_digest)
         verify = (
             verify_verifying_original if expected.state == "VERIFYING" else verify_release_original
         )
@@ -218,6 +247,65 @@ class ReleaseController:
                 connection.commit()
             except DBAPIError:
                 raise ReadyCommitUnknown(verified.operation_id, event_hash) from None
+            return event_hash
+
+    def record_reconciliation(
+        self,
+        expected: GateSnapshot,
+        release: ReleaseManifest,
+        *,
+        verification_receipt_digest: str,
+    ) -> str:
+        """Record a CLOSED session using an independently pinned original and CAS proofs."""
+        session = expected.runtime_session
+        if (
+            expected.state != "CLOSED"
+            or expected.operation_id is None
+            or session.state != "ACTIVE"
+            or session.nonce is None
+            or release.manifest_hash != expected.to_release_hash
+            or release.config_profile.resource != expected.resource
+        ):
+            raise ValueError("Reconciliation requires the exact CLOSED ACTIVE release session")
+        with self._locked_gate(expected, release, state="CLOSED") as (connection, actor, checkout):
+            cas, original = self._read_pinned_original(
+                expected, verification_receipt_digest, reconciliation_nonce=session.nonce
+            )
+            original_text = original.decode("utf-8")
+            document = decode_document(original_text)
+            if canonical_bytes(document) != original:
+                raise ValueError("Reconciliation original is not canonical")
+            references = document.get("evidence")
+            if not isinstance(references, dict):
+                raise ValueError("Reconciliation original lacks its evidence references")
+            for kind in ("writers", "database", "owner", "in_flight", "cas"):
+                digest = _event_hash(references.get(f"{kind}_evidence_sha256"))
+                cas.verify(f"sha256/{digest[:2]}/{digest}")
+            self._before_write(connection, actor, checkout)
+            event_hash = _event_hash(
+                connection.scalar(
+                    text(
+                        f"SELECT {RECONCILE_TRANSPORT}(CAST(:resource AS uuid), :epoch, "
+                        "CAST(:operation AS uuid), CAST(:nonce AS uuid), "
+                        ":original, :evidence, :principal)"
+                    ),
+                    {
+                        "resource": expected.resource.incarnation,
+                        "epoch": expected.epoch,
+                        "operation": expected.operation_id,
+                        "nonce": session.nonce,
+                        "original": original_text,
+                        "evidence": sha256(original).hexdigest(),
+                        "principal": actor.principal,
+                    },
+                )
+            )
+            try:
+                connection.commit()
+            except DBAPIError:
+                raise ReconciliationCommitUnknown(
+                    expected.operation_id, session.nonce, event_hash
+                ) from None
             return event_hash
 
     def issue_release(

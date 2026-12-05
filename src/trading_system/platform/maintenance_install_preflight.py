@@ -43,6 +43,7 @@ OVERLAY_FUNCTIONS = (
     "maintenance_release_writer_role_state_v2",
     "maintenance_issue_release_v2",
     "maintenance_consume_release_v2",
+    "maintenance_reconcile_session_v2",
 )
 OVERLAY_TRIGGERS = (
     ("platform.maintenance_gate", "maintenance_enforce_release_owner"),
