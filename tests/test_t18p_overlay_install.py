@@ -334,7 +334,8 @@ class _Connection:
             return _Result(self._state["violations"])
         raise AssertionError(f"unexpected SQL: {sql}")
 
-    def exec_driver_sql(self, sql: str) -> None:
+    def exec_driver_sql(self, sql: str, *, execution_options: dict[str, bool]) -> None:
+        assert execution_options == {"no_parameters": True}
         self._state["install_sql"].append(sql)
         if self._state["fail_asset"] is not None and self._state["fail_asset"] in sql:
             raise RuntimeError("synthetic asset failure")

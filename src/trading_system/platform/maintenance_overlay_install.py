@@ -604,8 +604,15 @@ def install_historical_overlay(
                     raise ValueError("Partial overlay footprint requires independent readback")
 
                 _check_event_constraint(connection, installed=False)
-                for sql in assets:
-                    connection.exec_driver_sql(sql)
+                for name, sql in zip(ASSET_ORDER, assets, strict=True):
+                    try:
+                        # psycopg otherwise parses percent-bearing PL/pgSQL syntax as bind markers.
+                        connection.exec_driver_sql(sql, execution_options={"no_parameters": True})
+                    except DBAPIError as error:
+                        state = getattr(error.orig, "sqlstate", None)
+                        raise RuntimeError(
+                            f"Historical {name} DDL failed (SQLSTATE {state})"
+                        ) from None
 
                 after_gate, after_events = _read_immutable(connection, expected)
                 if (
