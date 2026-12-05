@@ -213,22 +213,22 @@ def _database_drained(
     )
 
 
+_DATABASE_BARRIER_HELD = text("""
+    WITH barrier AS (SELECT hashtextextended(:resource, 1802) AS key)
+    SELECT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_locks, barrier
+        WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+          AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+          AND objsubid = 1 AND granted
+          AND classid::bigint = ((barrier.key >> 32) & 4294967295)
+          AND objid::bigint = (barrier.key & 4294967295)
+    )
+""")
+
+
 def _lock_database_barrier(c: Connection, resource_incarnation: str) -> None:
     params = {"resource": resource_incarnation}
-    already_held = c.scalar(
-        text("""
-            WITH barrier AS (SELECT hashtextextended(:resource, 1802) AS key)
-            SELECT EXISTS (
-                SELECT 1 FROM pg_catalog.pg_locks, barrier
-                WHERE locktype = 'advisory' AND pid = pg_backend_pid()
-                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-                  AND objsubid = 1 AND granted
-                  AND classid::bigint = ((barrier.key >> 32) & 4294967295)
-                  AND objid::bigint = (barrier.key & 4294967295)
-            )
-        """),
-        params,
-    )
+    already_held = c.scalar(_DATABASE_BARRIER_HELD, params)
     if already_held is not False:
         raise ValueError("Maintenance connection already holds the database barrier")
     locked = c.scalar(
@@ -237,6 +237,10 @@ def _lock_database_barrier(c: Connection, resource_incarnation: str) -> None:
     )
     if locked is not True:
         raise ValueError("Maintenance database barrier is still busy")
+
+
+def _database_barrier_held(c: Connection, resource_incarnation: str) -> bool:
+    return c.scalar(_DATABASE_BARRIER_HELD, {"resource": resource_incarnation}) is True
 
 
 def _verify_drained(
@@ -274,6 +278,44 @@ def _hold_drained_snapshot(
                     raise ValueError(changed)
                 _verify_drained(c, expected)
                 yield c
+                c.commit()
+
+
+@contextmanager
+def hold_closed_collection_snapshot(
+    engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
+) -> Iterator[Connection]:
+    """Hold an exact CLOSED source while a collector reads it.
+
+    The collector must close every auxiliary database connection before leaving
+    the block. The post-collection recheck runs in the same read-only operator
+    transaction after clearing the PostgreSQL statistics snapshot, so a backend
+    left behind, a state change, or a CAS/process drain failure raises instead
+    of producing a successful exit.
+    """
+    if files.expected.incarnation != expected.resource.incarnation or expected.state != "CLOSED":
+        raise ValueError("Collection requires the approved CLOSED resource")
+    changed = "CLOSED maintenance observation changed"
+    with files.lock("operator", digest), files.lock("lifecycle", digest):
+        with engine.connect() as c, c.begin() as transaction:
+            c.execute(text("SET TRANSACTION READ ONLY"))
+            if _read_operator(c, expected) != expected:
+                raise ValueError(changed)
+            _lock_database_barrier(c, expected.resource.incarnation)
+            with files.lock("cas", digest):
+                if _read_operator(c, expected) != expected:
+                    raise ValueError(changed)
+                c.execute(text("SELECT pg_catalog.pg_stat_clear_snapshot()"))
+                _verify_drained(c, expected)
+                yield c
+                if not transaction.is_active:
+                    raise ValueError("Collection transaction ended before recheck")
+                if not _database_barrier_held(c, expected.resource.incarnation):
+                    raise ValueError("Collection database barrier was released before recheck")
+                c.execute(text("SELECT pg_catalog.pg_stat_clear_snapshot()"))
+                if _read_operator(c, expected) != expected:
+                    raise ValueError(f"{changed} during collection")
+                _verify_drained(c, expected)
                 c.commit()
 
 
