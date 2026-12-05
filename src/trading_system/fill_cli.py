@@ -62,6 +62,7 @@ def fill_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> i
             openings,
             ExecutionPolicyStore(engine, cas, "TEST", redactor),
             redactor,
+            corporate_actions=plans.corporate_actions,
         )
         store = PostgresRuntime(
             engine,

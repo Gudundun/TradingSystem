@@ -7,6 +7,18 @@ from zoneinfo import ZoneInfo
 
 from trading_system.de.application import DailyBar, TradingCalendar
 from trading_system.monitoring.contracts import MonitoringSpec, ObservationCommand
+from trading_system.monitoring.replay import (
+    ReplayCorrection as ReplayCorrection,
+)
+from trading_system.monitoring.replay import (
+    ReplayReceipt as ReplayReceipt,
+)
+from trading_system.monitoring.replay import (
+    ReplayRequest as ReplayRequest,
+)
+from trading_system.monitoring.replay import (
+    replay as replay,
+)
 
 
 def evaluate(
@@ -16,9 +28,14 @@ def evaluate(
     current: dict[str, Any] | None,
     state: dict[str, Any] | None,
     observed_at: datetime,
+    *,
+    market_evidence_cutoff: datetime | None = None,
 ) -> dict[str, Any]:
     if command.cutoff_at > observed_at or not rule.effective_at <= observed_at < rule.expires_at:
         raise ValueError("Observation outside rule/time boundary")
+    evidence_cutoff = market_evidence_cutoff or command.cutoff_at
+    if evidence_cutoff < command.cutoff_at:
+        raise ValueError("Market evidence cutoff precedes the original observation cutoff")
     if state is not None and (
         command.state_ref is None
         or state["state_ref"] != command.state_ref.model_dump()
@@ -47,8 +64,8 @@ def evaluate(
             request["pit_mode"] != "SYSTEM_AVAILABLE"
             or not datetime.fromisoformat(request["cutoff_at"])
             <= datetime.fromisoformat(request["requested_as_of"])
-            <= command.cutoff_at
-            or datetime.fromisoformat(fact["published_at"]) > command.cutoff_at
+            <= evidence_cutoff
+            or datetime.fromisoformat(fact["published_at"]) > evidence_cutoff
         ):
             raise ValueError("Invalid PIT or publication time")
         if prior_input is not None and any(

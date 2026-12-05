@@ -2,13 +2,15 @@
 
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 from threading import Event
 
-from sqlalchemy import Engine
+from sqlalchemy import Engine, text
 
 from trading_system.approval.authorization.infrastructure import ApprovalStore
+from trading_system.de.application import CorporateActionStore
 from trading_system.de.market.infrastructure import MarketCapability
 from trading_system.de.opening.infrastructure import OpeningStore
 from trading_system.de.verified.infrastructure import VerifiedCapability
@@ -32,6 +34,7 @@ from trading_system.platform.config import load_settings
 from trading_system.platform.database import open_engine, verify_database
 from trading_system.platform.observability import StructuredLogger, TraceContext
 from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
+from trading_system.portfolio.application import GuardedCorporateActionWrite
 from trading_system.portfolio.infrastructure import PortfolioStore
 from trading_system.portfolio.planning.infrastructure import PlanningStore
 from trading_system.research.infrastructure import ResearchStore
@@ -66,15 +69,37 @@ def build_plan_store(
     decision = DecisionStore(
         engine, cas, "TEST", thesis, ValuationStore(thesis, "FINALIZE"), governance, redactor
     )
+    market = MarketCapability(cas, "TEST")
+    portfolio = PortfolioStore(engine, "TEST")
+    with engine.connect() as c:
+        facts, holds = c.execute(
+            text("""SELECT to_regclass('de.t24_corporate_action_publications'),
+                           to_regclass('platform.fill_delivery_holds')""")
+        ).one()
+    profile = os.getenv("TS_T24_COMPANY_ACTION_PROFILE")
+    if profile not in {None, "t24.company-actions@1"}:
+        raise ValueError("Unknown SYNTHETIC TEST company-action profile")
+    if profile is not None and (facts is None or holds is None):
+        raise ValueError("Required SYNTHETIC TEST company-action schema is missing")
+    if (facts is None) != (holds is None):
+        raise ValueError("Incomplete SYNTHETIC TEST company-action schema")
+    guard = (
+        None
+        if facts is None
+        else GuardedCorporateActionWrite(
+            CorporateActionStore(cas, market, "TEST"), portfolio.corporate_action_ledger
+        )
+    )
     plans = PlanStore(
         engine,
         cas,
         "TEST",
         decision,
-        MarketCapability(cas, "TEST"),
-        PortfolioStore(engine, "TEST"),
+        market,
+        portfolio,
         PortfolioPolicyStore(engine, cas, "TEST", redactor),
         redactor,
+        corporate_actions=guard,
     )
 
     policies = ExecutionPolicyStore(engine, cas, "TEST", redactor)
@@ -88,7 +113,13 @@ def build_plan_store(
         calendars=MarketCapability(cas, "TEST"),
     )
     fills = FillStore(
-        engine, "TEST", approvals, OpeningStore(engine, cas, "TEST"), policies, redactor
+        engine,
+        "TEST",
+        approvals,
+        OpeningStore(engine, cas, "TEST"),
+        policies,
+        redactor,
+        corporate_actions=guard,
     )
     plans.planning = PlanningStore(engine, plans.states, plans.markets, fills)
     plans.execution_policies = policies

@@ -194,16 +194,29 @@ def install(
     monkeypatch.setattr(accounting_cli, "MaintenanceReadOnlyCAS", cas("readonly", object()))
     for name in (
         "MarketCapability",
-        "build_plan_store",
         "ApprovalStore",
         "ApprovalPolicyStore",
-        "FillStore",
         "OpeningStore",
         "ExecutionPolicyStore",
         "PortfolioStore",
     ):
         monkeypatch.setattr(accounting_cli, name, lambda *_, **__: object())
-    monkeypatch.setattr(accounting_cli, "AccountingStore", lambda *_, **__: capability)
+    action_guard = object()
+    monkeypatch.setattr(
+        accounting_cli,
+        "build_plan_store",
+        lambda *_: SimpleNamespace(corporate_actions=action_guard),
+    )
+
+    def action_bound(result: object) -> Any:
+        def create(*_args: object, corporate_actions: object) -> object:
+            assert corporate_actions is action_guard
+            return result
+
+        return create
+
+    monkeypatch.setattr(accounting_cli, "FillStore", action_bound(object()))
+    monkeypatch.setattr(accounting_cli, "AccountingStore", action_bound(capability))
 
     def make_runtime(*args: object, write_transaction: Any = None, **kwargs: Any) -> FakeStore:
         store.write = write_transaction
