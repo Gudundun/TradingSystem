@@ -50,9 +50,9 @@ def _closed(release: ReleaseManifest) -> GateSnapshot:
             "state": "CLOSED",
             "epoch": 0,
             "resource": release.config_profile.resource.model_dump(),
-            "operation_id": release.operation_id,
+            "operation_id": None,
             "from_release_hash": None,
-            "to_release_hash": release.manifest_hash,
+            "to_release_hash": None,
             "last_verified_hash": None,
             "runtime_session": _empty_session().model_dump(),
         }
@@ -66,7 +66,7 @@ def _intent(release: ReleaseManifest, closed: GateSnapshot) -> stage.MigrationIn
         resource=closed.resource,
         operation_id=release.operation_id,
         from_epoch=closed.epoch,
-        from_release_hash=closed.from_release_hash,
+        from_release_hash=closed.to_release_hash,
         to_release_hash=release.manifest_hash,
         observed_schema_revision=release.observed_schema_revision,
         target_schema_revision=release.target_revision,
@@ -78,6 +78,18 @@ def _intent(release: ReleaseManifest, closed: GateSnapshot) -> stage.MigrationIn
         ),
         approved_by="S-1-5-21-123-456-789-1001",
         approved_at=release.created_at,
+    )
+
+
+def _migrating(closed: GateSnapshot, intent: stage.MigrationIntent) -> GateSnapshot:
+    return closed.model_copy(
+        update={
+            "state": "MIGRATING",
+            "epoch": closed.epoch + 1,
+            "operation_id": intent.operation_id,
+            "from_release_hash": intent.from_release_hash,
+            "to_release_hash": intent.to_release_hash,
+        }
     )
 
 
@@ -106,8 +118,7 @@ def _receipt(
     to_state: ToState,
     evidence: str,
 ) -> stage.MigrationStageReceipt:
-    operation_id = expected.operation_id
-    assert operation_id is not None
+    operation_id = _release().operation_id
     return stage.MigrationStageReceipt(
         resource=expected.resource,
         operation_id=operation_id,
@@ -272,6 +283,8 @@ def test_closed_to_migrating_holds_locks_and_records_exact_intent(
 
     advance_mock = Mock(side_effect=advance)
     monkeypatch.setattr(stage, "_advance_migration_stage", advance_mock)
+    retain = Mock(side_effect=lambda *_: trace.append("retain"))
+    monkeypatch.setattr(stage, "_retain_phase_original", retain)
     connection.commit.side_effect = lambda: trace.append("commit")
 
     assert (
@@ -288,14 +301,18 @@ def test_closed_to_migrating_holds_locks_and_records_exact_intent(
         "cas",
         "drained",
         "drained",
+        "retain",
         "advance",
         "commit",
         "release cas",
         "release lifecycle",
         "release operator",
     ]
+    retain.assert_called_once_with(
+        expected, intent.model_dump(mode="json"), intent.evidence_sha256()
+    )
     assert advance_mock.call_args.args[2:] == ("MIGRATING", intent.evidence_sha256())
-    assert advance_mock.call_args.kwargs == {"approval_id": intent.approval.approval_id}
+    assert advance_mock.call_args.kwargs == {"intent": intent}
 
 
 def test_closed_to_migrating_rejects_wrong_phase_before_locks() -> None:
@@ -314,8 +331,8 @@ def test_migrating_to_verifying_measures_and_records_the_actual_outcome(
 ) -> None:
     release = _release()
     closed = _closed(release)
-    expected = closed.model_copy(update={"state": "MIGRATING", "epoch": 1})
     intent = _intent(release, closed)
+    expected = _migrating(closed, intent)
     outcome = _outcome(release, intent)
     receipt = _receipt(expected, "VERIFYING", outcome.evidence_sha256())
     trace: list[str] = []
@@ -342,11 +359,11 @@ def test_migrating_to_verifying_measures_and_records_the_actual_outcome(
         stage, "_verify_drained", Mock(side_effect=lambda *_: trace.append("drained"))
     )
 
-    def measure(*_: object) -> stage.MigrationOutcome:
+    def measure(*_: object) -> tuple[stage.MigrationOutcome, dict[str, str]]:
         trace.append("measure")
-        return outcome
+        return outcome, {"synthetic": "schema"}
 
-    def advance(*_: object) -> stage.MigrationStageReceipt:
+    def advance(*_: object, **__: object) -> stage.MigrationStageReceipt:
         trace.append("advance")
         return receipt
 
@@ -355,12 +372,19 @@ def test_migrating_to_verifying_measures_and_records_the_actual_outcome(
     advance_mock = Mock(side_effect=advance)
     monkeypatch.setattr(stage, "_measure_migration_outcome", measure_mock)
     monkeypatch.setattr(stage, "_advance_migration_stage", advance_mock)
+    retain = Mock(side_effect=lambda *_: trace.append("retain"))
+    monkeypatch.setattr(stage, "_retain_phase_original", retain)
     connection.commit.side_effect = lambda: trace.append("commit")
 
     actual_receipt, actual_outcome = stage.record_migrating_to_verifying(
         engine, files, HASH, expected, intent=intent, release=release, schema_engine=Mock()
     )
     assert (actual_receipt, actual_outcome) == (receipt, outcome)
+    assert retain.call_args.args == (
+        expected,
+        outcome.model_dump(mode="json"),
+        outcome.evidence_sha256(),
+    )
     assert measure_mock.call_args.args == (measurement, intent)
     assert advance_mock.call_args.args[2:] == ("VERIFYING", outcome.evidence_sha256())
     assert trace == [
@@ -372,6 +396,8 @@ def test_migrating_to_verifying_measures_and_records_the_actual_outcome(
         "drained",
         "measure",
         "drained",
+        "retain",
+        "retain",
         "advance",
         "commit",
         "release cas",
@@ -384,8 +410,14 @@ def test_advance_writes_only_the_phase_and_atomic_event(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     release = _release()
-    expected = _closed(release)
-    target = expected.model_copy(update={"state": "MIGRATING", "epoch": 1})
+    expected = _closed(release).model_copy(
+        update={
+            "operation_id": "00000000-0000-0000-0000-000000000099",
+            "to_release_hash": "e" * 64,
+        }
+    )
+    intent = _intent(release, expected)
+    target = _migrating(expected, intent)
     connection = Mock()
     statements: list[str] = []
 
@@ -399,9 +431,15 @@ def test_advance_writes_only_the_phase_and_atomic_event(
     connection.scalar.return_value = EVENT_HASH
     monkeypatch.setattr(stage, "read_gate", Mock(side_effect=[expected, target]))
 
-    receipt = stage._advance_migration_stage(connection, expected, "MIGRATING", HASH)
+    receipt = stage._advance_migration_stage(connection, expected, "MIGRATING", HASH, intent=intent)
     assert receipt.event_hash == EVENT_HASH
     assert receipt.to_state == "MIGRATING"
+    assert receipt.operation_id == intent.operation_id
+    params = connection.execute.call_args.args[1]
+    assert params["old_operation"] == expected.operation_id
+    assert params["old_release"] == expected.to_release_hash
+    assert params["from_release"] == expected.to_release_hash
+    assert params["release"] == release.manifest_hash
     assert statements[0].endswith("FOR UPDATE")
     assert "SET LOCAL synchronous_commit" in statements[1]
     update = statements[2]
@@ -412,7 +450,7 @@ def test_advance_writes_only_the_phase_and_atomic_event(
     assert "INSERT INTO platform.maintenance_events" in insert
     assert "RETURNING event_hash" in insert
     assert connection.scalar.call_args.args[1]["evidence"] == HASH
-    assert connection.scalar.call_args.args[1]["authorization"] is None
+    assert connection.scalar.call_args.args[1]["authorization"] == intent.approval.approval_id
     assert all(
         not any(token in statement.upper() for token in ("CREATE ", "ALTER ", "DROP ", "TRUNCATE "))
         for statement in statements
@@ -426,6 +464,16 @@ def test_commit_unknown_preserves_receipt_and_definite_constraint_failure_does_n
     connection = Mock()
     connection.commit.side_effect = DBAPIError(
         "COMMIT", {}, RuntimeError("connection lost"), connection_invalidated=True
+    )
+    with pytest.raises(stage.MigrationStageCommitUnknown) as caught:
+        stage._commit_phase(connection, receipt)
+    assert caught.value.receipt == receipt
+
+    class CompletionUnknown(RuntimeError):
+        sqlstate = "40003"
+
+    connection.commit.side_effect = DBAPIError(
+        "COMMIT", {}, CompletionUnknown(), connection_invalidated=False
     )
     with pytest.raises(stage.MigrationStageCommitUnknown) as caught:
         stage._commit_phase(connection, receipt)
@@ -450,7 +498,8 @@ def test_measure_outcome_uses_revision_and_canonical_schema_inventory(
     monkeypatch.setattr(stage, "_read_schema_revision", Mock(return_value="final"))
     monkeypatch.setattr(stage, "_schema_inventory", Mock(return_value={"synthetic": "schema"}))
 
-    outcome = stage._measure_migration_outcome(connection, intent)
+    outcome, inventory = stage._measure_migration_outcome(connection, intent)
+    assert inventory == {"synthetic": "schema"}
     assert outcome.intent_sha256 == intent.evidence_sha256()
     assert outcome.observed_schema_revision == "final"
     assert outcome.schema_inventory_sha256 == canonical_digest({"synthetic": "schema"})
@@ -500,7 +549,7 @@ def test_observer_readback_distinguishes_absence_from_exact_commit(
     closed = _closed(release)
     intent = _intent(release, closed)
     evidence = intent.evidence_sha256()
-    migrating = closed.model_copy(update={"state": "MIGRATING", "epoch": 1})
+    migrating = _migrating(closed, intent)
     connection = Mock()
 
     @contextmanager
@@ -514,7 +563,15 @@ def test_observer_readback_distinguishes_absence_from_exact_commit(
             (closed, []),
             (
                 migrating,
-                [_history_event(closed, "MIGRATING", evidence, intent.approval.approval_id)],
+                [
+                    {
+                        **_history_event(
+                            closed, "MIGRATING", evidence, intent.approval.approval_id
+                        ),
+                        "operation_key": intent.operation_id,
+                        "release_hash": intent.to_release_hash,
+                    }
+                ],
             ),
         ]
     )
@@ -524,6 +581,7 @@ def test_observer_readback_distinguishes_absence_from_exact_commit(
         stage.observe_migration_stage(
             connection,
             closed,
+            intent=intent,
             to_state="MIGRATING",
             expected_evidence_sha256=evidence,
         )
@@ -532,10 +590,10 @@ def test_observer_readback_distinguishes_absence_from_exact_commit(
     receipt = stage.observe_migration_stage(
         connection,
         closed,
+        intent=intent,
         to_state="MIGRATING",
         expected_evidence_sha256=evidence,
         event_hash=EVENT_HASH,
-        authorization_id=intent.approval.approval_id,
     )
     assert receipt is not None
     assert receipt.event_hash == EVENT_HASH
@@ -548,7 +606,7 @@ def test_observer_does_not_treat_missing_event_as_success(
     release = _release()
     closed = _closed(release)
     intent = _intent(release, closed)
-    migrating = closed.model_copy(update={"state": "MIGRATING", "epoch": 1})
+    migrating = _migrating(closed, intent)
 
     @contextmanager
     def snapshot(_: object, __: object) -> Iterator[None]:
@@ -562,6 +620,7 @@ def test_observer_does_not_treat_missing_event_as_success(
         stage.observe_migration_stage(
             Mock(),
             closed,
+            intent=intent,
             to_state="MIGRATING",
             expected_evidence_sha256=intent.evidence_sha256(),
         )
@@ -573,7 +632,7 @@ def test_verifying_rejects_a_substituted_migration_intent(
     release = _release()
     closed = _closed(release)
     intent = _intent(release, closed)
-    expected = closed.model_copy(update={"state": "MIGRATING", "epoch": 1})
+    expected = _migrating(closed, intent)
     event = {
         "result": "APPLIED",
         "event_kind": "STATE_TRANSITION",
