@@ -293,11 +293,11 @@ class PostgresRuntime:
             raise ValueError("Reserved Replay intake requires its registered adapter")
         if (operations == (REPLAY_OPERATION,)) != self.replay_only:
             raise ValueError("Replay intake requires its isolated runtime")
-        if transaction is not None:
-            _require_runtime_transaction(self.engine, transaction, "Intake fencing")
-            require_unmanaged_database(transaction)
         run_id = str(uuid4())
         with self._write_transaction() if transaction is None else nullcontext(transaction) as c:
+            _require_runtime_transaction(self.engine, c, "Intake fencing")
+            if transaction is not None:
+                require_unmanaged_database(c)
             # Serialize duplicate intake before resolving any mutable owner head.
             # Every admission follows intake -> owner locks; activation takes no
             # workflow locks. Repeated intake preserves its original frozen world.
@@ -881,6 +881,7 @@ class PostgresRuntime:
 
     def publish(self, claim: Claim, now: datetime) -> str:
         with self._write_transaction() as c:
+            _require_runtime_transaction(self.engine, c, "Publication")
             return self._publish_in(c, claim, now)
 
     def publish_in(self, c: Connection, claim: Claim, now: datetime) -> str:

@@ -219,6 +219,24 @@ def test_external_publication_rejects_managed_database() -> None:
     connection.execute.assert_not_called()
 
 
+@pytest.mark.parametrize("operation", ["admit", "publish"])
+def test_default_runtime_writer_requires_real_transaction(operation: str) -> None:
+    engine, connection = _engine(), MagicMock()
+    _writer(connection, engine)
+    connection.connection.driver_connection.autocommit = True
+    engine.begin.return_value = nullcontext(connection)
+    runtime = _runtime(engine)
+    claim = Claim("run", "request", "attempt", "completion", "test.seed@1", 1, NOW)
+
+    with pytest.raises(ValueError, match="real PostgreSQL transaction"):
+        if operation == "admit":
+            runtime.admit("synthetic-key", 4, POLICY, NOW)
+        else:
+            runtime.publish(claim, NOW)
+
+    connection.execute.assert_not_called()
+
+
 def test_complete_uses_the_injected_factory(monkeypatch: pytest.MonkeyPatch) -> None:
     engine, connection = _engine(), MagicMock()
     writer = _writer(connection, engine)
