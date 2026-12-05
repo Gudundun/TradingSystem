@@ -23,7 +23,7 @@ import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path, PurePosixPath, PureWindowsPath
+from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
 
@@ -294,7 +294,7 @@ _SNAPSHOT_ID = re.compile(r"[0-9A-Fa-f]{1,16}-[0-9A-Fa-f]{1,16}-[0-9A-Fa-f]{1,16
 _LOGIN_ROLE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
-class PgDumpEnvironment(Mapping[str, str]):
+class _PgDumpEnvironment(Mapping[str, str]):
     """A child-only environment that never renders its values."""
 
     __slots__ = ("_values",)
@@ -315,7 +315,7 @@ class PgDumpEnvironment(Mapping[str, str]):
         return f"PgDumpEnvironment(<redacted>, keys={len(self._values)})"
 
     def __eq__(self, other: object) -> bool:
-        if isinstance(other, PgDumpEnvironment):
+        if isinstance(other, _PgDumpEnvironment):
             return self._values == other._values
         return NotImplemented
 
@@ -325,11 +325,11 @@ class PgDumpEnvironment(Mapping[str, str]):
 
 
 @dataclass(frozen=True)
-class PgDumpLaunchPlan:
+class _PgDumpLaunchPlan:
     """One constructed pg_dump launch; no process starts and no DB is contacted."""
 
     argv: tuple[str, ...]
-    environment: PgDumpEnvironment
+    environment: _PgDumpEnvironment
 
 
 def _plan_absolute_text(value: str | os.PathLike[str], field: str) -> str:
@@ -337,7 +337,7 @@ def _plan_absolute_text(value: str | os.PathLike[str], field: str) -> str:
         text = os.fspath(value)
     except TypeError:
         raise ValueError(f"{field} must be an absolute local path") from None
-    if not isinstance(text, str) or not text:
+    if not isinstance(text, str) or not Path(text).is_absolute():
         raise ValueError(f"{field} must be an absolute local path")
     if any(ord(character) < 0x20 or ord(character) == 0x7F for character in text):
         raise ValueError(f"{field} must not contain control characters")
@@ -348,9 +348,7 @@ def _plan_absolute_text(value: str | os.PathLike[str], field: str) -> str:
 
 
 def _pg_dump_executable(directory: str) -> str:
-    windows = PureWindowsPath(directory)
-    parsed = windows if windows.drive else PurePosixPath(directory)
-    return str(parsed / ("pg_dump.exe" if os.name == "nt" else "pg_dump"))
+    return str(Path(directory) / ("pg_dump.exe" if os.name == "nt" else "pg_dump"))
 
 
 def _plan_login_role(value: object) -> str:
@@ -373,7 +371,7 @@ def _plan_snapshot(value: object) -> str:
     return value
 
 
-def pg_dump_launch_plan(
+def _pg_dump_launch_plan(
     binary: str | os.PathLike[str],
     *,
     role: str,
@@ -383,7 +381,7 @@ def pg_dump_launch_plan(
     private_key_file: str | os.PathLike[str],
     snapshot_id: str,
     base_environment: Mapping[str, str] | None = None,
-) -> PgDumpLaunchPlan:
+) -> _PgDumpLaunchPlan:
     """Construct one native custom-format ``pg_dump`` launch without running it.
 
     The caller must already be authorized, hold the CLOSED coordination lock
@@ -443,7 +441,7 @@ def pg_dump_launch_plan(
             "PGCHANNELBINDING": "require",
         }
     )
-    return PgDumpLaunchPlan(argv=argv, environment=PgDumpEnvironment(environment))
+    return _PgDumpLaunchPlan(argv=argv, environment=_PgDumpEnvironment(environment))
 
 
 def _redact(text_value: str, secrets_to_hide: Sequence[str]) -> str:
@@ -5324,15 +5322,12 @@ def status(
 
 
 __all__ = [
-    "PgDumpEnvironment",
-    "PgDumpLaunchPlan",
     "backup",
     "content_inventory",
     "isolate_cas",
     "owner_rebuild",
     "permission_inventory",
     "pg_bin",
-    "pg_dump_launch_plan",
     "provision_owner",
     "reference_closure",
     "restore",

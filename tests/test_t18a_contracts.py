@@ -28,12 +28,12 @@ from trading_system.platform.maintenance_contracts import (
 )
 from trading_system.platform.recovery import (
     PersonalSourceDocuments,
-    PgDumpLaunchPlan,
+    _pg_dump_launch_plan,
+    _PgDumpLaunchPlan,
     backup,
     collect_locked_maintenance_cas,
     collect_personal_source_documents,
     isolate_cas,
-    pg_dump_launch_plan,
     provision_owner,
     read_personal_recovery_set,
     reference_closure,
@@ -2255,10 +2255,11 @@ def test_personal_recovery_set_rejects_linked_set_root(tmp_path: Path) -> None:
 _PG_DUMP_ROLE = "t18p_operator"
 _PG_DUMP_PASSWORD = "synthetic-pg-dump-password"
 _PG_DUMP_SNAPSHOT = "00000003-0000001B-1"
-_PG_DUMP_BIN = PureWindowsPath("C:/PG18/bin")
-_PG_DUMP_CA = PureWindowsPath("C:/release-credentials/ca.crt")
-_PG_DUMP_CERT = PureWindowsPath("C:/release-credentials/client.crt")
-_PG_DUMP_KEY = PureWindowsPath("C:/release-credentials/client.key")
+_PG_DUMP_ROOT = Path("C:/" if os.name == "nt" else "/")
+_PG_DUMP_BIN = _PG_DUMP_ROOT / "PG18" / "bin"
+_PG_DUMP_CA = _PG_DUMP_ROOT / "release-credentials" / "ca.crt"
+_PG_DUMP_CERT = _PG_DUMP_CA.with_name("client.crt")
+_PG_DUMP_KEY = _PG_DUMP_CA.with_name("client.key")
 _PG_DUMP_CALLER_ENVIRONMENT = {
     "PATH": "C:\\Windows\\System32",
     "PGHOST": "localhost",
@@ -2288,8 +2289,8 @@ def _pg_dump_inputs() -> dict[str, Any]:
     }
 
 
-def _pg_dump_plan() -> PgDumpLaunchPlan:
-    return pg_dump_launch_plan(**_pg_dump_inputs())
+def _pg_dump_plan() -> _PgDumpLaunchPlan:
+    return _pg_dump_launch_plan(**_pg_dump_inputs())
 
 
 def test_pg_dump_launch_plan_fixes_argv_and_drops_caller_pg_environment() -> None:
@@ -2355,7 +2356,7 @@ def test_pg_dump_launch_plan_keeps_secrets_out_of_argv_and_repr() -> None:
     assert str(_PG_DUMP_KEY) not in argv
     for text in (repr(plan), repr(plan.environment), str(plan.environment)):
         assert _PG_DUMP_PASSWORD not in text
-        assert "C:\\release-credentials" not in text
+        assert str(_PG_DUMP_CA.parent) not in text
         assert "PGPASSWORD" not in text
         assert "<redacted>" in text
 
@@ -2366,6 +2367,7 @@ def test_pg_dump_launch_plan_keeps_secrets_out_of_argv_and_repr() -> None:
         ("binary", PureWindowsPath("PG18/bin")),
         ("binary", ""),
         ("binary", 3),
+        ("binary", "/usr/pgsql/bin" if os.name == "nt" else r"C:\PG18\bin"),
         ("role", ""),
         ("role", "t18p_operator; DROP ROLE x"),
         ("role", "-h"),
@@ -2387,7 +2389,7 @@ def test_pg_dump_launch_plan_rejects_unqualified_inputs(field: str, value: objec
     inputs[field] = value
 
     with pytest.raises(ValueError):
-        pg_dump_launch_plan(**inputs)
+        _pg_dump_launch_plan(**inputs)
 
 
 def test_pg_dump_launch_plan_errors_never_echo_rejected_inputs() -> None:
@@ -2395,6 +2397,6 @@ def test_pg_dump_launch_plan_errors_never_echo_rejected_inputs() -> None:
     inputs["ca_file"] = "C:/secret-location/ca.crt/../ca.crt"
 
     with pytest.raises(ValueError) as recorded:
-        pg_dump_launch_plan(**inputs)
+        _pg_dump_launch_plan(**inputs)
 
     assert "secret-location" not in str(recorded.value)
