@@ -1463,6 +1463,28 @@ def test_personal_recovery_set_rejects_unknown_cas_path(tmp_path: Path) -> None:
         _read_personal_set(set_path, manifest)
 
 
+def test_personal_recovery_set_rejects_unreadable_cas_shard(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_path, manifest = _personal_set(tmp_path)
+    extra = b"synthetic unreadable CAS member"
+    digest = hashlib.sha256(extra).hexdigest()
+    shard = set_path / "cas" / "sha256" / digest[:2]
+    shard.mkdir()
+    (shard / digest).write_bytes(extra)
+    original_scandir = os.scandir
+
+    def scandir(path: str | bytes | os.PathLike[str] | os.PathLike[bytes] | int) -> Any:
+        if isinstance(path, (str, Path)) and Path(path) == shard:
+            raise PermissionError("synthetic CAS shard permission denied")
+        return original_scandir(path)
+
+    monkeypatch.setattr(os, "scandir", scandir)
+
+    with pytest.raises(IntegrityFailure, match="CAS directory enumeration failed"):
+        _read_personal_set(set_path, manifest)
+
+
 def test_personal_recovery_set_rejects_noncanonical_cas_shard(tmp_path: Path) -> None:
     set_path, manifest = _personal_set(tmp_path)
     item = manifest.cas.objects[0]

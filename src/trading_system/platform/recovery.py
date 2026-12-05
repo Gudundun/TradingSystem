@@ -1336,12 +1336,19 @@ def restore_cas_isolation(root: Path, evidence: Mapping[str, Any]) -> None:
                     os.chmod(target, int(mode))
 
 
-def _cas_inventory(root: Path) -> tuple[list[CASObject], int]:
+def _raise_cas_walk_error(error: OSError) -> None:
+    raise IntegrityFailure("CAS directory enumeration failed") from error
+
+
+def _cas_inventory(root: Path, *, strict: bool = False) -> tuple[list[CASObject], int]:
     if not root.exists():
+        if strict:
+            raise IntegrityFailure("CAS directory is missing")
         return [], 0
     objects: list[CASObject] = []
     total = 0
-    for directory, names, files in os.walk(root, followlinks=False):
+    onerror = _raise_cas_walk_error if strict else None
+    for directory, names, files in os.walk(root, followlinks=False, onerror=onerror):
         base = Path(directory)
         for name in names:
             candidate = base / name
@@ -1354,6 +1361,8 @@ def _cas_inventory(root: Path) -> tuple[list[CASObject], int]:
             relative = candidate.relative_to(root).as_posix()
             if CAS_KEY.fullmatch(relative) is None:
                 raise IntegrityFailure("CAS contains an unknown object path")
+            if strict and not is_regular_file(candidate):
+                raise IntegrityFailure("CAS object must be a regular file")
             digest = file_sha256(candidate)
             size = candidate.stat().st_size
             if relative.rsplit("/", 1)[-1] != digest:
@@ -3195,7 +3204,7 @@ def read_personal_recovery_set(
         raise IntegrityFailure("personal RecoverySet dump digest mismatch")
 
     cas_path = _personal_member_directory(root, "cas")
-    cas_objects, cas_total = _cas_inventory(cas_path)
+    cas_objects, cas_total = _cas_inventory(cas_path, strict=True)
     if cas_objects != list(manifest.cas.objects):
         raise IntegrityFailure("personal RecoverySet CAS inventory mismatch")
     if cas_total != manifest.cas.total_bytes:
