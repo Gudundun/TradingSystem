@@ -33,7 +33,12 @@ from sqlalchemy import create_engine, text
 from sqlalchemy.engine import URL
 
 from trading_system.platform.maintenance_contracts import ResourceIdentity
-from trading_system.platform.maintenance_release_transport import GATE_OWNER
+from trading_system.platform.maintenance_release_transport import (
+    GATE_OWNER,
+    TEST_DATABASE,
+    TEST_HOST,
+    TEST_PORT,
+)
 from trading_system.platform.recovery_contracts import (
     ADMIN_ROLE,
     AUTHORIZED_RUNTIME_STOP_BYTES,
@@ -2062,6 +2067,135 @@ def sequence_inventory(connection: Any) -> dict[str, Any]:
             raise IntegrityFailure("sequence state is unreadable")
         result[f"{schema}.{name}"] = {"last_value": int(value[0]), "is_called": bool(value[1])}
     return result
+
+
+@dataclass(frozen=True)
+class PersonalSourceDocuments:
+    """The four in-memory documents from one verified personal source snapshot."""
+
+    schema: dict[str, Any]
+    content: dict[str, Any]
+    sequences: dict[str, Any]
+    permissions: dict[str, Any]
+
+
+def _personal_source_transaction(connection: psycopg.Connection[Any]) -> tuple[str, str]:
+    row = connection.execute(
+        "SELECT pg_catalog.current_setting('transaction_read_only'), "
+        "pg_catalog.current_setting('transaction_isolation')"
+    ).fetchone()
+    if row is None or len(row) != 2:
+        raise ContractError("personal source transaction settings are unavailable")
+    return str(row[0]), str(row[1])
+
+
+def _personal_source_row_security(connection: psycopg.Connection[Any]) -> str:
+    row = connection.execute("SELECT pg_catalog.current_setting('row_security')").fetchone()
+    if row is None or len(row) != 1:
+        raise IntegrityFailure("personal source row_security setting is unavailable")
+    return str(row[0])
+
+
+def _verify_personal_source_identity(
+    connection: psycopg.Connection[Any], expected_role: str, expected_database_oid: int
+) -> None:
+    row = connection.execute(
+        """
+        SELECT current_user, session_user, pg_catalog.current_database(),
+               pg_catalog.host(pg_catalog.inet_server_addr()), pg_catalog.inet_server_port(),
+               (SELECT oid FROM pg_catalog.pg_database
+                WHERE datname = pg_catalog.current_database())
+        """
+    ).fetchone()
+    if row is None or len(row) != 6:
+        raise EnvironmentError("personal source identity is unavailable")
+    current_user, session_user, database, host, port, database_oid = row
+    if current_user != session_user:
+        raise EnvironmentError("personal source current/session identity mismatch")
+    if current_user != expected_role:
+        raise EnvironmentError("personal source role differs from the designated identity")
+    if database != TEST_DATABASE:
+        raise EnvironmentError("personal source is not the dedicated TEST database")
+    if host != TEST_HOST or port != TEST_PORT:
+        raise EnvironmentError("personal source is not the dedicated 127.0.0.1:63371 endpoint")
+    if database_oid != expected_database_oid:
+        raise EnvironmentError("personal source database oid differs from the designated oid")
+
+
+def _verify_personal_source_revision(
+    connection: psycopg.Connection[Any], expected_revision: str
+) -> None:
+    rows = connection.execute("SELECT version_num FROM public.alembic_version").fetchall()
+    if len(rows) != 1 or len(rows[0]) != 1:
+        raise EnvironmentError("personal source requires exactly one alembic revision")
+    observed = rows[0][0]
+    if not isinstance(observed, str) or observed != expected_revision:
+        raise EnvironmentError("personal source revision differs from the designated revision")
+
+
+def collect_personal_source_documents(
+    connection: psycopg.Connection[Any],
+    *,
+    expected_role: str,
+    expected_database_oid: int,
+    expected_revision: str,
+) -> PersonalSourceDocuments:
+    """Collect the four personal v2 source documents without writing anything.
+
+    The caller owns, authenticates and closes ``connection``; this function
+    never creates a connection, begins or commits a transaction, or writes a
+    file.  The caller must already hold an active REPEATABLE READ, READ ONLY
+    transaction.  The endpoint, database and one supported Alembic revision
+    must match the dedicated personal source, while the login identity is the
+    caller's independently designated role.
+
+    ``row_security=off`` is fixed inside that transaction and verified.  Any
+    PostgreSQL error that can hide rows then aborts collection instead of
+    returning a partial document.  This is not a CLOSED-gate, lock, role-grant,
+    TLS or physical-cluster check and it does not make a RecoverySet or a PASS.
+    """
+    if not isinstance(expected_role, str) or not expected_role.strip():
+        raise ContractError("a caller-designated personal source role is required")
+    if (
+        isinstance(expected_database_oid, bool)
+        or not isinstance(expected_database_oid, int)
+        or expected_database_oid <= 0
+    ):
+        raise ContractError("a positive caller-designated database oid is required")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported personal source revision is required")
+    if getattr(connection, "autocommit", None) is not False:
+        raise ContractError("a non-autocommit psycopg connection is required")
+    info = getattr(connection, "info", None)
+    if info is None or info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+        raise ContractError("an active PostgreSQL transaction is required")
+    read_only, isolation = _personal_source_transaction(connection)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only transaction is required")
+
+    _verify_personal_source_identity(connection, expected_role, expected_database_oid)
+
+    # The shared inventory SQL assumes built-in catalog names and functions.
+    connection.execute("SET LOCAL search_path = pg_catalog, pg_temp")
+    connection.execute("SET LOCAL row_security = off")
+    if _personal_source_row_security(connection) != "off":
+        raise IntegrityFailure("personal source row_security=off is not effective")
+    _verify_personal_source_revision(connection, expected_revision)
+    try:
+        schema = schema_inventory(connection, t18p_tls_overlay=True)
+        content = content_inventory(connection)
+        sequences = sequence_inventory(connection)
+        permissions = permission_inventory(connection)
+    except psycopg.Error as exc:
+        raise IntegrityFailure("personal source inventory is incomplete") from exc
+    if _personal_source_row_security(connection) != "off":
+        raise IntegrityFailure("personal source row_security changed during collection")
+    return PersonalSourceDocuments(
+        schema=schema,
+        content=content,
+        sequences=sequences,
+        permissions=permissions,
+    )
 
 
 def _walk_nested(

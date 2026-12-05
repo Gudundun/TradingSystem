@@ -15,6 +15,7 @@ from types import SimpleNamespace
 from typing import Any, Literal, cast
 from uuid import uuid4
 
+import psycopg
 import pytest
 from psycopg.pq import TransactionStatus
 
@@ -26,7 +27,9 @@ from trading_system.platform.maintenance_contracts import (
     ResourceIdentity,
 )
 from trading_system.platform.recovery import (
+    PersonalSourceDocuments,
     backup,
+    collect_personal_source_documents,
     isolate_cas,
     provision_owner,
     read_personal_recovery_set,
@@ -1015,6 +1018,300 @@ def test_learning_v2_closure_rejects_inconsistent_cas_inventory() -> None:
 def test_learning_v2_closure_rejects_an_unknown_mode() -> None:
     with pytest.raises(ContractError, match="unknown closure mode"):
         reference_closure(_ClosureConnection(), {}, closure_mode="0024")
+
+
+class _PersonalSourceConnection:
+    """Minimal psycopg stand-in for the collector's own statements."""
+
+    def __init__(
+        self,
+        *,
+        autocommit: bool = False,
+        status: TransactionStatus = TransactionStatus.INTRANS,
+        current_user: str = "t18p_observer",
+        session_user: str | None = None,
+        database: str = "ai_investment_test",
+        host: str | None = "127.0.0.1",
+        port: int | None = 63371,
+        database_oid: int = 7,
+        read_only: str = "on",
+        isolation: str = "repeatable read",
+        revisions: tuple[str, ...] = ("0025_learning_review",),
+        apply_row_security: bool = True,
+    ) -> None:
+        self.autocommit = autocommit
+        self.info = SimpleNamespace(transaction_status=status)
+        self.current_user = current_user
+        self.session_user = current_user if session_user is None else session_user
+        self.database = database
+        self.host = host
+        self.port = port
+        self.database_oid = database_oid
+        self.read_only = read_only
+        self.isolation = isolation
+        self.revisions = revisions
+        self.apply_row_security = apply_row_security
+        self.row_security = "on"
+        self.statements: list[str] = []
+
+    def execute(self, statement: Any) -> _ClosureRows:
+        statement_text = " ".join(str(statement).split())
+        self.statements.append(statement_text)
+        if "current_setting('transaction_read_only')" in statement_text:
+            return _ClosureRows([(self.read_only, self.isolation)])
+        if statement_text == "SET LOCAL search_path = pg_catalog, pg_temp":
+            return _ClosureRows()
+        if statement_text.startswith("SET LOCAL row_security = off"):
+            if self.apply_row_security:
+                self.row_security = "off"
+            return _ClosureRows()
+        if "current_setting('row_security')" in statement_text:
+            return _ClosureRows([(self.row_security,)])
+        if "current_user, session_user" in statement_text:
+            return _ClosureRows(
+                [
+                    (
+                        self.current_user,
+                        self.session_user,
+                        self.database,
+                        self.host,
+                        self.port,
+                        self.database_oid,
+                    )
+                ]
+            )
+        if "FROM public.alembic_version" in statement_text:
+            assert self.row_security == "off"
+            return _ClosureRows([(revision,) for revision in self.revisions])
+        raise AssertionError(f"unexpected personal source SQL: {statement_text}")
+
+
+_PERSONAL_INVENTORY_FUNCTIONS = {
+    "schema": "schema_inventory",
+    "content": "content_inventory",
+    "sequences": "sequence_inventory",
+    "permissions": "permission_inventory",
+}
+
+
+def _patch_personal_inventories(
+    monkeypatch: pytest.MonkeyPatch,
+    calls: list[tuple[str, Any, dict[str, Any]]],
+    *,
+    error: Exception | None = None,
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    documents = {
+        "schema": {"kind": "schema"},
+        "content": {"kind": "content"},
+        "sequences": {"kind": "sequences"},
+        "permissions": {"kind": "permissions"},
+    }
+
+    def install(name: str) -> Any:
+        def collect(connection: Any, **kwargs: Any) -> dict[str, Any]:
+            calls.append((name, connection, kwargs))
+            if name == "content" and error is not None:
+                raise error
+            return documents[name]
+
+        return collect
+
+    for name, function_name in _PERSONAL_INVENTORY_FUNCTIONS.items():
+        monkeypatch.setattr(recovery_module, function_name, install(name))
+
+
+def _collect_personal(
+    connection: Any,
+    *,
+    role: str = "t18p_observer",
+    database_oid: int = 7,
+    revision: str = "0025_learning_review",
+) -> PersonalSourceDocuments:
+    return collect_personal_source_documents(
+        connection,
+        expected_role=role,
+        expected_database_oid=database_oid,
+        expected_revision=revision,
+    )
+
+
+def test_personal_source_documents_share_one_verified_snapshot(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _PersonalSourceConnection()
+    calls: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, calls)
+
+    documents = _collect_personal(connection)
+
+    assert documents == PersonalSourceDocuments(
+        schema={"kind": "schema"},
+        content={"kind": "content"},
+        sequences={"kind": "sequences"},
+        permissions={"kind": "permissions"},
+    )
+    assert [name for name, _, _ in calls] == ["schema", "content", "sequences", "permissions"]
+    assert all(shared is connection for _, shared, _ in calls)
+    assert calls[0][2] == {"t18p_tls_overlay": True}
+    assert all(kwargs == {} for _, _, kwargs in calls[1:])
+    assert connection.statements[0].startswith(
+        "SELECT pg_catalog.current_setting('transaction_read_only')"
+    )
+    set_local = connection.statements.index("SET LOCAL row_security = off")
+    assert connection.statements[set_local - 1] == "SET LOCAL search_path = pg_catalog, pg_temp"
+    assert (
+        connection.statements[set_local + 1] == "SELECT pg_catalog.current_setting('row_security')"
+    )
+    assert connection.statements.index("SELECT version_num FROM public.alembic_version") > set_local
+    assert connection.row_security == "off"
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        {"autocommit": True},
+        {"status": TransactionStatus.IDLE},
+        {"status": TransactionStatus.INERROR},
+    ],
+    ids=["autocommit", "idle", "in-error"],
+)
+def test_personal_source_documents_reject_inactive_connection(
+    monkeypatch: pytest.MonkeyPatch, state: dict[str, Any]
+) -> None:
+    connection = _PersonalSourceConnection(**state)
+    calls: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, calls)
+    with pytest.raises(ContractError):
+        _collect_personal(connection)
+    assert connection.statements == []
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("read_only", "isolation"),
+    [("off", "repeatable read"), ("on", "read committed")],
+    ids=["read-write", "read-committed"],
+)
+def test_personal_source_documents_require_repeatable_read_only(
+    monkeypatch: pytest.MonkeyPatch, read_only: str, isolation: str
+) -> None:
+    connection = _PersonalSourceConnection(read_only=read_only, isolation=isolation)
+    calls: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, calls)
+    with pytest.raises(ContractError, match="repeatable-read read-only"):
+        _collect_personal(connection)
+    assert len(connection.statements) == 1
+    assert calls == []
+
+
+def test_personal_source_documents_require_effective_row_security(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    connection = _PersonalSourceConnection(apply_row_security=False)
+    calls: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, calls)
+    with pytest.raises(IntegrityFailure, match="row_security=off is not effective"):
+        _collect_personal(connection)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "endpoint",
+    [{"host": "127.0.0.2"}, {"host": None}, {"port": 63372}],
+    ids=["host", "no-tcp", "port"],
+)
+def test_personal_source_documents_reject_other_endpoints(
+    monkeypatch: pytest.MonkeyPatch, endpoint: dict[str, Any]
+) -> None:
+    connection = _PersonalSourceConnection(**endpoint)
+    calls: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, calls)
+    with pytest.raises(EnvironmentError, match="dedicated 127.0.0.1:63371 endpoint"):
+        _collect_personal(connection)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("identity", "message"),
+    [
+        ({"session_user": "t18p_operator"}, "current/session identity"),
+        ({"current_user": "t18p_operator"}, "designated identity"),
+    ],
+    ids=["current-session", "designated"],
+)
+def test_personal_source_documents_reject_unexpected_identity(
+    monkeypatch: pytest.MonkeyPatch, identity: dict[str, Any], message: str
+) -> None:
+    connection = _PersonalSourceConnection(**identity)
+    calls: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, calls)
+    with pytest.raises(EnvironmentError, match=message):
+        _collect_personal(connection)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    ("state", "message"),
+    [
+        ({"database": "other_db"}, "dedicated TEST database"),
+        ({"database_oid": 8}, "oid differs"),
+    ],
+    ids=["database", "oid"],
+)
+def test_personal_source_documents_bind_database_and_oid(
+    monkeypatch: pytest.MonkeyPatch, state: dict[str, Any], message: str
+) -> None:
+    connection = _PersonalSourceConnection(**state)
+    calls: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, calls)
+    with pytest.raises(EnvironmentError, match=message):
+        _collect_personal(connection)
+    assert calls == []
+
+
+@pytest.mark.parametrize(
+    "revisions",
+    [(), ("0024_maintenance_gate",), ("0025_learning_review", "0025_learning_review")],
+    ids=["absent", "wrong", "duplicated"],
+)
+def test_personal_source_documents_require_one_matching_revision(
+    monkeypatch: pytest.MonkeyPatch, revisions: tuple[str, ...]
+) -> None:
+    connection = _PersonalSourceConnection(revisions=revisions)
+    calls: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, calls)
+    with pytest.raises(EnvironmentError, match="revision"):
+        _collect_personal(connection)
+    assert calls == []
+
+
+def test_personal_source_documents_reject_unsupported_expected_revision() -> None:
+    connection = _PersonalSourceConnection()
+    with pytest.raises(ContractError, match="supported personal source revision"):
+        _collect_personal(connection, revision="0023_fill_delivery")
+    assert connection.statements == []
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        psycopg.errors.InsufficientPrivilege("row-level security"),
+        psycopg.errors.QueryCanceled("statement canceled"),
+    ],
+    ids=["rls", "canceled"],
+)
+def test_personal_source_documents_abort_incomplete_content(
+    monkeypatch: pytest.MonkeyPatch, error: Exception
+) -> None:
+    connection = _PersonalSourceConnection()
+    calls: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, calls, error=error)
+    with pytest.raises(IntegrityFailure, match="inventory is incomplete") as caught:
+        _collect_personal(connection)
+    assert caught.value.__cause__ is error
+    assert [name for name, _, _ in calls] == ["schema", "content"]
 
 
 def _personal_manifest(tmp_path: Path) -> PersonalRecoveryManifest:
