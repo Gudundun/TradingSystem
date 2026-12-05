@@ -5,25 +5,30 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import time
 from datetime import UTC, datetime
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
+from psycopg.pq import TransactionStatus
 
 from trading_system.platform.recovery import (
     backup,
     isolate_cas,
     provision_owner,
+    reference_closure,
     restore,
     restore_cas_isolation,
 )
 from trading_system.platform.recovery_contracts import (
     AUTHORIZED_RUNTIME_STOP_BYTES,
+    CLOSURE_MODE_LEARNING_V2,
     RECOVERY_SET_VERSION,
     RESTORE_RECEIPT_VERSION,
     CASInventory,
@@ -690,3 +695,274 @@ def test_cas_write_isolation_windows(tmp_path: Path) -> None:
     finally:
         restore_cas_isolation(root, evidence)
     (root / "after").write_bytes(b"z")
+
+
+class _ClosureRows:
+    def __init__(self, rows: Any = ()) -> None:
+        self._rows = list(rows)
+
+    def fetchall(self) -> list[Any]:
+        return self._rows
+
+    def fetchone(self) -> Any:
+        return self._rows[0] if self._rows else None
+
+
+class _ClosureConnection:
+    """Read-only SQL stand-in for the exact queries reference_closure issues."""
+
+    def __init__(
+        self,
+        *,
+        revision: str = "0025_learning_review",
+        registered: dict[str, list[tuple[Any, ...]]] | None = None,
+        typed: dict[str, list[str]] | None = None,
+        json_rows: dict[tuple[str, str], list[Any]] | None = None,
+        text_columns: tuple[tuple[str, str, str], ...] = (),
+        json_columns: tuple[tuple[str, str, str], ...] = (),
+        stray: dict[tuple[str, str], list[str]] | None = None,
+    ) -> None:
+        self.revision = revision
+        self.info = SimpleNamespace(transaction_status=TransactionStatus.INTRANS)
+        self.snapshot_settings = ("repeatable read", "on")
+        self.row_security_active = False
+        self.registered = registered or {}
+        self.typed = typed or {}
+        self.json_rows = json_rows or {}
+        self.text_columns = text_columns
+        self.json_columns = json_columns
+        self.stray = stray or {}
+        self.statements: list[str] = []
+
+    def execute(self, statement: Any, params: Any = None) -> _ClosureRows:
+        render = getattr(statement, "as_string", None)
+        if render is not None:
+            statement_text = render().replace('"', "")
+        elif isinstance(statement, str):
+            statement_text = statement
+        else:
+            statement_text = str(statement)
+        statement_text = " ".join(statement_text.split())
+        self.statements.append(statement_text)
+        if "pg_catalog.current_setting" in statement_text:
+            return _ClosureRows([self.snapshot_settings])
+        if "pg_catalog.row_security_active" in statement_text:
+            return _ClosureRows([(self.row_security_active,)])
+        if "FROM public.alembic_version" in statement_text:
+            return _ClosureRows([(self.revision,)])
+        if "FROM information_schema.columns" in statement_text:
+            if "'text','character varying','character'" in statement_text:
+                return _ClosureRows(self.text_columns)
+            if "'jsonb','json'" in statement_text:
+                return _ClosureRows(self.json_columns)
+            return _ClosureRows()
+        if statement_text.startswith("SELECT to_regclass"):
+            table = str(params[0])
+            return _ClosureRows([(table if table in self.typed else None,)])
+        selected, table = self._select_table(statement_text)
+        if statement_text.startswith("SELECT DISTINCT"):
+            selected = selected.removeprefix("DISTINCT ")
+            return _ClosureRows([(value,) for value in self.stray.get((table, selected), ())])
+        if selected == "id" and table in self.typed:
+            return _ClosureRows([(value,) for value in self.typed[table]])
+        if selected == "id":
+            return _ClosureRows()
+        if (table, selected) in self.json_rows:
+            return _ClosureRows([(value,) for value in self.json_rows[(table, selected)]])
+        if table in self.registered:
+            return _ClosureRows(self.registered[table])
+        return _ClosureRows()
+
+    @staticmethod
+    def _select_table(statement_text: str) -> tuple[str, str]:
+        match = re.match(r"SELECT (.*?) FROM ([a-z_]+\.[a-z_]+)", statement_text)
+        assert match is not None, statement_text
+        return match.group(1), match.group(2)
+
+
+def _learning_cas(root: Path, payload: dict[str, Any]) -> tuple[str, CASObject]:
+    raw = json.dumps(payload, sort_keys=True, separators=(",", ":")).encode()
+    digest = hashlib.sha256(raw).hexdigest()
+    key = f"sha256/{digest[:2]}/{digest}"
+    path = root / key
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return key, CASObject(key=key, sha256=digest, size=len(raw))
+
+
+def _learning_closure_fixture(
+    tmp_path: Path,
+) -> tuple[Path, dict[str, CASObject], _ClosureConnection]:
+    root = tmp_path / "objects"
+    predecessor = {
+        "kind": "T22_HORIZON_ARTIFACT",
+        "declared_at": "2026-11-01T00:00:00+00:00",
+        "horizon": {"horizon_id": "h-1", "version": 1, "supersedes_key": None},
+        "original_plan": {},
+        "initial_state": {},
+        "baseline_market": {},
+        "timestamp_assurance": "LOCAL_TEST_CLOCK_ONLY",
+    }
+    predecessor_key, predecessor_object = _learning_cas(root, predecessor)
+    horizon = {
+        **predecessor,
+        "horizon": {"horizon_id": "h-1", "version": 2, "supersedes_key": predecessor_key},
+    }
+    horizon_key, horizon_object = _learning_cas(root, horizon)
+    command = {
+        "kind": "DECLARE",
+        "horizon": {"horizon_id": "h-1", "version": 2, "supersedes_key": predecessor_key},
+    }
+    body = {
+        "declaration": horizon,
+        "horizon_key": horizon_key,
+        "predecessor_ref": {"object_id": "input-1", "version": "1"},
+    }
+    frozen = {
+        "body": body,
+        "command": command,
+        "frozen_at": "2026-12-01T00:00:00+00:00",
+    }
+    frozen_key, frozen_object = _learning_cas(root, frozen)
+    inventory = {
+        predecessor_key: predecessor_object,
+        horizon_key: horizon_object,
+        frozen_key: frozen_object,
+    }
+    connection = _ClosureConnection(
+        registered={
+            "learning.inputs": [(frozen_key, frozen_object.sha256)],
+            "learning.horizons": [(horizon_key,)],
+        },
+        typed={"learning.inputs": ["input-1"]},
+        json_rows={
+            ("learning.inputs", "command"): [command],
+            ("learning.results", "content"): [{"body": body}],
+        },
+        text_columns=(
+            ("learning", "inputs", "content_key"),
+            ("learning", "horizons", "horizon_key"),
+        ),
+        json_columns=(
+            ("learning", "inputs", "command"),
+            ("learning", "results", "content"),
+        ),
+        stray={
+            ("learning.inputs", "content_key"): [frozen_key],
+            ("learning.horizons", "horizon_key"): [horizon_key],
+        },
+    )
+    return root, inventory, connection
+
+
+def test_legacy_closure_mode_does_not_expand_to_learning_columns() -> None:
+    connection = _ClosureConnection(
+        revision="0023_fill_delivery",
+        text_columns=(("learning", "inputs", "content_key"),),
+        stray={("learning.inputs", "content_key"): [KEY]},
+    )
+    with pytest.raises(ContractError, match="unregistered column"):
+        reference_closure(connection, {})
+    assert not any(
+        item.startswith("SELECT learning.inputs.content_key") for item in connection.statements
+    )
+
+
+def test_legacy_closure_document_keeps_its_original_shape() -> None:
+    connection = _ClosureConnection(revision="0023_fill_delivery")
+    document = reference_closure(connection, {})
+    assert set(document) == {
+        "references",
+        "nested_references",
+        "object_count",
+        "referenced_count",
+        "unreferenced_count",
+        "unreferenced",
+        "cas_content",
+        "closure_sha256",
+    }
+    assert not any("FROM public.alembic_version" in item for item in connection.statements)
+
+
+@pytest.mark.parametrize("revision", ["0025_learning_review", "0026_scheduler"])
+def test_learning_v2_closure_binds_exact_learning_cas_keys(tmp_path: Path, revision: str) -> None:
+    _root, inventory, connection = _learning_closure_fixture(tmp_path)
+    connection.revision = revision
+    document = reference_closure(connection, inventory, closure_mode=CLOSURE_MODE_LEARNING_V2)
+    assert document["closure_mode"] == CLOSURE_MODE_LEARNING_V2
+    assert document["schema_revision"] == revision
+    assert document["coverage"] == {
+        "scope": "SQL_CAS_REFERENCES_ONLY",
+        "cas_origin_typed_chain": "NOT_COVERED",
+        "complete_recovery_set": False,
+    }
+    assert len(document["references"]) == 2
+    assert document["unreferenced"] == []
+    assert document["cas_content"]["objects"] == 0
+    assert document["referenced_count"] == len(inventory)
+    assert any("FROM public.alembic_version" in item for item in connection.statements)
+
+
+def test_learning_v2_closure_rejects_an_unknown_revision() -> None:
+    connection = _ClosureConnection(revision="0024_monitoring_reevaluation")
+    with pytest.raises(ContractError, match="requires one 0025/0026 revision"):
+        reference_closure(connection, {}, closure_mode=CLOSURE_MODE_LEARNING_V2)
+
+
+def test_learning_v2_closure_rejects_an_unrelated_nested_scope() -> None:
+    connection = _ClosureConnection(
+        json_columns=(("governance", "snapshots", "content_key"),),
+        json_rows={("governance.snapshots", "content_key"): [{"horizon_key": KEY}]},
+    )
+    with pytest.raises(ContractError, match="unknown nested CAS reference member"):
+        reference_closure(connection, {}, closure_mode=CLOSURE_MODE_LEARNING_V2)
+
+
+def test_learning_v2_closure_rejects_missing_object_and_wrong_companion(
+    tmp_path: Path,
+) -> None:
+    _root, inventory, connection = _learning_closure_fixture(tmp_path)
+    with pytest.raises(IntegrityFailure, match="registered CAS reference is missing"):
+        reference_closure(connection, {}, closure_mode=CLOSURE_MODE_LEARNING_V2)
+    frozen_key = connection.registered["learning.inputs"][0][0]
+    connection.registered["learning.inputs"] = [(frozen_key, "0" * 64)]
+    with pytest.raises(IntegrityFailure, match="companion hash mismatch"):
+        reference_closure(connection, inventory, closure_mode=CLOSURE_MODE_LEARNING_V2)
+
+
+def test_learning_v2_closure_requires_read_only_repeatable_read() -> None:
+    connection = _ClosureConnection()
+    connection.snapshot_settings = ("read committed", "on")
+    with pytest.raises(ContractError, match="repeatable-read read-only"):
+        reference_closure(connection, {}, closure_mode=CLOSURE_MODE_LEARNING_V2)
+    connection.info.transaction_status = TransactionStatus.IDLE
+    with pytest.raises(ContractError, match="active read-only snapshot"):
+        reference_closure(connection, {}, closure_mode=CLOSURE_MODE_LEARNING_V2)
+
+
+def test_learning_v2_closure_rejects_scanning_cas_originals(tmp_path: Path) -> None:
+    connection = _ClosureConnection()
+    with pytest.raises(ContractError, match="SQL references only"):
+        reference_closure(connection, {}, tmp_path, closure_mode=CLOSURE_MODE_LEARNING_V2)
+    assert not connection.statements
+
+
+def test_learning_v2_closure_rejects_unregistered_path_inside_learning() -> None:
+    connection = _ClosureConnection(
+        json_columns=(("learning", "inputs", "command"),),
+        json_rows={("learning.inputs", "command"): [{"unrelated": {"horizon_key": KEY}}]},
+    )
+    with pytest.raises(ContractError, match="unknown nested CAS reference member"):
+        reference_closure(connection, {}, closure_mode=CLOSURE_MODE_LEARNING_V2)
+
+
+def test_learning_v2_closure_rejects_rls_hidden_rows() -> None:
+    connection = _ClosureConnection()
+    connection.row_security_active = True
+    with pytest.raises(ContractError, match="cannot observe all Learning rows"):
+        reference_closure(connection, {}, closure_mode=CLOSURE_MODE_LEARNING_V2)
+
+
+def test_learning_v2_closure_rejects_an_unknown_mode() -> None:
+    with pytest.raises(ContractError, match="unknown closure mode"):
+        reference_closure(_ClosureConnection(), {}, closure_mode="0024")

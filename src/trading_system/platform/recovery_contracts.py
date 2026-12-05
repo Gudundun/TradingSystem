@@ -124,6 +124,35 @@ CAS_COMPANION_HASH: dict[tuple[str, str, str], str] = {
     ("approval", "displays", "content_key"): "content_hash",
 }
 
+# Default-off Learning (0025/0026) closure mode.  The legacy 0023 registry
+# above stays authoritative unless a caller explicitly selects the v2 mode and
+# the same database snapshot reports a supported revision.
+CLOSURE_MODE_LEGACY = "0023_fill_delivery"
+CLOSURE_MODE_LEARNING_V2 = "0025_0026_learning_v2"
+LEARNING_CLOSURE_REVISIONS = frozenset({"0025_learning_review", "0026_scheduler"})
+# Learning stores two CAS keys in its own tables.  Only content_key has a
+# same-row companion hash; horizon_key is itself a content-addressed key.
+LEARNING_CAS_REFERENCE_COLUMNS: tuple[tuple[str, str, str], ...] = (
+    ("learning", "inputs", "content_key"),
+    ("learning", "horizons", "horizon_key"),
+)
+LEARNING_CAS_COMPANION_HASH: dict[tuple[str, str, str], str] = {
+    ("learning", "inputs", "content_key"): "content_hash",
+}
+# Additional SQL JSON paths emitted by the already-registered Learning Owner.
+LEARNING_NESTED_CAS_KEYS: dict[tuple[str, str, str], frozenset[tuple[str, ...]]] = {
+    ("learning", "inputs", "command"): frozenset(
+        {("horizon", "supersedes_key"), ("review", "horizon_key")}
+    ),
+    ("learning", "results", "content"): frozenset(
+        {
+            ("body", "horizon_key"),
+            ("body", "declaration", "horizon", "supersedes_key"),
+            ("body", "protocol", "supersedes_key"),
+        }
+    ),
+}
+
 # Closed set of DB tables that can satisfy a typed {object_id, version} ref.
 # A version column of None means the object's only version is "1".
 REF_TABLE_REGISTRY: tuple[tuple[str, str, str | None], ...] = (

@@ -41,10 +41,16 @@ from trading_system.platform.recovery_contracts import (
     CAS_CONTENT_SCHEMAS,
     CAS_KEY,
     CAS_REFERENCE_COLUMNS,
+    CLOSURE_MODE_LEARNING_V2,
+    CLOSURE_MODE_LEGACY,
     EXPECTED_DATABASE,
     EXPECTED_ROLE,
     GOVERNANCE_METHOD_REQUIRED,
     GOVERNANCE_PARAMETER_REQUIRED,
+    LEARNING_CAS_COMPANION_HASH,
+    LEARNING_CAS_REFERENCE_COLUMNS,
+    LEARNING_CLOSURE_REVISIONS,
+    LEARNING_NESTED_CAS_KEYS,
     LOGICAL_REF_FAMILIES,
     LOGICAL_REF_PREFIXES,
     MAX_ROUND_BYTES,
@@ -1153,7 +1159,7 @@ def _server_identity(
 
 
 def _revision(connection: Any) -> str:
-    value = connection.execute("SELECT version_num FROM alembic_version").fetchone()
+    value = connection.execute("SELECT version_num FROM public.alembic_version").fetchone()
     if value is None:
         raise EnvironmentError("migration revision is absent")
     return str(value[0])
@@ -2050,11 +2056,12 @@ def _walk_nested(
     key_path: tuple[str, ...],
     inventory: Mapping[str, CASObject],
     references: list[dict[str, str]],
+    extra_paths: frozenset[tuple[str, ...]] = frozenset(),
 ) -> None:
     if isinstance(value, dict):
         for key, item in value.items():
             if isinstance(item, str) and CAS_KEY.fullmatch(item) is not None:
-                if key not in NESTED_CAS_KEYS:
+                if key not in NESTED_CAS_KEYS and (*key_path, key) not in extra_paths:
                     raise ContractError("unknown nested CAS reference member")
                 if item not in inventory:
                     raise IntegrityFailure("nested CAS reference is missing")
@@ -2076,6 +2083,7 @@ def _walk_nested(
                     key_path=(*key_path, key),
                     inventory=inventory,
                     references=references,
+                    extra_paths=extra_paths,
                 )
     elif isinstance(value, list):
         for item in value:
@@ -2574,14 +2582,65 @@ def reference_closure(
     connection: Any,
     inventory: Mapping[str, CASObject],
     cas_path: Path | None = None,
+    *,
+    closure_mode: str = CLOSURE_MODE_LEGACY,
 ) -> dict[str, Any]:
+    """Bind CAS objects to frozen database references.
+
+    The default mode keeps the original 0023 registry.  The explicit Learning
+    v2 mode additionally recognizes ``learning.inputs.content_key`` and
+    ``learning.horizons.horizon_key`` only when the same snapshot reports a
+    0025/0026 revision.  It does not follow the predecessor lineage inside a
+    Learning CAS original and is therefore not a complete RecoverySet proof.
+    """
     from trading_system.platform.recovery_contracts import CAS_COMPANION_HASH
 
+    if closure_mode == CLOSURE_MODE_LEGACY:
+        learning_v2 = False
+        revision: str | None = None
+    elif closure_mode == CLOSURE_MODE_LEARNING_V2:
+        if cas_path is not None:
+            raise ContractError("Learning v2 closure currently supports SQL references only")
+        if connection.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+            raise ContractError("Learning v2 closure requires an active read-only snapshot")
+        isolation, read_only = connection.execute(
+            "SELECT pg_catalog.current_setting('transaction_isolation'), "
+            "pg_catalog.current_setting('transaction_read_only')"
+        ).fetchone()
+        if (isolation, read_only) != ("repeatable read", "on"):
+            raise ContractError("Learning v2 closure requires a repeatable-read read-only snapshot")
+        learning_v2 = True
+        observed = [
+            str(row[0])
+            for row in connection.execute(
+                "SELECT version_num FROM public.alembic_version"
+            ).fetchall()
+        ]
+        if len(observed) != 1 or observed[0] not in LEARNING_CLOSURE_REVISIONS:
+            raise ContractError(
+                f"Learning v2 closure requires one 0025/0026 revision; observed {observed!r}"
+            )
+        if connection.execute(
+            "SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_class AS relation "
+            "JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid=relation.relnamespace "
+            "WHERE namespace.nspname='learning' AND relation.relname IN "
+            "('inputs','results','horizons') AND pg_catalog.row_security_active(relation.oid))"
+        ).fetchone()[0]:
+            raise ContractError("Learning v2 closure cannot observe all Learning rows")
+        revision = observed[0]
+    else:
+        raise ContractError(f"unknown closure mode: {closure_mode!r}")
+
+    columns = CAS_REFERENCE_COLUMNS + (LEARNING_CAS_REFERENCE_COLUMNS if learning_v2 else ())
+    companions = dict(CAS_COMPANION_HASH)
+    if learning_v2:
+        companions.update(LEARNING_CAS_COMPANION_HASH)
+
     references: list[dict[str, str]] = []
-    registered = {(schema, table, column) for schema, table, column in CAS_REFERENCE_COLUMNS}
-    for schema, table, column in CAS_REFERENCE_COLUMNS:
+    registered = set(columns)
+    for schema, table, column in columns:
         identifier = sql.SQL("{}.{}").format(sql.Identifier(schema), sql.Identifier(table))
-        companion = CAS_COMPANION_HASH.get((schema, table, column))
+        companion = companions.get((schema, table, column))
         select_columns = [sql.Identifier(column)]
         if companion is not None:
             select_columns.append(sql.Identifier(companion))
@@ -2654,6 +2713,11 @@ def reference_closure(
                 sql.Identifier(column), identifier, sql.Identifier(column)
             )
         ).fetchall()
+        extra_paths = (
+            LEARNING_NESTED_CAS_KEYS.get((str(schema), str(table), str(column)), frozenset())
+            if learning_v2
+            else frozenset()
+        )
         for row in rows:
             _walk_nested(
                 row[0],
@@ -2663,6 +2727,7 @@ def reference_closure(
                 key_path=(),
                 inventory=inventory,
                 references=nested_references,
+                extra_paths=extra_paths,
             )
 
     unique_references = {
@@ -2709,6 +2774,14 @@ def reference_closure(
         "unreferenced": unreferenced,
         "cas_content": cas_content,
     }
+    if learning_v2:
+        document["closure_mode"] = CLOSURE_MODE_LEARNING_V2
+        document["schema_revision"] = revision
+        document["coverage"] = {
+            "scope": "SQL_CAS_REFERENCES_ONLY",
+            "cas_origin_typed_chain": "NOT_COVERED",
+            "complete_recovery_set": False,
+        }
     document["closure_sha256"] = canonical_digest(document)
     return document
 
