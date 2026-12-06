@@ -2728,14 +2728,44 @@ def collect_personal_source_documents(
 
 
 @dataclass(frozen=True)
-class PersonalSourceCapture:
+class _PersonalSourceCapture:
     """Four inventories and the single database archive from one snapshot."""
 
     documents: PersonalSourceDocuments
     artifact: DatabaseArtifact
 
 
-def capture_personal_source_database(
+def _capture_transaction_identity(
+    connection: psycopg.Connection[Any],
+) -> tuple[int, str, str, str]:
+    if (
+        connection.autocommit is not False
+        or connection.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS
+    ):
+        raise ContractError("personal source transaction is no longer active")
+    try:
+        rows = connection.execute("""
+            SELECT pid, virtualtransaction, current_user, session_user
+            FROM pg_catalog.pg_locks
+            WHERE pid = pg_catalog.pg_backend_pid()
+              AND locktype = 'virtualxid' AND mode = 'ExclusiveLock' AND granted
+              AND virtualxid = virtualtransaction
+              AND pg_catalog.current_setting('transaction_read_only') = 'on'
+              AND pg_catalog.current_setting('transaction_isolation') = 'repeatable read'
+        """).fetchall()
+    except psycopg.Error:
+        raise IntegrityFailure("personal source transaction identity check failed") from None
+    if len(rows) != 1 or len(rows[0]) != 4:
+        raise IntegrityFailure("personal source read-only transaction identity is unavailable")
+    backend, virtual_id, current_role, session_role = rows[0]
+    if not isinstance(backend, int) or not all(
+        isinstance(value, str) and value for value in (virtual_id, current_role, session_role)
+    ):
+        raise IntegrityFailure("personal source read-only transaction identity is invalid")
+    return backend, virtual_id, current_role, session_role
+
+
+def _capture_personal_source_database(
     connection: psycopg.Connection[Any],
     *,
     expected_role: str,
@@ -2750,7 +2780,7 @@ def capture_personal_source_database(
     byte_limit: int,
     timeout: float,
     base_environment: Mapping[str, str] | None = None,
-) -> PersonalSourceCapture:
+) -> _PersonalSourceCapture:
     """Capture one database archive and four inventories from the same source.
 
     The caller has already authenticated and opened ``connection``, holds the
@@ -2767,6 +2797,7 @@ def capture_personal_source_database(
     active.  TLS, physical-cluster identity and whole-database read
     authorization remain the caller's responsibility.
     """
+    transaction_identity = _capture_transaction_identity(connection)
     documents = collect_personal_source_documents(
         connection,
         expected_role=expected_role,
@@ -2774,12 +2805,11 @@ def capture_personal_source_database(
         expected_revision=expected_revision,
     )
 
-    info = getattr(connection, "info", None)
-    if info is None or info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
-        raise ContractError("personal source transaction is no longer active")
+    if _capture_transaction_identity(connection) != transaction_identity:
+        raise IntegrityFailure("personal source transaction changed during inventory collection")
     try:
         row = connection.execute("SELECT pg_catalog.pg_export_snapshot()").fetchone()
-    except Exception:
+    except psycopg.Error:
         raise IntegrityFailure("personal source snapshot export failed") from None
     if row is None or len(row) != 1:
         raise IntegrityFailure("personal source snapshot export returned no id")
@@ -2798,15 +2828,17 @@ def capture_personal_source_database(
         snapshot_id=snapshot_id,
         base_environment=base_environment,
     )
-    if info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
-        raise ContractError("personal source transaction is no longer active")
+    if _capture_transaction_identity(connection) != transaction_identity:
+        raise IntegrityFailure("personal source transaction changed before archive launch")
     artifact = _run_pg_dump_archive(
         plan,
         staging,
         byte_limit=byte_limit,
         timeout=timeout,
     )
-    return PersonalSourceCapture(documents=documents, artifact=artifact)
+    if _capture_transaction_identity(connection) != transaction_identity:
+        raise IntegrityFailure("personal source transaction changed during archive capture")
+    return _PersonalSourceCapture(documents=documents, artifact=artifact)
 
 
 def _walk_nested(

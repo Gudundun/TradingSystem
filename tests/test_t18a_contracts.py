@@ -27,14 +27,14 @@ from trading_system.platform.maintenance_contracts import (
     ResourceIdentity,
 )
 from trading_system.platform.recovery import (
-    PersonalSourceCapture,
     PersonalSourceDocuments,
+    _capture_personal_source_database,
+    _PersonalSourceCapture,
     _pg_dump_launch_plan,
     _PgDumpEnvironment,
     _PgDumpLaunchPlan,
     _run_pg_dump_archive,
     backup,
-    capture_personal_source_database,
     collect_locked_maintenance_cas,
     collect_personal_source_documents,
     isolate_cas,
@@ -1328,6 +1328,7 @@ class _PersonalSourceConnection:
         self.export_snapshot = export_snapshot
         self.events = [] if events is None else events
         self.lifecycle: list[str] = []
+        self.virtual_transaction = "3/27"
         self.row_security = "on"
         self.statements: list[str] = []
 
@@ -1339,6 +1340,10 @@ class _PersonalSourceConnection:
             if isinstance(self.export_snapshot, BaseException):
                 raise self.export_snapshot
             return _ClosureRows([(self.export_snapshot,)])
+        if "virtualtransaction" in statement_text:
+            return _ClosureRows(
+                [(43, self.virtual_transaction, self.current_user, self.session_user)]
+            )
         if "current_setting('transaction_read_only')" in statement_text:
             return _ClosureRows([(self.read_only, self.isolation)])
         if statement_text == "SET LOCAL search_path = pg_catalog, pg_temp":
@@ -2788,12 +2793,12 @@ def test_personal_database_capture_orders_inventory_export_plan_and_runner(
 
     monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", run_with_event)
 
-    result = capture_personal_source_database(
+    result = _capture_personal_source_database(
         cast(psycopg.Connection[Any], connection),
         **_capture_inputs(tmp_path, byte_limit=2048, timeout=45),
     )
 
-    assert result == PersonalSourceCapture(
+    assert result == _PersonalSourceCapture(
         documents=PersonalSourceDocuments(
             schema={"kind": "schema"},
             content={"kind": "content"},
@@ -2816,7 +2821,8 @@ def test_personal_database_capture_orders_inventory_export_plan_and_runner(
     assert all(shared is connection for _, shared, _ in inventories)
     export_sql = "SELECT pg_catalog.pg_export_snapshot()"
     assert connection.statements.count(export_sql) == 1
-    assert connection.statements[-1] == export_sql
+    assert "virtualtransaction" in connection.statements[-1]
+    assert sum("virtualtransaction" in statement for statement in connection.statements) == 4
     assert connection.autocommit is False
     assert connection.info.transaction_status == TransactionStatus.INTRANS
     assert connection.lifecycle == []
@@ -2846,7 +2852,7 @@ def test_personal_database_capture_rejects_identity_drift_before_export(
     monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", unexpected)
 
     with pytest.raises(EnvironmentError):
-        capture_personal_source_database(
+        _capture_personal_source_database(
             cast(psycopg.Connection[Any], connection), **_capture_inputs(tmp_path)
         )
 
@@ -2875,7 +2881,7 @@ def test_personal_database_capture_hides_export_failure_and_never_launches(
     monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", unexpected)
 
     with pytest.raises(IntegrityFailure, match="snapshot export failed") as recorded:
-        capture_personal_source_database(
+        _capture_personal_source_database(
             cast(psycopg.Connection[Any], connection), **_capture_inputs(tmp_path)
         )
 
@@ -2907,7 +2913,7 @@ def test_personal_database_capture_rejects_unqualified_exported_snapshot(
     monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", unexpected)
 
     with pytest.raises(IntegrityFailure, match="snapshot id is invalid") as recorded:
-        capture_personal_source_database(
+        _capture_personal_source_database(
             cast(psycopg.Connection[Any], connection), **_capture_inputs(tmp_path)
         )
 
@@ -2941,9 +2947,64 @@ def test_personal_database_capture_rechecks_active_transaction_before_runner(
     monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", unexpected_runner)
 
     with pytest.raises(ContractError, match="transaction is no longer active"):
-        capture_personal_source_database(
+        _capture_personal_source_database(
             cast(psycopg.Connection[Any], connection), **_capture_inputs(tmp_path)
         )
 
     assert runner_calls == []
+    assert connection.lifecycle == []
+
+
+@pytest.mark.parametrize(
+    ("change_after", "message", "should_launch"),
+    [
+        ("inventory", "during inventory collection", False),
+        ("plan", "before archive launch", False),
+        ("archive", "during archive capture", True),
+    ],
+)
+def test_personal_database_capture_rejects_another_active_transaction(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    change_after: str,
+    message: str,
+    should_launch: bool,
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    connection = _PersonalSourceConnection(current_user=_PG_DUMP_ROLE)
+    _patch_personal_inventories(monkeypatch, [])
+    collect = recovery_module.collect_personal_source_documents
+    build = recovery_module._pg_dump_launch_plan
+    launches: list[bool] = []
+
+    def collect_then_change(*args: Any, **kwargs: Any) -> PersonalSourceDocuments:
+        documents = collect(*args, **kwargs)
+        if change_after == "inventory":
+            connection.virtual_transaction = "3/28"
+        return documents
+
+    def plan_then_change(*args: Any, **kwargs: Any) -> _PgDumpLaunchPlan:
+        plan = build(*args, **kwargs)
+        if change_after == "plan":
+            connection.virtual_transaction = "3/28"
+        return plan
+
+    def run_then_change(*args: Any, **kwargs: Any) -> DatabaseArtifact:
+        launches.append(True)
+        if change_after == "archive":
+            connection.virtual_transaction = "3/28"
+        return DatabaseArtifact(file="db.dump", format="custom", sha256="a" * 64, size=1)
+
+    monkeypatch.setattr(recovery_module, "collect_personal_source_documents", collect_then_change)
+    monkeypatch.setattr(recovery_module, "_pg_dump_launch_plan", plan_then_change)
+    monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", run_then_change)
+
+    with pytest.raises(IntegrityFailure, match=message):
+        _capture_personal_source_database(
+            cast(psycopg.Connection[Any], connection), **_capture_inputs(tmp_path)
+        )
+
+    assert bool(launches) is should_launch
+    assert connection.info.transaction_status == TransactionStatus.INTRANS
     assert connection.lifecycle == []
