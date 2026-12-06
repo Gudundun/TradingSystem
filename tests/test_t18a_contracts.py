@@ -3254,6 +3254,47 @@ def test_personal_target_storage_rejects_root_identity_drift(
         _observe_storage(intent, expected, personal_target_storage)
 
 
+def test_personal_target_storage_rejects_pg_version_swap_on_open(
+    tmp_path: Path,
+    personal_target_storage: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    version = personal_target_storage.pgdata / "PG_VERSION"
+    original_open = Path.open
+    replacement = version.with_name("replacement-version")
+    replacement.write_bytes(b"18\n")
+
+    def open_after_swap(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path == version:
+            version.rename(version.with_name("original-version"))
+            replacement.rename(version)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", open_after_swap)
+    with pytest.raises(IntegrityFailure, match="PG_VERSION identity changed"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+def test_personal_target_storage_rechecks_pg_version_after_cas_enumeration(
+    tmp_path: Path,
+    personal_target_storage: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    version = personal_target_storage.pgdata / "PG_VERSION"
+    inventory = recovery_module._cas_inventory
+
+    def inventory_then_change(root: Path, *, strict: bool) -> tuple[list[CASObject], int]:
+        result = inventory(root, strict=strict)
+        version.write_bytes(b"17\n")
+        return result
+
+    monkeypatch.setattr(recovery_module, "_cas_inventory", inventory_then_change)
+    with pytest.raises(IntegrityFailure, match="PG_VERSION is not exactly 18"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
 @pytest.mark.parametrize("content", [b"17\n", b"18x", b"", b"18\n\n", b"19\r\n"])
 def test_personal_target_storage_rejects_wrong_pg_version(
     tmp_path: Path, personal_target_storage: SimpleNamespace, content: bytes

@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import socket
+import stat
 import subprocess
 import sys
 import tempfile
@@ -3095,11 +3096,27 @@ def observe_personal_target(
 
 def _personal_target_pg_version(pgdata: Path) -> Literal[18]:
     version = pgdata / "PG_VERSION"
-    if version.is_symlink() or version.is_junction() or not is_regular_file(version):
-        raise IntegrityFailure("target PG_VERSION must be a regular file")
     try:
+        named = version.lstat()
+        if not stat.S_ISREG(named.st_mode) or (
+            getattr(named, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+        ):
+            raise IntegrityFailure("target PG_VERSION must be a regular file")
         with version.open("rb") as stream:
+            opened = os.fstat(stream.fileno())
+            if not stat.S_ISREG(opened.st_mode) or not os.path.samestat(named, opened):
+                raise IntegrityFailure("target PG_VERSION identity changed")
             raw = stream.read(17)
+            observed = version.lstat()
+            if (
+                not stat.S_ISREG(observed.st_mode)
+                or getattr(observed, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                or not os.path.samestat(opened, observed)
+                or (opened.st_size, opened.st_mtime_ns) != (observed.st_size, observed.st_mtime_ns)
+            ):
+                raise IntegrityFailure("target PG_VERSION changed during read")
+    except FileNotFoundError as exc:
+        raise IntegrityFailure("target PG_VERSION must be a regular file") from exc
     except OSError as exc:
         raise IntegrityFailure("target PG_VERSION cannot be read") from exc
     if len(raw) > 16 or raw not in (b"18", b"18\n", b"18\r\n"):
@@ -3239,7 +3256,7 @@ def observe_personal_target_storage(
         protected_paths,
     )
 
-    pg_version = _personal_target_pg_version(pgdata)
+    _personal_target_pg_version(pgdata)
     objects, total = _cas_inventory(cas_root, strict=True)
     if objects or total:
         raise ContractError("personal target CAS root is not empty")
@@ -3249,6 +3266,7 @@ def observe_personal_target_storage(
     _verify_directory_identity(cas_root, cas_identity, "personal target CAS root")
     for label, path, identity in protected_identities:
         _verify_directory_identity(path, identity, label)
+    pg_version = _personal_target_pg_version(pgdata)
     return PersonalTargetStorageObservation(
         intent_sha256=intent.intent_sha256,
         resource_incarnation=expected.incarnation,
