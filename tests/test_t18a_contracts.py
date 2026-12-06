@@ -2334,10 +2334,10 @@ def _target_intent(
     return manifest, intent
 
 
-def _target_resource() -> ResourceIdentity:
+def _target_resource(incarnation: str | None = None) -> ResourceIdentity:
     return ResourceIdentity(
         environment="TEST",
-        incarnation=str(uuid4()),
+        incarnation=str(uuid4()) if incarnation is None else incarnation,
         database=DatabaseIdentity(name="ai_investment_test", oid=2, app_role="ts_test"),
         cluster=ClusterIdentity(
             system_identifier="67890",
@@ -2719,7 +2719,9 @@ class _PersonalTargetConnection:
         routines: tuple[tuple[str, str], ...] = (),
         types: tuple[tuple[str, str], ...] = (),
         extensions: tuple[str, ...] = ("plpgsql",),
+        extension_oid: int = 13539,
         default_acls: int = 0,
+        non_template_catalog: bool = False,
     ) -> None:
         self.autocommit = autocommit
         self.closed = False
@@ -2740,7 +2742,9 @@ class _PersonalTargetConnection:
         self.routines = routines
         self.types = types
         self.extensions = extensions
+        self.extension_oid = extension_oid
         self.default_acls = default_acls
+        self.non_template_catalog = non_template_catalog
         self.statements: list[str] = []
         self.lifecycle: list[str] = []
 
@@ -2749,7 +2753,7 @@ class _PersonalTargetConnection:
         self.statements.append(statement_text)
         if "transaction_read_only" in statement_text:
             return _ClosureRows([(self.read_only, self.isolation)])
-        if "pg_control_system" in statement_text:
+        if "inet_server_addr" in statement_text:
             return _ClosureRows(
                 [
                     (
@@ -2759,20 +2763,26 @@ class _PersonalTargetConnection:
                         self.host,
                         self.port,
                         self.database_oid,
-                        self.system_identifier,
-                        self.data_directory,
                         self.server_version_num,
                     )
                 ]
             )
+        if "pg_control_system" in statement_text:
+            return _ClosureRows([(self.system_identifier, self.data_directory)])
+        if "pg_largeobject_metadata" in statement_text:
+            assert "pg_event_trigger" in statement_text and "pg_subscription" in statement_text
+            return _ClosureRows([(self.non_template_catalog,)])
         if "pg_catalog.pg_class" in statement_text:
+            assert "16384::oid" in statement_text and "nspname" not in statement_text
             return _ClosureRows(self.relations)
         if "pg_catalog.pg_proc" in statement_text:
             return _ClosureRows(self.routines)
         if "pg_catalog.pg_type" in statement_text:
             return _ClosureRows(self.types)
         if "pg_catalog.pg_extension" in statement_text:
-            return _ClosureRows([(name,) for name in self.extensions])
+            return _ClosureRows(
+                [(name, "1.0", "pg_catalog", False, self.extension_oid) for name in self.extensions]
+            )
         if "pg_catalog.pg_default_acl" in statement_text:
             return _ClosureRows([(self.default_acls,)])
         if "pg_catalog.pg_namespace" in statement_text:
@@ -2800,7 +2810,7 @@ def _observe_target(
     expected_role: str = _TARGET_READER,
     expected_database_oid: int | None = None,
 ) -> PersonalTargetObservation:
-    resource = _target_resource() if expected is None else expected
+    resource = _target_resource(intent.target.nonce) if expected is None else expected
     oid = resource.database.oid if expected_database_oid is None else expected_database_oid
     return observe_personal_target(
         connection,
@@ -2813,7 +2823,7 @@ def _observe_target(
 
 def test_personal_target_observation_accepts_default_empty_catalog(tmp_path: Path) -> None:
     _, intent = _target_intent(tmp_path)
-    expected = _target_resource()
+    expected = _target_resource(intent.target.nonce)
     connection = _PersonalTargetConnection()
 
     observation = _observe_target(connection, intent, expected=expected)
@@ -2836,7 +2846,7 @@ def test_personal_target_observation_accepts_default_empty_catalog(tmp_path: Pat
     assert all("platform." not in statement for statement in connection.statements)
 
 
-def test_personal_target_observation_allows_session_temp_schemas(tmp_path: Path) -> None:
+def test_personal_target_observation_rejects_session_temp_schemas(tmp_path: Path) -> None:
     _, intent = _target_intent(tmp_path)
     connection = _PersonalTargetConnection(
         schemas=(
@@ -2849,16 +2859,8 @@ def test_personal_target_observation_allows_session_temp_schemas(tmp_path: Path)
         )
     )
 
-    observation = _observe_target(connection, intent)
-
-    assert observation.system_schemas == (
-        "information_schema",
-        "pg_catalog",
-        "pg_temp_5",
-        "pg_toast",
-        "pg_toast_temp_5",
-        "public",
-    )
+    with pytest.raises(ContractError, match="application schema"):
+        _observe_target(connection, intent)
 
 
 @pytest.mark.parametrize(
@@ -2882,6 +2884,8 @@ def test_personal_target_observation_rejects_wrong_observed_identity(
 
     with pytest.raises(EnvironmentError, match=message):
         _observe_target(connection, intent)
+    if "system_identifier" not in changes and "data_directory" not in changes:
+        assert not any("pg_control_system" in statement for statement in connection.statements)
 
 
 def test_personal_target_observation_rejects_the_application_read_identity(
@@ -2937,7 +2941,7 @@ def test_personal_target_observation_rejects_resealed_or_mismatched_draft(
         _observe_target(connection, tampered)
 
     source = intent.source.resource
-    expected = _target_resource()
+    expected = _target_resource(intent.target.nonce)
     mismatches = (
         expected.model_copy(
             update={"cluster": expected.cluster.model_copy(update={"port": 63371})}
@@ -2963,6 +2967,7 @@ def test_personal_target_observation_rejects_resealed_or_mismatched_draft(
             }
         ),
         expected.model_copy(update={"incarnation": source.incarnation}),
+        expected.model_copy(update={"incarnation": str(uuid4())}),
     )
     for target in mismatches:
         with pytest.raises(ContractError):
@@ -2975,10 +2980,13 @@ def test_personal_target_observation_rejects_resealed_or_mismatched_draft(
         ({"schemas": (*_TARGET_SCHEMAS, "app")}, "application schema"),
         ({"schemas": (*_TARGET_SCHEMAS, "pg_temp_evil")}, "application schema"),
         ({"relations": (("public", "portfolio"),)}, "application relations"),
+        ({"relations": (("pg_catalog", "extra_relation"),)}, "application relations"),
         ({"routines": (("public", "rebuild_state"),)}, "application functions"),
         ({"types": (("public", "mood"),)}, "application types"),
         ({"extensions": ("plpgsql", "hstore")}, "non-default extension"),
+        ({"extension_oid": 17000}, "non-default extension"),
         ({"default_acls": 1}, "default privileges"),
+        ({"non_template_catalog": True}, "non-template catalog objects"),
     ],
 )
 def test_personal_target_observation_rejects_application_catalog_objects(
@@ -3004,13 +3012,12 @@ def test_personal_target_observation_requires_default_system_schemas(
         _observe_target(connection, intent)
 
 
-def test_personal_target_observation_allows_no_optional_extension(tmp_path: Path) -> None:
+def test_personal_target_observation_requires_default_extension(tmp_path: Path) -> None:
     _, intent = _target_intent(tmp_path)
     connection = _PersonalTargetConnection(extensions=())
 
-    observation = _observe_target(connection, intent)
-
-    assert observation.extensions == ()
+    with pytest.raises(ContractError, match="default plpgsql"):
+        _observe_target(connection, intent)
 
 
 _PG_DUMP_ROLE = "t18p_operator"

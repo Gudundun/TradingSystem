@@ -2746,12 +2746,8 @@ def collect_personal_source_documents(
 _PERSONAL_TARGET_SYSTEM_SCHEMAS = frozenset(
     {"pg_catalog", "information_schema", "public", "pg_toast"}
 )
-_PERSONAL_TARGET_TEMP_SCHEMA = re.compile(r"pg_(?:toast_)?temp_[0-9]+\Z")
-_PERSONAL_TARGET_NON_SYSTEM_SCHEMA = """
-    namespace.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
-      AND namespace.nspname NOT LIKE 'pg_temp_%'
-      AND namespace.nspname NOT LIKE 'pg_toast_temp_%'
-"""
+# PostgreSQL 18 reserves lower OIDs for bootstrap and initdb objects.
+_PG18_FIRST_NORMAL_OID = 16384
 
 
 @dataclass(frozen=True)
@@ -2788,13 +2784,6 @@ def _personal_target_transaction(connection: psycopg.Connection[Any]) -> tuple[s
     return str(row[0]), str(row[1])
 
 
-def _personal_target_schema_allowed(name: str) -> bool:
-    return (
-        name in _PERSONAL_TARGET_SYSTEM_SCHEMAS
-        or _PERSONAL_TARGET_TEMP_SCHEMA.fullmatch(name) is not None
-    )
-
-
 def _verify_personal_target_draft(
     intent: PersonalTargetCreationIntent, expected: ResourceIdentity
 ) -> None:
@@ -2807,6 +2796,8 @@ def _verify_personal_target_draft(
     if intent.intent_sha256 != document_digest(intent, exclude="intent_sha256"):
         raise IntegrityFailure("creation intent digest mismatch")
     target = intent.target
+    if expected.incarnation != target.nonce:
+        raise ContractError("target resource incarnation differs from the creation draft nonce")
     if (expected.cluster.host, expected.cluster.port) != (target.host, target.port):
         raise ContractError("target resource endpoint differs from the creation draft")
     if PureWindowsPath(expected.cluster.data_directory) != PureWindowsPath(target.pgdata):
@@ -2833,14 +2824,12 @@ def _personal_target_identity(
                    pg_catalog.inet_server_port(),
                    (SELECT oid FROM pg_catalog.pg_database
                     WHERE datname = pg_catalog.current_database()),
-                   (SELECT system_identifier::text FROM pg_catalog.pg_control_system()),
-                   pg_catalog.current_setting('data_directory'),
                    pg_catalog.current_setting('server_version_num')::int
             """
         ).fetchone()
     except psycopg.Error as exc:
         raise EnvironmentError("personal target identity is unavailable") from exc
-    if row is None or len(row) != 9:
+    if row is None or len(row) != 7:
         raise EnvironmentError("personal target identity is unavailable")
     (
         current_user,
@@ -2849,8 +2838,6 @@ def _personal_target_identity(
         host,
         port,
         database_oid,
-        system_identifier,
-        data_directory,
         server_version_num,
     ) = row
     if current_user != session_user:
@@ -2867,6 +2854,18 @@ def _personal_target_identity(
         raise EnvironmentError("personal target endpoint differs from the admitted resource")
     if database_oid != expected_database_oid or database_oid != expected.database.oid:
         raise EnvironmentError("personal target database oid differs from the designated oid")
+    if not isinstance(server_version_num, int) or not 180000 <= server_version_num < 190000:
+        raise EnvironmentError("PostgreSQL 18 is required")
+    try:
+        physical = connection.execute("""
+            SELECT system_identifier::text, pg_catalog.current_setting('data_directory')
+            FROM pg_catalog.pg_control_system()
+        """).fetchone()
+    except psycopg.Error as exc:
+        raise EnvironmentError("personal target physical identity is unavailable") from exc
+    if physical is None or len(physical) != 2:
+        raise EnvironmentError("personal target physical identity is unavailable")
+    system_identifier, data_directory = physical
     if (
         not isinstance(system_identifier, str)
         or system_identifier != expected.cluster.system_identifier
@@ -2881,8 +2880,6 @@ def _personal_target_identity(
         raise EnvironmentError("personal target data directory is not the approved P3 PGDATA")
     if PureWindowsPath(data_directory) != PureWindowsPath(expected.cluster.data_directory):
         raise EnvironmentError("personal target data directory differs from the admitted resource")
-    if not isinstance(server_version_num, int) or not 180000 <= server_version_num < 190000:
-        raise EnvironmentError("PostgreSQL 18 is required")
     return {
         "database": database,
         "database_oid": database_oid,
@@ -2908,7 +2905,7 @@ def _personal_target_schemas(connection: psycopg.Connection[Any]) -> tuple[str, 
         if len(row) != 1 or not isinstance(row[0], str):
             raise IntegrityFailure("personal target schema inventory is invalid")
         names.append(row[0])
-    if any(not _personal_target_schema_allowed(name) for name in names):
+    if any(name not in _PERSONAL_TARGET_SYSTEM_SCHEMAS for name in names):
         raise ContractError("target database has an application schema")
     if not _PERSONAL_TARGET_SYSTEM_SCHEMAS.issubset(names):
         raise ContractError("target database lacks a default system schema")
@@ -2921,35 +2918,46 @@ def _require_empty_personal_target_catalog(
     try:
         relations = connection.execute(
             f"""
-            SELECT namespace.nspname, relation.relname
+            SELECT relation.oid
             FROM pg_catalog.pg_class AS relation
-            JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
-            WHERE {_PERSONAL_TARGET_NON_SYSTEM_SCHEMA}
+            WHERE relation.oid >= {_PG18_FIRST_NORMAL_OID}::oid LIMIT 1
             """
         ).fetchall()
         routines = connection.execute(
             f"""
-            SELECT namespace.nspname, routine.proname
+            SELECT routine.oid
             FROM pg_catalog.pg_proc AS routine
-            JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = routine.pronamespace
-            WHERE {_PERSONAL_TARGET_NON_SYSTEM_SCHEMA}
+            WHERE routine.oid >= {_PG18_FIRST_NORMAL_OID}::oid LIMIT 1
             """
         ).fetchall()
         types = connection.execute(
             f"""
-            SELECT namespace.nspname, data_type.typname
+            SELECT data_type.oid
             FROM pg_catalog.pg_type AS data_type
-            JOIN pg_catalog.pg_namespace AS namespace
-              ON namespace.oid = data_type.typnamespace
-            WHERE {_PERSONAL_TARGET_NON_SYSTEM_SCHEMA}
+            WHERE data_type.oid >= {_PG18_FIRST_NORMAL_OID}::oid LIMIT 1
             """
         ).fetchall()
         extensions = connection.execute(
-            "SELECT extname FROM pg_catalog.pg_extension ORDER BY extname"
+            "SELECT e.extname, e.extversion, n.nspname, e.extrelocatable, e.oid "
+            "FROM pg_catalog.pg_extension AS e "
+            "JOIN pg_catalog.pg_namespace AS n ON n.oid=e.extnamespace ORDER BY e.extname"
         ).fetchall()
         default_acls = connection.execute(
             "SELECT count(*) FROM pg_catalog.pg_default_acl"
         ).fetchone()
+        extra_objects = connection.execute(f"""
+            SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_largeobject_metadata)
+                OR EXISTS (SELECT 1 FROM pg_catalog.pg_event_trigger)
+                OR EXISTS (SELECT 1 FROM pg_catalog.pg_publication)
+                OR EXISTS (SELECT 1 FROM pg_catalog.pg_subscription WHERE subdbid = (
+                    SELECT oid FROM pg_catalog.pg_database
+                    WHERE datname = pg_catalog.current_database()
+                ))
+                OR EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_server)
+                OR EXISTS (SELECT 1 FROM pg_catalog.pg_foreign_data_wrapper)
+                OR EXISTS (SELECT 1 FROM pg_catalog.pg_depend
+                           WHERE objid >= {_PG18_FIRST_NORMAL_OID}::oid)
+        """).fetchone()
     except psycopg.Error as exc:
         raise IntegrityFailure("personal target catalog inventory is incomplete") from exc
     if relations:
@@ -2960,15 +2968,23 @@ def _require_empty_personal_target_catalog(
         raise ContractError("target database has application types")
     extension_names: list[str] = []
     for row in extensions:
-        if len(row) != 1 or not isinstance(row[0], str):
+        if len(row) != 5 or not isinstance(row[4], int):
             raise IntegrityFailure("personal target extension inventory is invalid")
+        if tuple(row[:4]) != ("plpgsql", "1.0", "pg_catalog", False) or not (
+            0 < row[4] < _PG18_FIRST_NORMAL_OID
+        ):
+            raise ContractError("target database has a non-default extension")
         extension_names.append(row[0])
-    if any(name != "plpgsql" for name in extension_names):
-        raise ContractError("target database has a non-default extension")
+    if extension_names != ["plpgsql"]:
+        raise ContractError("target database lacks its default plpgsql extension")
     if default_acls is None or len(default_acls) != 1:
         raise IntegrityFailure("personal target default privilege inventory is invalid")
     if default_acls[0] != 0:
         raise ContractError("target database has default privileges")
+    if extra_objects is None or len(extra_objects) != 1:
+        raise IntegrityFailure("personal target unscoped catalog inventory is invalid")
+    if extra_objects[0] is not False:
+        raise ContractError("target database has non-template catalog objects")
     return tuple(extension_names)
 
 
