@@ -25,12 +25,13 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO, Literal, cast
 from uuid import uuid4
 
 import psycopg
 from psycopg import sql
+from pydantic import ValidationError
 from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.engine import URL
 
@@ -74,6 +75,8 @@ from trading_system.platform.recovery_contracts import (
     MAX_ROUND_BYTES,
     NESTED_CAS_KEYS,
     PERSONAL_COORDINATION_MEMBER,
+    PERSONAL_TARGET_PGDATA,
+    PERSONAL_TARGET_PORT,
     RECOVERY_SET_VERSION,
     REF_SUFFIX,
     REF_TABLE_REGISTRY,
@@ -94,6 +97,7 @@ from trading_system.platform.recovery_contracts import (
     PathError,
     PersonalCoordinationEvidence,
     PersonalRecoveryManifest,
+    PersonalTargetCreationIntent,
     RecoveryError,
     SessionFailure,
     SourceIdentity,
@@ -130,6 +134,7 @@ from trading_system.platform.recovery_contracts import (
     source_dir,
     target_dir,
     validate_owner_environment,
+    validate_personal_target_separation,
     validate_run_dir,
     write_json_new,
 )
@@ -2735,6 +2740,311 @@ def collect_personal_source_documents(
         content=content,
         sequences=sequences,
         permissions=permissions,
+    )
+
+
+_PERSONAL_TARGET_SYSTEM_SCHEMAS = frozenset(
+    {"pg_catalog", "information_schema", "public", "pg_toast"}
+)
+_PERSONAL_TARGET_TEMP_SCHEMA = re.compile(r"pg_(?:toast_)?temp_[0-9]+\Z")
+_PERSONAL_TARGET_NON_SYSTEM_SCHEMA = """
+    namespace.nspname NOT IN ('pg_catalog', 'information_schema', 'pg_toast')
+      AND namespace.nspname NOT LIKE 'pg_temp_%'
+      AND namespace.nspname NOT LIKE 'pg_toast_temp_%'
+"""
+
+
+@dataclass(frozen=True)
+class PersonalTargetObservation:
+    """Read-only catalog facts from one designated, empty target database.
+
+    The value is not creation evidence, an empty-CAS or physical-resource
+    proof, a restore authorization, or a PASS.  The empty CAS, creation
+    receipt, PGDATA directory/ACL/budget and source recoverability remain
+    independent outer checks.
+    """
+
+    database: str
+    database_oid: int
+    role: str
+    system_identifier: str
+    data_directory: str
+    host: str
+    port: int
+    server_version_num: int
+    system_schemas: tuple[str, ...]
+    extensions: tuple[str, ...]
+    empty_database: Literal[True] = True
+    clean_qualified: Literal[False] = False
+
+
+def _personal_target_transaction(connection: psycopg.Connection[Any]) -> tuple[str, str]:
+    row = connection.execute(
+        "SELECT pg_catalog.current_setting('transaction_read_only'), "
+        "pg_catalog.current_setting('transaction_isolation')"
+    ).fetchone()
+    if row is None or len(row) != 2:
+        raise ContractError("personal target transaction settings are unavailable")
+    return str(row[0]), str(row[1])
+
+
+def _personal_target_schema_allowed(name: str) -> bool:
+    return (
+        name in _PERSONAL_TARGET_SYSTEM_SCHEMAS
+        or _PERSONAL_TARGET_TEMP_SCHEMA.fullmatch(name) is not None
+    )
+
+
+def _verify_personal_target_draft(
+    intent: PersonalTargetCreationIntent, expected: ResourceIdentity
+) -> None:
+    try:
+        intent = PersonalTargetCreationIntent.model_validate_json(
+            canonical_bytes(intent.model_dump(mode="json"))
+        )
+    except ValidationError as exc:
+        raise ContractError("creation intent violates its contract") from exc
+    if intent.intent_sha256 != document_digest(intent, exclude="intent_sha256"):
+        raise IntegrityFailure("creation intent digest mismatch")
+    target = intent.target
+    if (expected.cluster.host, expected.cluster.port) != (target.host, target.port):
+        raise ContractError("target resource endpoint differs from the creation draft")
+    if PureWindowsPath(expected.cluster.data_directory) != PureWindowsPath(target.pgdata):
+        raise ContractError("target resource data directory differs from the creation draft")
+    if expected.database.name != target.database:
+        raise ContractError("target resource database differs from the creation draft")
+    if PureWindowsPath(expected.cas.root) != PureWindowsPath(target.cas_root):
+        raise ContractError("target resource CAS root differs from the creation draft")
+    validate_personal_target_separation(intent.source.resource, expected)
+
+
+def _personal_target_identity(
+    connection: psycopg.Connection[Any],
+    *,
+    expected: ResourceIdentity,
+    expected_role: str,
+    expected_database_oid: int,
+) -> dict[str, Any]:
+    try:
+        row = connection.execute(
+            """
+            SELECT current_user, session_user, pg_catalog.current_database(),
+                   pg_catalog.host(pg_catalog.inet_server_addr()),
+                   pg_catalog.inet_server_port(),
+                   (SELECT oid FROM pg_catalog.pg_database
+                    WHERE datname = pg_catalog.current_database()),
+                   (SELECT system_identifier::text FROM pg_catalog.pg_control_system()),
+                   pg_catalog.current_setting('data_directory'),
+                   pg_catalog.current_setting('server_version_num')::int
+            """
+        ).fetchone()
+    except psycopg.Error as exc:
+        raise EnvironmentError("personal target identity is unavailable") from exc
+    if row is None or len(row) != 9:
+        raise EnvironmentError("personal target identity is unavailable")
+    (
+        current_user,
+        session_user,
+        database,
+        host,
+        port,
+        database_oid,
+        system_identifier,
+        data_directory,
+        server_version_num,
+    ) = row
+    if current_user != session_user:
+        raise EnvironmentError("personal target current/session identity mismatch")
+    if current_user != expected_role:
+        raise EnvironmentError("personal target role differs from the designated identity")
+    if current_user == expected.database.app_role:
+        raise EnvironmentError("personal target read identity cannot be the application role")
+    if database != TEST_DATABASE or database != expected.database.name:
+        raise EnvironmentError("personal target is not the dedicated TEST database")
+    if (host, port) != (TEST_HOST, PERSONAL_TARGET_PORT):
+        raise EnvironmentError("personal target is not the dedicated 127.0.0.1:63372 endpoint")
+    if (host, port) != (expected.cluster.host, expected.cluster.port):
+        raise EnvironmentError("personal target endpoint differs from the admitted resource")
+    if database_oid != expected_database_oid or database_oid != expected.database.oid:
+        raise EnvironmentError("personal target database oid differs from the designated oid")
+    if (
+        not isinstance(system_identifier, str)
+        or system_identifier != expected.cluster.system_identifier
+    ):
+        raise EnvironmentError(
+            "personal target cluster identity differs from the admitted resource"
+        )
+    if (
+        not isinstance(data_directory, str)
+        or PureWindowsPath(data_directory) != PERSONAL_TARGET_PGDATA
+    ):
+        raise EnvironmentError("personal target data directory is not the approved P3 PGDATA")
+    if PureWindowsPath(data_directory) != PureWindowsPath(expected.cluster.data_directory):
+        raise EnvironmentError("personal target data directory differs from the admitted resource")
+    if not isinstance(server_version_num, int) or not 180000 <= server_version_num < 190000:
+        raise EnvironmentError("PostgreSQL 18 is required")
+    return {
+        "database": database,
+        "database_oid": database_oid,
+        "role": current_user,
+        "system_identifier": system_identifier,
+        "data_directory": data_directory,
+        "host": host,
+        "port": port,
+        "server_version_num": server_version_num,
+    }
+
+
+def _personal_target_schemas(connection: psycopg.Connection[Any]) -> tuple[str, ...]:
+    try:
+        rows = connection.execute(
+            "SELECT pg_catalog.pg_namespace.nspname FROM pg_catalog.pg_namespace "
+            "ORDER BY pg_catalog.pg_namespace.nspname"
+        ).fetchall()
+    except psycopg.Error as exc:
+        raise IntegrityFailure("personal target schema inventory is unavailable") from exc
+    names: list[str] = []
+    for row in rows:
+        if len(row) != 1 or not isinstance(row[0], str):
+            raise IntegrityFailure("personal target schema inventory is invalid")
+        names.append(row[0])
+    if any(not _personal_target_schema_allowed(name) for name in names):
+        raise ContractError("target database has an application schema")
+    if not _PERSONAL_TARGET_SYSTEM_SCHEMAS.issubset(names):
+        raise ContractError("target database lacks a default system schema")
+    return tuple(names)
+
+
+def _require_empty_personal_target_catalog(
+    connection: psycopg.Connection[Any],
+) -> tuple[str, ...]:
+    try:
+        relations = connection.execute(
+            f"""
+            SELECT namespace.nspname, relation.relname
+            FROM pg_catalog.pg_class AS relation
+            JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+            WHERE {_PERSONAL_TARGET_NON_SYSTEM_SCHEMA}
+            """
+        ).fetchall()
+        routines = connection.execute(
+            f"""
+            SELECT namespace.nspname, routine.proname
+            FROM pg_catalog.pg_proc AS routine
+            JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = routine.pronamespace
+            WHERE {_PERSONAL_TARGET_NON_SYSTEM_SCHEMA}
+            """
+        ).fetchall()
+        types = connection.execute(
+            f"""
+            SELECT namespace.nspname, data_type.typname
+            FROM pg_catalog.pg_type AS data_type
+            JOIN pg_catalog.pg_namespace AS namespace
+              ON namespace.oid = data_type.typnamespace
+            WHERE {_PERSONAL_TARGET_NON_SYSTEM_SCHEMA}
+            """
+        ).fetchall()
+        extensions = connection.execute(
+            "SELECT extname FROM pg_catalog.pg_extension ORDER BY extname"
+        ).fetchall()
+        default_acls = connection.execute(
+            "SELECT count(*) FROM pg_catalog.pg_default_acl"
+        ).fetchone()
+    except psycopg.Error as exc:
+        raise IntegrityFailure("personal target catalog inventory is incomplete") from exc
+    if relations:
+        raise ContractError("target database has application relations")
+    if routines:
+        raise ContractError("target database has application functions")
+    if types:
+        raise ContractError("target database has application types")
+    extension_names: list[str] = []
+    for row in extensions:
+        if len(row) != 1 or not isinstance(row[0], str):
+            raise IntegrityFailure("personal target extension inventory is invalid")
+        extension_names.append(row[0])
+    if any(name != "plpgsql" for name in extension_names):
+        raise ContractError("target database has a non-default extension")
+    if default_acls is None or len(default_acls) != 1:
+        raise IntegrityFailure("personal target default privilege inventory is invalid")
+    if default_acls[0] != 0:
+        raise ContractError("target database has default privileges")
+    return tuple(extension_names)
+
+
+def observe_personal_target(
+    connection: psycopg.Connection[Any],
+    *,
+    intent: PersonalTargetCreationIntent,
+    expected: ResourceIdentity,
+    expected_role: str,
+    expected_database_oid: int,
+) -> PersonalTargetObservation:
+    """Observe one independently admitted P3 target inside a read-only snapshot.
+
+    The caller owns, authenticates and closes ``connection``; this function
+    never creates a connection, begins or commits a transaction, changes a
+    role, writes a file, or starts provision or restore.  The caller must
+    already hold an active REPEATABLE READ, READ ONLY transaction and must
+    have loaded ``intent`` against its pinned source manifest.
+
+    The target endpoint is fixed to the approved TEST ``127.0.0.1:63372``
+    PGDATA.  The actual current/session identity, database name and oid,
+    ``pg_catalog.pg_control_system()`` system identifier and current
+    ``data_directory`` are compared with ``expected`` and the separate
+    designated role and oid.  That role must be allowed to execute
+    ``pg_catalog.pg_control_system()``; without the grant the identity query
+    fails closed.  The catalog must contain only PostgreSQL 18 default system
+    schemas, the default ``public`` schema and the default ``plpgsql``
+    extension; any other schema, relation, routine, type, extension or
+    default privilege rejects the observation.
+
+    No application table is consulted for identity.  The empty CAS, creation
+    receipt, PGDATA physical directory/ACL/budget and source recoverability
+    are not verified here, so this is neither a full target qualification nor
+    a restore authorization.
+    """
+    if not isinstance(intent, PersonalTargetCreationIntent):
+        raise ContractError("a personal target creation draft is required")
+    if not isinstance(expected, ResourceIdentity):
+        raise ContractError("an admitted target resource identity is required")
+    if not isinstance(expected_role, str) or not expected_role.strip():
+        raise ContractError("a caller-designated personal target role is required")
+    if (
+        isinstance(expected_database_oid, bool)
+        or not isinstance(expected_database_oid, int)
+        or expected_database_oid <= 0
+    ):
+        raise ContractError("a positive caller-designated database oid is required")
+    if getattr(connection, "autocommit", None) is not False:
+        raise ContractError("a non-autocommit psycopg connection is required")
+    info = getattr(connection, "info", None)
+    if info is None or info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+        raise ContractError("an active PostgreSQL transaction is required")
+    read_only, isolation = _personal_target_transaction(connection)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only transaction is required")
+
+    _verify_personal_target_draft(intent, expected)
+    identity = _personal_target_identity(
+        connection,
+        expected=expected,
+        expected_role=expected_role,
+        expected_database_oid=expected_database_oid,
+    )
+    system_schemas = _personal_target_schemas(connection)
+    extensions = _require_empty_personal_target_catalog(connection)
+    return PersonalTargetObservation(
+        database=identity["database"],
+        database_oid=identity["database_oid"],
+        role=identity["role"],
+        system_identifier=identity["system_identifier"],
+        data_directory=identity["data_directory"],
+        host=identity["host"],
+        port=identity["port"],
+        server_version_num=identity["server_version_num"],
+        system_schemas=system_schemas,
+        extensions=extensions,
     )
 
 

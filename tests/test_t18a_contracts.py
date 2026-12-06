@@ -34,6 +34,7 @@ from trading_system.platform.maintenance_contracts import (
 from trading_system.platform.recovery import (
     MaintenanceCASCollection,
     PersonalSourceDocuments,
+    PersonalTargetObservation,
     _capture_closed_personal_source,
     _capture_personal_source_database,
     _ClosedPersonalSourceCapture,
@@ -46,6 +47,7 @@ from trading_system.platform.recovery import (
     collect_locked_maintenance_cas,
     collect_personal_source_documents,
     isolate_cas,
+    observe_personal_target,
     provision_owner,
     read_personal_recovery_set,
     reference_closure,
@@ -2687,6 +2689,328 @@ def test_personal_target_precreation_rejects_resealed_intent(tmp_path: Path) -> 
 
     with pytest.raises(IntegrityFailure, match="digest mismatch"):
         personal_target_precreation(tampered)
+
+
+_TARGET_READER = "t18p_target_reader"
+_TARGET_SCHEMAS = ("information_schema", "pg_catalog", "pg_toast", "public")
+
+
+class _PersonalTargetConnection:
+    """Minimal psycopg stand-in for the target observer's own SELECTs."""
+
+    def __init__(
+        self,
+        *,
+        autocommit: bool = False,
+        status: TransactionStatus = TransactionStatus.INTRANS,
+        current_user: str = _TARGET_READER,
+        session_user: str | None = None,
+        database: str = "ai_investment_test",
+        host: str | None = "127.0.0.1",
+        port: int | None = PERSONAL_TARGET_PORT,
+        database_oid: int = 2,
+        read_only: str = "on",
+        isolation: str = "repeatable read",
+        system_identifier: str = "67890",
+        data_directory: str = PERSONAL_TARGET_PGDATA.as_posix(),
+        server_version_num: int = 180004,
+        schemas: tuple[str, ...] = _TARGET_SCHEMAS,
+        relations: tuple[tuple[str, str], ...] = (),
+        routines: tuple[tuple[str, str], ...] = (),
+        types: tuple[tuple[str, str], ...] = (),
+        extensions: tuple[str, ...] = ("plpgsql",),
+        default_acls: int = 0,
+    ) -> None:
+        self.autocommit = autocommit
+        self.closed = False
+        self.info = SimpleNamespace(transaction_status=status)
+        self.current_user = current_user
+        self.session_user = current_user if session_user is None else session_user
+        self.database = database
+        self.host = host
+        self.port = port
+        self.database_oid = database_oid
+        self.read_only = read_only
+        self.isolation = isolation
+        self.system_identifier = system_identifier
+        self.data_directory = data_directory
+        self.server_version_num = server_version_num
+        self.schemas = schemas
+        self.relations = relations
+        self.routines = routines
+        self.types = types
+        self.extensions = extensions
+        self.default_acls = default_acls
+        self.statements: list[str] = []
+        self.lifecycle: list[str] = []
+
+    def execute(self, statement: Any) -> _ClosureRows:
+        statement_text = " ".join(str(statement).split())
+        self.statements.append(statement_text)
+        if "transaction_read_only" in statement_text:
+            return _ClosureRows([(self.read_only, self.isolation)])
+        if "pg_control_system" in statement_text:
+            return _ClosureRows(
+                [
+                    (
+                        self.current_user,
+                        self.session_user,
+                        self.database,
+                        self.host,
+                        self.port,
+                        self.database_oid,
+                        self.system_identifier,
+                        self.data_directory,
+                        self.server_version_num,
+                    )
+                ]
+            )
+        if "pg_catalog.pg_class" in statement_text:
+            return _ClosureRows(self.relations)
+        if "pg_catalog.pg_proc" in statement_text:
+            return _ClosureRows(self.routines)
+        if "pg_catalog.pg_type" in statement_text:
+            return _ClosureRows(self.types)
+        if "pg_catalog.pg_extension" in statement_text:
+            return _ClosureRows([(name,) for name in self.extensions])
+        if "pg_catalog.pg_default_acl" in statement_text:
+            return _ClosureRows([(self.default_acls,)])
+        if "pg_catalog.pg_namespace" in statement_text:
+            return _ClosureRows([(name,) for name in self.schemas])
+        raise AssertionError(f"unexpected personal target SQL: {statement_text}")
+
+    def begin(self) -> None:
+        self.lifecycle.append("begin")
+
+    def commit(self) -> None:
+        self.lifecycle.append("commit")
+
+    def rollback(self) -> None:
+        self.lifecycle.append("rollback")
+
+    def close(self) -> None:
+        self.lifecycle.append("close")
+
+
+def _observe_target(
+    connection: Any,
+    intent: PersonalTargetCreationIntent,
+    *,
+    expected: ResourceIdentity | None = None,
+    expected_role: str = _TARGET_READER,
+    expected_database_oid: int | None = None,
+) -> PersonalTargetObservation:
+    resource = _target_resource() if expected is None else expected
+    oid = resource.database.oid if expected_database_oid is None else expected_database_oid
+    return observe_personal_target(
+        connection,
+        intent=intent,
+        expected=resource,
+        expected_role=expected_role,
+        expected_database_oid=oid,
+    )
+
+
+def test_personal_target_observation_accepts_default_empty_catalog(tmp_path: Path) -> None:
+    _, intent = _target_intent(tmp_path)
+    expected = _target_resource()
+    connection = _PersonalTargetConnection()
+
+    observation = _observe_target(connection, intent, expected=expected)
+
+    assert observation.database == "ai_investment_test"
+    assert observation.database_oid == expected.database.oid
+    assert observation.role == _TARGET_READER
+    assert observation.system_identifier == expected.cluster.system_identifier
+    assert PureWindowsPath(observation.data_directory) == PERSONAL_TARGET_PGDATA
+    assert (observation.host, observation.port) == ("127.0.0.1", PERSONAL_TARGET_PORT)
+    assert observation.server_version_num == 180004
+    assert observation.system_schemas == _TARGET_SCHEMAS
+    assert observation.extensions == ("plpgsql",)
+    assert observation.empty_database is True
+    assert observation.clean_qualified is False
+    assert connection.lifecycle == []
+    assert connection.statements
+    assert all(statement.startswith("SELECT") for statement in connection.statements)
+    assert all("alembic_version" not in statement for statement in connection.statements)
+    assert all("platform." not in statement for statement in connection.statements)
+
+
+def test_personal_target_observation_allows_session_temp_schemas(tmp_path: Path) -> None:
+    _, intent = _target_intent(tmp_path)
+    connection = _PersonalTargetConnection(
+        schemas=(
+            "information_schema",
+            "pg_catalog",
+            "pg_temp_5",
+            "pg_toast",
+            "pg_toast_temp_5",
+            "public",
+        )
+    )
+
+    observation = _observe_target(connection, intent)
+
+    assert observation.system_schemas == (
+        "information_schema",
+        "pg_catalog",
+        "pg_temp_5",
+        "pg_toast",
+        "pg_toast_temp_5",
+        "public",
+    )
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"current_user": "other_reader"}, "role differs"),
+        ({"session_user": "other_reader"}, "current/session"),
+        ({"database": "other_test"}, "dedicated TEST database"),
+        ({"host": "127.0.0.2"}, "127.0.0.1:63372"),
+        ({"port": 63371}, "127.0.0.1:63372"),
+        ({"database_oid": 9}, "database oid"),
+        ({"system_identifier": "11111"}, "cluster identity"),
+        ({"data_directory": "D:/elsewhere/cluster"}, "data directory"),
+    ],
+)
+def test_personal_target_observation_rejects_wrong_observed_identity(
+    tmp_path: Path, changes: dict[str, Any], message: str
+) -> None:
+    _, intent = _target_intent(tmp_path)
+    connection = _PersonalTargetConnection(**changes)
+
+    with pytest.raises(EnvironmentError, match=message):
+        _observe_target(connection, intent)
+
+
+def test_personal_target_observation_rejects_the_application_read_identity(
+    tmp_path: Path,
+) -> None:
+    _, intent = _target_intent(tmp_path)
+    connection = _PersonalTargetConnection(current_user="ts_test")
+
+    with pytest.raises(EnvironmentError, match="application role"):
+        _observe_target(connection, intent, expected_role="ts_test")
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"autocommit": True}, "non-autocommit"),
+        ({"status": TransactionStatus.IDLE}, "active PostgreSQL transaction"),
+        ({"read_only": "off"}, "repeatable-read read-only"),
+        ({"isolation": "read committed"}, "repeatable-read read-only"),
+    ],
+)
+def test_personal_target_observation_requires_a_read_only_snapshot(
+    tmp_path: Path, changes: dict[str, Any], message: str
+) -> None:
+    _, intent = _target_intent(tmp_path)
+    connection = _PersonalTargetConnection(**changes)
+
+    with pytest.raises(ContractError, match=message):
+        _observe_target(connection, intent)
+
+
+def test_personal_target_observation_requires_designated_identity_arguments(
+    tmp_path: Path,
+) -> None:
+    _, intent = _target_intent(tmp_path)
+
+    for role in ("", "   "):
+        with pytest.raises(ContractError, match="caller-designated"):
+            _observe_target(_PersonalTargetConnection(), intent, expected_role=role)
+    for oid in (0, -1, True):
+        with pytest.raises(ContractError, match="positive caller-designated database oid"):
+            _observe_target(_PersonalTargetConnection(), intent, expected_database_oid=oid)
+
+
+def test_personal_target_observation_rejects_resealed_or_mismatched_draft(
+    tmp_path: Path,
+) -> None:
+    _, intent = _target_intent(tmp_path)
+    connection = _PersonalTargetConnection()
+    tampered = intent.model_copy(update={"intent_sha256": "0" * 64})
+
+    with pytest.raises(IntegrityFailure, match="digest mismatch"):
+        _observe_target(connection, tampered)
+
+    source = intent.source.resource
+    expected = _target_resource()
+    mismatches = (
+        expected.model_copy(
+            update={"cluster": expected.cluster.model_copy(update={"port": 63371})}
+        ),
+        expected.model_copy(
+            update={
+                "cluster": expected.cluster.model_copy(
+                    update={"data_directory": source.cluster.data_directory}
+                )
+            }
+        ),
+        expected.model_copy(
+            update={"cas": expected.cas.model_copy(update={"root": source.cas.root})}
+        ),
+        expected.model_copy(
+            update={"database": expected.database.model_copy(update={"name": "other_test"})}
+        ),
+        expected.model_copy(
+            update={
+                "cluster": expected.cluster.model_copy(
+                    update={"system_identifier": source.cluster.system_identifier}
+                )
+            }
+        ),
+        expected.model_copy(update={"incarnation": source.incarnation}),
+    )
+    for target in mismatches:
+        with pytest.raises(ContractError):
+            _observe_target(connection, intent, expected=target)
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"schemas": (*_TARGET_SCHEMAS, "app")}, "application schema"),
+        ({"schemas": (*_TARGET_SCHEMAS, "pg_temp_evil")}, "application schema"),
+        ({"relations": (("public", "portfolio"),)}, "application relations"),
+        ({"routines": (("public", "rebuild_state"),)}, "application functions"),
+        ({"types": (("public", "mood"),)}, "application types"),
+        ({"extensions": ("plpgsql", "hstore")}, "non-default extension"),
+        ({"default_acls": 1}, "default privileges"),
+    ],
+)
+def test_personal_target_observation_rejects_application_catalog_objects(
+    tmp_path: Path, changes: dict[str, Any], message: str
+) -> None:
+    _, intent = _target_intent(tmp_path)
+    connection = _PersonalTargetConnection(**changes)
+
+    with pytest.raises(ContractError, match=message):
+        _observe_target(connection, intent)
+
+
+@pytest.mark.parametrize("missing", _TARGET_SCHEMAS)
+def test_personal_target_observation_requires_default_system_schemas(
+    tmp_path: Path, missing: str
+) -> None:
+    _, intent = _target_intent(tmp_path)
+    connection = _PersonalTargetConnection(
+        schemas=tuple(name for name in _TARGET_SCHEMAS if name != missing)
+    )
+
+    with pytest.raises(ContractError, match="default system schema"):
+        _observe_target(connection, intent)
+
+
+def test_personal_target_observation_allows_no_optional_extension(tmp_path: Path) -> None:
+    _, intent = _target_intent(tmp_path)
+    connection = _PersonalTargetConnection(extensions=())
+
+    observation = _observe_target(connection, intent)
+
+    assert observation.extensions == ()
 
 
 _PG_DUMP_ROLE = "t18p_operator"
