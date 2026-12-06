@@ -3611,6 +3611,9 @@ def test_closed_personal_capture_rejects_reverse_database_timestamps(
         )
 
     assert not (staging / "coordination.json").exists()
+    if timestamps[0] < _JOINT_CLOSED_AT:
+        assert "reader-open" not in events
+        assert list(staging.iterdir()) == []
 
 
 @pytest.mark.parametrize("position", ["outside", "inside", "before_archive"])

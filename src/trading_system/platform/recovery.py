@@ -31,7 +31,7 @@ from uuid import uuid4
 
 import psycopg
 from psycopg import sql
-from sqlalchemy import Engine, create_engine, text
+from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.engine import URL
 
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
@@ -3013,7 +3013,7 @@ def _joint_closed_recorded_at(
     return recorded_at
 
 
-def _operator_utc_timestamp(connection: Any, label: str) -> datetime:
+def _operator_utc_timestamp(connection: Connection, label: str) -> datetime:
     """Read one collection instant from the same operator database clock."""
     row = connection.execute(
         text("SELECT pg_catalog.current_setting('TimeZone'), pg_catalog.clock_timestamp()")
@@ -3042,13 +3042,17 @@ def _write_personal_coordination(
         raise IntegrityFailure("coordination collection starts before the source closed")
     if ended_at < started_at:
         raise IntegrityFailure("coordination collection ends before it starts")
+    operation_id = expected.operation_id
+    if operation_id is None:
+        raise IntegrityFailure("coordination evidence requires a CLOSED operation id")
+    _verify_joint_staging(staging, staging_file_identity)
     _reject_existing_personal_coordination_target(staging)
     evidence = PersonalCoordinationEvidence(
         coordination_version="t18p.coordination-evidence@1",
         resource=expected.resource,
         state="CLOSED",
         epoch=expected.epoch,
-        operation_id=cast(str, expected.operation_id),
+        operation_id=operation_id,
         closed_at=closed_at,
         started_at=started_at,
         ended_at=ended_at,
@@ -3057,15 +3061,7 @@ def _write_personal_coordination(
     _verify_joint_staging(staging, staging_file_identity)
     member = _personal_member_file(staging, PERSONAL_COORDINATION_MEMBER)
     readback = load_personal_coordination(member, expected_sha256=digest)
-    if (
-        readback.resource != expected.resource
-        or readback.state != "CLOSED"
-        or readback.epoch != expected.epoch
-        or readback.operation_id != expected.operation_id
-        or readback.closed_at != closed_at
-        or readback.started_at != started_at
-        or readback.ended_at != ended_at
-    ):
+    if readback != evidence:
         raise IntegrityFailure("coordination evidence readback does not match collection")
     return _PersonalCoordinationArtifact(sha256=digest, evidence=readback)
 
@@ -3200,6 +3196,8 @@ def _capture_closed_personal_source(
         _require_joint_source_isolation(staging_path, resource)
         _reject_existing_personal_targets(staging_path)
         started_at = _operator_utc_timestamp(c, "start")
+        if started_at < closed_at:
+            raise IntegrityFailure("coordination collection starts before the source closed")
         database = None
         with source_reader() as reader:
             _capture_transaction_identity(reader)
