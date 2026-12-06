@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PureWindowsPath
@@ -3026,9 +3026,12 @@ def test_personal_database_capture_rejects_another_active_transaction(
 
 
 _JOINT_READER_ROLE = "t18p_test_archive_reader"
+_JOINT_CLOSED_AT = datetime(2026, 12, 6, 0, 0, 0, tzinfo=UTC)
+_JOINT_STARTED_AT = _JOINT_CLOSED_AT + timedelta(seconds=1)
+_JOINT_ENDED_AT = _JOINT_CLOSED_AT + timedelta(seconds=2)
 
 
-def _joint_gate(tmp_path: Path) -> GateSnapshot:
+def _joint_gate(tmp_path: Path, *, epoch: int = 3) -> GateSnapshot:
     nonce = str(uuid4())
     cluster = tmp_path / "cluster"
     cluster.mkdir()
@@ -3038,7 +3041,7 @@ def _joint_gate(tmp_path: Path) -> GateSnapshot:
     return GateSnapshot(
         gate_contract="t18.personal-maintenance@2",
         state="CLOSED",
-        epoch=3,
+        epoch=epoch,
         resource=ResourceIdentity(
             environment="TEST",
             incarnation=nonce,
@@ -3078,28 +3081,112 @@ def _joint_staging(tmp_path: Path) -> tuple[Path, str]:
     return staging, f"{info.st_dev}:{info.st_ino}"
 
 
+def _joint_closed_event(gate: GateSnapshot, **overrides: Any) -> dict[str, Any]:
+    kind = "INSTALL" if gate.epoch == 0 else "STATE_TRANSITION"
+    event: dict[str, Any] = {
+        "event_seq": 1,
+        "result": "APPLIED",
+        "event_kind": kind,
+        "from_state": None if kind == "INSTALL" else "CLOSING",
+        "to_state": "CLOSED",
+        "expected_epoch": 0 if kind == "INSTALL" else gate.epoch - 1,
+        "actual_epoch": gate.epoch,
+        "resource_key": gate.resource.incarnation,
+        "operation_key": gate.operation_id,
+        "recorded_at": _JOINT_CLOSED_AT,
+        "event_hash": "e" * 64,
+    }
+    event.update(overrides)
+    return event
+
+
+class _PersonalOperatorConnection:
+    """Operator transaction stand-in for UTC, clock and history calls."""
+
+    def __init__(
+        self,
+        *,
+        timestamps: list[datetime] | None = None,
+        zone: str = "UTC",
+    ) -> None:
+        self.zone = zone
+        self.timestamps = None if timestamps is None else list(timestamps)
+        self._clock_index = 0
+        self.closed_at: datetime | None = None
+        self.statements: list[str] = []
+
+    def execute(self, statement: Any) -> _ClosureRows:
+        statement_text = " ".join(str(statement).split())
+        self.statements.append(statement_text)
+        if statement_text == "SET LOCAL TIME ZONE 'UTC'":
+            self.zone = "UTC"
+            return _ClosureRows()
+        if "clock_timestamp()" in statement_text:
+            if self.timestamps is None:
+                if self.closed_at is None:
+                    raise AssertionError("gate history must be read before the clock")
+                value = self.closed_at + timedelta(seconds=self._clock_index + 1)
+            else:
+                value = self.timestamps[self._clock_index]
+            self._clock_index += 1
+            return _ClosureRows([(self.zone, value)])
+        raise AssertionError(f"unexpected operator SQL: {statement_text}")
+
+
 def _patch_joint_hold(
     monkeypatch: pytest.MonkeyPatch,
     events: list[str],
     *,
     enter_error: BaseException | None = None,
     exit_error: BaseException | None = None,
-) -> None:
+    on_enter: Callable[[], object] | None = None,
+    history: Callable[[GateSnapshot], list[dict[str, Any]]] | list[dict[str, Any]] | None = None,
+    timestamps: list[datetime] | None = None,
+) -> SimpleNamespace:
     from trading_system.platform import recovery as recovery_module
 
+    state: dict[str, Any] = {}
+    operator = _PersonalOperatorConnection(timestamps=timestamps)
+    read_calls: list[tuple[Any, ResourceIdentity]] = []
+
+    def read_history(
+        connection: Any, resource: ResourceIdentity
+    ) -> tuple[GateSnapshot, list[dict[str, Any]]]:
+        expected = state["gate"]
+        read_calls.append((connection, resource))
+        assert connection is operator
+        if history is None:
+            rows = [_joint_closed_event(expected)]
+        elif callable(history):
+            rows = history(expected)
+        else:
+            rows = list(history)
+        for row in rows:
+            if row.get("recorded_at") is not None:
+                operator.closed_at = row["recorded_at"]
+                break
+        return expected, rows
+
     @contextmanager
-    def hold(*args: Any, **kwargs: Any) -> Iterator[None]:
+    def hold(
+        engine: Any, files: Any, digest: str, expected: GateSnapshot
+    ) -> Iterator[_PersonalOperatorConnection]:
+        state["gate"] = expected
         events.append("hold-open")
         if enter_error is not None:
             raise enter_error
+        if on_enter is not None:
+            on_enter()
         try:
-            yield
+            yield operator
         finally:
             events.append("hold-close")
             if exit_error is not None:
                 raise exit_error
 
     monkeypatch.setattr(recovery_module, "hold_closed_collection_snapshot", hold)
+    monkeypatch.setattr(recovery_module, "_read_history", read_history)
+    return SimpleNamespace(operator=operator, read_calls=read_calls, state=state)
 
 
 def _joint_reader(connection: _PersonalSourceConnection, events: list[str]) -> Any:
@@ -3166,7 +3253,7 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
     gate = _joint_gate(tmp_path)
     staging, staging_identity = _joint_staging(tmp_path)
     events: list[str] = []
-    _patch_joint_hold(monkeypatch, events)
+    hold = _patch_joint_hold(monkeypatch, events)
     connection = _PersonalSourceConnection(
         current_user=_JOINT_READER_ROLE,
         database_oid=gate.resource.database.oid,
@@ -3229,6 +3316,16 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
         raw = (staging / name).read_bytes()
         assert raw == canonical_bytes(expected_documents[name]) + b"\n"
         assert hashlib.sha256(raw).hexdigest() == getattr(result.inventories, field)
+    coordination_raw = (staging / "coordination.json").read_bytes()
+    assert result.coordination.sha256 == hashlib.sha256(coordination_raw).hexdigest()
+    assert result.coordination.evidence.closed_at == _JOINT_CLOSED_AT
+    assert result.coordination.evidence.started_at == _JOINT_STARTED_AT
+    assert result.coordination.evidence.ended_at == _JOINT_ENDED_AT
+    assert result.coordination.evidence.resource == gate.resource
+    assert result.coordination.evidence.epoch == gate.epoch
+    assert result.coordination.evidence.operation_id == gate.operation_id
+    assert hold.operator.statements[0] == "SET LOCAL TIME ZONE 'UTC'"
+    assert hold.read_calls == [(hold.operator, gate.resource)]
     assert events == [
         "hold-open",
         "reader-open",
@@ -3240,6 +3337,7 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
         "write:content.json",
         "write:sequences.json",
         "write:permissions.json",
+        "write:coordination.json",
         "hold-close",
     ]
     assert database_calls[0]["expected_role"] == _JOINT_READER_ROLE
@@ -3258,22 +3356,16 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
 def test_closed_personal_capture_refuses_existing_inventory_before_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, during_lock_entry: bool
 ) -> None:
-    from trading_system.platform import recovery as recovery_module
-
     gate = _joint_gate(tmp_path)
     staging, staging_identity = _joint_staging(tmp_path)
     target = staging / name
     events: list[str] = []
-    if not during_lock_entry:
+    if during_lock_entry:
+        _patch_joint_hold(
+            monkeypatch, events, on_enter=lambda: target.write_bytes(b'{"existing":true}\n')
+        )
+    else:
         target.write_bytes(b'{"existing":true}\n')
-
-    @contextmanager
-    def hold(*args: Any, **kwargs: Any) -> Iterator[None]:
-        events.append("hold-open")
-        target.write_bytes(b'{"existing":true}\n')
-        yield
-
-    monkeypatch.setattr(recovery_module, "hold_closed_collection_snapshot", hold)
     opened: list[str] = []
 
     def source_reader() -> Any:
@@ -3291,8 +3383,308 @@ def test_closed_personal_capture_refuses_existing_inventory_before_reader(
         )
 
     assert opened == []
-    assert events == (["hold-open"] if during_lock_entry else [])
+    assert events == (["hold-open", "hold-close"] if during_lock_entry else [])
     assert target.read_bytes() == b'{"existing":true}\n'
+
+
+def test_closed_personal_capture_uses_install_epoch_zero_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path, epoch=0)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    hold = _patch_joint_hold(monkeypatch, events)
+    connection = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    monkeypatch.setattr(
+        recovery_module,
+        "_capture_personal_source_database",
+        lambda *args, **kwargs: _joint_database(),
+    )
+    monkeypatch.setattr(
+        recovery_module,
+        "collect_locked_maintenance_cas",
+        lambda *args, **kwargs: cast(MaintenanceCASCollection, object()),
+    )
+
+    result = _capture_closed_personal_source(
+        cast(Any, object()),
+        cast(Any, object()),
+        "a" * 64,
+        gate,
+        _joint_reader(connection, events),
+        **_joint_inputs(gate, staging, staging_identity),
+    )
+
+    assert hold.read_calls == [(hold.operator, gate.resource)]
+    assert result.coordination.evidence.epoch == 0
+    assert result.coordination.evidence.closed_at == _JOINT_CLOSED_AT
+    assert result.coordination.evidence.started_at == _JOINT_STARTED_AT
+    assert result.coordination.evidence.ended_at == _JOINT_ENDED_AT
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"resource_key": "00000000-0000-0000-0000-000000000001"},
+        {"actual_epoch": 2},
+        {"operation_key": "00000000-0000-0000-0000-000000000002"},
+        {"to_state": "CLOSING"},
+        {"result": "REJECTED"},
+    ],
+)
+def test_closed_personal_capture_requires_the_exact_applied_closed_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, overrides: dict[str, Any]
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(
+        monkeypatch,
+        events,
+        history=lambda expected: [_joint_closed_event(expected, **overrides)],
+    )
+    opened: list[str] = []
+
+    def source_reader() -> Any:
+        opened.append("unexpected")
+        raise AssertionError("the reader must not be created without one exact CLOSED event")
+
+    with pytest.raises(IntegrityFailure, match="exactly one applied CLOSED event"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            source_reader,
+            **_joint_inputs(gate, staging, staging_identity),
+        )
+
+    assert opened == []
+    assert events == ["hold-open", "hold-close"]
+    assert not (staging / "coordination.json").exists()
+
+
+def test_closed_personal_capture_requires_one_applied_closed_event(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events, history=[])
+
+    def source_reader() -> Any:
+        raise AssertionError("the reader must not be created without one exact CLOSED event")
+
+    with pytest.raises(IntegrityFailure, match="exactly one applied CLOSED event"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            source_reader,
+            **_joint_inputs(gate, staging, staging_identity),
+        )
+
+    assert events == ["hold-open", "hold-close"]
+    assert not (staging / "coordination.json").exists()
+
+
+def test_closed_personal_capture_rejects_duplicate_applied_closed_events(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(
+        monkeypatch,
+        events,
+        history=lambda expected: [
+            _joint_closed_event(expected),
+            _joint_closed_event(expected, event_seq=2),
+        ],
+    )
+
+    def source_reader() -> Any:
+        raise AssertionError("the reader must not be created for duplicate CLOSED events")
+
+    with pytest.raises(IntegrityFailure, match="exactly one applied CLOSED event"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            source_reader,
+            **_joint_inputs(gate, staging, staging_identity),
+        )
+
+    assert events == ["hold-open", "hold-close"]
+    assert not (staging / "coordination.json").exists()
+
+
+def test_closed_personal_capture_rejects_naive_closed_event_time(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(
+        monkeypatch,
+        events,
+        history=lambda expected: [
+            _joint_closed_event(expected, recorded_at=datetime(2026, 12, 6, 0, 0, 0))
+        ],
+    )
+
+    def source_reader() -> Any:
+        raise AssertionError("the reader must not be created for a naive CLOSED event time")
+
+    with pytest.raises(IntegrityFailure, match="recorded_at is not timezone-aware"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            source_reader,
+            **_joint_inputs(gate, staging, staging_identity),
+        )
+
+    assert events == ["hold-open", "hold-close"]
+
+
+@pytest.mark.parametrize(
+    ("timestamps", "message"),
+    [
+        (
+            [_JOINT_CLOSED_AT - timedelta(seconds=1), _JOINT_STARTED_AT],
+            "starts before the source closed",
+        ),
+        (
+            [_JOINT_STARTED_AT, _JOINT_STARTED_AT - timedelta(seconds=1)],
+            "ends before it starts",
+        ),
+    ],
+)
+def test_closed_personal_capture_rejects_reverse_database_timestamps(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    timestamps: list[datetime],
+    message: str,
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events, timestamps=timestamps)
+    connection = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    monkeypatch.setattr(
+        recovery_module,
+        "_capture_personal_source_database",
+        lambda *args, **kwargs: _joint_database(),
+    )
+    monkeypatch.setattr(
+        recovery_module,
+        "collect_locked_maintenance_cas",
+        lambda *args, **kwargs: cast(MaintenanceCASCollection, object()),
+    )
+
+    with pytest.raises(IntegrityFailure, match=message):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(connection, events),
+            **_joint_inputs(gate, staging, staging_identity),
+        )
+
+    assert not (staging / "coordination.json").exists()
+
+
+@pytest.mark.parametrize("position", ["outside", "inside", "before_archive"])
+def test_closed_personal_capture_refuses_existing_coordination_without_overwrite(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, position: str
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    target = staging / "coordination.json"
+    existing = b'{"existing":true}\n'
+    events: list[str] = []
+    if position == "outside":
+        target.write_bytes(existing)
+    elif position == "inside":
+        _patch_joint_hold(monkeypatch, events, on_enter=lambda: target.write_bytes(existing))
+    else:
+        _patch_joint_hold(monkeypatch, events)
+
+    opened: list[str] = []
+
+    reader_factory: Any
+
+    def reject_reader() -> Any:
+        opened.append("unexpected")
+        raise AssertionError("the reader must not be created for an existing coordination member")
+
+    if position == "before_archive":
+        connection = _PersonalSourceConnection(
+            current_user=_JOINT_READER_ROLE,
+            database_oid=gate.resource.database.oid,
+            cluster_data_directory=gate.resource.cluster.data_directory,
+            events=events,
+        )
+
+        @contextmanager
+        def open_reader() -> Iterator[_PersonalSourceConnection]:
+            events.append("reader-open")
+            target.write_bytes(existing)
+            try:
+                yield connection
+            finally:
+                connection.closed = True
+                events.append("reader-close")
+
+        reader_factory = open_reader
+    else:
+        reader_factory = reject_reader
+
+    with pytest.raises(ContractError, match="coordination.json already exists"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            reader_factory,
+            **_joint_inputs(gate, staging, staging_identity),
+        )
+
+    assert opened == []
+    assert target.read_bytes() == existing
+    assert (
+        events
+        == {
+            "outside": [],
+            "inside": ["hold-open", "hold-close"],
+            "before_archive": [
+                "hold-open",
+                "reader-open",
+                "cluster",
+                "reader-close",
+                "hold-close",
+            ],
+        }[position]
+    )
 
 
 def test_closed_personal_capture_does_not_return_when_inventory_readback_fails(
@@ -3737,3 +4129,7 @@ def test_closed_personal_capture_does_not_return_when_hold_exit_recheck_fails(
         "cas",
         "hold-close",
     ]
+    assert (staging / "coordination.json").is_file()
+    assert not (staging / "manifest.json").exists()
+    assert not (staging / "closure.json").exists()
+    assert not (staging / "completion.json").exists()

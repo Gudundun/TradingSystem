@@ -44,6 +44,7 @@ from trading_system.platform.maintenance_contracts import (
     absolute_path,
 )
 from trading_system.platform.maintenance_io import MaintenanceFiles
+from trading_system.platform.maintenance_observer import _read_history
 from trading_system.platform.maintenance_release_transport import (
     GATE_OWNER,
     TEST_DATABASE,
@@ -2853,12 +2854,21 @@ def _capture_personal_source_database(
 
 @dataclass(frozen=True)
 class _ClosedPersonalSourceCapture:
-    """Offline database and CAS capture from one admitted CLOSED boundary."""
+    """Offline database, CAS and coordination capture from one CLOSED boundary."""
 
     database: _PersonalSourceCapture
     cas: MaintenanceCASCollection
     inventories: _PersonalInventoryArtifacts
+    coordination: _PersonalCoordinationArtifact
     staging_file_identity: str
+
+
+@dataclass(frozen=True)
+class _PersonalCoordinationArtifact:
+    """The fixed coordination member and the digest of its exact bytes."""
+
+    sha256: str
+    evidence: PersonalCoordinationEvidence
 
 
 def _verify_joint_staging(staging: str | Path, expected_file_identity: str) -> Path:
@@ -2901,6 +2911,19 @@ def _reject_existing_personal_inventory_targets(staging: Path) -> None:
         _reject_existing_personal_inventory_target(staging, name)
 
 
+def _reject_existing_personal_coordination_target(staging: Path) -> None:
+    target = staging / PERSONAL_COORDINATION_MEMBER
+    if target.exists() or target.is_symlink() or target.is_junction():
+        raise ContractError(
+            f"personal coordination target {PERSONAL_COORDINATION_MEMBER} already exists"
+        )
+
+
+def _reject_existing_personal_targets(staging: Path) -> None:
+    _reject_existing_personal_inventory_targets(staging)
+    _reject_existing_personal_coordination_target(staging)
+
+
 def _write_personal_source_inventories(
     staging: Path,
     staging_file_identity: str,
@@ -2939,6 +2962,112 @@ def _write_personal_source_inventories(
         sequences_sha256=digests["sequences.json"],
         permissions_sha256=digests["permissions.json"],
     )
+
+
+def _joint_closed_recorded_at(
+    events: Sequence[Mapping[str, Any]], expected: GateSnapshot
+) -> datetime:
+    """Return the timezone-aware time of the exact applied CLOSED event.
+
+    The history itself is verified by ``_read_history``.  This second check
+    starts only from the current resource, epoch and operation, so an event
+    from another close cannot supply the source time.
+    """
+    if expected.state != "CLOSED" or expected.operation_id is None:
+        raise IntegrityFailure("joint collection requires one applied CLOSED operation")
+    kind = "INSTALL" if expected.epoch == 0 else "STATE_TRANSITION"
+    matching = [
+        event
+        for event in events
+        if event.get("result") == "APPLIED"
+        and event.get("event_kind") == kind
+        and event.get("to_state") == "CLOSED"
+        and event.get("resource_key") == expected.resource.incarnation
+        and event.get("actual_epoch") == expected.epoch
+        and event.get("operation_key") == expected.operation_id
+        and (
+            (
+                kind == "INSTALL"
+                and event.get("from_state") is None
+                and event.get("expected_epoch") == 0
+            )
+            or (
+                kind == "STATE_TRANSITION"
+                and event.get("from_state") == "CLOSING"
+                and event.get("expected_epoch") == expected.epoch - 1
+            )
+        )
+    ]
+    if len(matching) != 1:
+        raise IntegrityFailure(
+            "joint collection requires exactly one applied CLOSED event "
+            "for the current resource, epoch and operation"
+        )
+    recorded_at = matching[0].get("recorded_at")
+    if (
+        not isinstance(recorded_at, datetime)
+        or recorded_at.tzinfo is None
+        or recorded_at.utcoffset() is None
+    ):
+        raise IntegrityFailure("applied CLOSED event recorded_at is not timezone-aware")
+    return recorded_at
+
+
+def _operator_utc_timestamp(connection: Any, label: str) -> datetime:
+    """Read one collection instant from the same operator database clock."""
+    row = connection.execute(
+        text("SELECT pg_catalog.current_setting('TimeZone'), pg_catalog.clock_timestamp()")
+    ).fetchone()
+    if row is None or len(row) != 2:
+        raise IntegrityFailure(f"coordination {label} database clock is unavailable")
+    zone, value = row
+    if zone != "UTC":
+        raise IntegrityFailure(f"coordination {label} database clock is not fixed to UTC")
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise IntegrityFailure(f"coordination {label} is not a timezone-aware database timestamp")
+    return value
+
+
+def _write_personal_coordination(
+    staging: Path,
+    staging_file_identity: str,
+    expected: GateSnapshot,
+    *,
+    closed_at: datetime,
+    started_at: datetime,
+    ended_at: datetime,
+) -> _PersonalCoordinationArtifact:
+    """Write the fixed coordination member once and read it back within bounds."""
+    if started_at < closed_at:
+        raise IntegrityFailure("coordination collection starts before the source closed")
+    if ended_at < started_at:
+        raise IntegrityFailure("coordination collection ends before it starts")
+    _reject_existing_personal_coordination_target(staging)
+    evidence = PersonalCoordinationEvidence(
+        coordination_version="t18p.coordination-evidence@1",
+        resource=expected.resource,
+        state="CLOSED",
+        epoch=expected.epoch,
+        operation_id=cast(str, expected.operation_id),
+        closed_at=closed_at,
+        started_at=started_at,
+        ended_at=ended_at,
+    )
+    digest = write_json_new(staging / PERSONAL_COORDINATION_MEMBER, evidence)
+    _verify_joint_staging(staging, staging_file_identity)
+    member = _personal_member_file(staging, PERSONAL_COORDINATION_MEMBER)
+    readback = load_personal_coordination(member, expected_sha256=digest)
+    if (
+        readback.resource != expected.resource
+        or readback.state != "CLOSED"
+        or readback.epoch != expected.epoch
+        or readback.operation_id != expected.operation_id
+        or readback.closed_at != closed_at
+        or readback.started_at != started_at
+        or readback.ended_at != ended_at
+    ):
+        raise IntegrityFailure("coordination evidence readback does not match collection")
+    return _PersonalCoordinationArtifact(sha256=digest, evidence=readback)
 
 
 def _require_joint_source_isolation(staging: Path, resource: ResourceIdentity) -> None:
@@ -3059,19 +3188,25 @@ def _capture_closed_personal_source(
         raise ContractError("joint CAS byte limit is invalid")
 
     staging_path = _verify_joint_staging(staging, staging_file_identity)
-    _reject_existing_personal_inventory_targets(staging_path)
+    _reject_existing_personal_targets(staging_path)
     capture: _ClosedPersonalSourceCapture | None = None
-    with hold_closed_collection_snapshot(engine, files, digest, expected):
+    with hold_closed_collection_snapshot(engine, files, digest, expected) as c:
+        c.execute(text("SET LOCAL TIME ZONE 'UTC'"))
+        observed, events = _read_history(c, expected.resource)
+        if observed != expected:
+            raise ValueError("Maintenance gate changed during joint collection")
+        closed_at = _joint_closed_recorded_at(events, expected)
         _verify_joint_staging(staging_path, staging_file_identity)
         _require_joint_source_isolation(staging_path, resource)
-        _reject_existing_personal_inventory_targets(staging_path)
+        _reject_existing_personal_targets(staging_path)
+        started_at = _operator_utc_timestamp(c, "start")
         database = None
         with source_reader() as reader:
             _capture_transaction_identity(reader)
             _verify_personal_source_identity(reader, reader_role, resource.database.oid)
             _verify_personal_source_cluster(reader, resource.cluster)
             _verify_joint_staging(staging_path, staging_file_identity)
-            _reject_existing_personal_inventory_targets(staging_path)
+            _reject_existing_personal_targets(staging_path)
             database = _capture_personal_source_database(
                 reader,
                 expected_role=reader_role,
@@ -3102,10 +3237,21 @@ def _capture_closed_personal_source(
             database.documents,
         )
         _verify_joint_staging(staging_path, staging_file_identity)
+        ended_at = _operator_utc_timestamp(c, "end")
+        coordination = _write_personal_coordination(
+            staging_path,
+            staging_file_identity,
+            expected,
+            closed_at=closed_at,
+            started_at=started_at,
+            ended_at=ended_at,
+        )
+        _verify_joint_staging(staging_path, staging_file_identity)
         capture = _ClosedPersonalSourceCapture(
             database=database,
             cas=cas,
             inventories=inventories,
+            coordination=coordination,
             staging_file_identity=staging_file_identity,
         )
     if capture is None:
