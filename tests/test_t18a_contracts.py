@@ -2574,6 +2574,35 @@ def test_pg_dump_archive_returns_when_stop_fails_with_an_open_pipe(
         os.close(write_descriptor)
 
 
+def test_pg_dump_archive_refuses_publication_after_slow_fsync(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    staging = tmp_path / "set"
+    staging.mkdir()
+    code = f"import sys; sys.stdout.buffer.write({_PG_DUMP_ARCHIVE_BYTES!r})"
+    original_fsync = os.fsync
+    elapsed_offset = 0.0
+
+    def delayed_fsync(descriptor: int) -> None:
+        nonlocal elapsed_offset
+        original_fsync(descriptor)
+        elapsed_offset = 60.0
+
+    monkeypatch.setattr(
+        recovery_module,
+        "time",
+        SimpleNamespace(monotonic=lambda: time.monotonic() + elapsed_offset, sleep=time.sleep),
+    )
+    monkeypatch.setattr(os, "fsync", delayed_fsync)
+    with pytest.raises(ToolFailure, match="wait limit"):
+        _run_pg_dump_archive(_pg_dump_archive_plan(code), staging, byte_limit=1024, timeout=30)
+
+    assert (staging / "db.dump.partial").read_bytes() == _PG_DUMP_ARCHIVE_BYTES
+    assert not (staging / "db.dump").exists()
+
+
 @pytest.mark.parametrize(
     ("code", "expected"),
     [

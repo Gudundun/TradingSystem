@@ -531,7 +531,12 @@ def _publish_pg_dump_archive(partial: Path, final: Path) -> None:
             try:
                 partial.unlink()
             except OSError:
-                final.unlink()
+                try:
+                    final.unlink()
+                except OSError:
+                    raise IntegrityFailure(
+                        "pg_dump archive publication outcome requires readback"
+                    ) from None
                 raise
     except FileExistsError:
         raise ContractError("pg_dump final target already exists") from None
@@ -554,7 +559,9 @@ def _run_pg_dump_archive(
     cleanly with a non-empty PGDMP stream and after its bytes are fsynced,
     publishes the fixed ``db.dump`` without replacing an existing file.
     An interrupted stream leaves an uncompleted partial. No manifest or
-    completion marker is written.
+    completion marker is written. The deadline bounds process waits and
+    prevents publication after slow filesystem I/O returns. Process reaping
+    has its own bounded wait.
     """
     if not isinstance(plan, _PgDumpLaunchPlan):
         raise ContractError("pg_dump archive requires a prepared launch plan")
@@ -587,7 +594,12 @@ def _run_pg_dump_archive(
     except FileExistsError:
         raise ContractError("pg_dump partial already exists") from None
     try:
-        with os.fdopen(descriptor, "wb") as output:
+        output = os.fdopen(descriptor, "wb")
+    except OSError:
+        os.close(descriptor)
+        raise ToolFailure("pg_dump archive could not open its partial stream") from None
+    try:
+        with output:
             deadline = time.monotonic() + float(timeout)
             try:
                 process = subprocess.Popen(
@@ -606,6 +618,7 @@ def _run_pg_dump_archive(
             written_file = os.fstat(output.fileno())
     except OSError:
         raise ToolFailure("pg_dump archive could not be written") from None
+    _pg_dump_wait_remaining(deadline)
     _verify_directory_identity(staging_path, staging_identity, "pg_dump staging set")
     if not is_regular_file(partial):
         raise IntegrityFailure("pg_dump archive partial is no longer a regular file")
@@ -628,6 +641,7 @@ def _run_pg_dump_archive(
     _verify_directory_identity(staging_path, staging_identity, "pg_dump staging set")
     if final.exists() or final.is_symlink() or final.is_junction():
         raise ContractError("pg_dump final target already exists")
+    _pg_dump_wait_remaining(deadline)
     _publish_pg_dump_archive(partial, final)
     return artifact
 
