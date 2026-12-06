@@ -2359,8 +2359,7 @@ def test_personal_target_intent_is_legal_precreation_only(tmp_path: Path) -> Non
     loaded = load_personal_target_intent(
         path,
         expected_source_manifest_sha256=manifest.manifest_sha256,
-        expected_source_resource=manifest.source.resource,
-        expected_source_revision=manifest.source.revision,
+        expected_source_manifest=manifest,
     )
 
     assert loaded.intent_version == PERSONAL_TARGET_INTENT_VERSION
@@ -2375,7 +2374,7 @@ def test_personal_target_intent_is_legal_precreation_only(tmp_path: Path) -> Non
     status = personal_target_precreation(loaded)
     assert status.intent_sha256 == intent.intent_sha256
     assert status.source_manifest_sha256 == manifest.manifest_sha256
-    assert status.state == "NOT_CREATED"
+    assert status.state == "DRAFT_NOT_CREATED"
     assert status.evidence == "NONE"
     assert status.clean_qualified is False
 
@@ -2444,24 +2443,73 @@ def test_personal_target_intent_loader_binds_independent_source(tmp_path: Path) 
     write_json_new(path, intent)
 
     with pytest.raises(IntegrityFailure, match="source manifest"):
-        load_personal_target_intent(path, expected_source_manifest_sha256="f" * 64)
-    with pytest.raises(IntegrityFailure, match="source resource"):
         load_personal_target_intent(
-            path,
-            expected_source_resource=manifest.source.resource.model_copy(
-                update={"incarnation": str(uuid4())}
-            ),
+            path, expected_source_manifest_sha256="f" * 64, expected_source_manifest=manifest
         )
-    with pytest.raises(IntegrityFailure, match="source revision"):
-        load_personal_target_intent(path, expected_source_revision="0026_scheduler")
     with pytest.raises(ContractError, match="expected source manifest digest"):
-        load_personal_target_intent(path, expected_source_manifest_sha256="not-a-digest")
+        load_personal_target_intent(
+            path, expected_source_manifest_sha256="not-a-digest", expected_source_manifest=manifest
+        )
 
     document = cast(dict[str, Any], json.loads(path.read_bytes()))
     document["source_manifest_sha256"] = "f" * 64
     path.write_text(json.dumps(document), encoding="utf-8")
     with pytest.raises(IntegrityFailure, match="digest mismatch"):
-        load_personal_target_intent(path)
+        load_personal_target_intent(
+            path,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+            expected_source_manifest=manifest,
+        )
+
+
+@pytest.mark.parametrize("field", ["resource", "revision", "epoch", "code_tree"])
+def test_personal_target_intent_rejects_resealed_wrong_source(tmp_path: Path, field: str) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    updates = {
+        "resource": manifest.source.resource.model_copy(update={"incarnation": str(uuid4())}),
+        "revision": "0026_scheduler",
+        "epoch": manifest.source.epoch + 1,
+        "code_tree": "a" * 40,
+    }
+    assert updates[field] != getattr(manifest.source, field)
+    changed = intent.model_copy(
+        update={"source": manifest.source.model_copy(update={field: updates[field]})}
+    )
+    changed = changed.model_copy(
+        update={"intent_sha256": document_digest(changed, exclude="intent_sha256")}
+    )
+    path = tmp_path / "changed.json"
+    write_json_new(path, changed)
+
+    with pytest.raises(IntegrityFailure, match="source does not match the pinned manifest source"):
+        load_personal_target_intent(
+            path,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+            expected_source_manifest=manifest,
+        )
+
+
+def test_personal_target_intent_rejects_unbounded_or_noncanonical_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery_contracts
+
+    manifest, intent = _target_intent(tmp_path)
+    path = tmp_path / "bad-intent.json"
+    path.write_bytes(json.dumps(intent.model_dump(mode="json"), indent=2).encode("utf-8"))
+    with pytest.raises(IntegrityFailure, match="not canonical"):
+        load_personal_target_intent(
+            path,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+            expected_source_manifest=manifest,
+        )
+    monkeypatch.setattr(recovery_contracts, "MAX_DOCUMENT_BYTES", 64)
+    with pytest.raises(ContractError, match="creation intent is too large"):
+        load_personal_target_intent(
+            path,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+            expected_source_manifest=manifest,
+        )
 
 
 def _legacy_creation_documents(tmp_path: Path) -> tuple[Path, Path]:
@@ -2511,14 +2559,18 @@ def _legacy_creation_documents(tmp_path: Path) -> tuple[Path, Path]:
 
 def test_personal_target_loader_rejects_legacy_a_documents(tmp_path: Path) -> None:
     intent_path, receipt_path = _legacy_creation_documents(tmp_path)
+    manifest = _personal_manifest(tmp_path)
 
     assert load_creation_intent(intent_path).intent_version == "t18a.creation-intent@1"
     assert load_creation_receipt(receipt_path).receipt_version == "t18a.creation@1"
 
-    with pytest.raises(ContractError, match="t18p.target-creation-intent@1"):
-        load_personal_target_intent(intent_path)
-    with pytest.raises(ContractError, match="t18p.target-creation-intent@1"):
-        load_personal_target_intent(receipt_path)
+    for path in (intent_path, receipt_path):
+        with pytest.raises(ContractError, match="t18p.target-creation-intent@1"):
+            load_personal_target_intent(
+                path,
+                expected_source_manifest_sha256=manifest.manifest_sha256,
+                expected_source_manifest=manifest,
+            )
 
 
 def test_personal_target_separation_accepts_independent_physical_identity(
@@ -2526,7 +2578,11 @@ def test_personal_target_separation_accepts_independent_physical_identity(
 ) -> None:
     source = _personal_manifest(tmp_path).source.resource
 
-    validate_personal_target_separation(source, _target_resource())
+    target = _target_resource()
+    same_oid = target.model_copy(
+        update={"database": target.database.model_copy(update={"oid": source.database.oid})}
+    )
+    validate_personal_target_separation(source, same_oid)
 
 
 @pytest.mark.parametrize(
@@ -2601,6 +2657,27 @@ def test_personal_target_separation_rejects_reused_identity(tmp_path: Path, memb
         )
 
     with pytest.raises(ContractError):
+        validate_personal_target_separation(source, target)
+
+
+@pytest.mark.parametrize("from_cas", [True, False])
+def test_personal_target_separation_rejects_crossed_source_paths(
+    tmp_path: Path, from_cas: bool
+) -> None:
+    source = _personal_manifest(tmp_path).source.resource
+    target = _target_resource()
+    if from_cas:
+        source = source.model_copy(
+            update={"cas": source.cas.model_copy(update={"root": target.cluster.data_directory})}
+        )
+    else:
+        source = source.model_copy(
+            update={
+                "cluster": source.cluster.model_copy(update={"data_directory": target.cas.root})
+            }
+        )
+
+    with pytest.raises(ContractError, match="paths overlap"):
         validate_personal_target_separation(source, target)
 
 

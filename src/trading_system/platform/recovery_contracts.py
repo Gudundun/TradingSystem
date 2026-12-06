@@ -722,11 +722,11 @@ class PersonalTargetCreationIntent(FrozenModel):
 
 
 class PersonalTargetPrecreation(FrozenModel):
-    """Draft status only: a legal not-yet-created target is never qualified."""
+    """Workflow draft only; the value does not observe the filesystem or port."""
 
     intent_sha256: Hash
     source_manifest_sha256: Hash
-    state: Literal["NOT_CREATED"]
+    state: Literal["DRAFT_NOT_CREATED"]
     evidence: Literal["NONE"]
     clean_qualified: Literal[False]
 
@@ -1197,6 +1197,19 @@ def load_personal_manifest(
     return manifest
 
 
+def _read_bounded_personal_document(path: Path, label: str) -> bytes:
+    if path.is_symlink() or not path.is_file():
+        raise ContractError(f"{label} must be a regular file")
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_DOCUMENT_BYTES + 1)
+    except OSError as exc:
+        raise ContractError(f"{label} cannot be read") from exc
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        raise ContractError(f"{label} is too large")
+    return raw
+
+
 def load_personal_coordination(path: Path, *, expected_sha256: str) -> PersonalCoordinationEvidence:
     """Read the fixed coordination.json member and bind it to the manifest digest.
 
@@ -1206,15 +1219,7 @@ def load_personal_coordination(path: Path, *, expected_sha256: str) -> PersonalC
     """
     if re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None:
         raise ContractError("expected coordination digest is invalid")
-    if path.is_symlink() or not path.is_file():
-        raise ContractError("coordination evidence must be a regular file")
-    try:
-        with path.open("rb") as stream:
-            raw = stream.read(MAX_DOCUMENT_BYTES + 1)
-    except OSError as exc:
-        raise ContractError("coordination evidence cannot be read") from exc
-    if len(raw) > MAX_DOCUMENT_BYTES:
-        raise ContractError("coordination evidence is too large")
+    raw = _read_bounded_personal_document(path, "coordination evidence")
     if hashlib.sha256(raw).hexdigest() != expected_sha256:
         raise IntegrityFailure("coordination evidence digest mismatch")
     try:
@@ -1282,17 +1287,14 @@ def validate_personal_target_separation(source: ResourceIdentity, target: Resour
         raise ContractError("v2 target requires the dedicated TEST database and role")
     if target.cluster.system_identifier == source.cluster.system_identifier:
         raise ContractError("v2 target cluster identity equals the source")
-    if target.incarnation == source.incarnation:
-        raise ContractError("v2 target incarnation equals the source")
-    if target.cas.nonce == source.cas.nonce:
-        raise ContractError("v2 target CAS nonce equals the source")
+    if {target.incarnation, target.cas.nonce} & {source.incarnation, source.cas.nonce}:
+        raise ContractError("v2 target reuses a source incarnation or CAS nonce")
     if target.cas.file_identity == source.cas.file_identity:
         raise ContractError("v2 target CAS file identity equals the source")
-    if _personal_paths_overlap(
-        PureWindowsPath(source.cluster.data_directory),
-        PureWindowsPath(target.cluster.data_directory),
-    ) or _personal_paths_overlap(
-        PureWindowsPath(source.cas.root), PureWindowsPath(target.cas.root)
+    if any(
+        _personal_paths_overlap(PureWindowsPath(source_path), PureWindowsPath(target_path))
+        for source_path in (source.cluster.data_directory, source.cas.root)
+        for target_path in (target.cluster.data_directory, target.cas.root)
     ):
         raise ContractError("v2 target paths overlap the source")
 
@@ -1300,12 +1302,29 @@ def validate_personal_target_separation(source: ResourceIdentity, target: Resour
 def load_personal_target_intent(
     path: Path,
     *,
-    expected_source_manifest_sha256: str | None = None,
-    expected_source_resource: ResourceIdentity | None = None,
-    expected_source_revision: str | None = None,
+    expected_source_manifest_sha256: str,
+    expected_source_manifest: PersonalRecoveryManifest,
 ) -> PersonalTargetCreationIntent:
-    """Parse only a strict `t18p.target-creation-intent@1` document; create nothing."""
-    raw, _ = _json_document_bytes(path)
+    """Read a target draft against a separately supplied manifest and its pinned SHA."""
+    if (
+        not isinstance(expected_source_manifest_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected_source_manifest_sha256) is None
+    ):
+        raise ContractError("expected source manifest digest is invalid")
+    if not isinstance(expected_source_manifest, PersonalRecoveryManifest):
+        raise ContractError("an independent source manifest is required")
+    try:
+        manifest = PersonalRecoveryManifest.model_validate_json(
+            canonical_bytes(expected_source_manifest.model_dump(mode="json"))
+        )
+    except ValidationError as exc:
+        raise ContractError("expected source manifest violates its contract") from exc
+    if (
+        manifest.manifest_sha256 != expected_source_manifest_sha256
+        or document_digest(manifest, exclude="manifest_sha256") != expected_source_manifest_sha256
+    ):
+        raise IntegrityFailure("expected source manifest digest mismatch")
+    raw = _read_bounded_personal_document(path, "creation intent")
     try:
         intent = PersonalTargetCreationIntent.model_validate_json(raw)
     except ValidationError as exc:
@@ -1314,17 +1333,15 @@ def load_personal_target_intent(
         ) from exc
     if intent.intent_sha256 != document_digest(intent, exclude="intent_sha256"):
         raise IntegrityFailure("creation intent digest mismatch")
-    if intent.intent_version != PERSONAL_TARGET_INTENT_VERSION:
-        raise ContractError("unsupported creation intent version")
-    if expected_source_manifest_sha256 is not None:
-        if re.fullmatch(r"[0-9a-f]{64}", expected_source_manifest_sha256) is None:
-            raise ContractError("expected source manifest digest is invalid")
-        if intent.source_manifest_sha256 != expected_source_manifest_sha256:
-            raise IntegrityFailure("creation intent source manifest mismatch")
-    if expected_source_resource is not None and intent.source.resource != expected_source_resource:
-        raise IntegrityFailure("creation intent source resource mismatch")
-    if expected_source_revision is not None and intent.source.revision != expected_source_revision:
-        raise IntegrityFailure("creation intent source revision mismatch")
+    canonical = canonical_bytes(intent.model_dump(mode="json"))
+    if raw not in (canonical, canonical + b"\n"):
+        raise IntegrityFailure("creation intent is not canonical")
+    if intent.source_manifest_sha256 != expected_source_manifest_sha256:
+        raise IntegrityFailure("creation intent source manifest mismatch")
+    if intent.source != manifest.source:
+        raise IntegrityFailure("creation intent source does not match the pinned manifest source")
+    if intent.created_at < manifest.created_at:
+        raise IntegrityFailure("creation intent precedes the pinned manifest")
     return intent
 
 
@@ -1334,12 +1351,18 @@ def personal_target_precreation(intent: PersonalTargetCreationIntent) -> Persona
     A valid intent is not creation evidence, an empty-DB/CAS proof, a PASS
     marker, or an admission authorization.
     """
+    try:
+        intent = PersonalTargetCreationIntent.model_validate_json(
+            canonical_bytes(intent.model_dump(mode="json"))
+        )
+    except ValidationError as exc:
+        raise ContractError("creation intent violates its contract") from exc
     if intent.intent_sha256 != document_digest(intent, exclude="intent_sha256"):
         raise IntegrityFailure("creation intent digest mismatch")
     return PersonalTargetPrecreation(
         intent_sha256=intent.intent_sha256,
         source_manifest_sha256=intent.source_manifest_sha256,
-        state="NOT_CREATED",
+        state="DRAFT_NOT_CREATED",
         evidence="NONE",
         clean_qualified=False,
     )
