@@ -1322,6 +1322,7 @@ class _PersonalSourceConnection:
         events: list[str] | None = None,
     ) -> None:
         self.autocommit = autocommit
+        self.closed = False
         self.info = SimpleNamespace(transaction_status=status)
         self.current_user = current_user
         self.session_user = current_user if session_user is None else session_user
@@ -3024,10 +3025,16 @@ def test_personal_database_capture_rejects_another_active_transaction(
     assert connection.lifecycle == []
 
 
+_JOINT_READER_ROLE = "t18p_test_archive_reader"
+
+
 def _joint_gate(tmp_path: Path) -> GateSnapshot:
     nonce = str(uuid4())
     cluster = tmp_path / "cluster"
     cluster.mkdir()
+    cas = tmp_path / "cas"
+    cas.mkdir()
+    cas_info = cas.stat()
     return GateSnapshot(
         gate_contract="t18.personal-maintenance@2",
         state="CLOSED",
@@ -3043,8 +3050,8 @@ def _joint_gate(tmp_path: Path) -> GateSnapshot:
                 port=63371,
             ),
             cas=CASIdentity(
-                root=str(tmp_path / "cas"),
-                file_identity="synthetic-device:synthetic-node",
+                root=str(cas),
+                file_identity=f"{cas_info.st_dev}:{cas_info.st_ino}",
                 nonce=nonce,
             ),
         ),
@@ -3102,6 +3109,7 @@ def _joint_reader(connection: _PersonalSourceConnection, events: list[str]) -> A
         try:
             yield connection
         finally:
+            connection.closed = True
             events.append("reader-close")
 
     return open_reader
@@ -3134,6 +3142,7 @@ def _joint_inputs(
     values: dict[str, Any] = {
         "staging": staging,
         "staging_file_identity": staging_identity,
+        "expected_reader_role": _JOINT_READER_ROLE,
         "expected_revision": "0025_learning_review",
         "database_byte_limit": 2048,
         "cas_byte_limit": 4096,
@@ -3159,7 +3168,7 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
     events: list[str] = []
     _patch_joint_hold(monkeypatch, events)
     connection = _PersonalSourceConnection(
-        current_user=gate.resource.database.app_role,
+        current_user=_JOINT_READER_ROLE,
         database_oid=gate.resource.database.oid,
         cluster_data_directory=gate.resource.cluster.data_directory,
         events=events,
@@ -3208,7 +3217,7 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
         "cas",
         "hold-close",
     ]
-    assert database_calls[0]["expected_role"] == "ts_test"
+    assert database_calls[0]["expected_role"] == _JOINT_READER_ROLE
     assert database_calls[0]["expected_database_oid"] == 7
     assert database_calls[0]["staging"] == staging
     assert database_calls[0]["byte_limit"] == 2048
@@ -3243,6 +3252,118 @@ def test_closed_personal_capture_does_not_enter_reader_when_hold_entry_fails(
     assert opened == []
 
 
+@pytest.mark.parametrize("writer", ["ts_test", "t18p_session"])
+def test_closed_personal_capture_refuses_closed_writer_as_archive_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, writer: str
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    with pytest.raises(ContractError, match="independent of the CLOSED writers"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(_PersonalSourceConnection(current_user=writer), events),
+            **_joint_inputs(gate, staging, identity, expected_reader_role=writer),
+        )
+    assert events == []
+
+
+@pytest.mark.parametrize("parent", ["cas", "cluster"])
+def test_closed_personal_capture_refuses_source_nested_staging_before_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, parent: str
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, identity = _joint_staging(tmp_path / parent)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+
+    with pytest.raises(PathError, match="overlaps a source directory"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(_PersonalSourceConnection(), events),
+            **_joint_inputs(gate, staging, identity),
+        )
+
+    assert events == ["hold-open", "hold-close"]
+    assert list(staging.iterdir()) == []
+
+
+@pytest.mark.parametrize("wrong", [{"host": "127.0.0.2"}, {"current_user": "t18p_wrong_reader"}])
+def test_closed_personal_capture_rejects_reader_before_calling_cluster_function(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong: dict[str, Any]
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader_fields = {"current_user": _JOINT_READER_ROLE, **wrong}
+    reader = _PersonalSourceConnection(**reader_fields)
+
+    with pytest.raises(EnvironmentError):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(reader, events),
+            **_joint_inputs(gate, staging, identity),
+        )
+
+    assert not any("maintenance_cluster_identity_v2" in item for item in reader.statements)
+    assert events == ["hold-open", "reader-open", "reader-close", "hold-close"]
+
+
+@pytest.mark.parametrize("suppress_error", [True, False])
+def test_closed_personal_capture_requires_database_result_and_actual_reader_close(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, suppress_error: bool
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+
+    @contextmanager
+    def broken_reader() -> Iterator[_PersonalSourceConnection]:
+        try:
+            yield reader
+        except ToolFailure:
+            assert suppress_error
+            reader.closed = True
+
+    def database_capture(*args: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        if suppress_error:
+            raise ToolFailure("simulated dump failure")
+        return _joint_database()
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", database_capture)
+    with pytest.raises(IntegrityFailure, match="reader did not complete and close"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            cast(Any, broken_reader),
+            **_joint_inputs(gate, staging, identity),
+        )
+
+    assert not (staging / "cas").exists()
+
+
 def test_closed_personal_capture_rejects_another_cluster_before_archive(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -3253,7 +3374,7 @@ def test_closed_personal_capture_rejects_another_cluster_before_archive(
     events: list[str] = []
     _patch_joint_hold(monkeypatch, events)
     connection = _PersonalSourceConnection(
-        current_user=gate.resource.database.app_role,
+        current_user=_JOINT_READER_ROLE,
         database_oid=gate.resource.database.oid,
         cluster_system_identifier="7000000002",
         cluster_data_directory=gate.resource.cluster.data_directory,
@@ -3284,9 +3405,7 @@ def test_closed_personal_capture_rejects_another_cluster_before_archive(
 
     assert unexpected == []
     assert events == ["hold-open", "reader-open", "cluster", "reader-close", "hold-close"]
-    assert all(
-        "maintenance_cluster_identity_v2" in statement for statement in connection.statements
-    )
+    assert "maintenance_cluster_identity_v2" in connection.statements[-1]
     assert not any("alembic_version" in statement for statement in connection.statements)
 
 
@@ -3300,7 +3419,7 @@ def test_closed_personal_capture_rejects_staging_identity_replacement_before_cas
     events: list[str] = []
     _patch_joint_hold(monkeypatch, events)
     connection = _PersonalSourceConnection(
-        current_user=gate.resource.database.app_role,
+        current_user=_JOINT_READER_ROLE,
         database_oid=gate.resource.database.oid,
         cluster_data_directory=gate.resource.cluster.data_directory,
         events=events,
@@ -3357,7 +3476,7 @@ def test_closed_personal_capture_does_not_return_when_hold_exit_recheck_fails(
         exit_error=RuntimeError("final gate and drain recheck failed"),
     )
     connection = _PersonalSourceConnection(
-        current_user=gate.resource.database.app_role,
+        current_user=_JOINT_READER_ROLE,
         database_oid=gate.resource.database.oid,
         cluster_data_directory=gate.resource.cluster.data_directory,
         events=events,

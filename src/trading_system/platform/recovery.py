@@ -1838,6 +1838,13 @@ def _directory_paths_overlap(left: Path, right: Path) -> bool:
     return left == right or left in right.parents or right in left.parents
 
 
+def _directory_identities_overlap(left: Path, right: Path) -> bool:
+    left_identity, right_identity = _directory_file_identity(left), _directory_file_identity(right)
+    return any(
+        _directory_file_identity(parent) == left_identity for parent in (right, *right.parents)
+    ) or any(_directory_file_identity(parent) == right_identity for parent in left.parents)
+
+
 def _verify_directory_identity(path: Path, expected_identity: str, label: str) -> None:
     if (
         ensure_no_symlink(path, label) != path
@@ -1881,9 +1888,7 @@ def collect_locked_maintenance_cas(
         raise PathError("maintenance CAS source and staging set overlap")
     source_identity = identity.file_identity
     staging_identity = _directory_file_identity(staging)
-    if source_identity in {
-        _directory_file_identity(path) for path in (staging, *staging.parents)
-    } or staging_identity in {_directory_file_identity(path) for path in source.parents}:
+    if _directory_identities_overlap(source, staging):
         raise PathError("maintenance CAS source and staging set physically overlap")
 
     target = staging / "cas"
@@ -2866,6 +2871,17 @@ def _verify_joint_staging(staging: str | Path, expected_file_identity: str) -> P
     return path
 
 
+def _require_joint_source_isolation(staging: Path, resource: ResourceIdentity) -> None:
+    for candidate in (resource.cluster.data_directory, resource.cas.root):
+        source = ensure_no_symlink(Path(candidate), "joint collection source root")
+        if (
+            not source.is_dir()
+            or _directory_paths_overlap(source, staging)
+            or _directory_identities_overlap(source, staging)
+        ):
+            raise PathError("joint staging root overlaps a source directory")
+
+
 def _verify_personal_source_cluster(
     connection: psycopg.Connection[Any], expected: ClusterIdentity
 ) -> None:
@@ -2903,6 +2919,7 @@ def _capture_closed_personal_source(
     *,
     staging: str | Path,
     staging_file_identity: str,
+    expected_reader_role: str,
     expected_revision: str,
     database_byte_limit: int,
     cas_byte_limit: int,
@@ -2935,10 +2952,21 @@ def _capture_closed_personal_source(
     This function writes no manifest, completion marker, release or closure.
     Failure deliberately leaves staged residue for explicit reconciliation.
     """
-    if not isinstance(expected, GateSnapshot):
+    if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
         raise ContractError("joint collection requires an admitted CLOSED snapshot")
-    if expected.state != "CLOSED":
-        raise ContractError("joint collection requires an admitted CLOSED snapshot")
+    resource = expected.resource
+    if (resource.cluster.host, resource.cluster.port, resource.database.name) != (
+        TEST_HOST,
+        TEST_PORT,
+        TEST_DATABASE,
+    ):
+        raise EnvironmentError("joint collection requires the dedicated TEST source")
+    try:
+        reader_role = _plan_login_role(expected_reader_role)
+    except ValueError:
+        raise ContractError("joint collection requires a designated reader role") from None
+    if reader_role in (resource.database.app_role, "t18p_session"):
+        raise ContractError("joint collection reader must be independent of the CLOSED writers")
     if not callable(source_reader):
         raise ContractError("joint collection requires a source-reader context factory")
     if expected_revision not in LEARNING_CLOSURE_REVISIONS:
@@ -2960,12 +2988,17 @@ def _capture_closed_personal_source(
     capture: _ClosedPersonalSourceCapture | None = None
     with hold_closed_collection_snapshot(engine, files, digest, expected):
         _verify_joint_staging(staging_path, staging_file_identity)
+        _require_joint_source_isolation(staging_path, resource)
+        database = None
         with source_reader() as reader:
-            _verify_personal_source_cluster(reader, expected.resource.cluster)
+            _capture_transaction_identity(reader)
+            _verify_personal_source_identity(reader, reader_role, resource.database.oid)
+            _verify_personal_source_cluster(reader, resource.cluster)
+            _verify_joint_staging(staging_path, staging_file_identity)
             database = _capture_personal_source_database(
                 reader,
-                expected_role=expected.resource.database.app_role,
-                expected_database_oid=expected.resource.database.oid,
+                expected_role=reader_role,
+                expected_database_oid=resource.database.oid,
                 expected_revision=expected_revision,
                 binary=binary,
                 password=password,
@@ -2977,9 +3010,11 @@ def _capture_closed_personal_source(
                 timeout=timeout,
                 base_environment=base_environment,
             )
+        if not reader.closed or database is None:
+            raise IntegrityFailure("joint collection reader did not complete and close")
         _verify_joint_staging(staging_path, staging_file_identity)
         cas = collect_locked_maintenance_cas(
-            expected.resource.cas,
+            resource.cas,
             staging_path,
             byte_limit=cas_byte_limit,
         )
