@@ -2727,6 +2727,88 @@ def collect_personal_source_documents(
     )
 
 
+@dataclass(frozen=True)
+class PersonalSourceCapture:
+    """Four inventories and the single database archive from one snapshot."""
+
+    documents: PersonalSourceDocuments
+    artifact: DatabaseArtifact
+
+
+def capture_personal_source_database(
+    connection: psycopg.Connection[Any],
+    *,
+    expected_role: str,
+    expected_database_oid: int,
+    expected_revision: str,
+    binary: str | os.PathLike[str],
+    password: str,
+    ca_file: str | os.PathLike[str],
+    certificate_file: str | os.PathLike[str],
+    private_key_file: str | os.PathLike[str],
+    staging: str | Path,
+    byte_limit: int,
+    timeout: float,
+    base_environment: Mapping[str, str] | None = None,
+) -> PersonalSourceCapture:
+    """Capture one database archive and four inventories from the same source.
+
+    The caller has already authenticated and opened ``connection``, holds the
+    stable CLOSED coordination boundary, and admitted ``staging``.  That
+    caller also owns the connection and transaction lifecycle: this function
+    opens no connection, begins or commits nothing, and writes no gate, CAS,
+    manifest or completion marker.
+
+    The four inventories are collected and the designated role, database,
+    database oid and 0025/0026 revision are verified first.  Only then does
+    this function export the real PostgreSQL snapshot on the same active
+    REPEATABLE READ, READ ONLY transaction.  The launch plan and synchronous
+    archive runner use that exported id while the outer transaction stays
+    active.  TLS, physical-cluster identity and whole-database read
+    authorization remain the caller's responsibility.
+    """
+    documents = collect_personal_source_documents(
+        connection,
+        expected_role=expected_role,
+        expected_database_oid=expected_database_oid,
+        expected_revision=expected_revision,
+    )
+
+    info = getattr(connection, "info", None)
+    if info is None or info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+        raise ContractError("personal source transaction is no longer active")
+    try:
+        row = connection.execute("SELECT pg_catalog.pg_export_snapshot()").fetchone()
+    except Exception:
+        raise IntegrityFailure("personal source snapshot export failed") from None
+    if row is None or len(row) != 1:
+        raise IntegrityFailure("personal source snapshot export returned no id")
+    try:
+        snapshot_id = _plan_snapshot(row[0])
+    except ValueError:
+        raise IntegrityFailure("personal source exported snapshot id is invalid") from None
+
+    plan = _pg_dump_launch_plan(
+        binary,
+        role=expected_role,
+        password=password,
+        ca_file=ca_file,
+        certificate_file=certificate_file,
+        private_key_file=private_key_file,
+        snapshot_id=snapshot_id,
+        base_environment=base_environment,
+    )
+    if info.transaction_status != psycopg.pq.TransactionStatus.INTRANS:
+        raise ContractError("personal source transaction is no longer active")
+    artifact = _run_pg_dump_archive(
+        plan,
+        staging,
+        byte_limit=byte_limit,
+        timeout=timeout,
+    )
+    return PersonalSourceCapture(documents=documents, artifact=artifact)
+
+
 def _walk_nested(
     value: Any,
     *,

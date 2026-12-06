@@ -27,12 +27,14 @@ from trading_system.platform.maintenance_contracts import (
     ResourceIdentity,
 )
 from trading_system.platform.recovery import (
+    PersonalSourceCapture,
     PersonalSourceDocuments,
     _pg_dump_launch_plan,
     _PgDumpEnvironment,
     _PgDumpLaunchPlan,
     _run_pg_dump_archive,
     backup,
+    capture_personal_source_database,
     collect_locked_maintenance_cas,
     collect_personal_source_documents,
     isolate_cas,
@@ -1307,6 +1309,8 @@ class _PersonalSourceConnection:
         revisions: tuple[str, ...] = ("0025_learning_review",),
         apply_row_security: bool = True,
         unsupported_objects: bool = False,
+        export_snapshot: str | BaseException = "00000003-0000001B-1",
+        events: list[str] | None = None,
     ) -> None:
         self.autocommit = autocommit
         self.info = SimpleNamespace(transaction_status=status)
@@ -1321,12 +1325,20 @@ class _PersonalSourceConnection:
         self.revisions = revisions
         self.apply_row_security = apply_row_security
         self.unsupported_objects = unsupported_objects
+        self.export_snapshot = export_snapshot
+        self.events = [] if events is None else events
+        self.lifecycle: list[str] = []
         self.row_security = "on"
         self.statements: list[str] = []
 
     def execute(self, statement: Any) -> _ClosureRows:
         statement_text = " ".join(str(statement).split())
         self.statements.append(statement_text)
+        if statement_text == "SELECT pg_catalog.pg_export_snapshot()":
+            self.events.append("export")
+            if isinstance(self.export_snapshot, BaseException):
+                raise self.export_snapshot
+            return _ClosureRows([(self.export_snapshot,)])
         if "current_setting('transaction_read_only')" in statement_text:
             return _ClosureRows([(self.read_only, self.isolation)])
         if statement_text == "SET LOCAL search_path = pg_catalog, pg_temp":
@@ -1362,6 +1374,18 @@ class _PersonalSourceConnection:
             return _ClosureRows()
         raise AssertionError(f"unexpected personal source SQL: {statement_text}")
 
+    def begin(self) -> None:
+        self.lifecycle.append("begin")
+
+    def commit(self) -> None:
+        self.lifecycle.append("commit")
+
+    def rollback(self) -> None:
+        self.lifecycle.append("rollback")
+
+    def close(self) -> None:
+        self.lifecycle.append("close")
+
 
 _PERSONAL_INVENTORY_FUNCTIONS = {
     "schema": "schema_inventory",
@@ -1376,6 +1400,7 @@ def _patch_personal_inventories(
     calls: list[tuple[str, Any, dict[str, Any]]],
     *,
     error: Exception | None = None,
+    events: list[str] | None = None,
 ) -> None:
     from trading_system.platform import recovery as recovery_module
 
@@ -1389,6 +1414,8 @@ def _patch_personal_inventories(
     def install(name: str) -> Any:
         def collect(connection: Any, **kwargs: Any) -> dict[str, Any]:
             calls.append((name, connection, kwargs))
+            if events is not None:
+                events.append(name)
             if name == "content" and error is not None:
                 raise error
             return documents[name]
@@ -2691,3 +2718,232 @@ def test_pg_dump_archive_timeout_terminates_and_reaps_child(tmp_path: Path) -> N
     assert state is not None and state[0] in {"ABSENT", "EXITED"}
     assert (staging / "db.dump.partial").read_bytes() == b"PGDMP"
     assert not (staging / "db.dump").exists()
+
+
+def _capture_inputs(tmp_path: Path, **overrides: Any) -> dict[str, Any]:
+    staging = tmp_path / "set"
+    staging.mkdir(exist_ok=True)
+    inputs: dict[str, Any] = {
+        "expected_role": _PG_DUMP_ROLE,
+        "expected_database_oid": 7,
+        "expected_revision": "0025_learning_review",
+        "binary": _PG_DUMP_BIN,
+        "password": _PG_DUMP_PASSWORD,
+        "ca_file": _PG_DUMP_CA,
+        "certificate_file": _PG_DUMP_CERT,
+        "private_key_file": _PG_DUMP_KEY,
+        "staging": staging,
+        "byte_limit": 1024,
+        "timeout": 30,
+        "base_environment": _PG_DUMP_CALLER_ENVIRONMENT,
+    }
+    inputs.update(overrides)
+    return inputs
+
+
+def test_personal_database_capture_orders_inventory_export_plan_and_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    events: list[str] = []
+    connection = _PersonalSourceConnection(current_user=_PG_DUMP_ROLE, events=events)
+    inventories: list[tuple[str, Any, dict[str, Any]]] = []
+    _patch_personal_inventories(monkeypatch, inventories, events=events)
+
+    collect = recovery_module.collect_personal_source_documents
+
+    def collect_with_event(*args: Any, **kwargs: Any) -> PersonalSourceDocuments:
+        events.append("collect-start")
+        documents = collect(*args, **kwargs)
+        events.append("collect-end")
+        return documents
+
+    monkeypatch.setattr(recovery_module, "collect_personal_source_documents", collect_with_event)
+    launch_plan = recovery_module._pg_dump_launch_plan
+
+    def plan_with_event(*args: Any, **kwargs: Any) -> _PgDumpLaunchPlan:
+        events.append("plan")
+        assert kwargs["snapshot_id"] == "00000003-0000001B-1"
+        assert connection.info.transaction_status == TransactionStatus.INTRANS
+        return launch_plan(*args, **kwargs)
+
+    monkeypatch.setattr(recovery_module, "_pg_dump_launch_plan", plan_with_event)
+    artifact = DatabaseArtifact(file="db.dump", format="custom", sha256="a" * 64, size=1)
+
+    def run_with_event(
+        plan: _PgDumpLaunchPlan,
+        staging: str | Path,
+        *,
+        byte_limit: int,
+        timeout: float,
+    ) -> DatabaseArtifact:
+        events.append("runner")
+        assert plan.argv[plan.argv.index("--snapshot") + 1] == "00000003-0000001B-1"
+        assert Path(staging) == tmp_path / "set"
+        assert byte_limit == 2048
+        assert timeout == 45
+        assert connection.info.transaction_status == TransactionStatus.INTRANS
+        return artifact
+
+    monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", run_with_event)
+
+    result = capture_personal_source_database(
+        cast(psycopg.Connection[Any], connection),
+        **_capture_inputs(tmp_path, byte_limit=2048, timeout=45),
+    )
+
+    assert result == PersonalSourceCapture(
+        documents=PersonalSourceDocuments(
+            schema={"kind": "schema"},
+            content={"kind": "content"},
+            sequences={"kind": "sequences"},
+            permissions={"kind": "permissions"},
+        ),
+        artifact=artifact,
+    )
+    assert events == [
+        "collect-start",
+        "schema",
+        "content",
+        "sequences",
+        "permissions",
+        "collect-end",
+        "export",
+        "plan",
+        "runner",
+    ]
+    assert all(shared is connection for _, shared, _ in inventories)
+    export_sql = "SELECT pg_catalog.pg_export_snapshot()"
+    assert connection.statements.count(export_sql) == 1
+    assert connection.statements[-1] == export_sql
+    assert connection.autocommit is False
+    assert connection.info.transaction_status == TransactionStatus.INTRANS
+    assert connection.lifecycle == []
+
+
+@pytest.mark.parametrize("drift", ["role", "database_oid", "revision"])
+def test_personal_database_capture_rejects_identity_drift_before_export(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drift: str
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    connection = _PersonalSourceConnection(
+        current_user="t18p_other" if drift == "role" else _PG_DUMP_ROLE,
+        database_oid=8 if drift == "database_oid" else 7,
+        revisions=("0024_monitoring_reevaluation",)
+        if drift == "revision"
+        else ("0025_learning_review",),
+    )
+    _patch_personal_inventories(monkeypatch, [])
+    launched: list[str] = []
+
+    def unexpected(*args: Any, **kwargs: Any) -> Any:
+        launched.append("unexpected")
+        raise AssertionError("identity drift must not launch the archive")
+
+    monkeypatch.setattr(recovery_module, "_pg_dump_launch_plan", unexpected)
+    monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", unexpected)
+
+    with pytest.raises(EnvironmentError):
+        capture_personal_source_database(
+            cast(psycopg.Connection[Any], connection), **_capture_inputs(tmp_path)
+        )
+
+    assert "SELECT pg_catalog.pg_export_snapshot()" not in connection.statements
+    assert launched == []
+    assert connection.lifecycle == []
+
+
+def test_personal_database_capture_hides_export_failure_and_never_launches(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    secret = "secret-dsn-snapshot-export"
+    connection = _PersonalSourceConnection(
+        current_user=_PG_DUMP_ROLE, export_snapshot=psycopg.Error(f"connection failure: {secret}")
+    )
+    _patch_personal_inventories(monkeypatch, [])
+    launched: list[str] = []
+
+    def unexpected(*args: Any, **kwargs: Any) -> Any:
+        launched.append("unexpected")
+        raise AssertionError("an export failure must not launch the archive")
+
+    monkeypatch.setattr(recovery_module, "_pg_dump_launch_plan", unexpected)
+    monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", unexpected)
+
+    with pytest.raises(IntegrityFailure, match="snapshot export failed") as recorded:
+        capture_personal_source_database(
+            cast(psycopg.Connection[Any], connection), **_capture_inputs(tmp_path)
+        )
+
+    assert secret not in str(recorded.value)
+    assert recorded.value.__cause__ is None
+    assert launched == []
+    assert connection.lifecycle == []
+    assert connection.statements[-1] == "SELECT pg_catalog.pg_export_snapshot()"
+
+
+def test_personal_database_capture_rejects_unqualified_exported_snapshot(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    secret = "sensitive-snapshot-value"
+    connection = _PersonalSourceConnection(
+        current_user=_PG_DUMP_ROLE,
+        export_snapshot=secret,
+    )
+    _patch_personal_inventories(monkeypatch, [])
+    launched: list[str] = []
+
+    def unexpected(*args: Any, **kwargs: Any) -> Any:
+        launched.append("unexpected")
+        raise AssertionError("an invalid snapshot must not launch the archive")
+
+    monkeypatch.setattr(recovery_module, "_pg_dump_launch_plan", unexpected)
+    monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", unexpected)
+
+    with pytest.raises(IntegrityFailure, match="snapshot id is invalid") as recorded:
+        capture_personal_source_database(
+            cast(psycopg.Connection[Any], connection), **_capture_inputs(tmp_path)
+        )
+
+    assert secret not in str(recorded.value)
+    assert recorded.value.__cause__ is None
+    assert launched == []
+    assert connection.lifecycle == []
+
+
+def test_personal_database_capture_rechecks_active_transaction_before_runner(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    connection = _PersonalSourceConnection(current_user=_PG_DUMP_ROLE)
+    _patch_personal_inventories(monkeypatch, [])
+    launch_plan = recovery_module._pg_dump_launch_plan
+
+    def plan_then_idle(*args: Any, **kwargs: Any) -> _PgDumpLaunchPlan:
+        plan = launch_plan(*args, **kwargs)
+        connection.info.transaction_status = TransactionStatus.IDLE
+        return plan
+
+    monkeypatch.setattr(recovery_module, "_pg_dump_launch_plan", plan_then_idle)
+    runner_calls: list[str] = []
+
+    def unexpected_runner(*args: Any, **kwargs: Any) -> DatabaseArtifact:
+        runner_calls.append("unexpected")
+        raise AssertionError("an inactive transaction must not launch the archive")
+
+    monkeypatch.setattr(recovery_module, "_run_pg_dump_archive", unexpected_runner)
+
+    with pytest.raises(ContractError, match="transaction is no longer active"):
+        capture_personal_source_database(
+            cast(psycopg.Connection[Any], connection), **_capture_inputs(tmp_path)
+        )
+
+    assert runner_calls == []
+    assert connection.lifecycle == []
