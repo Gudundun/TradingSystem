@@ -11,10 +11,12 @@ from typing import Any, cast
 import pytest
 from psycopg.pq import TransactionStatus
 from sqlalchemy import Connection
+from sqlalchemy.exc import NoResultFound
 
 from trading_system.de.verified_contracts import ExactRef
 from trading_system.learning.contracts import EvaluationHorizon
 from trading_system.learning.infrastructure import encoded
+from trading_system.pcr.infrastructure import PlanHistoryReader
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_recovery_checks import (
     LEARNING_REVISION,
@@ -40,6 +42,7 @@ from trading_system.platform.maintenance_recovery_checks import (
     verify_schedule_definitions,
     verify_schedule_event_sequence,
 )
+from trading_system.platform.secrets import SecretRedactor
 from trading_system.portfolio.contracts import PortfolioStateRef
 from trading_system.thesis.contracts import AssessmentRef
 from trading_system.workflow.scheduler import ScheduleDefinition, ScheduleRuleRef
@@ -65,6 +68,11 @@ class _Mappings:
 
     def all(self) -> Sequence[Mapping[str, Any]]:
         return self._rows
+
+    def one(self) -> Mapping[str, Any]:
+        if len(self._rows) != 1:
+            raise NoResultFound("expected exactly one row")
+        return self._rows[0]
 
 
 class _Result:
@@ -218,6 +226,8 @@ class FakeConnection:
             assert isinstance(params, dict)
             found = self.results.get(str(params["id"]))
             return _Result(rows=() if found is None else (found,))
+        if "FROM pcr.plans WHERE id=:id AND version=:v" in sql:
+            return _Result(rows=())
         if "pg_catalog.pg_class AS c" in sql and "schedule_definitions" in sql:
             return _Result(
                 rows=()
@@ -1705,6 +1715,41 @@ def test_owner_origin_rejects_a_missing_owner_record(tmp_path: Path) -> None:
 
     with pytest.raises(LearningOwnerOriginIntegrityError, match="no exact Owner Plan origin"):
         _verify_origins(_origin_connection(row, result), cas, readers)
+
+
+def test_owner_origin_rejects_a_missing_plan_through_the_real_pcr_history_reader(
+    tmp_path: Path,
+) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+    absent = cast(Any, None)
+    plans = PlanHistoryReader(
+        cas,
+        "TEST",
+        absent,
+        absent,
+        absent,
+        absent,
+        SecretRedactor(),
+    )
+    readers = _origin_readers(volumes)
+    connection = _origin_connection(row, result)
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="no exact Owner Plan origin"):
+        _verify_origins(
+            connection,
+            cas,
+            LearningOriginReaders(plans=plans, states=readers.states, markets=readers.markets),
+        )
+
+    assert "SELECT * FROM pcr.plans WHERE id=:id AND version=:v" in connection.statements
 
 
 def test_owner_origin_rejects_a_wrong_layer_plan_volume(tmp_path: Path) -> None:
