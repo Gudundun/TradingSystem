@@ -14,8 +14,9 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal, Protocol
+from typing import Any, Literal
 
+from pydantic import BaseModel
 from sqlalchemy import Connection, text
 from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import SQLAlchemyError
@@ -23,7 +24,12 @@ from sqlalchemy.exc import SQLAlchemyError
 from trading_system.de.verified_contracts import ExactRef
 from trading_system.learning.application import instant
 from trading_system.learning.contracts import EvaluationHorizon
-from trading_system.learning.infrastructure import decode_horizon_bytes, encoded
+from trading_system.learning.infrastructure import (
+    ExactReader,
+    MarketReader,
+    decode_horizon_bytes,
+    encoded,
+)
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.recovery_contracts import canonical_digest
 from trading_system.portfolio.contracts import PortfolioStateRef
@@ -107,25 +113,13 @@ class LearningHorizonIntegrity:
         return not self.horizons
 
 
-class ExactPlanReader(Protocol):
-    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
-
-
-class ExactStateReader(Protocol):
-    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
-
-
-class MarketSnapshotReader(Protocol):
-    def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
-
-
 @dataclass(frozen=True)
 class LearningOriginReaders:
     """The original PC&R, Portfolio and Market Owner read ports."""
 
-    plans: ExactPlanReader
-    states: ExactStateReader
-    markets: MarketSnapshotReader
+    plans: ExactReader
+    states: ExactReader
+    markets: MarketReader
 
 
 @dataclass(frozen=True)
@@ -304,17 +298,39 @@ def verify_learning_owner_origins(
     identity and predecessor lineage.  This segment then reads the frozen
     ``original_plan_ref``, ``initial_state_ref`` and baseline market ref through
     the original PC&R, Portfolio and Market Owner ports and requires each
-    returned origin to carry the same exact ref and Owner role.  It is
+    returned origin to carry the same exact ref, Owner role and frozen payload. It is
     read-only, starts no transaction, rebuilds no Owner state and neither
     establishes P3 completion nor enables runtime activation.
     """
     if type(cas) is not LocalCAS:
         raise TypeError("Exact LocalCAS required")
+    _require_read_only_snapshot(connection, LearningOwnerOriginIntegrityError, "Learning origins")
+    transaction_id = _learning_owner_transaction_id(connection)
     horizons = verify_learning_horizons(connection, cas)
-    return LearningOwnerOriginIntegrity(
-        horizons.revision,
-        tuple(_verify_origin(connection, cas, record, readers) for record in horizons.horizons),
+    origins = tuple(
+        _verify_origin(connection, cas, record, readers) for record in horizons.horizons
     )
+    if _learning_owner_transaction_id(connection) != transaction_id:
+        raise LearningOwnerOriginIntegrityError("Learning Owner recovery transaction changed")
+    return LearningOwnerOriginIntegrity(horizons.revision, origins)
+
+
+def _learning_owner_transaction_id(connection: Connection) -> str:
+    if not connection.in_transaction():
+        raise LearningOwnerOriginIntegrityError("Learning Owner recovery transaction ended")
+    value = connection.scalar(
+        text("""
+        SELECT pid::text || ':' || virtualtransaction FROM pg_catalog.pg_locks
+        WHERE pid = pg_catalog.pg_backend_pid()
+          AND locktype = 'virtualxid' AND mode = 'ExclusiveLock' AND granted
+          AND virtualxid = virtualtransaction
+    """)
+    )
+    if not isinstance(value, str) or not value:
+        raise LearningOwnerOriginIntegrityError(
+            "Learning Owner recovery transaction is unavailable"
+        )
+    return value
 
 
 def verify_schedule_event_sequence(connection: Connection) -> ScheduleEventSequence:
@@ -786,6 +802,15 @@ def _verify_origin(
         raise LearningOwnerOriginIntegrityError(
             f"{subject} Owner Market origin is not a D&E market snapshot"
         )
+    for label, observed, frozen in (
+        ("Plan", plan, original_plan),
+        ("State", state, initial_state),
+        ("Market", market, baseline_market),
+    ):
+        if encoded(observed) != encoded(frozen):
+            raise LearningOwnerOriginIntegrityError(
+                f"{subject} Owner {label} content differs from frozen horizon inputs"
+            )
     return VerifiedLearningOrigin(
         horizon_key=record.horizon_key,
         plan_ref=f"{plan_ref.object_id}@{plan_ref.version}",
@@ -794,7 +819,7 @@ def _verify_origin(
     )
 
 
-def _exact_ref(value: object, model: Any, label: str, subject: str) -> Any:
+def _exact_ref[Ref: BaseModel](value: object, model: type[Ref], label: str, subject: str) -> Ref:
     if not isinstance(value, dict):
         raise LearningOwnerOriginIntegrityError(
             f"{subject} {label} reference is not an exact object"

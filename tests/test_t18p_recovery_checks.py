@@ -112,6 +112,7 @@ class FakeConnection:
         results: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         self.active, self.read_only = active, read_only
+        self.virtual_transaction = "43:3/27"
         self.dialect = SimpleNamespace(name="postgresql")
         self.connection = SimpleNamespace(driver_connection=SimpleNamespace(autocommit=autocommit))
         self.isolation = isolation
@@ -234,6 +235,8 @@ class FakeConnection:
             return _Result(rows=(self.schedule_sequence,))
         if "max(event_id) FROM workflow.schedule_events" in sql:
             return _Result(scalar_value=self.max_event_id)
+        if "virtualtransaction" in sql and "pg_catalog.pg_locks" in sql:
+            return _Result(scalar_value=self.virtual_transaction)
         raise AssertionError(f"unexpected SQL: {sql}")
 
     def scalar(self, statement: object, params: object = None) -> object:
@@ -1485,6 +1488,56 @@ def test_owner_origin_is_empty_only_for_an_empty_horizon_registry(tmp_path: Path
     assert integrity.empty
     assert integrity.origins == ()
     assert integrity.coverage["complete_recovery_set"] is False
+
+
+@pytest.mark.parametrize(
+    ("kind", "member", "changed"),
+    [
+        ("plan", "original_plan", {"target": {"quantity": "100"}}),
+        ("state", "initial_state", {"holdings": [{"quantity": "200"}]}),
+        ("market", "baseline_market", {"published_at": "2026-11-02T00:00:00+00:00"}),
+    ],
+)
+def test_owner_origin_rejects_changed_payload_under_the_same_ref(
+    tmp_path: Path, kind: str, member: str, changed: dict[str, Any]
+) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    horizon = _horizon(plan_ref=AssessmentRef(**PLAN_REF), state_ref=PortfolioStateRef(**STATE_REF))
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+    replay = _origin_readers(volumes, **{kind: {**volumes[member], **changed}})
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match=f"Owner {kind.title()} content"):
+        _verify_origins(_origin_connection(row, result), cas, replay)
+
+
+def test_owner_origin_rejects_a_different_still_active_postgresql_transaction(
+    tmp_path: Path,
+) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    horizon = _horizon(plan_ref=AssessmentRef(**PLAN_REF), state_ref=PortfolioStateRef(**STATE_REF))
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+    connection = _origin_connection(row, result)
+    readers = _origin_readers(volumes)
+
+    class RotatingPlanReader:
+        def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+            assert transaction is connection
+            connection.virtual_transaction = "43:3/28"
+            return readers.plans.read(transaction, ref)
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="transaction changed"):
+        _verify_origins(
+            connection,
+            cas,
+            LearningOriginReaders(RotatingPlanReader(), readers.states, readers.markets),
+        )
+    assert connection.active
 
 
 def test_owner_origin_rejects_a_plan_reference_that_differs_from_the_horizon(
