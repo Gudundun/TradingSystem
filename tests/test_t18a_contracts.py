@@ -1198,6 +1198,7 @@ def test_learning_v2_closure_binds_exact_learning_cas_keys(tmp_path: Path, revis
     assert document["coverage"] == {
         "scope": "SQL_CAS_REFERENCES_ONLY",
         "cas_origin_typed_chain": "NOT_COVERED",
+        "owner_origin_segment": "REQUIRED_SEPARATELY",
         "complete_recovery_set": False,
     }
     assert len(document["references"]) == 2

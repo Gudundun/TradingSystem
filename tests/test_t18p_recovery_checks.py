@@ -25,11 +25,15 @@ from trading_system.platform.maintenance_recovery_checks import (
     LearningHorizonIntegrityError,
     LearningInputIntegrity,
     LearningInputIntegrityError,
+    LearningOriginReaders,
+    LearningOwnerOriginIntegrity,
+    LearningOwnerOriginIntegrityError,
     ScheduleDefinitionIntegrityError,
     ScheduleEventSequence,
     ScheduleEventSequenceError,
     verify_learning_horizons,
     verify_learning_inputs,
+    verify_learning_owner_origins,
     verify_schedule_definitions,
     verify_schedule_event_sequence,
 )
@@ -941,14 +945,28 @@ def _horizon(
     )
 
 
-def _horizon_receipt(horizon: EvaluationHorizon, declared_at: datetime) -> dict[str, Any]:
+def _horizon_receipt(
+    horizon: EvaluationHorizon,
+    declared_at: datetime,
+    origin: Mapping[str, Any] | None = None,
+) -> dict[str, Any]:
+    volumes = origin or {}
     return {
         "kind": "T22_HORIZON_ARTIFACT",
         "declared_at": declared_at.isoformat(),
         "horizon": horizon.model_dump(mode="json"),
-        "original_plan": {"plan_ref": horizon.original_plan_ref.model_dump(mode="json")},
-        "initial_state": {"state_ref": horizon.initial_state_ref.model_dump(mode="json")},
-        "baseline_market": {"published_at": declared_at.isoformat()},
+        "original_plan": volumes.get(
+            "original_plan",
+            {"plan_ref": horizon.original_plan_ref.model_dump(mode="json")},
+        ),
+        "initial_state": volumes.get(
+            "initial_state",
+            {"state_ref": horizon.initial_state_ref.model_dump(mode="json")},
+        ),
+        "baseline_market": volumes.get(
+            "baseline_market",
+            {"published_at": declared_at.isoformat()},
+        ),
         "timestamp_assurance": "LOCAL_TEST_CLOCK_ONLY",
     }
 
@@ -990,8 +1008,9 @@ def _register_horizon(
     declared_at: datetime,
     generated_at: datetime,
     store_bytes: bool = True,
+    origin: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any], FrozenLearningHorizon]:
-    receipt = _horizon_receipt(horizon, declared_at)
+    receipt = _horizon_receipt(horizon, declared_at, origin)
     raw = encoded(receipt)
     if store_bytes:
         key = cas.put_bytes(raw)
@@ -1323,5 +1342,368 @@ def test_horizon_registry_rejects_a_non_exact_cas_before_database_io() -> None:
 
     with pytest.raises(TypeError, match="Exact LocalCAS"):
         verify_learning_horizons(cast(Connection, connection), cast(LocalCAS, object()))
+
+    assert connection.statements == []
+
+
+PLAN_ID = "plan-1"
+STATE_ID = "run-1"
+MARKET_ID = "market-snapshot:" + "a" * 64
+PLAN_REF: dict[str, Any] = {"object_id": PLAN_ID, "version": "1"}
+STATE_REF: dict[str, Any] = {"object_id": STATE_ID, "version": 0}
+MARKET_REF: dict[str, Any] = {"object_id": MARKET_ID, "version": "1"}
+
+
+def _origin_volumes() -> dict[str, dict[str, Any]]:
+    return {
+        "original_plan": {
+            "owner": "pcr",
+            "applicability": "SYNTHETIC_TEST_ONLY",
+            "plan_ref": dict(PLAN_REF),
+            "state_ref": dict(STATE_REF),
+            "market_ref": dict(MARKET_REF),
+            "actions": [{"owner": "pcr", "plan_ref": dict(PLAN_REF)}],
+        },
+        "initial_state": {
+            "owner": "PORTFOLIO",
+            "environment": "TEST",
+            "portfolio_mode": "SHADOW",
+            "portfolio_run_id": STATE_REF["object_id"],
+            "state_ref": dict(STATE_REF),
+        },
+        "baseline_market": {
+            "snapshot_ref": dict(MARKET_REF),
+            "snapshot": {"owner": "de", "contract_version": "de.market-snapshot@1"},
+            "published_at": "2026-11-01T00:00:00+00:00",
+        },
+    }
+
+
+# Stand-ins for PlanStore.read, PortfolioStore.read and
+# MarketCapability.read_snapshot.  Those production ports enforce the exact
+# row layer, version and publication receipt; these fakes only exercise the
+# segment's ref binding and role checks.
+class _FakeExactReader:
+    def __init__(self, records: Mapping[tuple[str, str], dict[str, Any]]) -> None:
+        self.records = dict(records)
+
+    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        key = (str(ref["object_id"]), str(ref["version"]))
+        if key not in self.records:
+            raise ValueError("exact Owner record is absent")
+        return cast(dict[str, Any], self.records[key])
+
+
+class _FakeMarketReader:
+    def __init__(self, records: Mapping[tuple[str, str], dict[str, Any]]) -> None:
+        self.records = dict(records)
+
+    def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        if ref.get("version") != "1":
+            raise ValueError("exact MarketSnapshot version 1 required")
+        key = (str(ref["object_id"]), str(ref["version"]))
+        if key not in self.records:
+            raise ValueError("exact Owner record is absent")
+        return cast(dict[str, Any], self.records[key])
+
+
+def _origin_readers(
+    volumes: Mapping[str, Mapping[str, Any]],
+    *,
+    plan: Mapping[str, Any] | None = None,
+    state: Mapping[str, Any] | None = None,
+    market: Mapping[str, Any] | None = None,
+) -> LearningOriginReaders:
+    return LearningOriginReaders(
+        plans=_FakeExactReader(
+            {(PLAN_ID, "1"): dict(volumes["original_plan"] if plan is None else plan)}
+        ),
+        states=_FakeExactReader(
+            {(STATE_ID, "0"): dict(volumes["initial_state"] if state is None else state)}
+        ),
+        markets=_FakeMarketReader(
+            {(MARKET_ID, "1"): dict(volumes["baseline_market"] if market is None else market)}
+        ),
+    )
+
+
+def _origin_connection(row: Mapping[str, Any], result: Mapping[str, Any]) -> FakeConnection:
+    return FakeConnection(
+        revisions=(LEARNING_REVISION,),
+        horizons=[row],
+        results={row["declaration_id"]: result},
+    )
+
+
+def _verify_origins(
+    connection: FakeConnection, cas: LocalCAS, readers: LearningOriginReaders
+) -> LearningOwnerOriginIntegrity:
+    return verify_learning_owner_origins(cast(Connection, connection), cas, readers)
+
+
+def test_owner_origin_rebinds_exact_plan_state_market_refs(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, record = _register_horizon(
+        cas,
+        horizon,
+        declared_at=DECLARED_AT,
+        generated_at=DECLARED_AT,
+        origin=volumes,
+    )
+    connection = _origin_connection(row, result)
+
+    integrity = _verify_origins(connection, cas, _origin_readers(volumes))
+
+    assert integrity.revision == LEARNING_REVISION
+    assert integrity.origins[0].horizon_key == record.horizon_key
+    assert integrity.origins[0].plan_ref == "plan-1@1"
+    assert integrity.origins[0].state_ref == "run-1@0"
+    assert integrity.origins[0].market_ref == f"{MARKET_REF['object_id']}@1"
+    assert integrity.coverage == {
+        "scope": "REGISTERED_LEARNING_HORIZON_OWNER_ORIGINS",
+        "declaration_bytes_and_lineage": "REUSED_HORIZON_CHECK",
+        "plan_state_market": "EXACT_OWNER_READ",
+        "complete_recovery_set": False,
+        "runtime_activation": False,
+    }
+    assert integrity.sha256 == _verify_origins(connection, cas, _origin_readers(volumes)).sha256
+    assert all(statement.lstrip().startswith("SELECT") for statement in connection.statements)
+
+
+def test_owner_origin_is_empty_only_for_an_empty_horizon_registry(tmp_path: Path) -> None:
+    integrity = _verify_origins(
+        FakeConnection(revisions=(LEARNING_REVISION,)),
+        _cas(tmp_path),
+        _origin_readers(_origin_volumes()),
+    )
+
+    assert integrity.empty
+    assert integrity.origins == ()
+    assert integrity.coverage["complete_recovery_set"] is False
+
+
+def test_owner_origin_rejects_a_plan_reference_that_differs_from_the_horizon(
+    tmp_path: Path,
+) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    horizon = _horizon(
+        plan_ref=AssessmentRef(object_id="other-plan", version="1"),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="original Plan reference differs"):
+        _verify_origins(_origin_connection(row, result), cas, _origin_readers(volumes))
+
+
+def test_owner_origin_rejects_a_state_reference_that_differs_from_the_horizon(
+    tmp_path: Path,
+) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(object_id="other-run", version=0),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="initial State reference differs"):
+        _verify_origins(_origin_connection(row, result), cas, _origin_readers(volumes))
+
+
+def test_owner_origin_rejects_a_baseline_market_that_differs_from_the_plan(
+    tmp_path: Path,
+) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    volumes["baseline_market"]["snapshot_ref"] = {**MARKET_REF, "object_id": "other-market"}
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="baseline Market does not bind"):
+        _verify_origins(_origin_connection(row, result), cas, _origin_readers(volumes))
+
+
+def test_owner_origin_rejects_a_missing_owner_record(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+    readers = LearningOriginReaders(
+        plans=_FakeExactReader({}),
+        states=_FakeExactReader({}),
+        markets=_FakeMarketReader({}),
+    )
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="no exact Owner Plan origin"):
+        _verify_origins(_origin_connection(row, result), cas, readers)
+
+
+def test_owner_origin_rejects_a_wrong_layer_plan_volume(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="not a synthetic PC&R record"):
+        _verify_origins(
+            _origin_connection(row, result),
+            cas,
+            _origin_readers(volumes, plan=volumes["initial_state"]),
+        )
+
+
+def test_owner_origin_rejects_a_wrong_layer_state_volume(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(
+        LearningOwnerOriginIntegrityError,
+        match="not the exact SHADOW TEST accounting state",
+    ):
+        _verify_origins(
+            _origin_connection(row, result),
+            cas,
+            _origin_readers(volumes, state=volumes["original_plan"]),
+        )
+
+
+def test_owner_origin_rejects_a_market_that_is_not_a_de_snapshot(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    volumes["baseline_market"]["snapshot"] = {
+        "owner": "portfolio",
+        "contract_version": "de.market-snapshot@1",
+    }
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="not a D&E market snapshot"):
+        _verify_origins(_origin_connection(row, result), cas, _origin_readers(volumes))
+
+
+@pytest.mark.parametrize("version", ["2", 1])
+def test_owner_origin_rejects_a_non_exact_plan_reference(tmp_path: Path, version: object) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    volumes["original_plan"]["plan_ref"] = {"object_id": "plan-1", "version": version}
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(
+        LearningOwnerOriginIntegrityError, match="Plan reference is not an exact Owner reference"
+    ):
+        _verify_origins(_origin_connection(row, result), cas, _origin_readers(volumes))
+
+
+@pytest.mark.parametrize("value", [None, [], "plan-1"])
+def test_owner_origin_rejects_a_missing_plan_reference(tmp_path: Path, value: object) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    volumes["original_plan"]["plan_ref"] = value
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(
+        LearningOwnerOriginIntegrityError, match="Plan reference is not an exact object"
+    ):
+        _verify_origins(_origin_connection(row, result), cas, _origin_readers(volumes))
+
+
+@pytest.mark.parametrize("field", ["original_plan", "initial_state", "baseline_market"])
+def test_owner_origin_reuses_the_horizon_check_for_a_missing_volume(
+    tmp_path: Path, field: str
+) -> None:
+    cas = _cas(tmp_path)
+    valid = _origin_volumes()
+    volumes: dict[str, dict[str, Any]] = {
+        **valid,
+        field: cast(dict[str, Any], None),
+    }
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(LearningHorizonIntegrityError, match="invalid Owner artifact envelope"):
+        _verify_origins(_origin_connection(row, result), cas, _origin_readers(valid))
+
+
+def test_owner_origin_rejects_a_market_version_other_than_one(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    volumes["original_plan"]["market_ref"] = {**MARKET_REF, "version": "2"}
+    volumes["baseline_market"]["snapshot_ref"] = {**MARKET_REF, "version": "2"}
+    horizon = _horizon(
+        plan_ref=AssessmentRef(**PLAN_REF),
+        state_ref=PortfolioStateRef(**STATE_REF),
+    )
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="no exact Owner Market origin"):
+        _verify_origins(_origin_connection(row, result), cas, _origin_readers(volumes))
+
+
+def test_owner_origin_requires_an_exact_cas_before_database_io() -> None:
+    connection = FakeConnection()
+
+    with pytest.raises(TypeError, match="Exact LocalCAS"):
+        verify_learning_owner_origins(
+            cast(Connection, connection),
+            cast(LocalCAS, object()),
+            _origin_readers(_origin_volumes()),
+        )
 
     assert connection.statements == []

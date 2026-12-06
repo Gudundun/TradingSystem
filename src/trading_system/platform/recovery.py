@@ -3804,8 +3804,11 @@ def reference_closure(
     The default mode keeps the original 0023 registry.  The explicit Learning
     v2 mode additionally recognizes ``learning.inputs.content_key`` and
     ``learning.horizons.horizon_key`` only when the same snapshot reports a
-    0025/0026 revision.  It does not follow the predecessor lineage inside a
-    Learning CAS original and is therefore not a complete RecoverySet proof.
+    0025/0026 revision.  It does not follow the predecessor lineage or the
+    internal Plan/State/Market typed references inside a Learning CAS
+    original: ``maintenance_recovery_checks.verify_learning_owner_origins``
+    covers that separate segment through the original Owner readers.  This
+    SQL closure alone is therefore not a complete RecoverySet proof.
     """
     from trading_system.platform.recovery_contracts import CAS_COMPANION_HASH
 
@@ -3999,6 +4002,7 @@ def reference_closure(
         document["coverage"] = {
             "scope": "SQL_CAS_REFERENCES_ONLY",
             "cas_origin_typed_chain": "NOT_COVERED",
+            "owner_origin_segment": "REQUIRED_SEPARATELY",
             "complete_recovery_set": False,
         }
     document["closure_sha256"] = canonical_digest(document)

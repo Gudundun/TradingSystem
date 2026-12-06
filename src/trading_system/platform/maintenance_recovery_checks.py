@@ -9,19 +9,25 @@ or publication.
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal
+from typing import Any, Literal, Protocol
 
 from sqlalchemy import Connection, text
 from sqlalchemy.engine import RowMapping
+from sqlalchemy.exc import SQLAlchemyError
 
+from trading_system.de.verified_contracts import ExactRef
 from trading_system.learning.application import instant
 from trading_system.learning.contracts import EvaluationHorizon
 from trading_system.learning.infrastructure import decode_horizon_bytes, encoded
 from trading_system.platform.cas import IntegrityError, LocalCAS
+from trading_system.platform.recovery_contracts import canonical_digest
+from trading_system.portfolio.contracts import PortfolioStateRef
+from trading_system.thesis.contracts import AssessmentRef
 from trading_system.workflow.scheduling.infrastructure import ScheduleStore
 
 LEARNING_REVISION = "0025_learning_review"
@@ -49,6 +55,10 @@ class LearningInputIntegrityError(ValueError):
 
 class LearningHorizonIntegrityError(ValueError):
     """The registered Learning horizons do not close over their frozen bytes."""
+
+
+class LearningOwnerOriginIntegrityError(ValueError):
+    """A frozen Learning horizon does not bind exact Plan/State/Market Owner origins."""
 
 
 class ScheduleEventSequenceError(ValueError):
@@ -95,6 +105,73 @@ class LearningHorizonIntegrity:
     def empty(self) -> bool:
         """True only when the restored horizon registry genuinely has no rows."""
         return not self.horizons
+
+
+class ExactPlanReader(Protocol):
+    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class ExactStateReader(Protocol):
+    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class MarketSnapshotReader(Protocol):
+    def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+@dataclass(frozen=True)
+class LearningOriginReaders:
+    """The original PC&R, Portfolio and Market Owner read ports."""
+
+    plans: ExactPlanReader
+    states: ExactStateReader
+    markets: MarketSnapshotReader
+
+
+@dataclass(frozen=True)
+class VerifiedLearningOrigin:
+    horizon_key: str
+    plan_ref: str
+    state_ref: str
+    market_ref: str
+
+
+@dataclass(frozen=True)
+class LearningOwnerOriginIntegrity:
+    revision: str
+    origins: tuple[VerifiedLearningOrigin, ...]
+
+    @property
+    def empty(self) -> bool:
+        """True only when the restored horizon registry genuinely has no rows."""
+        return not self.origins
+
+    @property
+    def coverage(self) -> dict[str, Any]:
+        return {
+            "scope": "REGISTERED_LEARNING_HORIZON_OWNER_ORIGINS",
+            "declaration_bytes_and_lineage": "REUSED_HORIZON_CHECK",
+            "plan_state_market": "EXACT_OWNER_READ",
+            "complete_recovery_set": False,
+            "runtime_activation": False,
+        }
+
+    @property
+    def sha256(self) -> str:
+        return canonical_digest(
+            {
+                "revision": self.revision,
+                "origins": [
+                    {
+                        "horizon_key": origin.horizon_key,
+                        "plan_ref": origin.plan_ref,
+                        "state_ref": origin.state_ref,
+                        "market_ref": origin.market_ref,
+                    }
+                    for origin in self.origins
+                ],
+            }
+        )
 
 
 @dataclass(frozen=True)
@@ -214,6 +291,30 @@ def verify_learning_horizons(connection: Connection, cas: LocalCAS) -> LearningH
     for record in registered.values():
         _verify_horizon_lineage(record, registered)
     return LearningHorizonIntegrity(revision, tuple(registered.values()))
+
+
+def verify_learning_owner_origins(
+    connection: Connection,
+    cas: LocalCAS,
+    readers: LearningOriginReaders,
+) -> LearningOwnerOriginIntegrity:
+    """Rebind the typed Plan/State/Market refs frozen inside each horizon.
+
+    The audited horizon check already proves the declaration bytes, registry
+    identity and predecessor lineage.  This segment then reads the frozen
+    ``original_plan_ref``, ``initial_state_ref`` and baseline market ref through
+    the original PC&R, Portfolio and Market Owner ports and requires each
+    returned origin to carry the same exact ref and Owner role.  It is
+    read-only, starts no transaction, rebuilds no Owner state and neither
+    establishes P3 completion nor enables runtime activation.
+    """
+    if type(cas) is not LocalCAS:
+        raise TypeError("Exact LocalCAS required")
+    horizons = verify_learning_horizons(connection, cas)
+    return LearningOwnerOriginIntegrity(
+        horizons.revision,
+        tuple(_verify_origin(connection, cas, record, readers) for record in horizons.horizons),
+    )
 
 
 def verify_schedule_event_sequence(connection: Connection) -> ScheduleEventSequence:
@@ -586,6 +687,124 @@ def _verify_horizon_lineage(
             f"horizon {horizon.horizon_id!r} version {horizon.version} "
             "was declared or generated after the predecessor started"
         )
+
+
+def _verify_origin(
+    connection: Connection,
+    cas: LocalCAS,
+    record: FrozenLearningHorizon,
+    readers: LearningOriginReaders,
+) -> VerifiedLearningOrigin:
+    horizon = record.horizon
+    subject = f"horizon {horizon.horizon_id!r} version {horizon.version}"
+    try:
+        receipt: Any = json.loads(cas.read(record.horizon_key))
+    except (OSError, IntegrityError, ValueError) as exc:
+        raise LearningOwnerOriginIntegrityError(f"{subject} origin bytes are not readable") from exc
+    if not isinstance(receipt, dict):
+        raise LearningOwnerOriginIntegrityError(f"{subject} origin is not a JSON object")
+    original_plan = receipt.get("original_plan")
+    initial_state = receipt.get("initial_state")
+    baseline_market = receipt.get("baseline_market")
+    if not isinstance(original_plan, dict):
+        raise LearningOwnerOriginIntegrityError(f"{subject} original_plan is not an object")
+    if not isinstance(initial_state, dict):
+        raise LearningOwnerOriginIntegrityError(f"{subject} initial_state is not an object")
+    if not isinstance(baseline_market, dict):
+        raise LearningOwnerOriginIntegrityError(f"{subject} baseline_market is not an object")
+
+    plan_ref = _exact_ref(original_plan.get("plan_ref"), AssessmentRef, "Plan", subject)
+    state_ref = _exact_ref(original_plan.get("state_ref"), PortfolioStateRef, "State", subject)
+    market_ref = _exact_ref(original_plan.get("market_ref"), ExactRef, "Market", subject)
+    plan_json = plan_ref.model_dump(mode="json")
+    state_json = state_ref.model_dump(mode="json")
+    market_json = market_ref.model_dump(mode="json")
+    if plan_ref != horizon.original_plan_ref:
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} original Plan reference differs from the registered horizon"
+        )
+    if state_ref != horizon.initial_state_ref:
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} initial State reference differs from the registered horizon"
+        )
+    if initial_state.get("state_ref") != state_json:
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} initial State volume does not bind the exact State reference"
+        )
+    if baseline_market.get("snapshot_ref") != market_json:
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} baseline Market does not bind the exact Market reference"
+        )
+
+    try:
+        plan = readers.plans.read(connection, plan_json)
+    except (KeyError, TypeError, ValueError, OSError, SQLAlchemyError) as exc:
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} has no exact Owner Plan origin"
+        ) from exc
+    try:
+        state = readers.states.read(connection, state_json)
+    except (KeyError, TypeError, ValueError, OSError, SQLAlchemyError) as exc:
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} has no exact Owner State origin"
+        ) from exc
+    try:
+        market = readers.markets.read_snapshot(connection, market_json)
+    except (KeyError, TypeError, ValueError, OSError, SQLAlchemyError) as exc:
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} has no exact Owner Market origin"
+        ) from exc
+
+    if plan.get("owner") != "pcr" or plan.get("applicability") != "SYNTHETIC_TEST_ONLY":
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} Owner Plan origin is not a synthetic PC&R record"
+        )
+    if (
+        plan.get("plan_ref") != plan_json
+        or plan.get("state_ref") != state_json
+        or plan.get("market_ref") != market_json
+    ):
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} Owner Plan origin does not bind the exact Plan/State/Market refs"
+        )
+    if (
+        state.get("state_ref") != state_json
+        or state.get("portfolio_run_id") != state_ref.object_id
+        or state.get("owner") != "PORTFOLIO"
+        or state.get("environment") != "TEST"
+        or state.get("portfolio_mode") != "SHADOW"
+    ):
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} Owner State origin is not the exact SHADOW TEST accounting state"
+        )
+    snapshot = market.get("snapshot")
+    if market.get("snapshot_ref") != market_json or not isinstance(snapshot, dict):
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} Owner Market origin does not bind the exact snapshot reference"
+        )
+    if snapshot.get("owner") != "de" or snapshot.get("contract_version") != "de.market-snapshot@1":
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} Owner Market origin is not a D&E market snapshot"
+        )
+    return VerifiedLearningOrigin(
+        horizon_key=record.horizon_key,
+        plan_ref=f"{plan_ref.object_id}@{plan_ref.version}",
+        state_ref=f"{state_ref.object_id}@{state_ref.version}",
+        market_ref=f"{market_ref.object_id}@{market_ref.version}",
+    )
+
+
+def _exact_ref(value: object, model: Any, label: str, subject: str) -> Any:
+    if not isinstance(value, dict):
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} {label} reference is not an exact object"
+        )
+    try:
+        return model.model_validate(value)
+    except (TypeError, ValueError) as exc:
+        raise LearningOwnerOriginIntegrityError(
+            f"{subject} {label} reference is not an exact Owner reference"
+        ) from exc
 
 
 def _verify_row(cas: LocalCAS, input_id: str, key: object, expected: object) -> InputFailure | None:
