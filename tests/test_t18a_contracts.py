@@ -29,7 +29,9 @@ from trading_system.platform.maintenance_contracts import (
 from trading_system.platform.recovery import (
     PersonalSourceDocuments,
     _pg_dump_launch_plan,
+    _PgDumpEnvironment,
     _PgDumpLaunchPlan,
+    _run_pg_dump_archive,
     backup,
     collect_locked_maintenance_cas,
     collect_personal_source_documents,
@@ -2400,3 +2402,198 @@ def test_pg_dump_launch_plan_errors_never_echo_rejected_inputs() -> None:
         _pg_dump_launch_plan(**inputs)
 
     assert "secret-location" not in str(recorded.value)
+
+
+_PG_DUMP_ARCHIVE_BYTES = b"PGDMP" + b"synthetic-custom-archive"
+
+
+def _pg_dump_archive_plan(code: str) -> _PgDumpLaunchPlan:
+    environment = _pg_dump_plan().environment.as_dict()
+    environment["PATH"] = os.environ.get("PATH", environment.get("PATH", ""))
+    for key in ("SYSTEMROOT", "WINDIR", "TEMP", "TMP", "HOME", "USERPROFILE"):
+        if key in os.environ:
+            environment[key] = os.environ[key]
+    return _PgDumpLaunchPlan(
+        argv=(sys.executable, "-c", code),
+        environment=_PgDumpEnvironment(environment),
+    )
+
+
+def test_pg_dump_archive_stages_and_publishes_fixed_members(tmp_path: Path) -> None:
+    staging = tmp_path / "set"
+    staging.mkdir()
+    code = (
+        "import sys\n"
+        "assert sys.stdin.buffer.read() == b''\n"
+        f"sys.stdout.buffer.write({_PG_DUMP_ARCHIVE_BYTES!r})\n"
+    )
+
+    artifact = _run_pg_dump_archive(
+        _pg_dump_archive_plan(code),
+        staging,
+        byte_limit=len(_PG_DUMP_ARCHIVE_BYTES),
+        timeout=60,
+    )
+
+    assert artifact == DatabaseArtifact(
+        file="db.dump",
+        format="custom",
+        sha256=hashlib.sha256(_PG_DUMP_ARCHIVE_BYTES).hexdigest(),
+        size=len(_PG_DUMP_ARCHIVE_BYTES),
+    )
+    assert (staging / "db.dump").read_bytes() == _PG_DUMP_ARCHIVE_BYTES
+    assert (staging / "db.dump.partial").read_bytes() == _PG_DUMP_ARCHIVE_BYTES
+    assert sorted(path.name for path in staging.iterdir()) == [
+        "db.dump",
+        "db.dump.partial",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("byte_limit", "timeout"),
+    [
+        (0, 30),
+        (-1, 30),
+        (True, 30),
+        (1024, 0),
+        (1024, -1),
+        (1024, float("nan")),
+        (1024, float("inf")),
+        (1024, True),
+    ],
+)
+def test_pg_dump_archive_rejects_invalid_limits(
+    tmp_path: Path, byte_limit: int, timeout: float
+) -> None:
+    staging = tmp_path / "set"
+    staging.mkdir()
+
+    with pytest.raises(ContractError):
+        _run_pg_dump_archive(
+            _pg_dump_archive_plan("pass"),
+            staging,
+            byte_limit=byte_limit,
+            timeout=timeout,
+        )
+    assert list(staging.iterdir()) == []
+
+
+@pytest.mark.parametrize("existing", ["db.dump.partial", "db.dump"])
+def test_pg_dump_archive_never_overwrites_existing_members(tmp_path: Path, existing: str) -> None:
+    staging = tmp_path / "set"
+    staging.mkdir()
+    preserved = staging / existing
+    preserved.write_bytes(b"preserved")
+    marker = tmp_path / "launched"
+    code = f"open({str(marker)!r}, 'w').close()"
+
+    with pytest.raises(ContractError):
+        _run_pg_dump_archive(
+            _pg_dump_archive_plan(code),
+            staging,
+            byte_limit=1024,
+            timeout=30,
+        )
+
+    assert preserved.read_bytes() == b"preserved"
+    assert not marker.exists()
+    assert sorted(path.name for path in staging.iterdir()) == [existing]
+
+
+def test_pg_dump_archive_requires_absolute_existing_staging(tmp_path: Path) -> None:
+    plan = _pg_dump_archive_plan("pass")
+
+    with pytest.raises(PathError):
+        _run_pg_dump_archive(plan, Path("relative-set"), byte_limit=1024, timeout=30)
+    with pytest.raises(PathError):
+        _run_pg_dump_archive(plan, tmp_path / "missing", byte_limit=1024, timeout=30)
+
+
+@pytest.mark.parametrize(
+    ("code", "expected"),
+    [
+        ("import sys; sys.stdout.buffer.write(b'no-magic')", "PGDMP"),
+        ("pass", "PGDMP"),
+        ("import sys; sys.stdout.buffer.write(b'PGDMPtail'); sys.exit(3)", "exit=3"),
+    ],
+)
+def test_pg_dump_archive_requires_clean_pgdmp_child(
+    tmp_path: Path, code: str, expected: str
+) -> None:
+    staging = tmp_path / "set"
+    staging.mkdir()
+
+    with pytest.raises(ToolFailure) as recorded:
+        _run_pg_dump_archive(
+            _pg_dump_archive_plan(code),
+            staging,
+            byte_limit=1024,
+            timeout=60,
+        )
+
+    message = str(recorded.value)
+    assert "RECOVERY_TOOL_FAILED" in message
+    assert expected in message
+    assert _PG_DUMP_PASSWORD not in message
+    assert str(_PG_DUMP_CA) not in message
+    assert (staging / "db.dump.partial").is_file()
+    assert not (staging / "db.dump").exists()
+
+
+def test_pg_dump_archive_byte_limit_leaves_bounded_partial(tmp_path: Path) -> None:
+    staging = tmp_path / "set"
+    staging.mkdir()
+    code = (
+        "import sys, time\n"
+        "out = sys.stdout.buffer\n"
+        "out.write(b'PGDMP' + b'a' * 1000)\n"
+        "out.flush()\n"
+        "time.sleep(0.3)\n"
+        "out.write(b'b' * 1000)\n"
+        "out.flush()\n"
+        "time.sleep(30)\n"
+    )
+
+    with pytest.raises(ToolFailure, match="byte limit"):
+        _run_pg_dump_archive(
+            _pg_dump_archive_plan(code),
+            staging,
+            byte_limit=1500,
+            timeout=60,
+        )
+
+    partial = staging / "db.dump.partial"
+    assert partial.is_file()
+    assert 0 < partial.stat().st_size <= 1500
+    assert not (staging / "db.dump").exists()
+
+
+def test_pg_dump_archive_timeout_terminates_and_reaps_child(tmp_path: Path) -> None:
+    from tests import t18a_support as support
+
+    staging = tmp_path / "set"
+    staging.mkdir()
+    pid_file = tmp_path / "child.pid"
+    code = (
+        "import os, sys, time\n"
+        f"open({str(pid_file)!r}, 'w').write(str(os.getpid()))\n"
+        "sys.stdout.buffer.write(b'PGDMP')\n"
+        "sys.stdout.buffer.flush()\n"
+        "time.sleep(30)\n"
+    )
+
+    started = time.monotonic()
+    with pytest.raises(ToolFailure, match="wait limit"):
+        _run_pg_dump_archive(
+            _pg_dump_archive_plan(code),
+            staging,
+            byte_limit=1024,
+            timeout=0.5,
+        )
+
+    assert time.monotonic() - started < 15
+    pid = int(pid_file.read_text(encoding="utf-8"))
+    state = support.process_identity(pid)
+    assert state is not None and state[0] in {"ABSENT", "EXITED"}
+    assert (staging / "db.dump.partial").read_bytes() == b"PGDMP"
+    assert not (staging / "db.dump").exists()
