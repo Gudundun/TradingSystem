@@ -20,6 +20,7 @@ from uuid import uuid4
 import psycopg
 import pytest
 from psycopg.pq import TransactionStatus
+from pydantic import ValidationError
 
 from trading_system.platform.maintenance_contracts import (
     GATE_CONTRACT,
@@ -56,12 +57,19 @@ from trading_system.platform.recovery_contracts import (
     CLOSURE_MODE_LEARNING_V2,
     PERSONAL_RECOVERY_PROFILE,
     PERSONAL_RECOVERY_SET_VERSION,
+    PERSONAL_TARGET_CAS_ROOT,
+    PERSONAL_TARGET_INTENT_VERSION,
+    PERSONAL_TARGET_PGDATA,
+    PERSONAL_TARGET_PORT,
+    PERSONAL_TARGET_ROOT,
     RECOVERY_SET_VERSION,
     RESTORE_RECEIPT_VERSION,
     CASInventory,
     CASObject,
     CompletionMarker,
     ContractError,
+    CreationIntent,
+    CreationReceipt,
     DatabaseArtifact,
     EnvironmentError,
     IntegrityFailure,
@@ -70,6 +78,8 @@ from trading_system.platform.recovery_contracts import (
     PersonalCoordinationEvidence,
     PersonalRecoveryManifest,
     PersonalRecoverySource,
+    PersonalTargetCreationIntent,
+    PersonalTargetPlan,
     RecoveryManifest,
     RestoreReceipt,
     SourceIdentity,
@@ -81,11 +91,17 @@ from trading_system.platform.recovery_contracts import (
     cas_object_path,
     document_digest,
     load_completion,
+    load_creation_intent,
+    load_creation_receipt,
     load_manifest,
     load_personal_manifest,
+    load_personal_target_intent,
     load_restore_receipt,
+    new_personal_target_intent,
+    personal_target_precreation,
     read_environment_file,
     validate_owner_environment,
+    validate_personal_target_separation,
     validate_run_dir,
     write_json_new,
 )
@@ -2300,6 +2316,300 @@ def test_personal_recovery_set_rejects_linked_set_root(tmp_path: Path) -> None:
 
     with pytest.raises(PathError, match="links"):
         _read_personal_set(set_path, manifest)
+
+
+def _target_intent(
+    tmp_path: Path,
+) -> tuple[PersonalRecoveryManifest, PersonalTargetCreationIntent]:
+    manifest = _personal_manifest(tmp_path)
+    intent = new_personal_target_intent(
+        manifest.source,
+        manifest.manifest_sha256,
+        nonce=str(uuid4()),
+        created_at=manifest.created_at + timedelta(minutes=1),
+        code_sha="9" * 40,
+    )
+    return manifest, intent
+
+
+def _target_resource() -> ResourceIdentity:
+    return ResourceIdentity(
+        environment="TEST",
+        incarnation=str(uuid4()),
+        database=DatabaseIdentity(name="ai_investment_test", oid=2, app_role="ts_test"),
+        cluster=ClusterIdentity(
+            system_identifier="67890",
+            data_directory=PERSONAL_TARGET_PGDATA.as_posix(),
+            host="127.0.0.1",
+            port=PERSONAL_TARGET_PORT,
+        ),
+        cas=CASIdentity(
+            root=PERSONAL_TARGET_CAS_ROOT.as_posix(),
+            file_identity="synthetic-target-cas",
+            nonce=str(uuid4()),
+        ),
+    )
+
+
+def test_personal_target_intent_is_legal_precreation_only(tmp_path: Path) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    path = tmp_path / "target-intent.json"
+    write_json_new(path, intent)
+
+    loaded = load_personal_target_intent(
+        path,
+        expected_source_manifest_sha256=manifest.manifest_sha256,
+        expected_source_resource=manifest.source.resource,
+        expected_source_revision=manifest.source.revision,
+    )
+
+    assert loaded.intent_version == PERSONAL_TARGET_INTENT_VERSION
+    assert PureWindowsPath(loaded.target.root) == PERSONAL_TARGET_ROOT
+    assert PureWindowsPath(loaded.target.pgdata) == PERSONAL_TARGET_PGDATA
+    assert PureWindowsPath(loaded.target.cas_root) == PERSONAL_TARGET_CAS_ROOT
+    assert loaded.target.port == PERSONAL_TARGET_PORT
+    assert loaded.source_manifest_sha256 == manifest.manifest_sha256
+    assert loaded.source.resource == manifest.source.resource
+    assert loaded.source.revision == manifest.source.revision
+
+    status = personal_target_precreation(loaded)
+    assert status.intent_sha256 == intent.intent_sha256
+    assert status.source_manifest_sha256 == manifest.manifest_sha256
+    assert status.state == "NOT_CREATED"
+    assert status.evidence == "NONE"
+    assert status.clean_qualified is False
+
+
+@pytest.mark.parametrize(
+    "member,value",
+    [
+        ("root", "D:/TradingSystem_Development/T18-v2-TEST-target-2"),
+        ("port", 63371),
+        ("host", "127.0.0.2"),
+        ("database", "other_test"),
+        ("pgdata", "D:/TradingSystem_Development/T18-v2-TEST-source/cluster"),
+        ("cas_root", "D:/TradingSystem_Development/T18-v2-TEST-source/storage/objects"),
+        ("nonce", "not-a-nonce"),
+    ],
+)
+def test_personal_target_plan_rejects_wrong_endpoint_or_path(
+    tmp_path: Path, member: str, value: str | int
+) -> None:
+    _, intent = _target_intent(tmp_path)
+    document = intent.target.model_dump(mode="json")
+    document[member] = value
+
+    with pytest.raises(ValidationError):
+        PersonalTargetPlan.model_validate(document)
+
+
+@pytest.mark.parametrize("source_nonce", ["incarnation", "cas", "operation"])
+def test_personal_target_intent_rejects_source_nonce_reuse(
+    tmp_path: Path, source_nonce: str
+) -> None:
+    manifest = _personal_manifest(tmp_path)
+    resource = manifest.source.resource
+    nonce = {
+        "incarnation": resource.incarnation,
+        "cas": resource.cas.nonce,
+        "operation": manifest.source.operation_id,
+    }[source_nonce]
+
+    with pytest.raises(ValidationError, match="nonce"):
+        new_personal_target_intent(
+            manifest.source,
+            manifest.manifest_sha256,
+            nonce=nonce,
+            created_at=manifest.created_at + timedelta(minutes=1),
+            code_sha="9" * 40,
+        )
+
+
+def test_personal_target_intent_rejects_time_before_source_closure(tmp_path: Path) -> None:
+    manifest = _personal_manifest(tmp_path)
+
+    with pytest.raises(ValidationError, match="precedes"):
+        new_personal_target_intent(
+            manifest.source,
+            manifest.manifest_sha256,
+            nonce=str(uuid4()),
+            created_at=manifest.source.closed_at - timedelta(seconds=1),
+            code_sha="9" * 40,
+        )
+
+
+def test_personal_target_intent_loader_binds_independent_source(tmp_path: Path) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    path = tmp_path / "target-intent.json"
+    write_json_new(path, intent)
+
+    with pytest.raises(IntegrityFailure, match="source manifest"):
+        load_personal_target_intent(path, expected_source_manifest_sha256="f" * 64)
+    with pytest.raises(IntegrityFailure, match="source resource"):
+        load_personal_target_intent(
+            path,
+            expected_source_resource=manifest.source.resource.model_copy(
+                update={"incarnation": str(uuid4())}
+            ),
+        )
+    with pytest.raises(IntegrityFailure, match="source revision"):
+        load_personal_target_intent(path, expected_source_revision="0026_scheduler")
+    with pytest.raises(ContractError, match="expected source manifest digest"):
+        load_personal_target_intent(path, expected_source_manifest_sha256="not-a-digest")
+
+    document = cast(dict[str, Any], json.loads(path.read_bytes()))
+    document["source_manifest_sha256"] = "f" * 64
+    path.write_text(json.dumps(document), encoding="utf-8")
+    with pytest.raises(IntegrityFailure, match="digest mismatch"):
+        load_personal_target_intent(path)
+
+
+def _legacy_creation_documents(tmp_path: Path) -> tuple[Path, Path]:
+    now = datetime.now(UTC)
+    intent = CreationIntent(
+        intent_version="t18a.creation-intent@1",
+        run_id=str(uuid4()),
+        owner_kind="target",
+        owner=str(tmp_path / "legacy-target"),
+        case_id=str(uuid4()),
+        port=63182,
+        nonce="legacy-target-nonce",
+        created_at=now,
+        code_sha="a" * 40,
+        intent_sha256="0" * 64,
+    )
+    intent = intent.model_copy(
+        update={"intent_sha256": document_digest(intent, exclude="intent_sha256")}
+    )
+    intent_path = tmp_path / "legacy-intent.json"
+    write_json_new(intent_path, intent)
+
+    receipt = CreationReceipt(
+        receipt_version="t18a.creation@1",
+        run_id=intent.run_id,
+        owner_kind="target",
+        owner=intent.owner,
+        case_id=intent.case_id,
+        cluster=str(tmp_path / "legacy-target" / "cluster"),
+        system_identifier="12345",
+        database="ai_investment_test",
+        db_user="ts_test",
+        port=63182,
+        revision="0023_fill_delivery",
+        created_at=now,
+        code_sha="a" * 40,
+        intent_sha256=intent.intent_sha256,
+        receipt_sha256="0" * 64,
+    )
+    receipt = receipt.model_copy(
+        update={"receipt_sha256": document_digest(receipt, exclude="receipt_sha256")}
+    )
+    receipt_path = tmp_path / "legacy-receipt.json"
+    write_json_new(receipt_path, receipt)
+    return intent_path, receipt_path
+
+
+def test_personal_target_loader_rejects_legacy_a_documents(tmp_path: Path) -> None:
+    intent_path, receipt_path = _legacy_creation_documents(tmp_path)
+
+    assert load_creation_intent(intent_path).intent_version == "t18a.creation-intent@1"
+    assert load_creation_receipt(receipt_path).receipt_version == "t18a.creation@1"
+
+    with pytest.raises(ContractError, match="t18p.target-creation-intent@1"):
+        load_personal_target_intent(intent_path)
+    with pytest.raises(ContractError, match="t18p.target-creation-intent@1"):
+        load_personal_target_intent(receipt_path)
+
+
+def test_personal_target_separation_accepts_independent_physical_identity(
+    tmp_path: Path,
+) -> None:
+    source = _personal_manifest(tmp_path).source.resource
+
+    validate_personal_target_separation(source, _target_resource())
+
+
+@pytest.mark.parametrize(
+    "member",
+    [
+        "system_identifier",
+        "incarnation",
+        "cas_nonce",
+        "cas_file_identity",
+        "port",
+        "pgdata",
+        "cas_root",
+        "database",
+        "source_pgdata",
+        "source_cas_root",
+    ],
+)
+def test_personal_target_separation_rejects_reused_identity(tmp_path: Path, member: str) -> None:
+    source = _personal_manifest(tmp_path).source.resource
+    target = _target_resource()
+    if member == "system_identifier":
+        target = target.model_copy(
+            update={
+                "cluster": target.cluster.model_copy(
+                    update={"system_identifier": source.cluster.system_identifier}
+                )
+            }
+        )
+    elif member == "incarnation":
+        target = target.model_copy(update={"incarnation": source.incarnation})
+    elif member == "cas_nonce":
+        target = target.model_copy(
+            update={"cas": target.cas.model_copy(update={"nonce": source.cas.nonce})}
+        )
+    elif member == "cas_file_identity":
+        target = target.model_copy(
+            update={
+                "cas": target.cas.model_copy(update={"file_identity": source.cas.file_identity})
+            }
+        )
+    elif member == "port":
+        target = target.model_copy(
+            update={"cluster": target.cluster.model_copy(update={"port": 63371})}
+        )
+    elif member == "pgdata":
+        target = target.model_copy(
+            update={
+                "cluster": target.cluster.model_copy(
+                    update={"data_directory": source.cluster.data_directory}
+                )
+            }
+        )
+    elif member == "cas_root":
+        target = target.model_copy(
+            update={"cas": target.cas.model_copy(update={"root": source.cas.root})}
+        )
+    elif member == "database":
+        target = target.model_copy(
+            update={"database": target.database.model_copy(update={"name": "other_test"})}
+        )
+    elif member == "source_pgdata":
+        source = source.model_copy(
+            update={
+                "cluster": source.cluster.model_copy(
+                    update={"data_directory": target.cluster.data_directory}
+                )
+            }
+        )
+    else:
+        source = source.model_copy(
+            update={"cas": source.cas.model_copy(update={"root": target.cas.root})}
+        )
+
+    with pytest.raises(ContractError):
+        validate_personal_target_separation(source, target)
+
+
+def test_personal_target_precreation_rejects_resealed_intent(tmp_path: Path) -> None:
+    _, intent = _target_intent(tmp_path)
+    tampered = intent.model_copy(update={"intent_sha256": "0" * 64})
+
+    with pytest.raises(IntegrityFailure, match="digest mismatch"):
+        personal_target_precreation(tampered)
 
 
 _PG_DUMP_ROLE = "t18p_operator"

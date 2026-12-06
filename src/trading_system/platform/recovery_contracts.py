@@ -45,6 +45,14 @@ PERSONAL_COORDINATION_VERSION: Literal["t18p.coordination-evidence@1"] = (
 )
 PERSONAL_COORDINATION_MEMBER = "coordination.json"
 _PERSONAL_SOURCE_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-source")
+PERSONAL_TARGET_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-target")
+PERSONAL_TARGET_PGDATA = PERSONAL_TARGET_ROOT / "cluster"
+PERSONAL_TARGET_CAS_ROOT = PERSONAL_TARGET_ROOT / "storage" / "objects"
+PERSONAL_TARGET_PORT = 63372
+PERSONAL_TARGET_PLAN_VERSION: Literal["t18p.target-plan@1"] = "t18p.target-plan@1"
+PERSONAL_TARGET_INTENT_VERSION: Literal["t18p.target-creation-intent@1"] = (
+    "t18p.target-creation-intent@1"
+)
 SCHEMA_REVISION = "0023_fill_delivery"
 AUTHORIZED_WINDOWS_ROOT = Path(r"D:\TradingSystem_Development\T18-A-runtime-20261102")
 SOURCE_PORT = 63181
@@ -645,6 +653,84 @@ class PersonalCoordinationEvidence(FrozenModel):
         return self
 
 
+def _personal_paths_overlap(left: PureWindowsPath, right: PureWindowsPath) -> bool:
+    return left == right or left in right.parents or right in left.parents
+
+
+class PersonalTargetPlan(FrozenModel):
+    """The only planned P3 v2 TEST target; planning is not creation evidence."""
+
+    plan_version: Literal["t18p.target-plan@1"]
+    root: str
+    host: Literal["127.0.0.1"]
+    port: int
+    database: Literal["ai_investment_test"]
+    pgdata: str
+    cas_root: str
+    nonce: Nonce
+
+    @model_validator(mode="after")
+    def dedicated_target(self) -> Self:
+        if PureWindowsPath(self.root) != PERSONAL_TARGET_ROOT:
+            raise ValueError("v2 target requires the approved P3 root")
+        if self.port != PERSONAL_TARGET_PORT:
+            raise ValueError("v2 target requires the approved P3 port")
+        if PureWindowsPath(self.pgdata) != PERSONAL_TARGET_PGDATA:
+            raise ValueError("v2 target requires the approved PGDATA path")
+        if PureWindowsPath(self.cas_root) != PERSONAL_TARGET_CAS_ROOT:
+            raise ValueError("v2 target requires the approved CAS root")
+        return self
+
+
+class PersonalTargetCreationIntent(FrozenModel):
+    """A versioned pre-provision intent; it cannot assert that a target exists."""
+
+    intent_version: Literal["t18p.target-creation-intent@1"]
+    source_manifest_sha256: Hash
+    source: PersonalRecoverySource
+    target: PersonalTargetPlan
+    created_at: Timestamp
+    code_sha: GitSHA
+    intent_sha256: Hash
+
+    @model_validator(mode="after")
+    def independent_target(self) -> Self:
+        resource = self.source.resource
+        if self.created_at < self.source.closed_at:
+            raise ValueError("creation intent precedes the source closure")
+        if self.target.nonce in {
+            resource.incarnation,
+            resource.cas.nonce,
+            self.source.operation_id,
+        }:
+            raise ValueError("v2 target nonce must differ from every source nonce")
+        source_paths = (
+            PureWindowsPath(resource.cluster.data_directory),
+            PureWindowsPath(resource.cas.root),
+        )
+        target_paths = (
+            PureWindowsPath(self.target.pgdata),
+            PureWindowsPath(self.target.cas_root),
+        )
+        if any(
+            _personal_paths_overlap(source_path, target_path)
+            for source_path in source_paths
+            for target_path in target_paths
+        ):
+            raise ValueError("v2 target paths must not overlap the source")
+        return self
+
+
+class PersonalTargetPrecreation(FrozenModel):
+    """Draft status only: a legal not-yet-created target is never qualified."""
+
+    intent_sha256: Hash
+    source_manifest_sha256: Hash
+    state: Literal["NOT_CREATED"]
+    evidence: Literal["NONE"]
+    clean_qualified: Literal[False]
+
+
 class CreationIntent(FrozenModel):
     intent_version: Literal["t18a.creation-intent@1"]
     run_id: str
@@ -1144,6 +1230,121 @@ def load_personal_coordination(path: Path, *, expected_sha256: str) -> PersonalC
     return evidence
 
 
+def new_personal_target_plan(nonce: str) -> PersonalTargetPlan:
+    """Build the fixed P3 target plan; this performs no IO and creates nothing."""
+    return PersonalTargetPlan(
+        plan_version=PERSONAL_TARGET_PLAN_VERSION,
+        root=PERSONAL_TARGET_ROOT.as_posix(),
+        host=cast(Literal["127.0.0.1"], TEST_HOST),
+        port=PERSONAL_TARGET_PORT,
+        database=cast(Literal["ai_investment_test"], TEST_DATABASE),
+        pgdata=PERSONAL_TARGET_PGDATA.as_posix(),
+        cas_root=PERSONAL_TARGET_CAS_ROOT.as_posix(),
+        nonce=nonce,
+    )
+
+
+def new_personal_target_intent(
+    source: PersonalRecoverySource,
+    source_manifest_sha256: str,
+    *,
+    nonce: str,
+    created_at: datetime,
+    code_sha: str,
+) -> PersonalTargetCreationIntent:
+    """Build a draft intent; this performs no IO and creates no target."""
+    intent = PersonalTargetCreationIntent(
+        intent_version=PERSONAL_TARGET_INTENT_VERSION,
+        source_manifest_sha256=source_manifest_sha256,
+        source=source,
+        target=new_personal_target_plan(nonce),
+        created_at=created_at,
+        code_sha=code_sha,
+        intent_sha256="0" * 64,
+    )
+    digest = document_digest(intent, exclude="intent_sha256")
+    return intent.model_copy(update={"intent_sha256": digest})
+
+
+def validate_personal_target_separation(source: ResourceIdentity, target: ResourceIdentity) -> None:
+    """Reject a created target that reuses the source endpoint or physical identity.
+
+    This is a pure contract check.  It does not read the target, prove that its
+    database and CAS are empty, verify creation evidence, or authorize restore.
+    """
+    if (target.cluster.host, target.cluster.port) != (TEST_HOST, PERSONAL_TARGET_PORT):
+        raise ContractError("v2 target requires the approved P3 endpoint")
+    if PureWindowsPath(target.cluster.data_directory) != PERSONAL_TARGET_PGDATA:
+        raise ContractError("v2 target requires the approved PGDATA path")
+    if PureWindowsPath(target.cas.root) != PERSONAL_TARGET_CAS_ROOT:
+        raise ContractError("v2 target requires the approved CAS root")
+    if (target.database.name, target.database.app_role) != (TEST_DATABASE, EXPECTED_ROLE):
+        raise ContractError("v2 target requires the dedicated TEST database and role")
+    if target.cluster.system_identifier == source.cluster.system_identifier:
+        raise ContractError("v2 target cluster identity equals the source")
+    if target.incarnation == source.incarnation:
+        raise ContractError("v2 target incarnation equals the source")
+    if target.cas.nonce == source.cas.nonce:
+        raise ContractError("v2 target CAS nonce equals the source")
+    if target.cas.file_identity == source.cas.file_identity:
+        raise ContractError("v2 target CAS file identity equals the source")
+    if _personal_paths_overlap(
+        PureWindowsPath(source.cluster.data_directory),
+        PureWindowsPath(target.cluster.data_directory),
+    ) or _personal_paths_overlap(
+        PureWindowsPath(source.cas.root), PureWindowsPath(target.cas.root)
+    ):
+        raise ContractError("v2 target paths overlap the source")
+
+
+def load_personal_target_intent(
+    path: Path,
+    *,
+    expected_source_manifest_sha256: str | None = None,
+    expected_source_resource: ResourceIdentity | None = None,
+    expected_source_revision: str | None = None,
+) -> PersonalTargetCreationIntent:
+    """Parse only a strict `t18p.target-creation-intent@1` document; create nothing."""
+    raw, _ = _json_document_bytes(path)
+    try:
+        intent = PersonalTargetCreationIntent.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError(
+            "creation intent does not match the t18p.target-creation-intent@1 contract"
+        ) from exc
+    if intent.intent_sha256 != document_digest(intent, exclude="intent_sha256"):
+        raise IntegrityFailure("creation intent digest mismatch")
+    if intent.intent_version != PERSONAL_TARGET_INTENT_VERSION:
+        raise ContractError("unsupported creation intent version")
+    if expected_source_manifest_sha256 is not None:
+        if re.fullmatch(r"[0-9a-f]{64}", expected_source_manifest_sha256) is None:
+            raise ContractError("expected source manifest digest is invalid")
+        if intent.source_manifest_sha256 != expected_source_manifest_sha256:
+            raise IntegrityFailure("creation intent source manifest mismatch")
+    if expected_source_resource is not None and intent.source.resource != expected_source_resource:
+        raise IntegrityFailure("creation intent source resource mismatch")
+    if expected_source_revision is not None and intent.source.revision != expected_source_revision:
+        raise IntegrityFailure("creation intent source revision mismatch")
+    return intent
+
+
+def personal_target_precreation(intent: PersonalTargetCreationIntent) -> PersonalTargetPrecreation:
+    """Return the only draft state: a legal target that has not been created.
+
+    A valid intent is not creation evidence, an empty-DB/CAS proof, a PASS
+    marker, or an admission authorization.
+    """
+    if intent.intent_sha256 != document_digest(intent, exclude="intent_sha256"):
+        raise IntegrityFailure("creation intent digest mismatch")
+    return PersonalTargetPrecreation(
+        intent_sha256=intent.intent_sha256,
+        source_manifest_sha256=intent.source_manifest_sha256,
+        state="NOT_CREATED",
+        evidence="NONE",
+        clean_qualified=False,
+    )
+
+
 def load_completion(path: Path, manifest: RecoveryManifest) -> CompletionMarker:
     raw, _ = _json_document_bytes(path)
     try:
@@ -1270,9 +1471,18 @@ __all__ = [
     "PERSONAL_COORDINATION_VERSION",
     "PERSONAL_RECOVERY_PROFILE",
     "PERSONAL_RECOVERY_SET_VERSION",
+    "PERSONAL_TARGET_CAS_ROOT",
+    "PERSONAL_TARGET_INTENT_VERSION",
+    "PERSONAL_TARGET_PGDATA",
+    "PERSONAL_TARGET_PLAN_VERSION",
+    "PERSONAL_TARGET_PORT",
+    "PERSONAL_TARGET_ROOT",
     "PersonalCoordinationEvidence",
     "PersonalRecoveryManifest",
     "PersonalRecoverySource",
+    "PersonalTargetCreationIntent",
+    "PersonalTargetPlan",
+    "PersonalTargetPrecreation",
     "RECOVERY_SET_VERSION",
     "RESTORE_RECEIPT_VERSION",
     "RESTORE_STAGE_NAMES",
@@ -1316,15 +1526,20 @@ __all__ = [
     "load_manifest",
     "load_personal_coordination",
     "load_personal_manifest",
+    "load_personal_target_intent",
     "load_restore_receipt",
+    "new_personal_target_intent",
+    "new_personal_target_plan",
     "new_run_dir",
     "owner_dir",
+    "personal_target_precreation",
     "read_environment_file",
     "read_json_document",
     "set_dir",
     "source_dir",
     "target_dir",
     "validate_owner_environment",
+    "validate_personal_target_separation",
     "validate_run_dir",
     "write_json_new",
 ]
