@@ -12,7 +12,7 @@
 | **已实现** | 契约与协议（`de/market_feed_contracts.py`）、6 个纯标准库适配器（TDX 本地 `.day`/`.lc5`、Baostock TCP 00.9.40、新浪 JSONP、腾讯快照/日线、深交所官方日历+Baostock 备源、QuantSonar 候选桩）、跨源对账与 PIT 复权计算（`reconciler.py`）、追加式 SQLite+LocalCAS 存储（`store.py`）、初始化/补齐/故障切换/断点恢复服务（`sync_service.py`）、D&E 只读端口导出（`de/application.py`）、研究层统一查询门面（`research/market_query.py`）、CLI 入口（`market_feed_cli.py` + `cli.py`） |
 | **已测试（离线自动化）** | 129 项专项、架构守卫与 T05 回归测试通过（`pytest` exit 0）；`ruff check src/ tests/`、`ruff format --check src/ tests/`、`mypy --strict src/ tests/`（283 文件）全部 exit 0；全仓离线回归 1,397 项通过（2 项既有失败为 GitHub Actions CI 环境变量 `RUNNER_TEMP` 与 `AUTHORIZED_WINDOWS_ROOT` 缺失，与本专项无关） |
 | **真实环境验证通过（隔离 TEST 存储）** | 已在隔离临时 TEST 目录复跑通过：① 本地 `D:\new_tdx\vipdoc` 只读导入 9,629 只标的清单 + 5 只跨所/跨类标的 + 北交所样例（`899050.BJ`），原文件 SHA-256 与 `mtime_ns` 未变；② 深交所官方日历（准确识别 `2026-10-01` 国庆休市）；③ 模拟多日未开机自动补齐 43 个缺失交易日（`2026-09-30..2026-12-04`）；④ 5 只标的（`002594.SZ` / `600519.SH` / `510300.SH` / `159915.SZ` / `000300.SH`）Baostock vs 新浪跨源对账全部 `COMPLETE` + `VERIFIED`（全量 0 硬冲突，160 条均为沪深 300 指数第 4 位小数圆整 `WARNING`）；⑤ Baostock 40 条真实复权因子落库；⑥ 幂等重跑 0 新增/0 修订；⑦ 腾讯 5 标的实时快照；⑧ Baostock/新浪 5 分钟线轻验（各 48 根）；⑨ T05 `DailyBar`/`TradingCalendar` 桥接；⑩ 真实 `system market-feed-query` / `market-feed-snapshot` CLI 子进程通过。完整回执见 [free-market-feed-live-verification.json](evidence/free-market-feed-live-verification.json) |
-| **待验收** | 独立只读复核 R2 结论（针对修复全部 R1 发现后的新候选提交）；用户对 PR 合并与日常试用的最终确认 |
+| **待验收** | 用户对 PR 推送/创建/合并及日常试用的最终确认（独立只读复核 R2 已通过） |
 | **未完成 / 明确不在首期范围** | 分钟级调度器与 5 分钟线完整性缺口检测（已预留契约、解析器与存储表）；QuantSonar 实网接入；正式 V1 T05 契约放宽至多标的真实数据及 PostgreSQL 0027 迁移；真实券商账户/自动化实盘交易；生产环境（PROD）部署（CLI 已显式拒绝 PROD） |
 
 ---
@@ -27,7 +27,7 @@
 | **D1：6 个纯标准库适配器与 64 项离线测试** | DeepSeek V4.1 Flash High（请求 `magpie / auto/deepseek-v4.1-flash[1m]`，`effort=high, thinking=true`；平台回报 `group/auto-deepseek-v4-1-flash`） | 隔离 worktree 提交 `23b9a94cfa2a8f9e4e858db47bb9207dba0b831f`，精确 7 文件，64 passed / mypy 0 / ruff 0 | 原样整合后，经真机 Baostock 实测修正 `query_adjust_factor` 列索引 10 与空串；后按 R1 修复 `TencentDailyAdapter` 禁止 `qfqday` 误标、Baostock 空返回抛 `EMPTY_DATA`、Sina `datalen` 计算、SZSE `jybz` 严格校验与网络异常包装 |
 | **D2：跨源对账器、冲突隔离与复权派生及测试** | DeepSeek V4.1 Flash High（请求 `magpie / auto/deepseek-v4.1-flash[1m]`，`effort=high, thinking=true`；平台回报 `group/auto-deepseek-v4-1-flash`） | 隔离 worktree 提交 `0175ce8beb43ad09c27e901d1f083f0984778666`，精确 2 文件，48 passed / mypy 0 / ruff 0 | 原样整合后，经真机沪深 300 实测增补仅对 `INDEX` 的 `0.001` 容差；后按 R1 增加 `as_of_date` PIT 复权锚定、除权日 `pre_close` 因子、拒绝重复复权输入、清理死配置 |
 | **R1：首轮独立只读审核** | Gemini 4 Neon（独立上下文 worktree，`antigravity / gemini-4-neon`，平台回报 `gemini-4-neon-high`） | 审核 `40a24a4..e374d66` 全部 23 文件；结论 `Standards=FAIL, Spec=FAIL` | 检出 5 项 P1、5 项 P2 与 5 组 P3，主调度全部接受并逐项关闭 |
-| **R2：独立只读复核** | 待本修复提交固定后在全新独立上下文发起 | 审核 `40a24a4..HEAD` 完整差异与 R1 关闭证据 | 完成后追加至第 5 节 |
+| **R2：独立只读复核** | Gemini 4 Neon（全新独立上下文 worktree，`antigravity / gemini-4-neon`，平台回报 `gemini-4-neon-high`） | 审核 `40a24a4..3073858` 全量差异与 R1 全部发现；结论 **`Standards=PASS, Spec=PASS_WITH_LIMITS`** | 全部 5 项 P1、5 项 P2 与 5 组 P3 均核验 `CLOSED`；0 项 P0/P1/P2，仅留 3 项非阻塞 P3 细项 |
 
 ---
 
@@ -60,4 +60,19 @@
 
 ## 5. 独立只读复核记录（R2）
 
-> 本节将在 R2 独立只读复核完成后补充最终结论。
+- **R2 审核对象**：`40a24a4..30738585df49a8ecd2c7f225d881a312ba6b60c3`（全新独立 worktree `t3-fd139ead-48a7dc97e8fde253`，分支 `t3/market-data-ingestion-r2-review`，起止 `git status` 均干净，零代码改动）。
+- **R2 独立只读核验结果**：
+  - `pytest`（全部市场接入测试 + `test_architecture.py` + 既有 T05 市场参考测试）：**133 passed**，exit 0；
+  - `ruff check --no-cache src/ tests/`：All checks passed，exit 0；
+  - `ruff format --no-cache --check src/ tests/`：284 files already formatted，exit 0；
+  - `mypy --no-incremental --strict src/ tests/`：Success: no issues found in 283 source files，exit 0；
+  - 冻结边界检查：`0001`–`0026` 迁移、`de/market_contracts.py`、`de/market/infrastructure.py`、`platform/recovery*`、`workflow/scheduler.py`、`pyproject.toml`、`uv.lock` 全部零修改。
+- **R1 关闭状态**：P1-1、P1-2、P1-3、P1-4、P1-5、P2-1、P2-2、P2-3、P2-4、P2-5 及全部 P3 组均核验为 **`CLOSED`**。
+- **R2 双轴结论**：
+  - **`Standards`：`PASS`**
+  - **`Spec`：`PASS_WITH_LIMITS`**
+  - **新增发现**：P0 = 无；P1 = 无；P2 = 无；仅 3 项非阻塞 P3 残留项：
+    1. `store.py:_conflict_digest` 仍保留 `raw_cas_keys`，跨不同查询窗口重复对账相同告警日（如指数小数圆整 WARNING）可能追加重复告警行；
+    2. `ResearchMarketReader.freshness_status(..., as_of=...)` 对 K 线与缺日已按 `as_of` 过滤，但 `query_conflicts` 尚未按 `as_of_detected_at` 截断计数；
+    3. `SinaDailyAdapter.fetch_5m_bars` 未将 Pydantic `ValidationError` 包装为 `AdapterFetchError("akshare_sina", "PARSE_ERROR", ...)`，且部分新增防守守卫（`to_t05_daily_bar_if_supported` 拒绝隔离条、TDX 符号链接/非有限数校验）可后续补充专项单测。
+- **PR 候选与远端状态**：候选分支 `feat/free-market-data-ingestion` 已在本地独立 worktree 固定就绪（本轮文档收尾仅修改本文件，未改动 R2 审定代码 `3073858`）；遵循项目 Git 流程，**未执行远端 `push`、未创建 PR、未合并、未清理 worktree**，待用户明确授权后一键推送并创建 PR。
