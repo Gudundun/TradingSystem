@@ -4837,6 +4837,42 @@ def _joint_inputs(
     return values
 
 
+def _joint_cas_object(root: Path, content: bytes) -> CASObject:
+    digest = hashlib.sha256(content).hexdigest()
+    key = f"sha256/{digest[:2]}/{digest}"
+    path = root / key
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(content)
+    return CASObject(key=key, sha256=digest, size=len(content))
+
+
+def _joint_sql_closure(objects: tuple[CASObject, ...]) -> dict[str, Any]:
+    document: dict[str, Any] = {
+        "references": [],
+        "nested_references": [],
+        "object_count": len(objects),
+        "referenced_count": 0,
+        "unreferenced_count": len(objects),
+        "unreferenced": [item.key for item in objects],
+        "cas_content": {
+            "objects": 0,
+            "typed_refs": 0,
+            "typed_objects": 0,
+            "content_sha256": canonical_digest({"skipped": True}),
+        },
+        "closure_mode": CLOSURE_MODE_LEARNING_V2,
+        "schema_revision": "0025_learning_review",
+        "coverage": {
+            "scope": "SQL_CAS_REFERENCES_ONLY",
+            "cas_origin_typed_chain": "NOT_COVERED",
+            "owner_origin_segment": "REQUIRED_SEPARATELY",
+            "complete_recovery_set": False,
+        },
+    }
+    document["closure_sha256"] = canonical_digest(document)
+    return document
+
+
 def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_after_hold(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -4872,6 +4908,11 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
 
     monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture)
     monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+
+    def unexpected_closure(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("legacy staged capture must not run a Learning v2 closure")
+
+    monkeypatch.setattr(recovery_module, "reference_closure", unexpected_closure)
     original_write = write_json_new
 
     def tracked_write(path: Path, value: Any) -> str:
@@ -4892,6 +4933,8 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
     assert result.database == database_capture
     assert result.cas is cas_marker
     assert result.staging_file_identity == staging_identity
+    assert result.closure is None
+    assert not (staging / "closure.json").exists()
     expected_fields = {
         "schema.json": "schema_sha256",
         "content.json": "content_sha256",
@@ -4938,6 +4981,455 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
     assert database_calls[0]["byte_limit"] == 2048
     assert cas_calls == [(gate.resource.cas, staging, 4096)]
     assert connection.lifecycle == []
+
+
+def test_closed_personal_v2_closure_uses_same_reader_and_binds_staged_cas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    source = _joint_cas_object(Path(gate.resource.cas.root), b"exact-staged-object")
+    sql_closure = _joint_sql_closure((source,))
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    closure_calls: list[tuple[Any, dict[str, CASObject], dict[str, Any]]] = []
+
+    def capture_database(connection: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        assert connection is reader
+        return _joint_database()
+
+    def capture_closure(connection: Any, inventory: Any, **kwargs: Any) -> dict[str, Any]:
+        events.append("closure")
+        assert connection is reader
+        assert connection.closed is False
+        assert connection.info.transaction_status == TransactionStatus.INTRANS
+        assert reader.closed is False
+        closure_calls.append((connection, dict(inventory), dict(kwargs)))
+        return sql_closure
+
+    original_cas = recovery_module.collect_locked_maintenance_cas
+
+    def capture_cas(identity: CASIdentity, set_path: str | Path, *, byte_limit: int) -> Any:
+        events.append("cas")
+        return original_cas(identity, set_path, byte_limit=byte_limit)
+
+    original_write = write_json_new
+
+    def tracked_write(path: Path, value: Any) -> str:
+        events.append(f"write:{path.name}")
+        return original_write(path, value)
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
+    monkeypatch.setattr(recovery_module, "reference_closure", capture_closure)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+    monkeypatch.setattr(recovery_module, "write_json_new", tracked_write)
+
+    result = _capture_closed_personal_source(
+        cast(Any, object()),
+        cast(Any, object()),
+        "a" * 64,
+        gate,
+        _joint_reader(reader, events),
+        **_joint_inputs(
+            gate,
+            staging,
+            staging_identity,
+            closure_mode=CLOSURE_MODE_LEARNING_V2,
+        ),
+    )
+
+    assert closure_calls == [
+        (reader, {source.key: source}, {"closure_mode": CLOSURE_MODE_LEARNING_V2})
+    ]
+    assert result.closure is not None
+    assert result.closure.sql_sha256 == sql_closure["closure_sha256"]
+    document = result.closure.document
+    binding = document["staged_cas_binding"]
+    assert document["sql_closure_sha256"] == sql_closure["closure_sha256"]
+    assert binding["source"] == {
+        "file_identity": gate.resource.cas.file_identity,
+        "object_count": 1,
+        "total_bytes": source.size,
+        "inventory_sha256": result.cas.inventory_sha256,
+    }
+    assert binding["staged"] == {
+        "file_identity": result.cas.target_file_identity,
+        "object_count": 1,
+        "total_bytes": source.size,
+        "inventory_sha256": result.cas.inventory_sha256,
+    }
+    assert result.cas.objects == (source,)
+    assert result.cas.total_bytes == source.size
+    assert binding["coverage"] == {
+        "scope": "SQL_CAS_REFERENCES_ONLY",
+        "owner_originals": "REQUIRED_SEPARATELY",
+        "owner_originals_overwritten": False,
+        "authority_directory": "REQUIRED_SEPARATELY",
+        "complete_recovery_set": False,
+        "completion_marker": False,
+        "prior_real_collections": "NOT_MODIFIED",
+    }
+    assert document["closure_sha256"] == canonical_digest(
+        {key: value for key, value in document.items() if key != "closure_sha256"}
+    )
+    closure_raw = (staging / "closure.json").read_bytes()
+    assert closure_raw == canonical_bytes(document) + b"\n"
+    assert result.closure.sha256 == hashlib.sha256(closure_raw).hexdigest()
+    assert events == [
+        "hold-open",
+        "reader-open",
+        "cluster",
+        "database",
+        "closure",
+        "reader-close",
+        "cas",
+        "write:closure.json",
+        "write:schema.json",
+        "write:content.json",
+        "write:sequences.json",
+        "write:permissions.json",
+        "write:coordination.json",
+        "hold-close",
+    ]
+    assert reader.closed is True
+    assert reader.lifecycle == []
+    assert not (staging / "manifest.json").exists()
+    assert not (staging / "completion.json").exists()
+
+
+@pytest.mark.parametrize("change_at", ["archive", "closure"])
+def test_closed_personal_v2_rejects_snapshot_transaction_change(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, change_at: str
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+
+    def capture_archive(
+        connection: _PersonalSourceConnection, **kwargs: Any
+    ) -> _PersonalSourceCapture:
+        if change_at == "archive":
+            connection.virtual_transaction = "3/28"
+        return _joint_database()
+
+    def check_closure(
+        connection: _PersonalSourceConnection, *args: Any, **kwargs: Any
+    ) -> dict[str, Any]:
+        assert change_at == "closure"
+        connection.virtual_transaction = "3/28"
+        return _joint_sql_closure(())
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_archive)
+    monkeypatch.setattr(recovery_module, "reference_closure", check_closure)
+    with pytest.raises(IntegrityFailure, match="transaction changed (before|during) SQL closure"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(reader, events),
+            **_joint_inputs(gate, staging, staging_identity, closure_mode=CLOSURE_MODE_LEARNING_V2),
+        )
+    assert reader.closed
+    assert not (staging / "cas").exists()
+    assert not (staging / "closure.json").exists()
+
+
+def test_closed_personal_v2_closure_rejects_missing_cas_reference(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    _joint_cas_object(Path(gate.resource.cas.root), b"staged-object")
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+
+    def capture_database(connection: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        return _joint_database()
+
+    def missing_reference(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        events.append("closure")
+        raise IntegrityFailure("registered CAS reference is missing")
+
+    def unexpected_capture(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("missing SQL CAS references must stop before the CAS copy")
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
+    monkeypatch.setattr(recovery_module, "reference_closure", missing_reference)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", unexpected_capture)
+
+    with pytest.raises(IntegrityFailure, match="registered CAS reference is missing"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(reader, events),
+            **_joint_inputs(
+                gate,
+                staging,
+                staging_identity,
+                closure_mode=CLOSURE_MODE_LEARNING_V2,
+            ),
+        )
+
+    assert events == [
+        "hold-open",
+        "reader-open",
+        "cluster",
+        "database",
+        "closure",
+        "reader-close",
+        "hold-close",
+    ]
+    assert not (staging / "cas").exists()
+    assert not (staging / "closure.json").exists()
+
+
+def test_closed_personal_v2_closure_rejects_cas_budget_before_closure_and_copy(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    content = b"cas-budget-object"
+    _joint_cas_object(Path(gate.resource.cas.root), content)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+
+    def capture_database(connection: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        return _joint_database()
+
+    def unexpected_closure(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        raise AssertionError("the CAS budget must be checked before the SQL closure")
+
+    def unexpected_capture(*args: Any, **kwargs: Any) -> Any:
+        raise AssertionError("the CAS budget must be checked before the CAS copy")
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
+    monkeypatch.setattr(recovery_module, "reference_closure", unexpected_closure)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", unexpected_capture)
+
+    with pytest.raises(ContractError, match="exceeds the caller byte limit"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(reader, events),
+            **_joint_inputs(
+                gate,
+                staging,
+                staging_identity,
+                cas_byte_limit=len(content) - 1,
+                closure_mode=CLOSURE_MODE_LEARNING_V2,
+            ),
+        )
+
+    assert events == [
+        "hold-open",
+        "reader-open",
+        "cluster",
+        "database",
+        "reader-close",
+        "hold-close",
+    ]
+    assert not (staging / "cas").exists()
+    assert not (staging / "closure.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("drift", "message"),
+    [
+        ("missing", "staged CAS objects differ from the source observation"),
+        ("objects", "staged CAS objects differ from the source observation"),
+        ("total", "staged CAS total size differs from the source observation"),
+        ("digest", "staged CAS inventory digest differs from the source observation"),
+    ],
+)
+def test_closed_personal_v2_closure_rejects_staged_cas_metric_drift(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    drift: str,
+    message: str,
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    source = _joint_cas_object(Path(gate.resource.cas.root), b"source-object")
+    other = CASObject(key=f"sha256/ff/{'f' * 64}", sha256="f" * 64, size=1)
+    sql_closure = _joint_sql_closure((source,))
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+
+    def capture_database(connection: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        return _joint_database()
+
+    def capture_closure(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        events.append("closure")
+        return sql_closure
+
+    def capture_cas(
+        identity: CASIdentity, set_path: str | Path, *, byte_limit: int
+    ) -> MaintenanceCASCollection:
+        events.append("cas")
+        objects: tuple[CASObject, ...] = (source,)
+        total = source.size
+        inventory = canonical_digest([item.model_dump(mode="json") for item in objects])
+        if drift == "missing":
+            objects = ()
+            total = 0
+            inventory = canonical_digest([])
+        elif drift == "objects":
+            objects = (other,)
+            total = other.size
+            inventory = canonical_digest([item.model_dump(mode="json") for item in objects])
+        elif drift == "total":
+            total += 1
+        else:
+            inventory = "f" * 64
+        return MaintenanceCASCollection(
+            identity=identity,
+            set_path=Path(set_path),
+            cas_path=Path(set_path) / "cas",
+            objects=objects,
+            total_bytes=total,
+            inventory_sha256=inventory,
+            source_file_identity=identity.file_identity,
+            target_file_identity="1:2",
+        )
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
+    monkeypatch.setattr(recovery_module, "reference_closure", capture_closure)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+
+    with pytest.raises(IntegrityFailure, match=message):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(reader, events),
+            **_joint_inputs(
+                gate,
+                staging,
+                staging_identity,
+                closure_mode=CLOSURE_MODE_LEARNING_V2,
+            ),
+        )
+
+    assert events == [
+        "hold-open",
+        "reader-open",
+        "cluster",
+        "database",
+        "closure",
+        "reader-close",
+        "cas",
+        "hold-close",
+    ]
+    assert not (staging / "closure.json").exists()
+    assert not (staging / "schema.json").exists()
+
+
+def test_closed_personal_v2_closure_does_not_return_when_hold_exit_recheck_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    source = _joint_cas_object(Path(gate.resource.cas.root), b"retained-after-exit-failure")
+    sql_closure = _joint_sql_closure((source,))
+    events: list[str] = []
+    _patch_joint_hold(
+        monkeypatch,
+        events,
+        exit_error=RuntimeError("final gate and drain recheck failed"),
+    )
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+
+    def capture_database(connection: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        return _joint_database()
+
+    def capture_closure(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        events.append("closure")
+        return sql_closure
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
+    monkeypatch.setattr(recovery_module, "reference_closure", capture_closure)
+    returned: list[_ClosedPersonalSourceCapture] = []
+
+    with pytest.raises(RuntimeError, match="final gate and drain recheck failed"):
+        returned.append(
+            _capture_closed_personal_source(
+                cast(Any, object()),
+                cast(Any, object()),
+                "a" * 64,
+                gate,
+                _joint_reader(reader, events),
+                **_joint_inputs(
+                    gate,
+                    staging,
+                    staging_identity,
+                    closure_mode=CLOSURE_MODE_LEARNING_V2,
+                ),
+            )
+        )
+
+    assert returned == []
+    assert (staging / "cas").is_dir()
+    assert (staging / "closure.json").is_file()
+    assert (staging / "coordination.json").is_file()
+    assert not (staging / "manifest.json").exists()
+    assert not (staging / "completion.json").exists()
 
 
 @pytest.mark.parametrize(

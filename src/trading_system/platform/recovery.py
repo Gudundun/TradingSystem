@@ -3406,6 +3406,7 @@ class _ClosedPersonalSourceCapture:
     inventories: _PersonalInventoryArtifacts
     coordination: _PersonalCoordinationArtifact
     staging_file_identity: str
+    closure: _PersonalClosureArtifact | None = None
 
 
 @dataclass(frozen=True)
@@ -3414,6 +3415,15 @@ class _PersonalCoordinationArtifact:
 
     sha256: str
     evidence: PersonalCoordinationEvidence
+
+
+@dataclass(frozen=True)
+class _PersonalClosureArtifact:
+    """The fixed closure member, its SQL-only digest and its staged CAS binding."""
+
+    sha256: str
+    document: dict[str, Any]
+    sql_sha256: str
 
 
 def _verify_joint_staging(staging: str | Path, expected_file_identity: str) -> Path:
@@ -3462,6 +3472,12 @@ def _reject_existing_personal_coordination_target(staging: Path) -> None:
         raise ContractError(
             f"personal coordination target {PERSONAL_COORDINATION_MEMBER} already exists"
         )
+
+
+def _reject_existing_personal_closure_target(staging: Path) -> None:
+    target = staging / "closure.json"
+    if target.exists() or target.is_symlink() or target.is_junction():
+        raise ContractError("personal closure target closure.json already exists")
 
 
 def _reject_existing_personal_targets(staging: Path) -> None:
@@ -3611,6 +3627,137 @@ def _write_personal_coordination(
     return _PersonalCoordinationArtifact(sha256=digest, evidence=readback)
 
 
+def _observe_maintenance_cas_for_closure(
+    identity: CASIdentity,
+    *,
+    byte_limit: int,
+) -> tuple[str, tuple[CASObject, ...], int, str]:
+    """Observe the exact source CAS that the SQL closure will bind.
+
+    This runs while the CLOSED maintenance lock and the pg_dump reader
+    transaction are both still active. The returned tuple is the observation
+    that the post-copy binding must match exactly.
+    """
+    try:
+        source = verify_maintenance_cas(identity).root
+    except ValueError as exc:
+        raise IntegrityFailure("maintenance CAS source identity does not match") from exc
+    source_identity = identity.file_identity
+    _verify_directory_identity(source, source_identity, "maintenance CAS source")
+    objects, total = _cas_inventory(source, strict=True)
+    if total > byte_limit:
+        raise ContractError("maintenance CAS collection exceeds the caller byte limit")
+    inventory_sha256 = _cas_inventory_digest(objects)
+    _verify_directory_identity(source, source_identity, "maintenance CAS source")
+    return source_identity, tuple(objects), total, inventory_sha256
+
+
+def _bind_learning_closure_to_staged_cas(
+    closure: Mapping[str, Any],
+    *,
+    expected_identity: CASIdentity,
+    expected_revision: str,
+    source_file_identity: str,
+    source_objects: Sequence[CASObject],
+    source_total: int,
+    source_inventory_sha256: str,
+    staged: MaintenanceCASCollection,
+) -> tuple[dict[str, Any], str]:
+    """Bind one same-transaction SQL closure to the exact copied CAS inventory."""
+    if closure.get("closure_mode") != CLOSURE_MODE_LEARNING_V2:
+        raise IntegrityFailure("SQL closure is not in the Learning v2 mode")
+    if closure.get("schema_revision") != expected_revision:
+        raise IntegrityFailure("SQL closure schema revision does not match the source")
+    if closure.get("object_count") != len(source_objects):
+        raise IntegrityFailure("SQL closure object count does not match the source inventory")
+    referenced = closure.get("referenced_count")
+    unreferenced = closure.get("unreferenced_count")
+    if (
+        isinstance(referenced, bool)
+        or not isinstance(referenced, int)
+        or isinstance(unreferenced, bool)
+        or not isinstance(unreferenced, int)
+        or referenced + unreferenced != len(source_objects)
+    ):
+        raise IntegrityFailure("SQL closure reference counts do not match the source inventory")
+    sql_sha256 = closure.get("closure_sha256")
+    if not isinstance(sql_sha256, str) or re.fullmatch(r"[0-9a-f]{64}", sql_sha256) is None:
+        raise IntegrityFailure("SQL closure digest is invalid")
+
+    if staged.identity != expected_identity:
+        raise IntegrityFailure("staged CAS identity differs from the CLOSED resource")
+    if staged.source_file_identity != source_file_identity:
+        raise IntegrityFailure("staged CAS source identity differs from the observation")
+    if tuple(staged.objects) != tuple(source_objects):
+        raise IntegrityFailure("staged CAS objects differ from the source observation")
+    if staged.total_bytes != source_total:
+        raise IntegrityFailure("staged CAS total size differs from the source observation")
+    if staged.inventory_sha256 != source_inventory_sha256:
+        raise IntegrityFailure("staged CAS inventory digest differs from the source observation")
+
+    document = dict(closure)
+    document.pop("closure_sha256", None)
+    document["sql_closure_sha256"] = sql_sha256
+    document["staged_cas_binding"] = {
+        "binding_version": "t18p.staged-cas-closure@1",
+        "closure_mode": CLOSURE_MODE_LEARNING_V2,
+        "schema_revision": expected_revision,
+        "source": {
+            "file_identity": source_file_identity,
+            "object_count": len(source_objects),
+            "total_bytes": source_total,
+            "inventory_sha256": source_inventory_sha256,
+        },
+        "staged": {
+            "file_identity": staged.target_file_identity,
+            "object_count": len(staged.objects),
+            "total_bytes": staged.total_bytes,
+            "inventory_sha256": staged.inventory_sha256,
+        },
+        "coverage": {
+            "scope": "SQL_CAS_REFERENCES_ONLY",
+            "owner_originals": "REQUIRED_SEPARATELY",
+            "owner_originals_overwritten": False,
+            "authority_directory": "REQUIRED_SEPARATELY",
+            "complete_recovery_set": False,
+            "completion_marker": False,
+            "prior_real_collections": "NOT_MODIFIED",
+        },
+    }
+    document["closure_sha256"] = canonical_digest(document)
+    return document, sql_sha256
+
+
+def _write_personal_closure(
+    staging: Path,
+    staging_file_identity: str,
+    document: Mapping[str, Any],
+    *,
+    sql_sha256: str,
+) -> _PersonalClosureArtifact:
+    """Write and byte-readback the fixed closure member without publishing a set."""
+    _verify_joint_staging(staging, staging_file_identity)
+    _reject_existing_personal_closure_target(staging)
+    digest = write_json_new(staging / "closure.json", document)
+    _verify_joint_staging(staging, staging_file_identity)
+    member = _personal_member_file(staging, "closure.json")
+    expected = canonical_bytes(document) + b"\n"
+    try:
+        with member.open("rb") as stream:
+            raw = stream.read(len(expected) + 1)
+    except OSError as exc:
+        raise IntegrityFailure("personal closure readback failed") from exc
+    if raw != expected:
+        raise IntegrityFailure("personal closure is not canonical")
+    if hashlib.sha256(raw).hexdigest() != digest:
+        raise IntegrityFailure("personal closure digest changed")
+    return _PersonalClosureArtifact(
+        sha256=digest,
+        document=dict(document),
+        sql_sha256=sql_sha256,
+    )
+
+
 def _require_joint_source_isolation(staging: Path, resource: ResourceIdentity) -> None:
     for candidate in (resource.cluster.data_directory, resource.cas.root):
         source = ensure_no_symlink(Path(candidate), "joint collection source root")
@@ -3670,6 +3817,7 @@ def _capture_closed_personal_source(
     private_key_file: str | os.PathLike[str],
     timeout: float,
     base_environment: Mapping[str, str] | None = None,
+    closure_mode: str = CLOSURE_MODE_LEGACY,
 ) -> _ClosedPersonalSourceCapture:
     """Collect one database archive, inventories and CAS below one CLOSED source.
 
@@ -3681,20 +3829,29 @@ def _capture_closed_personal_source(
 
     The reader's physical cluster identity is checked through the existing
     maintenance identity function before any inventory or archive work.  The
-    database capture then reuses that reader transaction.  The reader is closed
-    before the exact CAS copy is taken while the original maintenance locks
-    remain held.  The admitted staging root must retain one physical identity
-    before database capture, between database and CAS capture, and after CAS
-    capture.
+    database capture then reuses that reader transaction.
+
+    With the explicit Learning v2 closure mode, the source CAS inventory is
+    observed and ``reference_closure(... closure_mode=...)`` runs on that same
+    active REPEATABLE READ, READ ONLY reader transaction before it closes.  The
+    post-copy binding then requires the exact observed objects, count, total
+    bytes and inventory digest, and writes the fixed SQL-only ``closure.json``
+    member.  With the default legacy mode no closure is read or written.
+
+    The reader is closed before the exact CAS copy is taken while the original
+    maintenance locks remain held.  The admitted staging root must retain one
+    physical identity before database capture, between database and CAS
+    capture, and after CAS capture.
 
     After CAS capture, still below the same CLOSED boundary, the four fixed
     inventory documents are written once each into the admitted staging root
     and read back as canonical bytes. The result carries their raw-byte SHA-256
     digests. The result is returned only after the CLOSED holder's exit recheck
     of the real gate, original transaction and drained database/process state
-    succeeds. This function writes no manifest, completion marker, release or
-    closure. Failure deliberately leaves staged residue for explicit
-    reconciliation.
+    succeeds. This function writes no manifest, completion marker or release;
+    the Learning v2 closure member is SQL-only evidence and does not claim
+    Owner origin, Authority, a complete RecoverySet or completion. Failure
+    deliberately leaves staged residue for explicit reconciliation.
     """
     if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
         raise ContractError("joint collection requires an admitted CLOSED snapshot")
@@ -3727,9 +3884,13 @@ def _capture_closed_personal_source(
         or cas_byte_limit < 0
     ):
         raise ContractError("joint CAS byte limit is invalid")
+    if closure_mode not in (CLOSURE_MODE_LEGACY, CLOSURE_MODE_LEARNING_V2):
+        raise ContractError(f"unknown closure mode: {closure_mode!r}")
 
     staging_path = _verify_joint_staging(staging, staging_file_identity)
     _reject_existing_personal_targets(staging_path)
+    if closure_mode == CLOSURE_MODE_LEARNING_V2:
+        _reject_existing_personal_closure_target(staging_path)
     capture: _ClosedPersonalSourceCapture | None = None
     with hold_closed_collection_snapshot(engine, files, digest, expected) as c:
         c.execute(text("SET LOCAL TIME ZONE 'UTC'"))
@@ -3740,16 +3901,23 @@ def _capture_closed_personal_source(
         _verify_joint_staging(staging_path, staging_file_identity)
         _require_joint_source_isolation(staging_path, resource)
         _reject_existing_personal_targets(staging_path)
+        if closure_mode == CLOSURE_MODE_LEARNING_V2:
+            _reject_existing_personal_closure_target(staging_path)
         started_at = _operator_utc_timestamp(c, "start")
         if started_at < closed_at:
             raise IntegrityFailure("coordination collection starts before the source closed")
         database = None
+        closure_observation: tuple[str, tuple[CASObject, ...], int, str, dict[str, Any]] | None = (
+            None
+        )
         with source_reader() as reader:
-            _capture_transaction_identity(reader)
+            transaction_identity = _capture_transaction_identity(reader)
             _verify_personal_source_identity(reader, reader_role, resource.database.oid)
             _verify_personal_source_cluster(reader, resource.cluster)
             _verify_joint_staging(staging_path, staging_file_identity)
             _reject_existing_personal_targets(staging_path)
+            if closure_mode == CLOSURE_MODE_LEARNING_V2:
+                _reject_existing_personal_closure_target(staging_path)
             database = _capture_personal_source_database(
                 reader,
                 expected_role=reader_role,
@@ -3765,6 +3933,29 @@ def _capture_closed_personal_source(
                 timeout=timeout,
                 base_environment=base_environment,
             )
+            if closure_mode == CLOSURE_MODE_LEARNING_V2:
+                source_identity, source_objects, source_total, source_inventory = (
+                    _observe_maintenance_cas_for_closure(
+                        resource.cas,
+                        byte_limit=cas_byte_limit,
+                    )
+                )
+                if _capture_transaction_identity(reader) != transaction_identity:
+                    raise IntegrityFailure("personal source transaction changed before SQL closure")
+                sql_closure = reference_closure(
+                    reader,
+                    {item.key: item for item in source_objects},
+                    closure_mode=CLOSURE_MODE_LEARNING_V2,
+                )
+                if _capture_transaction_identity(reader) != transaction_identity:
+                    raise IntegrityFailure("personal source transaction changed during SQL closure")
+                closure_observation = (
+                    source_identity,
+                    source_objects,
+                    source_total,
+                    source_inventory,
+                    sql_closure,
+                )
         if not reader.closed or database is None:
             raise IntegrityFailure("joint collection reader did not complete and close")
         _verify_joint_staging(staging_path, staging_file_identity)
@@ -3774,6 +3965,34 @@ def _capture_closed_personal_source(
             byte_limit=cas_byte_limit,
         )
         _verify_joint_staging(staging_path, staging_file_identity)
+        closure: _PersonalClosureArtifact | None = None
+        if closure_mode == CLOSURE_MODE_LEARNING_V2:
+            if closure_observation is None:
+                raise IntegrityFailure("Learning v2 closure observation did not complete")
+            (
+                source_identity,
+                source_objects,
+                source_total,
+                source_inventory,
+                sql_closure,
+            ) = closure_observation
+            closure_document, sql_sha256 = _bind_learning_closure_to_staged_cas(
+                sql_closure,
+                expected_identity=resource.cas,
+                expected_revision=expected_revision,
+                source_file_identity=source_identity,
+                source_objects=source_objects,
+                source_total=source_total,
+                source_inventory_sha256=source_inventory,
+                staged=cas,
+            )
+            closure = _write_personal_closure(
+                staging_path,
+                staging_file_identity,
+                closure_document,
+                sql_sha256=sql_sha256,
+            )
+            _verify_joint_staging(staging_path, staging_file_identity)
         inventories = _write_personal_source_inventories(
             staging_path,
             staging_file_identity,
@@ -3796,6 +4015,7 @@ def _capture_closed_personal_source(
             inventories=inventories,
             coordination=coordination,
             staging_file_identity=staging_file_identity,
+            closure=closure,
         )
     if capture is None:
         raise IntegrityFailure("closed personal source capture did not complete")
