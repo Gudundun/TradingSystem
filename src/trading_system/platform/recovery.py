@@ -73,6 +73,7 @@ from trading_system.platform.recovery_contracts import (
     LEARNING_NESTED_CAS_KEYS,
     LOGICAL_REF_FAMILIES,
     LOGICAL_REF_PREFIXES,
+    MAX_DOCUMENT_BYTES,
     MAX_ROUND_BYTES,
     NESTED_CAS_KEYS,
     PERSONAL_COORDINATION_MEMBER,
@@ -1725,7 +1726,33 @@ def _raise_cas_walk_error(error: OSError) -> None:
     raise IntegrityFailure("CAS directory enumeration failed") from error
 
 
-def _cas_inventory(root: Path, *, strict: bool = False) -> tuple[list[CASObject], int]:
+def _hash_bounded_cas_member(path: Path, expected_size: int) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        opened = os.fstat(stream.fileno())
+        if not stat.S_ISREG(opened.st_mode) or opened.st_size != expected_size:
+            raise IntegrityFailure("CAS object changed before inventory hashing")
+        remaining = expected_size
+        while remaining:
+            chunk = stream.read(min(remaining, 1024 * 1024))
+            if not chunk:
+                raise IntegrityFailure("CAS object shrank during inventory hashing")
+            digest.update(chunk)
+            remaining -= len(chunk)
+        observed = path.lstat()
+        if (
+            not stat.S_ISREG(observed.st_mode)
+            or getattr(observed, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or not os.path.samestat(opened, observed)
+            or (opened.st_size, opened.st_mtime_ns) != (observed.st_size, observed.st_mtime_ns)
+        ):
+            raise IntegrityFailure("CAS object changed during inventory hashing")
+    return digest.hexdigest()
+
+
+def _cas_inventory(
+    root: Path, *, strict: bool = False, byte_limit: int | None = None
+) -> tuple[list[CASObject], int]:
     if not root.exists():
         if strict:
             raise IntegrityFailure("CAS directory is missing")
@@ -1748,8 +1775,14 @@ def _cas_inventory(root: Path, *, strict: bool = False) -> tuple[list[CASObject]
                 raise IntegrityFailure("CAS contains an unknown object path")
             if strict and not is_regular_file(candidate):
                 raise IntegrityFailure("CAS object must be a regular file")
-            digest = file_sha256(candidate)
-            size = candidate.stat().st_size
+            if byte_limit is None:
+                digest = file_sha256(candidate)
+                size = candidate.stat().st_size
+            else:
+                size = candidate.stat().st_size
+                if total + size > byte_limit:
+                    raise ContractError("maintenance CAS collection exceeds the caller byte limit")
+                digest = _hash_bounded_cas_member(candidate, size)
             if relative.rsplit("/", 1)[-1] != digest:
                 raise IntegrityFailure("CAS object digest mismatch")
             objects.append(CASObject(key=relative, sha256=digest, size=size))
@@ -1818,8 +1851,11 @@ def _copy_cas(
                 },
             )
             exit_fn(17)
-    copied, total = _cas_inventory(destination)
-    if copied != list(objects) or total != sum(item.size for item in objects):
+    expected_total = sum(item.size for item in objects)
+    copied, total = _cas_inventory(
+        destination, byte_limit=expected_total if bound_member_size else None
+    )
+    if copied != list(objects) or total != expected_total:
         raise IntegrityFailure("CAS copy inventory mismatch")
     return _cas_inventory_digest(copied)
 
@@ -1904,9 +1940,7 @@ def collect_locked_maintenance_cas(
     if target.exists() or target.is_symlink() or target.is_junction():
         raise ContractError("maintenance CAS staging target already exists")
 
-    objects, total = _cas_inventory(source, strict=True)
-    if total > byte_limit:
-        raise ContractError("maintenance CAS collection exceeds the caller byte limit")
+    objects, total = _cas_inventory(source, strict=True, byte_limit=byte_limit)
     inventory_sha256 = _cas_inventory_digest(objects)
 
     _verify_directory_identity(source, source_identity, "maintenance CAS source")
@@ -1928,11 +1962,11 @@ def collect_locked_maintenance_cas(
         verify_maintenance_cas(identity)
     except ValueError as exc:
         raise IntegrityFailure("maintenance CAS source identity changed during collection") from exc
-    current_objects, current_total = _cas_inventory(source, strict=True)
+    current_objects, current_total = _cas_inventory(source, strict=True, byte_limit=byte_limit)
     if current_objects != objects or current_total != total:
         raise IntegrityFailure("maintenance CAS source changed during collection")
 
-    copied, copied_total = _cas_inventory(target, strict=True)
+    copied, copied_total = _cas_inventory(target, strict=True, byte_limit=byte_limit)
     if copied != objects:
         raise IntegrityFailure("maintenance CAS target inventory mismatch")
     if copied_total != total:
@@ -3644,9 +3678,7 @@ def _observe_maintenance_cas_for_closure(
         raise IntegrityFailure("maintenance CAS source identity does not match") from exc
     source_identity = identity.file_identity
     _verify_directory_identity(source, source_identity, "maintenance CAS source")
-    objects, total = _cas_inventory(source, strict=True)
-    if total > byte_limit:
-        raise ContractError("maintenance CAS collection exceeds the caller byte limit")
+    objects, total = _cas_inventory(source, strict=True, byte_limit=byte_limit)
     inventory_sha256 = _cas_inventory_digest(objects)
     _verify_directory_identity(source, source_identity, "maintenance CAS source")
     return source_identity, tuple(objects), total, inventory_sha256
@@ -3738,10 +3770,12 @@ def _write_personal_closure(
     """Write and byte-readback the fixed closure member without publishing a set."""
     _verify_joint_staging(staging, staging_file_identity)
     _reject_existing_personal_closure_target(staging)
+    expected = canonical_bytes(document) + b"\n"
+    if len(expected) > MAX_DOCUMENT_BYTES:
+        raise ContractError("personal closure exceeds the document byte limit")
     digest = write_json_new(staging / "closure.json", document)
     _verify_joint_staging(staging, staging_file_identity)
     member = _personal_member_file(staging, "closure.json")
-    expected = canonical_bytes(document) + b"\n"
     try:
         with member.open("rb") as stream:
             raw = stream.read(len(expected) + 1)
@@ -4009,6 +4043,16 @@ def _capture_closed_personal_source(
             ended_at=ended_at,
         )
         _verify_joint_staging(staging_path, staging_file_identity)
+        if closure is not None:
+            target = staging_path / "cas"
+            _verify_directory_identity(target, cas.target_file_identity, "maintenance CAS target")
+            final_objects, final_total = _cas_inventory(
+                target, strict=True, byte_limit=cas_byte_limit
+            )
+            if tuple(final_objects) != cas.objects or final_total != cas.total_bytes:
+                raise IntegrityFailure("staged CAS changed before the end of collection")
+            _verify_directory_identity(target, cas.target_file_identity, "maintenance CAS target")
+            _verify_joint_staging(staging_path, staging_file_identity)
         capture = _ClosedPersonalSourceCapture(
             database=database,
             cas=cas,

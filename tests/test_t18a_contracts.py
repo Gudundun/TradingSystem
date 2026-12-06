@@ -378,8 +378,10 @@ def test_locked_maintenance_cas_rechecks_staging_before_first_write(
     elsewhere.mkdir()
     original = recovery_module._cas_inventory
 
-    def inventory_then_replace(root: Path, *, strict: bool) -> tuple[list[CASObject], int]:
-        objects = original(root, strict=strict)
+    def inventory_then_replace(
+        root: Path, *, strict: bool, byte_limit: int | None = None
+    ) -> tuple[list[CASObject], int]:
+        objects = original(root, strict=strict, byte_limit=byte_limit)
         staging.rename(tmp_path / "original-set")
         _make_directory_link(elsewhere, staging)
         return objects
@@ -5242,6 +5244,7 @@ def test_closed_personal_v2_closure_rejects_cas_budget_before_closure_and_copy(
     monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
     monkeypatch.setattr(recovery_module, "reference_closure", unexpected_closure)
     monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", unexpected_capture)
+    monkeypatch.setattr(recovery_module, "_hash_bounded_cas_member", unexpected_capture)
 
     with pytest.raises(ContractError, match="exceeds the caller byte limit"):
         _capture_closed_personal_source(
@@ -5371,6 +5374,66 @@ def test_closed_personal_v2_closure_rejects_staged_cas_metric_drift(
     ]
     assert not (staging / "closure.json").exists()
     assert not (staging / "schema.json").exists()
+
+
+@pytest.mark.parametrize("late_change", ["directory", "object"])
+def test_closed_personal_v2_rechecks_cas_after_writing_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, late_change: str
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    item = _joint_cas_object(Path(gate.resource.cas.root), b"cas contents")
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+
+    def write_then_change(path: Path, value: Any) -> str:
+        digest = write_json_new(path, value)
+        if path.name == "coordination.json":
+            cas_path = staging / "cas"
+            if late_change == "directory":
+                cas_path.rename(staging / "original-cas")
+                cas_path.mkdir()
+            else:
+                object_path = cas_path / item.key
+                object_path.chmod(0o600)
+                object_path.unlink()
+        return digest
+
+    monkeypatch.setattr(
+        recovery_module, "_capture_personal_source_database", lambda *a, **k: _joint_database()
+    )
+    monkeypatch.setattr(
+        recovery_module, "reference_closure", lambda *a, **k: _joint_sql_closure((item,))
+    )
+    monkeypatch.setattr(recovery_module, "write_json_new", write_then_change)
+
+    with pytest.raises(IntegrityFailure, match="identity changed|staged CAS changed"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(reader, events),
+            **_joint_inputs(gate, staging, staging_identity, closure_mode=CLOSURE_MODE_LEARNING_V2),
+        )
+    assert events[-1] == "hold-close"
+    assert not (staging / "completion.json").exists()
+
+
+def test_personal_sql_closure_rejects_overlarge_document_before_writing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging, identity = _joint_staging(tmp_path)
+    monkeypatch.setattr(recovery_module, "MAX_DOCUMENT_BYTES", 1)
+    with pytest.raises(ContractError, match="closure exceeds the document byte limit"):
+        recovery_module._write_personal_closure(staging, identity, {}, sql_sha256="a" * 64)
+    assert not (staging / "closure.json").exists()
 
 
 def test_closed_personal_v2_closure_does_not_return_when_hold_exit_recheck_fails(
