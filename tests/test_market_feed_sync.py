@@ -338,3 +338,37 @@ def test_provider_fallback_conflict_isolation_and_checkpoint_resume(tmp_path: Pa
     assert r2.resumed_from_checkpoint is True
     assert r2.symbols_failed == {}
     assert [c[0] for c in bs.calls] == ["510300.SH"]
+
+    # P2-3: both attempt receipts for resume-run-1 were persisted in append-only sync_runs.
+    import sqlite3
+
+    with sqlite3.connect(store.db_path) as conn:
+        run_count = conn.execute(
+            "SELECT COUNT(*) FROM market_feed_sync_runs WHERE run_id='resume-run-1'"
+        ).fetchone()[0]
+    assert run_count == 2
+
+
+def test_p1_5_empty_primary_bars_triggers_fallback_to_sina(tmp_path: Path) -> None:
+    store = MarketFeedStore(tmp_path / "mf" / "feed.sqlite", LocalCAS(tmp_path / "objects"))
+    cal = _FakeCalendarAdapter(set())
+    bs_empty = _FakeDailyAdapter("baostock", {})
+    sina = _FakeDailyAdapter(
+        "akshare_sina",
+        {
+            "899050.BJ": [
+                _mk_bar("899050.BJ", date(2026, 12, 4), "1000.00", "akshare_sina", amount=None)
+            ]
+        },
+    )
+    svc = MarketFeedSyncService(
+        store,
+        calendar_adapter=cal,
+        online_adapters=(bs_empty, sina),
+        cross_check_adapter=sina,
+        clock=lambda: NOW,
+    )
+    report = svc.sync_symbols(["899050.BJ"], date(2026, 12, 4), date(2026, 12, 4))
+    assert report.symbols_succeeded == ("899050.BJ",)
+    assert any("fallback_to=akshare_sina" in ev for ev in report.fallback_events)
+    assert len(store.query_daily_bars("899050.BJ", date(2026, 12, 4), date(2026, 12, 4))) == 1

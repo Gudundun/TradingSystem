@@ -44,7 +44,6 @@ class ReconciliationPolicy(FrozenModel):
     volume_abs_tolerance_lot_source: Decimal = Decimal("100")
     amount_abs_tolerance_exact: Decimal = Decimal("1.00")
     amount_rel_tolerance_tdx: Decimal = Decimal("0.0001")
-    max_daily_jump_ratio: Decimal = Decimal("0.50")
 
 
 def _cas_keys(bar: FeedDailyBar, secondary: FeedDailyBar | None = None) -> tuple[str, ...]:
@@ -267,12 +266,12 @@ def _compare_pair(
             )
 
     providers = {primary.provider, secondary.provider}
-    if "tdx_local" in providers:
-        volume_tolerance = policy.volume_abs_tolerance_tdx
-        volume_label = "volume_abs_tolerance_tdx"
-    elif "tencent_kline" in providers:
+    if "tencent_kline" in providers:
         volume_tolerance = policy.volume_abs_tolerance_lot_source
         volume_label = "volume_abs_tolerance_lot_source"
+    elif "tdx_local" in providers:
+        volume_tolerance = policy.volume_abs_tolerance_tdx
+        volume_label = "volume_abs_tolerance_tdx"
     else:
         volume_tolerance = policy.volume_abs_tolerance_default
         volume_label = "volume_abs_tolerance_default"
@@ -477,33 +476,54 @@ def compute_adjusted_series(
     factors: Sequence[FeedAdjustFactor],
     *,
     mode: Literal["QFQ", "HFQ"],
+    as_of_date: date | None = None,
 ) -> tuple[FeedDailyBar, ...]:
-    """Project an on-read, deterministic adjusted series from raw bars.
+    """Project an on-read, deterministic adjusted series from raw UNADJUSTED bars.
 
     Implements Baostock's multiplicative convention: for a trade date, the
     latest factor row with ``ex_dividend_date <= trade_date`` applies. ``HFQ``
-    multiplies by that row's ``back_adjust_factor``; ``QFQ`` multiplies by its
-    ``fore_adjust_factor``. Dates before the first row use factor 1 for HFQ and
-    ``1 / latest back_adjust_factor`` for QFQ.
+    multiplies by that row's ``back_adjust_factor``. ``QFQ`` multiplies by
+    ``fore_adjust_factor`` when ``as_of_date is None``, or computes a
+    point-in-time forward factor ``back_factor(trade_date) / back_factor(as_of_date)``
+    using only corporate actions with ``ex_dividend_date <= as_of_date`` to
+    prevent look-ahead bias.
     """
 
     if mode not in ("QFQ", "HFQ"):
         raise ValueError(f"Unsupported adjustment mode {mode!r}")
 
-    ordered = sorted(factors, key=lambda item: (item.ex_dividend_date, item.fetched_at))
-    qfq_fallback = _ONE if not ordered else _ONE / ordered[-1].back_adjust_factor
+    eligible = (
+        [item for item in factors if item.ex_dividend_date <= as_of_date]
+        if as_of_date is not None
+        else list(factors)
+    )
+    ordered = sorted(eligible, key=lambda item: (item.ex_dividend_date, item.fetched_at))
+    anchor_back = _ONE if not ordered else ordered[-1].back_adjust_factor
+    qfq_fallback = _ONE / anchor_back
+
+    def _factor_for_day(day: date) -> Decimal:
+        selected = _select_factor(ordered, day)
+        if mode == "HFQ":
+            return _ONE if selected is None else selected.back_adjust_factor
+        if as_of_date is not None:
+            back_val = _ONE if selected is None else selected.back_adjust_factor
+            return back_val / anchor_back
+        return qfq_fallback if selected is None else selected.fore_adjust_factor
 
     adjusted: list[FeedDailyBar] = []
     for bar in bars:
+        if bar.price_basis != "UNADJUSTED":
+            raise ValueError("compute_adjusted_series requires UNADJUSTED input bars")
         if bar.status != "TRADED":
             adjusted.append(bar)
             continue
 
-        selected = _select_factor(ordered, bar.trade_date)
-        if mode == "HFQ":
-            factor = _ONE if selected is None else selected.back_adjust_factor
-        else:
-            factor = qfq_fallback if selected is None else selected.fore_adjust_factor
+        factor = _factor_for_day(bar.trade_date)
+        pre_close_factor = _factor_for_day(date.fromordinal(bar.trade_date.toordinal() - 1))
+        derived_note = f"derived_{mode.lower()}_factor={factor}"
+        merged_note = (
+            derived_note if bar.quality_note is None else f"{bar.quality_note};{derived_note}"
+        )
 
         adjusted.append(
             bar.model_copy(
@@ -512,9 +532,9 @@ def compute_adjusted_series(
                     "high": _scale_price(bar.high, factor),
                     "low": _scale_price(bar.low, factor),
                     "close": _scale_price(bar.close, factor),
-                    "pre_close": _scale_price(bar.pre_close, factor),
+                    "pre_close": _scale_price(bar.pre_close, pre_close_factor),
                     "price_basis": "ADJUSTED_DERIVED",
-                    "quality_note": f"derived_{mode.lower()}_factor={factor}",
+                    "quality_note": merged_note,
                 }
             )
         )

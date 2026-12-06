@@ -8,6 +8,7 @@ rather than fabricated.
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 import urllib.error
@@ -50,15 +51,13 @@ def _urllib_get(url: str, headers: dict[str, str], timeout: float) -> bytes:
     return payload
 
 
-def _decimal(text: str) -> Decimal:
+def _decimal(text: str, *, provider: ProviderId = "tencent_quote") -> Decimal:
     try:
         value = Decimal(text)
     except InvalidOperation as exc:
-        raise AdapterFetchError(
-            "tencent_quote", "PARSE_ERROR", f"Invalid decimal value {text!r}"
-        ) from exc
+        raise AdapterFetchError(provider, "PARSE_ERROR", f"Invalid decimal value {text!r}") from exc
     if not value.is_finite():
-        raise AdapterFetchError("tencent_quote", "PARSE_ERROR", f"Non-finite value {text!r}")
+        raise AdapterFetchError(provider, "PARSE_ERROR", f"Non-finite value {text!r}")
     return value
 
 
@@ -106,6 +105,8 @@ class TencentQuoteAdapter:
                     "tencent_quote", "TIMEOUT", "Tencent request timed out"
                 ) from exc
             raise AdapterFetchError("tencent_quote", "NETWORK", str(exc.reason)) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise AdapterFetchError("tencent_quote", "NETWORK", str(exc)) from exc
 
     @staticmethod
     def _amount(fields: list[str]) -> Decimal | None:
@@ -226,6 +227,8 @@ class TencentDailyAdapter:
                     "tencent_kline", "TIMEOUT", "Tencent request timed out"
                 ) from exc
             raise AdapterFetchError("tencent_kline", "NETWORK", str(exc.reason)) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise AdapterFetchError("tencent_kline", "NETWORK", str(exc)) from exc
 
     @staticmethod
     def _rows(payload: object, prefixed: str) -> list[list[str]]:
@@ -242,11 +245,11 @@ class TencentDailyAdapter:
                 "tencent_kline", "EMPTY_DATA", f"Tencent response has no kline for {prefixed}"
             )
         raw_rows = entry.get("day")
-        if raw_rows is None:
-            raw_rows = entry.get("qfqday")
         if not isinstance(raw_rows, list) or not raw_rows:
             raise AdapterFetchError(
-                "tencent_kline", "EMPTY_DATA", f"Tencent response has no day rows for {prefixed}"
+                "tencent_kline",
+                "EMPTY_DATA",
+                f"Tencent response has no unadjusted 'day' rows for {prefixed}",
             )
         rows: list[list[str]] = []
         for item in raw_rows:
@@ -307,11 +310,11 @@ class TencentDailyAdapter:
                     ),
                     status="TRADED",
                     price_basis="UNADJUSTED",
-                    open=_decimal(row[1]),
-                    high=_decimal(row[3]),
-                    low=_decimal(row[4]),
-                    close=_decimal(row[2]),
-                    volume=_decimal(row[5]) * _LOT,
+                    open=_decimal(row[1], provider=self.provider),
+                    high=_decimal(row[3], provider=self.provider),
+                    low=_decimal(row[4], provider=self.provider),
+                    close=_decimal(row[2], provider=self.provider),
+                    volume=_decimal(row[5], provider=self.provider) * _LOT,
                     amount=None,
                     provider=self.provider,
                     source_locator=url,

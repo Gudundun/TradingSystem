@@ -6,6 +6,7 @@ zero; it remains ``None`` with the volume preserved exactly as reported shares.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -112,6 +113,8 @@ class SinaDailyAdapter:
                     "akshare_sina", "TIMEOUT", "Sina request timed out"
                 ) from exc
             raise AdapterFetchError("akshare_sina", "NETWORK", str(exc.reason)) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise AdapterFetchError("akshare_sina", "NETWORK", str(exc)) from exc
 
     @staticmethod
     def _parse_jsonp(raw: bytes) -> list[dict[str, object]]:
@@ -145,9 +148,13 @@ class SinaDailyAdapter:
     def _url(info_code: str, scale: int, datalen: int) -> str:
         return f"{_BASE_URL}?symbol={info_code}&scale={scale}&ma=no&datalen={datalen}"
 
-    @staticmethod
-    def _datalen(start_date: date, end_date: date) -> int:
-        days = (end_date - start_date).days
+    def _datalen(self, start_date: date, end_date: date, *, scale: int = 240) -> int:
+        # Sina's getKLineData counts backward from today rather than end_date.
+        today = self._clock().astimezone(SHANGHAI_TZ).date()
+        anchor = max(end_date, today)
+        days = max((anchor - start_date).days + 1, 1)
+        if scale == 5:
+            return min(max(days * 48 + 48, 240), 4000)
         return min(max(days + 60, 120), 4000)
 
     @staticmethod
@@ -184,7 +191,7 @@ class SinaDailyAdapter:
         instrument_type: InstrumentType | None = None,
     ) -> tuple[tuple[FeedDailyBar, ...], bytes]:
         info = parse_symbol(symbol, instrument_type=instrument_type)
-        url = self._url(info.prefixed_code, 240, self._datalen(start_date, end_date))
+        url = self._url(info.prefixed_code, 240, self._datalen(start_date, end_date, scale=240))
         if self._akshare_fetcher is not None:
             rows: Sequence[Mapping[str, object]] = self._akshare_fetcher(info.prefixed_code)
             raw_bytes = json.dumps(
@@ -198,8 +205,8 @@ class SinaDailyAdapter:
         for trade_date, open_text, high_text, low_text, close_text, volume_text in self._daily_rows(
             rows, start_date, end_date
         ):
-            bars.append(
-                FeedDailyBar(
+            try:
+                bar = FeedDailyBar(
                     symbol=info.canonical,
                     exchange=info.exchange,
                     instrument_type=info.instrument_type,
@@ -225,7 +232,11 @@ class SinaDailyAdapter:
                     fetched_at=fetched_at,
                     quality_flag="SINGLE_SOURCE",
                 )
-            )
+            except ValueError as exc:
+                raise AdapterFetchError(
+                    "akshare_sina", "PARSE_ERROR", f"Malformed Sina daily bar on {trade_date}"
+                ) from exc
+            bars.append(bar)
         return tuple(bars), raw_bytes
 
     def fetch_5m_bars(
@@ -237,7 +248,7 @@ class SinaDailyAdapter:
         instrument_type: InstrumentType | None = None,
     ) -> tuple[tuple[FeedIntradayBar, ...], bytes]:
         info = parse_symbol(symbol, instrument_type=instrument_type)
-        url = self._url(info.prefixed_code, 5, self._datalen(start_date, end_date))
+        url = self._url(info.prefixed_code, 5, self._datalen(start_date, end_date, scale=5))
         raw_bytes = self._get(url)
         rows = self._parse_jsonp(raw_bytes)
         fetched_at = self._clock()

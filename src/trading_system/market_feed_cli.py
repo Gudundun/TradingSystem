@@ -13,6 +13,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+from trading_system.de.market_contracts import aware
 from trading_system.de.market_feed.baostock_adapter import BaostockAdapter
 from trading_system.de.market_feed.calendar_adapter import OfficialCalendarAdapter
 from trading_system.de.market_feed.sina_adapter import SinaDailyAdapter
@@ -48,7 +49,13 @@ def build_sync_service(
     tencent_daily = TencentDailyAdapter()
     tencent_quote = TencentQuoteAdapter()
     calendar = OfficialCalendarAdapter(baostock=baostock)
-    tdx_adapter = TdxLocalAdapter(tdx_dir) if tdx_dir is not None and tdx_dir.is_dir() else None
+    tdx_adapter: TdxLocalAdapter | None = None
+    if tdx_dir is not None:
+        if not tdx_dir.is_dir():
+            raise ValueError(
+                f"Configured --tdx-dir does not exist or is not a directory: {tdx_dir}"
+            )
+        tdx_adapter = TdxLocalAdapter(tdx_dir)
     intraday: list[IntradayBarAdapter] = []
     if tdx_adapter is not None:
         intraday.append(tdx_adapter)
@@ -81,6 +88,7 @@ def _parse_date(raw: str | None, fallback: date) -> date:
 def market_feed_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     try:
         settings = load_settings()
+        settings.require_bootstrap_environment()
         store = build_store(settings)
         today = datetime.now(SHANGHAI_TZ).date()
 
@@ -110,13 +118,13 @@ def market_feed_command(args: argparse.Namespace, parser: argparse.ArgumentParse
             canon = parse_symbol(args.symbol).canonical
             start_d = _parse_date(args.start_date, date(today.year, 1, 1))
             end_d = _parse_date(args.end_date, today)
-            as_of = datetime.fromisoformat(args.as_of) if args.as_of else None
+            as_of = aware(datetime.fromisoformat(args.as_of)) if args.as_of else None
             reader = ResearchMarketReader(store)
             if args.adjust in {"QFQ", "HFQ"}:
                 bars = reader.adjusted_bars(canon, start_d, end_d, mode=args.adjust, as_of=as_of)
             else:
                 bars = reader.daily_bars(canon, start_d, end_d, as_of=as_of)
-            freshness = reader.freshness_status(canon, start_d, end_d)
+            freshness = reader.freshness_status(canon, start_d, end_d, as_of=as_of)
             payload: dict[str, Any] = {
                 "symbol": canon,
                 "adjust": args.adjust or "UNADJUSTED",

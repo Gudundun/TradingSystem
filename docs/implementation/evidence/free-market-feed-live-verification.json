@@ -1,5 +1,5 @@
 {
-  "verified_at": "2026-12-06T13:04:20+08:00",
+  "verified_at": "2026-12-06T13:18:57+08:00",
   "python": "3.14.7 (main, Aug  7 2026, 02:26:22) [MSC v.1944 64 bit (AMD64)]",
   "tdx_dir": "D:\\new_tdx",
   "tdx_inventory": {
@@ -8,14 +8,14 @@
     "bj_sample_sep2026_bars": 20
   },
   "live_calendar": {
-    "ms": 1092.8,
+    "ms": 1131.8,
     "total_days": 95,
     "open_days": 63,
     "oct_1_national_day_status": "CLOSED",
     "dec_4_status": "OPEN"
   },
   "live_tencent_daily": {
-    "ms": 149.8,
+    "ms": 156.6,
     "rows": 4,
     "last": {
       "contract_version": "de.market-feed.daily-bar@1",
@@ -43,14 +43,14 @@
       "turnover_pct": null,
       "provider": "tencent_kline",
       "source_locator": "https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=sz002594,day,2026-12-01,2026-12-04,60",
-      "fetched_at": "2026-12-06T13:04:22.290427+08:00",
+      "fetched_at": "2026-12-06T13:18:58.886714+08:00",
       "raw_cas_key": null,
       "quality_flag": "SINGLE_SOURCE",
       "quality_note": "Tencent kline volume normalized from lots (x100); amount omitted"
     }
   },
   "live_bootstrap": {
-    "ms": 13887.8,
+    "ms": 11067.0,
     "symbols_succeeded": [
       "002594.SZ",
       "600519.SH",
@@ -74,7 +74,7 @@
     }
   },
   "live_idempotent_rerun": {
-    "ms": 6346.2,
+    "ms": 2034.7,
     "missing_days_detected_counts": {
       "002594.SZ": 0,
       "600519.SH": 0,
@@ -91,6 +91,7 @@
       "bar_count": 63,
       "missing_count": 0,
       "conflict_count": 0,
+      "warning_count": 0,
       "first_date": "2026-09-01",
       "last_date": "2026-12-04",
       "last_close_unadj": "72.2000",
@@ -104,6 +105,7 @@
       "bar_count": 63,
       "missing_count": 0,
       "conflict_count": 0,
+      "warning_count": 0,
       "first_date": "2026-09-01",
       "last_date": "2026-12-04",
       "last_close_unadj": "1513.0000",
@@ -117,6 +119,7 @@
       "bar_count": 63,
       "missing_count": 0,
       "conflict_count": 0,
+      "warning_count": 0,
       "first_date": "2026-09-01",
       "last_date": "2026-12-04",
       "last_close_unadj": "4.0800",
@@ -130,6 +133,7 @@
       "bar_count": 63,
       "missing_count": 0,
       "conflict_count": 0,
+      "warning_count": 0,
       "first_date": "2026-09-01",
       "last_date": "2026-12-04",
       "last_close_unadj": "2.3700",
@@ -142,7 +146,8 @@
       "freshness": "COMPLETE",
       "bar_count": 63,
       "missing_count": 0,
-      "conflict_count": 160,
+      "conflict_count": 0,
+      "warning_count": 160,
       "first_date": "2026-09-01",
       "last_date": "2026-12-04",
       "last_close_unadj": "4005.7912",
@@ -160,7 +165,7 @@
     "price_basis": "UNADJUSTED"
   },
   "live_snapshots": {
-    "ms": 170.7,
+    "ms": 168.8,
     "count": 5,
     "items": [
       {
@@ -202,7 +207,7 @@
   },
   "live_5m_light_verification": {
     "baostock_5m_rows": 48,
-    "baostock_5m_ms": 2713.1,
+    "baostock_5m_ms": 460.7,
     "baostock_5m_last": {
       "contract_version": "de.market-feed.intraday-bar@1",
       "bar_minutes": 5,
@@ -225,7 +230,7 @@
       "amount": "75120388.2200",
       "provider": "baostock",
       "source_locator": "baostock:history-5m:sz.002594:2026-12-04:2026-12-04",
-      "fetched_at": "2026-12-06T13:04:45.570778+08:00",
+      "fetched_at": "2026-12-06T13:19:12.786249+08:00",
       "raw_cas_key": null
     },
     "sina_5m_rows": 48,
@@ -243,9 +248,9 @@
     "etf_unchanged": true
   },
   "recorded_conflicts_summary": {
-    "total": 50,
+    "total": 160,
     "hard_conflicts": 0,
-    "warnings": 50,
+    "warnings": 160,
     "sample": [
       {
         "contract_version": "de.market-feed.conflict@1",
@@ -259,10 +264,10 @@
         "tolerance": "abs<=0.001",
         "severity": "WARNING",
         "reason": "INDEX_OHLC_ROUNDING_WITHIN_TOLERANCE_CLOSE",
-        "detected_at": "2026-12-06T13:04:36.143235+08:00",
+        "detected_at": "2026-12-06T13:19:09.915558+08:00",
         "raw_cas_keys": [
           "sha256/89/89632f8bf099867bdb13037021b885f07919dc5681b2d8171c031d3868306a91",
-          "sha256/30/30224a88c725395f631c6745db0af84a927009e7220470a70cb036aee9088895"
+          "sha256/07/079a4be92b3f04ff24bba5ee0547bd2f0bfa047fc17e95297bb778d3a905c608"
         ]
       },
       {
@@ -277,10 +282,10 @@
         "tolerance": "abs<=0.001",
         "severity": "WARNING",
         "reason": "INDEX_OHLC_ROUNDING_WITHIN_TOLERANCE_LOW",
-        "detected_at": "2026-12-06T13:04:36.143235+08:00",
+        "detected_at": "2026-12-06T13:19:09.915558+08:00",
         "raw_cas_keys": [
           "sha256/89/89632f8bf099867bdb13037021b885f07919dc5681b2d8171c031d3868306a91",
-          "sha256/30/30224a88c725395f631c6745db0af84a927009e7220470a70cb036aee9088895"
+          "sha256/07/079a4be92b3f04ff24bba5ee0547bd2f0bfa047fc17e95297bb778d3a905c608"
         ]
       },
       {
@@ -295,10 +300,10 @@
         "tolerance": "abs<=0.001",
         "severity": "WARNING",
         "reason": "INDEX_OHLC_ROUNDING_WITHIN_TOLERANCE_HIGH",
-        "detected_at": "2026-12-06T13:04:36.143235+08:00",
+        "detected_at": "2026-12-06T13:19:09.915558+08:00",
         "raw_cas_keys": [
           "sha256/89/89632f8bf099867bdb13037021b885f07919dc5681b2d8171c031d3868306a91",
-          "sha256/30/30224a88c725395f631c6745db0af84a927009e7220470a70cb036aee9088895"
+          "sha256/07/079a4be92b3f04ff24bba5ee0547bd2f0bfa047fc17e95297bb778d3a905c608"
         ]
       },
       {
@@ -313,10 +318,10 @@
         "tolerance": "abs<=0.001",
         "severity": "WARNING",
         "reason": "INDEX_OHLC_ROUNDING_WITHIN_TOLERANCE_OPEN",
-        "detected_at": "2026-12-06T13:04:36.143235+08:00",
+        "detected_at": "2026-12-06T13:19:09.915558+08:00",
         "raw_cas_keys": [
           "sha256/89/89632f8bf099867bdb13037021b885f07919dc5681b2d8171c031d3868306a91",
-          "sha256/30/30224a88c725395f631c6745db0af84a927009e7220470a70cb036aee9088895"
+          "sha256/07/079a4be92b3f04ff24bba5ee0547bd2f0bfa047fc17e95297bb778d3a905c608"
         ]
       }
     ]

@@ -20,7 +20,9 @@ from contextlib import contextmanager
 from datetime import UTC, date, datetime
 from pathlib import Path
 
+from trading_system.de.market_contracts import aware
 from trading_system.de.market_feed_contracts import (
+    ConflictSeverity,
     FeedAdjustFactor,
     FeedCalendarDay,
     FeedDailyBar,
@@ -75,14 +77,15 @@ def _content_hash(payload: object) -> str:
 
 
 def _utc_iso(value: datetime) -> str:
-    return value.astimezone(UTC).isoformat()
+    return aware(value).astimezone(UTC).isoformat(timespec="microseconds")
 
 
 def _bar_fact_digest(bar: FeedDailyBar) -> str:
-    """Hash business facts + quality status (excluding fetched_at) for idempotent dedup."""
+    """Hash business facts + quality status (excluding request-window metadata) for dedup."""
     data = bar.model_dump(mode="json")
     data.pop("fetched_at", None)
     data.pop("raw_cas_key", None)
+    data.pop("source_locator", None)
     return _content_hash(data)
 
 
@@ -90,6 +93,7 @@ def _factor_fact_digest(factor: FeedAdjustFactor) -> str:
     data = factor.model_dump(mode="json")
     data.pop("fetched_at", None)
     data.pop("raw_cas_key", None)
+    data.pop("source_locator", None)
     return _content_hash(data)
 
 
@@ -97,6 +101,7 @@ def _intraday_fact_digest(bar: FeedIntradayBar) -> str:
     data = bar.model_dump(mode="json")
     data.pop("fetched_at", None)
     data.pop("raw_cas_key", None)
+    data.pop("source_locator", None)
     return _content_hash(data)
 
 
@@ -234,12 +239,14 @@ class MarketFeedStore:
 
                 CREATE TABLE IF NOT EXISTS market_feed_sync_runs (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    run_id TEXT NOT NULL UNIQUE,
+                    run_id TEXT NOT NULL,
                     mode TEXT NOT NULL,
                     started_at_utc TEXT NOT NULL,
                     completed_at_utc TEXT NOT NULL,
                     payload_json TEXT NOT NULL
                 );
+                CREATE INDEX IF NOT EXISTS idx_mfsr_run_id
+                    ON market_feed_sync_runs(run_id, id);
 
                 -- Mutable operational checkpoint table ONLY for resumable batch recovery.
                 CREATE TABLE IF NOT EXISTS market_feed_checkpoints (
@@ -454,6 +461,7 @@ class MarketFeedStore:
                 data = snap.model_dump(mode="json")
                 data.pop("fetched_at", None)
                 data.pop("raw_cas_key", None)
+                data.pop("source_locator", None)
                 c_hash = _content_hash(data)
                 exists = conn.execute(
                     """
@@ -646,11 +654,10 @@ class MarketFeedStore:
         if as_of_fetched_at is not None:
             sql += " AND fetched_at_utc <= ?"
             params.append(_utc_iso(as_of_fetched_at))
-        if not include_isolated:
-            sql += " AND quality_flag != 'CONFLICT_ISOLATED'"
         sql += " ORDER BY trade_date ASC, version ASC"
 
-        # Group latest version per (trade_date, provider), then pick highest quality/provider.
+        # Collapse to the latest version per (trade_date, provider) BEFORE isolation filtering,
+        # so an earlier non-isolated revision is never resurrected after a newer CONFLICT_ISOLATED.
         latest_per_provider: dict[tuple[str, str], tuple[int, str, FeedDailyBar]] = {}
         with self._connect() as conn:
             for row in conn.execute(sql, params):
@@ -665,6 +672,14 @@ class MarketFeedStore:
         chosen: list[FeedDailyBar] = []
         for d_str in sorted(by_date):
             candidates = by_date[d_str]
+            if not include_isolated:
+                has_verified = any(c[2].quality_flag == "VERIFIED" for c in candidates)
+                has_isolated = any(c[2].quality_flag == "CONFLICT_ISOLATED" for c in candidates)
+                if has_isolated and not has_verified:
+                    continue
+                candidates = [c for c in candidates if c[2].quality_flag != "CONFLICT_ISOLATED"]
+                if not candidates:
+                    continue
             candidates.sort(
                 key=lambda item: (
                     _QUALITY_RANK.get(item[2].quality_flag, 0),
@@ -701,10 +716,12 @@ class MarketFeedStore:
         symbol: str,
         start_date: date | None = None,
         end_date: date | None = None,
+        *,
+        as_of_fetched_at: datetime | None = None,
     ) -> tuple[FeedAdjustFactor, ...]:
         canon = parse_symbol(symbol).canonical
         sql = (
-            "SELECT ex_dividend_date, provider, version, payload_json "
+            "SELECT ex_dividend_date, provider, version, fetched_at_utc, payload_json "
             "FROM market_feed_adjust_factors WHERE symbol=?"
         )
         params: list[str] = [canon]
@@ -714,35 +731,61 @@ class MarketFeedStore:
         if end_date is not None:
             sql += " AND ex_dividend_date <= ?"
             params.append(end_date.isoformat())
+        if as_of_fetched_at is not None:
+            sql += " AND fetched_at_utc <= ?"
+            params.append(_utc_iso(as_of_fetched_at))
         sql += " ORDER BY ex_dividend_date ASC, version ASC"
 
-        latest: dict[str, FeedAdjustFactor] = {}
+        by_day_provider: dict[tuple[str, str], tuple[int, str, FeedAdjustFactor]] = {}
         with self._connect() as conn:
             for row in conn.execute(sql, params):
                 factor = FeedAdjustFactor.model_validate_json(row["payload_json"])
-                latest[factor.ex_dividend_date.isoformat()] = factor
-        return tuple(latest[k] for k in sorted(latest))
+                key = (factor.ex_dividend_date.isoformat(), factor.provider)
+                by_day_provider[key] = (int(row["version"]), str(row["fetched_at_utc"]), factor)
+
+        by_day: dict[str, list[tuple[int, str, FeedAdjustFactor]]] = {}
+        for (d_str, _prov), entry in by_day_provider.items():
+            by_day.setdefault(d_str, []).append(entry)
+
+        chosen: list[FeedAdjustFactor] = []
+        for d_str in sorted(by_day):
+            cands = by_day[d_str]
+            cands.sort(
+                key=lambda item: (_PROVIDER_RANK.get(item[2].provider, 0), item[0], item[1]),
+                reverse=True,
+            )
+            chosen.append(cands[0][2])
+        return tuple(chosen)
 
     def query_calendar(self, start_date: date, end_date: date) -> FeedTradingCalendar:
         sql = """
-            SELECT day, provider, version, payload_json FROM market_feed_calendar_days
+            SELECT day, provider, version, fetched_at_utc, payload_json
+            FROM market_feed_calendar_days
             WHERE day >= ? AND day <= ?
             ORDER BY day ASC, version ASC
         """
-        by_day: dict[str, list[FeedCalendarDay]] = {}
+        by_day_provider: dict[tuple[str, str], tuple[int, str, FeedCalendarDay]] = {}
         with self._connect() as conn:
             for row in conn.execute(sql, (start_date.isoformat(), end_date.isoformat())):
                 rec = FeedCalendarDay.model_validate_json(row["payload_json"])
-                by_day.setdefault(rec.day.isoformat(), []).append(rec)
+                by_day_provider[(rec.day.isoformat(), rec.provider)] = (
+                    int(row["version"]),
+                    str(row["fetched_at_utc"]),
+                    rec,
+                )
+
+        by_day: dict[str, list[tuple[int, str, FeedCalendarDay]]] = {}
+        for (d_str, _prov), entry in by_day_provider.items():
+            by_day.setdefault(d_str, []).append(entry)
 
         chosen: list[FeedCalendarDay] = []
         for d_str in sorted(by_day):
             cands = by_day[d_str]
             cands.sort(
-                key=lambda c: (_PROVIDER_RANK.get(c.provider, 0), _utc_iso(c.fetched_at)),
+                key=lambda item: (_PROVIDER_RANK.get(item[2].provider, 0), item[0], item[1]),
                 reverse=True,
             )
-            chosen.append(cands[0])
+            chosen.append(cands[0][2])
         if not chosen:
             raise ValueError(f"Calendar coverage missing for {start_date}..{end_date}")
         return FeedTradingCalendar(
@@ -783,28 +826,61 @@ class MarketFeedStore:
         with self._connect() as conn:
             rows = conn.execute(
                 """
-                SELECT bar_end_at_utc, payload_json FROM market_feed_intraday_5m
+                SELECT bar_end_at_utc, provider, version, fetched_at_utc, payload_json
+                FROM market_feed_intraday_5m
                 WHERE symbol=? AND trade_date >= ? AND trade_date <= ?
                 ORDER BY bar_end_at_utc ASC, version ASC
                 """,
                 (canon, start_date.isoformat(), end_date.isoformat()),
             ).fetchall()
-        latest: dict[str, FeedIntradayBar] = {}
+        by_ts_provider: dict[tuple[str, str], tuple[int, str, FeedIntradayBar]] = {}
         for row in rows:
             bar = FeedIntradayBar.model_validate_json(row["payload_json"])
-            latest[str(row["bar_end_at_utc"])] = bar
-        return tuple(latest[k] for k in sorted(latest))
+            by_ts_provider[(str(row["bar_end_at_utc"]), bar.provider)] = (
+                int(row["version"]),
+                str(row["fetched_at_utc"]),
+                bar,
+            )
+        by_ts: dict[str, list[tuple[int, str, FeedIntradayBar]]] = {}
+        for (ts_str, _prov), entry in by_ts_provider.items():
+            by_ts.setdefault(ts_str, []).append(entry)
+        chosen: list[FeedIntradayBar] = []
+        for ts_str in sorted(by_ts):
+            cands = by_ts[ts_str]
+            cands.sort(
+                key=lambda item: (_PROVIDER_RANK.get(item[2].provider, 0), item[0], item[1]),
+                reverse=True,
+            )
+            chosen.append(cands[0][2])
+        return tuple(chosen)
 
     def query_conflicts(
-        self, symbol: str | None = None, *, limit: int = 100
+        self,
+        symbol: str | None = None,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        severity: ConflictSeverity | None = None,
+        limit: int | None = 100,
     ) -> tuple[ReconciliationConflict, ...]:
-        sql = "SELECT payload_json FROM market_feed_conflicts"
+        sql = "SELECT payload_json FROM market_feed_conflicts WHERE 1=1"
         params: list[object] = []
         if symbol is not None:
-            sql += " WHERE symbol=?"
+            sql += " AND symbol=?"
             params.append(parse_symbol(symbol).canonical)
-        sql += " ORDER BY id DESC LIMIT ?"
-        params.append(limit)
+        if start_date is not None:
+            sql += " AND trade_date >= ?"
+            params.append(start_date.isoformat())
+        if end_date is not None:
+            sql += " AND trade_date <= ?"
+            params.append(end_date.isoformat())
+        if severity is not None:
+            sql += " AND severity=?"
+            params.append(severity)
+        sql += " ORDER BY id DESC"
+        if limit is not None:
+            sql += " LIMIT ?"
+            params.append(limit)
         with self._connect() as conn:
             rows = conn.execute(sql, params).fetchall()
         return tuple(ReconciliationConflict.model_validate_json(r["payload_json"]) for r in rows)

@@ -331,3 +331,184 @@ def test_checkpoints_enable_crash_resume(tmp_path: Path) -> None:
     store.set_checkpoint("run-1", "002594.SZ", "SUCCEEDED", updated_at=now)
     store.set_checkpoint("run-1", "600519.SH", "FAILED", error_message="timeout", updated_at=now)
     assert store.load_succeeded_checkpoints("run-1") == frozenset({"002594.SZ"})
+
+
+def test_p1_1_dedup_ignores_source_locator_window_changes(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    t1 = datetime(2026, 12, 4, 16, 0, tzinfo=SHANGHAI_TZ)
+    t2 = datetime(2026, 12, 5, 16, 0, tzinfo=SHANGHAI_TZ)
+    bar_win1 = _bar(fetched_at=t1).model_copy(
+        update={"source_locator": "baostock:history:sz.002594:2026-12-01:2026-12-04"}
+    )
+    bar_win2 = _bar(fetched_at=t2).model_copy(
+        update={"source_locator": "baostock:history:sz.002594:2026-11-01:2026-12-05"}
+    )
+    assert store.put_daily_bars([bar_win1], raw_bytes=b"w1") == (1, 0, 0)
+    assert store.put_daily_bars([bar_win2], raw_bytes=b"w2") == (0, 1, 0)
+
+    fac1 = FeedAdjustFactor(
+        symbol="002594.SZ",
+        ex_dividend_date=date(2026, 7, 31),
+        fore_adjust_factor=Decimal("1.000000"),
+        back_adjust_factor=Decimal("3.162363"),
+        adjust_factor=Decimal("1.000000"),
+        provider="baostock",
+        source_locator="baostock:adjust-factor:sz.002594:2015-01-01:2026-12-04",
+        fetched_at=t1,
+    )
+    fac2 = fac1.model_copy(
+        update={
+            "source_locator": "baostock:adjust-factor:sz.002594:2015-01-01:2026-12-05",
+            "fetched_at": t2,
+        }
+    )
+    assert store.put_adjust_factors([fac1], raw_bytes=b"f1") == (1, 0)
+    assert store.put_adjust_factors([fac2], raw_bytes=b"f2") == (0, 1)
+
+
+def test_p1_2_conflict_isolated_revision_never_resurrects_v1_or_unverified_tdx(
+    tmp_path: Path,
+) -> None:
+    store = _store(tmp_path)
+    t1 = datetime(2026, 12, 4, 16, 0, tzinfo=SHANGHAI_TZ)
+    t2 = datetime(2026, 12, 5, 10, 0, tzinfo=SHANGHAI_TZ)
+
+    # TDX unverified + Baostock v1 SINGLE_SOURCE at t1
+    store.put_daily_bars(
+        [
+            _bar(provider="tdx_local", quality_flag="DEGRADED_AMOUNT_PRECISION", fetched_at=t1),
+            _bar(provider="baostock", quality_flag="SINGLE_SOURCE", fetched_at=t1),
+        ],
+        raw_bytes=b"t1",
+    )
+    # Baostock v2 CONFLICT_ISOLATED at t2
+    store.put_daily_bars(
+        [_bar(provider="baostock", quality_flag="CONFLICT_ISOLATED", fetched_at=t2)],
+        raw_bytes=b"t2",
+    )
+
+    # Latest clean query must exclude the conflicted date (neither v1 nor unverified TDX).
+    assert store.query_daily_bars("002594.SZ", date(2026, 12, 4), date(2026, 12, 4)) == ()
+    # PIT replay at t1 (before conflict was detected) still sees v1 cleanly.
+    pit_t1 = store.query_daily_bars(
+        "002594.SZ", date(2026, 12, 4), date(2026, 12, 4), as_of_fetched_at=t1
+    )
+    assert len(pit_t1) == 1
+    assert pit_t1[0].provider == "baostock"
+    assert pit_t1[0].quality_flag == "SINGLE_SOURCE"
+
+
+def test_p1_3_and_p2_5_pit_adjusted_bars_no_lookahead_and_naive_rejected(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    t_2025 = datetime(2025, 2, 1, 16, 0, tzinfo=SHANGHAI_TZ)
+    t_2026 = datetime(2026, 12, 6, 10, 0, tzinfo=SHANGHAI_TZ)
+    store.put_daily_bars(
+        [
+            FeedDailyBar(
+                symbol="002594.SZ",
+                exchange="SZ",
+                instrument_type="STOCK",
+                trade_date=date(2025, 1, 2),
+                market_at=datetime(2025, 1, 2, 15, 0, tzinfo=SHANGHAI_TZ),
+                status="TRADED",
+                open=Decimal("283.0000"),
+                high=Decimal("283.0800"),
+                low=Decimal("269.4200"),
+                close=Decimal("271.1000"),
+                volume=Decimal("16878404"),
+                amount=Decimal("4624073917.86"),
+                provider="baostock",
+                source_locator="bs:2025",
+                fetched_at=t_2025,
+                quality_flag="VERIFIED",
+            )
+        ],
+        raw_bytes=b"b2025",
+    )
+    store.put_adjust_factors(
+        [
+            FeedAdjustFactor(
+                symbol="002594.SZ",
+                ex_dividend_date=date(2024, 7, 29),
+                fore_adjust_factor=Decimal("0.328174"),
+                back_adjust_factor=Decimal("1.037805"),
+                adjust_factor=Decimal("1.037805"),
+                provider="baostock",
+                source_locator="f2024",
+                fetched_at=t_2025,
+            ),
+            FeedAdjustFactor(
+                symbol="002594.SZ",
+                ex_dividend_date=date(2026, 7, 31),
+                fore_adjust_factor=Decimal("1.000000"),
+                back_adjust_factor=Decimal("3.162363"),
+                adjust_factor=Decimal("1.000000"),
+                provider="baostock",
+                source_locator="f2026",
+                fetched_at=t_2026,
+            ),
+        ],
+        raw_bytes=b"af",
+    )
+
+    reader = ResearchMarketReader(store)
+    # PIT QFQ as_of 2025-02-01 must anchor to 2024-07-29 (factor=1.0), NOT 2026 split!
+    pit_qfq = reader.adjusted_bars(
+        "002594.SZ", date(2025, 1, 1), date(2025, 1, 31), mode="QFQ", as_of=t_2025
+    )
+    assert len(pit_qfq) == 1
+    assert pit_qfq[0].close == Decimal("271.1000")
+
+    # Naive datetime must be rejected deterministically.
+    with pytest.raises(ValueError, match="Timezone-aware"):
+        store.query_daily_bars(
+            "002594.SZ",
+            date(2025, 1, 1),
+            date(2025, 1, 31),
+            as_of_fetched_at=datetime(2025, 2, 1, 16, 0),
+        )
+
+
+def test_p2_4_freshness_separates_hard_conflicts_and_warnings(tmp_path: Path) -> None:
+    store = _store(tmp_path)
+    t1 = datetime(2026, 12, 6, 10, 0, tzinfo=SHANGHAI_TZ)
+    store.put_calendar(
+        FeedTradingCalendar(
+            start=date(2026, 12, 4),
+            end=date(2026, 12, 4),
+            days=(
+                FeedCalendarDay(
+                    day=date(2026, 12, 4),
+                    status="OPEN",
+                    provider="szse_calendar",
+                    source_locator="szse",
+                    fetched_at=t1,
+                ),
+            ),
+        ),
+        raw_bytes=b"cal",
+    )
+    store.put_daily_bars([_bar(day=date(2026, 12, 4), quality_flag="VERIFIED")], raw_bytes=b"b")
+    store.put_conflicts(
+        [
+            ReconciliationConflict(
+                symbol="002594.SZ",
+                trade_date=date(2026, 12, 4),
+                field_name="volume",
+                primary_provider="tdx_local",
+                primary_value="100",
+                secondary_provider="baostock",
+                secondary_value="101",
+                tolerance="abs<=2",
+                severity="WARNING",
+                reason="VOLUME_DELTA_WITHIN_TOLERANCE",
+                detected_at=t1,
+            )
+        ]
+    )
+    report = ResearchMarketReader(store).freshness_status(
+        "002594.SZ", date(2026, 12, 4), date(2026, 12, 4)
+    )
+    assert report.status == "COMPLETE"
+    assert report.conflict_count == 0
+    assert report.warning_count == 1

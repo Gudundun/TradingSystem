@@ -32,6 +32,7 @@ from trading_system.de.market_feed_contracts import (
 
 _COMPRESSED_TYPES = frozenset({"96", "99", "9B", "9D"})
 _END_MARKER = b"<![CDATA[]]>\n"
+_MAX_FRAME_BYTES = 64 * 1024 * 1024
 _RETRYABLE = frozenset({"NETWORK", "TIMEOUT"})
 _DAILY_FIELDS = "date,open,high,low,close,preclose,volume,amount,turn,tradestatus,isST"
 _INTRADAY_FIELDS = "date,time,open,high,low,close,volume,amount"
@@ -111,7 +112,7 @@ class BaostockAdapter:
             raise AdapterFetchError("baostock", "NETWORK", str(exc)) from exc
 
     def _recv_frame(self, sock: socket.socket) -> bytes:
-        buffer = b""
+        buffer = bytearray()
         while not buffer.endswith(_END_MARKER):
             try:
                 chunk = sock.recv(8192)
@@ -123,8 +124,12 @@ class BaostockAdapter:
                 raise AdapterFetchError(
                     "baostock", "NETWORK", "Baostock server closed connection (EOF)"
                 )
-            buffer += chunk
-        return buffer
+            buffer.extend(chunk)
+            if len(buffer) > _MAX_FRAME_BYTES:
+                raise AdapterFetchError(
+                    "baostock", "PROTOCOL_ERROR", "Baostock frame exceeded safety cap"
+                )
+        return bytes(buffer)
 
     def _send(self, sock: socket.socket, msg_type: str, body: str) -> list[str]:
         try:
@@ -327,8 +332,8 @@ class BaostockAdapter:
                         "PARSE_ERROR",
                         f"Traded row {day_text} is missing OHLCV",
                     )
-            bars.append(
-                FeedDailyBar(
+            try:
+                bar = FeedDailyBar(
                     symbol=info.canonical,
                     exchange=info.exchange,
                     instrument_type=info.instrument_type,
@@ -358,6 +363,16 @@ class BaostockAdapter:
                     fetched_at=fetched_at,
                     quality_flag=quality,
                 )
+            except ValueError as exc:
+                raise AdapterFetchError(
+                    "baostock", "PARSE_ERROR", f"Malformed Baostock bar on {trade_date}"
+                ) from exc
+            bars.append(bar)
+        if not bars:
+            raise AdapterFetchError(
+                "baostock",
+                "EMPTY_DATA",
+                f"Baostock returned no daily bars for {info.canonical} in {start_text}..{end_text}",
             )
         return tuple(bars), self._raw(records)
 
@@ -524,8 +539,8 @@ class BaostockAdapter:
                 and close_value is not None
                 and volume is not None
             )
-            bars.append(
-                FeedIntradayBar(
+            try:
+                bar = FeedIntradayBar(
                     symbol=info.canonical,
                     exchange=info.exchange,
                     instrument_type=info.instrument_type,
@@ -543,5 +558,15 @@ class BaostockAdapter:
                     ),
                     fetched_at=fetched_at,
                 )
+            except ValueError as exc:
+                raise AdapterFetchError(
+                    "baostock", "PARSE_ERROR", f"Malformed Baostock 5m bar at {time_text}"
+                ) from exc
+            bars.append(bar)
+        if not bars:
+            raise AdapterFetchError(
+                "baostock",
+                "EMPTY_DATA",
+                f"Baostock returned no 5m bars for {info.canonical} in {start_text}..{end_text}",
             )
         return tuple(bars), self._raw(records)

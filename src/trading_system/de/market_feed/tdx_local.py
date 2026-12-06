@@ -8,6 +8,7 @@ and is therefore flagged as degraded precision.
 
 from __future__ import annotations
 
+import math
 import struct
 from collections.abc import Callable
 from datetime import date, datetime
@@ -41,7 +42,9 @@ class TdxLocalAdapter:
     provider: ProviderId = "tdx_local"
 
     def __init__(self, tdx_dir: Path, *, clock: Callable[[], datetime] | None = None) -> None:
-        self.tdx_dir = tdx_dir
+        if any(p.is_symlink() or p.is_junction() for p in (tdx_dir, *tdx_dir.parents)):
+            raise ValueError("TDX directory path cannot traverse links")
+        self.tdx_dir = tdx_dir.resolve()
         self._clock = clock or _default_clock
 
     def _daily_path(self, info: SymbolInfo) -> Path:
@@ -54,8 +57,14 @@ class TdxLocalAdapter:
             self.tdx_dir / "vipdoc" / info.exchange.lower() / "fzline" / f"{info.prefixed_code}.lc5"
         )
 
-    @staticmethod
-    def _read(path: Path) -> bytes:
+    def _read(self, path: Path) -> bytes:
+        for candidate in (path, *path.parents):
+            if candidate.is_symlink() or candidate.is_junction():
+                raise AdapterFetchError(
+                    "tdx_local", "PARSE_ERROR", f"Refusing symlink/junction TDX path: {candidate}"
+                )
+            if candidate == self.tdx_dir:
+                break
         if not path.is_file():
             raise AdapterFetchError("tdx_local", "NOT_FOUND", f"Missing TDX file: {path}")
         return path.read_bytes()
@@ -106,9 +115,13 @@ class TdxLocalAdapter:
             trade_date = self._trade_date(day_int)
             if not start_date <= trade_date <= end_date:
                 continue
+            if not math.isfinite(amount_f):
+                raise AdapterFetchError(
+                    "tdx_local", "PARSE_ERROR", f"Non-finite TDX amount on {trade_date}"
+                )
             amount = Decimal(f"{amount_f:.2f}") if amount_f >= 0 else None
-            bars.append(
-                FeedDailyBar(
+            try:
+                bar = FeedDailyBar(
                     symbol=info.canonical,
                     exchange=info.exchange,
                     instrument_type=info.instrument_type,
@@ -137,7 +150,11 @@ class TdxLocalAdapter:
                         "TDX .day stores amount as float32 and volume may differ by +-1 share"
                     ),
                 )
-            )
+            except ValueError as exc:
+                raise AdapterFetchError(
+                    "tdx_local", "PARSE_ERROR", f"Malformed TDX daily bar on {trade_date}"
+                ) from exc
+            bars.append(bar)
             matched_raw.append(raw[offset : offset + _DAILY_RECORD.size])
         raw_bytes = raw if len(raw) <= _MAX_RAW_BYTES else b"".join(matched_raw)
         return tuple(bars), raw_bytes
@@ -187,11 +204,13 @@ class TdxLocalAdapter:
             trade_date = bar_end_at.date()
             if not start_date <= trade_date <= end_date:
                 continue
+            if not all(math.isfinite(v) for v in (open_f, high_f, low_f, close_f, amount_f)):
+                raise AdapterFetchError("tdx_local", "PARSE_ERROR", "Non-finite TDX .lc5 value")
             if min(open_f, high_f, low_f, close_f) <= 0:
                 raise AdapterFetchError("tdx_local", "PARSE_ERROR", "Non-positive TDX .lc5 price")
             amount = Decimal(f"{amount_f:.2f}") if amount_f >= 0 else None
-            bars.append(
-                FeedIntradayBar(
+            try:
+                bar = FeedIntradayBar(
                     symbol=info.canonical,
                     exchange=info.exchange,
                     instrument_type=info.instrument_type,
@@ -207,7 +226,11 @@ class TdxLocalAdapter:
                     source_locator=str(path),
                     fetched_at=fetched_at,
                 )
-            )
+            except ValueError as exc:
+                raise AdapterFetchError(
+                    "tdx_local", "PARSE_ERROR", f"Malformed TDX .lc5 bar at {bar_end_at}"
+                ) from exc
+            bars.append(bar)
             matched_raw.append(raw[offset : offset + _INTRADAY_RECORD.size])
         raw_bytes = raw if len(raw) <= _MAX_RAW_BYTES else b"".join(matched_raw)
         return tuple(bars), raw_bytes

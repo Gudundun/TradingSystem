@@ -113,3 +113,53 @@ def test_cli_market_feed_query_unadjusted_and_qfq(
     assert payload["count"] == 1
     assert payload["bars"][0]["close"] == "88.9680"
     assert payload["bars"][0]["price_basis"] == "ADJUSTED_DERIVED"
+
+
+def test_cli_rejects_prod_inside_repo_naive_as_of_and_missing_tdx_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    # 1. PROD environment refused
+    monkeypatch.setenv("TS_ENVIRONMENT", "PROD")
+    monkeypatch.setenv("TS_STORAGE_ROOT", str(tmp_path))
+    monkeypatch.setattr(sys, "argv", ["system", "market-feed-query", "--symbol", "002594.SZ"])
+    assert main() == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+    # 2. Storage root inside repository checkout refused
+    monkeypatch.setenv("TS_ENVIRONMENT", "TEST")
+    monkeypatch.setenv("TS_STORAGE_ROOT", str(Path(__file__).resolve().parents[1] / "tmp_bad"))
+    assert main() == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+    # 3. Naive --as-of refused
+    monkeypatch.setenv("TS_STORAGE_ROOT", str(tmp_path))
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "system",
+            "market-feed-query",
+            "--symbol",
+            "002594.SZ",
+            "--as-of",
+            "2026-12-04T15:00:00",
+        ],
+    )
+    assert main() == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False
+
+    # 4. Nonexistent --tdx-dir fails fast
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "system",
+            "market-feed-bootstrap",
+            "--symbols",
+            "002594.SZ",
+            "--tdx-dir",
+            str(tmp_path / "does_not_exist"),
+        ],
+    )
+    assert main() == 1
+    assert json.loads(capsys.readouterr().out)["ok"] is False

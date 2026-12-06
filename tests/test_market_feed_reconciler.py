@@ -110,12 +110,12 @@ def _factor(ex_date: date, fore: str, back: str) -> FeedAdjustFactor:
 def test_policy_defaults_pin_documented_tolerances() -> None:
     policy = ReconciliationPolicy()
     assert policy.ohlc_abs_tolerance == Decimal("0")
+    assert policy.index_ohlc_abs_tolerance == Decimal("0.001")
     assert policy.volume_abs_tolerance_default == Decimal("0")
     assert policy.volume_abs_tolerance_tdx == Decimal("2")
     assert policy.volume_abs_tolerance_lot_source == Decimal("100")
     assert policy.amount_abs_tolerance_exact == Decimal("1.00")
     assert policy.amount_rel_tolerance_tdx == Decimal("0.0001")
-    assert policy.max_daily_jump_ratio == Decimal("0.50")
 
 
 def test_exact_baostock_vs_sina_bar_is_verified() -> None:
@@ -376,3 +376,30 @@ def test_index_fourth_decimal_rounding_warns_while_stock_stays_strict() -> None:
     assert stk_outcome.accepted_bars == ()
     assert len(stk_outcome.isolated_bars) == 1
     assert any(c.severity == "CONFLICT" and c.field_name == "close" for c in stk_outcome.conflicts)
+
+
+def test_p3_4_compute_adjusted_series_rejects_already_adjusted_and_preserves_note() -> None:
+    bar = _traded(
+        "tdx_local",
+        trade_date=date(2025, 7, 29),
+        open_="100.0000",
+        high="105.0000",
+        low="99.0000",
+        close="102.0000",
+        pre_close="300.0000",
+        quality_note="DEGRADED_AMOUNT_PRECISION",
+    )
+    factors = (
+        _factor(date(2024, 7, 29), "0.333333", "1.000000"),
+        _factor(date(2025, 7, 29), "1.000000", "3.000000"),
+    )
+    adjusted = compute_adjusted_series((bar,), factors, mode="QFQ")
+    assert adjusted[0].quality_note is not None
+    assert "DEGRADED_AMOUNT_PRECISION" in adjusted[0].quality_note
+    assert "derived_qfq_factor=" in adjusted[0].quality_note
+    # On ex-dividend day 2025-07-29, pre_close is scaled with prior factor (0.333333 -> ~100.0000).
+    assert adjusted[0].pre_close == Decimal("99.9999")
+    assert adjusted[0].close == Decimal("102.0000")
+
+    with pytest.raises(ValueError, match="UNADJUSTED"):
+        compute_adjusted_series(adjusted, factors, mode="QFQ")

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 from datetime import date, datetime
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -20,6 +21,8 @@ from trading_system.de.application import (
     compute_adjusted_series,
     parse_symbol,
 )
+
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 
 class MarketFreshnessReport(BaseModel):
@@ -35,6 +38,7 @@ class MarketFreshnessReport(BaseModel):
     latest_trade_date: date | None
     missing_open_days: tuple[date, ...]
     conflict_count: int = Field(ge=0)
+    warning_count: int = Field(default=0, ge=0)
 
 
 class ResearchMarketReader:
@@ -68,18 +72,38 @@ class ResearchMarketReader:
         """Compute deterministic QFQ/HFQ view on read without mutating raw unadjusted history."""
         canon = parse_symbol(symbol).canonical
         raw_bars = self.daily_bars(canon, start_date, end_date, as_of=as_of)
-        factors = self._port.query_adjust_factors(canon)
-        return compute_adjusted_series(raw_bars, factors, mode=mode)
+        as_of_date = as_of.astimezone(_SHANGHAI_TZ).date() if as_of is not None else None
+        factors = self._port.query_adjust_factors(
+            canon,
+            end_date=as_of_date,
+            as_of_fetched_at=as_of,
+        )
+        return compute_adjusted_series(raw_bars, factors, mode=mode, as_of_date=as_of_date)
 
     def freshness_status(
-        self, symbol: str, start_date: date, end_date: date
+        self,
+        symbol: str,
+        start_date: date,
+        end_date: date,
+        *,
+        as_of: datetime | None = None,
     ) -> MarketFreshnessReport:
         canon = parse_symbol(symbol).canonical
-        bars = self.daily_bars(canon, start_date, end_date)
-        conflicts = self._port.query_conflicts(canon, limit=500)
-        in_window_conflicts = [c for c in conflicts if start_date <= c.trade_date <= end_date]
+        bars = self.daily_bars(canon, start_date, end_date, as_of=as_of)
+        hard_conflicts = self._port.query_conflicts(
+            canon, start_date=start_date, end_date=end_date, severity="CONFLICT", limit=None
+        )
+        warnings = self._port.query_conflicts(
+            canon, start_date=start_date, end_date=end_date, severity="WARNING", limit=None
+        )
         try:
-            missing = self._port.query_missing_open_days(canon, start_date, end_date)
+            if as_of is None:
+                missing = self._port.query_missing_open_days(canon, start_date, end_date)
+            else:
+                calendar = self._port.query_calendar(start_date, end_date)
+                open_days = set(calendar.open_days(start_date, end_date))
+                present = {b.trade_date for b in bars}
+                missing = tuple(sorted(open_days - present))
             status: Literal["COMPLETE", "INCOMPLETE", "NO_CALENDAR"] = (
                 "COMPLETE" if not missing else "INCOMPLETE"
             )
@@ -94,7 +118,8 @@ class ResearchMarketReader:
             bar_count=len(bars),
             latest_trade_date=bars[-1].trade_date if bars else None,
             missing_open_days=missing,
-            conflict_count=len(in_window_conflicts),
+            conflict_count=len(hard_conflicts),
+            warning_count=len(warnings),
         )
 
     def latest_snapshot(self, symbol: str) -> FeedQuoteSnapshot | None:

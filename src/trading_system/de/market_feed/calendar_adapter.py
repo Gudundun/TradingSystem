@@ -6,6 +6,7 @@ never inferred; if any requested date remains uncovered the fetch fails.
 
 from __future__ import annotations
 
+import http.client
 import json
 import urllib.error
 import urllib.request
@@ -105,6 +106,8 @@ class OfficialCalendarAdapter:
                     "szse_calendar", "TIMEOUT", "SZSE request timed out"
                 ) from exc
             raise AdapterFetchError("szse_calendar", "NETWORK", str(exc.reason)) from exc
+        except (OSError, http.client.HTTPException) as exc:
+            raise AdapterFetchError("szse_calendar", "NETWORK", str(exc)) from exc
 
     def _month_rows(self, month: str) -> tuple[list[tuple[date, CalendarStatus]], bytes]:
         url = _MONTH_URL.format(month=month)
@@ -138,7 +141,17 @@ class OfficialCalendarAdapter:
                 raise AdapterFetchError(
                     "szse_calendar", "PARSE_ERROR", f"SZSE calendar row lacks jyrq/jybz in {month}"
                 )
-            status: CalendarStatus = "OPEN" if str(flag).strip() == "1" else "CLOSED"
+            flag_str = str(flag).strip()
+            if flag_str == "1":
+                status: CalendarStatus = "OPEN"
+            elif flag_str == "0":
+                status = "CLOSED"
+            else:
+                raise AdapterFetchError(
+                    "szse_calendar",
+                    "PARSE_ERROR",
+                    f"Unexpected SZSE jybz flag {flag!r} in {month}",
+                )
             rows.append((_day(str(raw_day)), status))
         return rows, raw
 

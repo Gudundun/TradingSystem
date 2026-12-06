@@ -113,6 +113,12 @@ class MarketFeedSyncService:
         for idx, adapter in enumerate(self.online_adapters):
             try:
                 bars, raw = adapter.fetch_daily_bars(symbol, start_date, end_date)
+                if not bars:
+                    raise AdapterFetchError(
+                        adapter.provider,
+                        "EMPTY_DATA",
+                        f"{adapter.provider} returned empty daily bars for {symbol}",
+                    )
                 if idx > 0:
                     fallback_events.append(
                         f"{symbol}:{start_date}..{end_date}:fallback_to={adapter.provider}"
@@ -328,11 +334,7 @@ class MarketFeedSyncService:
             fallback_events=tuple(fallback_events),
             resumed_from_checkpoint=resumed,
         )
-        # Only append immutable sync_run receipt when run_id is not already finalized.
-        try:
-            self.store.put_sync_run(report)
-        except Exception:
-            pass
+        self.store.put_sync_run(report)
         return report
 
     def sync_snapshots(self, symbols: Sequence[str]) -> tuple[FeedQuoteSnapshot, ...]:
@@ -354,8 +356,13 @@ class MarketFeedSyncService:
         for adapter in self.intraday_adapters:
             try:
                 bars, raw_bytes = adapter.fetch_5m_bars(canon, start_date, end_date)
-                if bars:
-                    self.store.put_5m_bars(bars, raw_bytes=raw_bytes)
+                if not bars:
+                    raise AdapterFetchError(
+                        adapter.provider,
+                        "EMPTY_DATA",
+                        f"{adapter.provider} returned empty 5m bars for {canon}",
+                    )
+                self.store.put_5m_bars(bars, raw_bytes=raw_bytes)
                 return bars
             except Exception as exc:
                 errors.append(f"{adapter.provider}:{exc}")

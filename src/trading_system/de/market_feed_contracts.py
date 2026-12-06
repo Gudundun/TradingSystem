@@ -113,12 +113,12 @@ def parse_symbol(raw: str, *, instrument_type: InstrumentType | None = None) -> 
         code = match.group(2)
     elif match := _PLAIN_RE.fullmatch(cleaned):
         code = match.group(1)
-        if code.startswith(("6", "5", "9")):
+        if code.startswith(("4", "8", "92")):
+            exchange = "BJ"
+        elif code.startswith(("6", "5", "9")):
             exchange = "SH"
         elif code.startswith(("0", "1", "2", "3")):
             exchange = "SZ"
-        elif code.startswith(("4", "8")):
-            exchange = "BJ"
         else:
             raise ValueError(f"Cannot infer A-share exchange for code {raw!r}")
     else:
@@ -231,6 +231,8 @@ class FeedDailyBar(FrozenModel):
             )
         if self.price_basis != "UNADJUSTED":
             raise ValueError("T05 projection requires UNADJUSTED raw bar")
+        if self.quality_flag == "CONFLICT_ISOLATED":
+            raise ValueError("Cannot project a CONFLICT_ISOLATED bar to T05 DailyBar")
         return DailyBar(
             kind="DAILY_BAR",
             symbol="002594.SZ",
@@ -571,6 +573,8 @@ class MarketFeedQueryPort(Protocol):
         symbol: str,
         start_date: date | None = None,
         end_date: date | None = None,
+        *,
+        as_of_fetched_at: datetime | None = None,
     ) -> tuple[FeedAdjustFactor, ...]: ...
 
     def query_calendar(self, start_date: date, end_date: date) -> FeedTradingCalendar: ...
@@ -582,5 +586,11 @@ class MarketFeedQueryPort(Protocol):
     def query_latest_snapshot(self, symbol: str) -> FeedQuoteSnapshot | None: ...
 
     def query_conflicts(
-        self, symbol: str | None = None, *, limit: int = 100
+        self,
+        symbol: str | None = None,
+        *,
+        start_date: date | None = None,
+        end_date: date | None = None,
+        severity: ConflictSeverity | None = None,
+        limit: int | None = 100,
     ) -> tuple[ReconciliationConflict, ...]: ...

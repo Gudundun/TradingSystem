@@ -886,3 +886,64 @@ def test_provider_labels_are_stable() -> None:
     assert TencentDailyAdapter().provider == "tencent_kline"
     assert OfficialCalendarAdapter().provider == "szse_calendar"
     assert QuantSonarCandidateAdapter.provider == "quantsonar_candidate"
+
+
+def test_r1_fixes_tencent_rejects_qfqday_and_baostock_raises_empty_data() -> None:
+    # P1-4: TencentDailyAdapter must NEVER label qfqday as UNADJUSTED.
+    qfq_only = json.dumps(
+        {"data": {"sz002594": {"qfqday": [["2024-01-02", "10", "11", "12", "9", "100"]]}}}
+    ).encode()
+    tx = TencentDailyAdapter(clock=fixed_clock, http_get=lambda _u, _h, _t: qfq_only)
+    with pytest.raises(AdapterFetchError) as tx_err:
+        tx.fetch_daily_bars("002594.SZ", START, END)
+    assert tx_err.value.category == "EMPTY_DATA"
+
+    # P1-5: BaostockAdapter raises EMPTY_DATA when 0 daily/5m bars match.
+    with FakeBaostockServer(BaostockState(daily=[], intraday=[])) as server:
+        bs = baostock_for(server)
+        with pytest.raises(AdapterFetchError) as daily_err:
+            bs.fetch_daily_bars("899050.BJ", START, END)
+        assert daily_err.value.category == "EMPTY_DATA"
+        with pytest.raises(AdapterFetchError) as m5_err:
+            bs.fetch_5m_bars("899050.BJ", START, END)
+        assert m5_err.value.category == "EMPTY_DATA"
+
+
+def test_r1_fixes_calendar_strict_flag_network_fallback_sina_datalen_and_bj_92() -> None:
+    from trading_system.de.market_feed_contracts import parse_symbol
+
+    # P3-1: 92xxxx plain code resolves to BJ.
+    assert parse_symbol("920001").canonical == "920001.BJ"
+
+    # P2-2: unknown jybz raises PARSE_ERROR (and triggers Baostock fallback when present).
+    bad_month = szse_month({"2024-01-02": "X"})
+    cal_no_fb = OfficialCalendarAdapter(clock=fixed_clock, http_get=lambda _u, _h, _t: bad_month)
+    with pytest.raises(AdapterFetchError) as parse_err:
+        cal_no_fb.fetch_calendar(START, START)
+    assert isinstance(parse_err.value.__cause__, AdapterFetchError)
+    assert parse_err.value.__cause__.category == "PARSE_ERROR"
+
+    # P2-2: mid-read ConnectionResetError wraps to NETWORK and triggers fallback.
+    def _boom(_u: str, _h: dict[str, str], _t: float) -> bytes:
+        raise ConnectionResetError("connection dropped mid-body")
+
+    fallback = FallbackCalendar()
+    cal_fb = OfficialCalendarAdapter(clock=fixed_clock, http_get=_boom, baostock=fallback)
+    cal_res, _ = cal_fb.fetch_calendar(START, START)
+    assert fallback.calls == 1
+    assert cal_res.days[0].status == "OPEN"
+
+    # P2-1: Sina datalen scales from clock today and 48 bars/day for 5m.
+    seen_urls: list[str] = []
+
+    def _capture(url: str, _h: dict[str, str], _t: float) -> bytes:
+        seen_urls.append(url)
+        row = '{"day":"2024-01-02","open":"10","high":"11","low":"9","close":"10","volume":"100"}'
+        return f"var _data=([{row}]);".encode()
+
+    sina = SinaDailyAdapter(
+        clock=lambda: datetime(2024, 10, 1, 16, 0, tzinfo=SHANGHAI_TZ), http_get=_capture
+    )
+    sina.fetch_daily_bars("002594.SZ", date(2024, 1, 2), date(2024, 1, 5))
+    assert "datalen=334" in seen_urls[0]
+    assert sina._datalen(date(2024, 9, 25), date(2024, 10, 1), scale=5) >= 336
