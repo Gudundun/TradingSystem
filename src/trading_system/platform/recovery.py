@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import math
 import os
 import re
 import secrets
@@ -26,7 +25,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, BinaryIO, Literal, cast
 from uuid import uuid4
 
 import psycopg
@@ -466,6 +465,80 @@ def _stop_and_reap(process: subprocess.Popen[bytes]) -> int | None:
         return None
 
 
+def _pg_dump_wait_remaining(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise ToolFailure("pg_dump archive exceeded the caller wait limit")
+    return remaining
+
+
+def _stream_pg_dump(
+    process: subprocess.Popen[bytes], output: BinaryIO, deadline: float, byte_limit: int
+) -> tuple[int, str]:
+    stdout = process.stdout
+    digest = hashlib.sha256()
+    header = b""
+    written = 0
+    try:
+        if stdout is None:
+            raise ToolFailure("pg_dump archive has no stdout stream")
+        pipe = stdout.fileno()
+        os.set_blocking(pipe, False)
+        while True:
+            _pg_dump_wait_remaining(deadline)
+            try:
+                chunk = os.read(pipe, min(_PG_DUMP_CHUNK_BYTES, byte_limit - written + 1))
+            except BlockingIOError:
+                time.sleep(min(0.01, _pg_dump_wait_remaining(deadline)))
+                continue
+            except OSError:
+                raise ToolFailure("pg_dump archive stream could not be read") from None
+            if not chunk:
+                break
+            if written + len(chunk) > byte_limit:
+                raise ToolFailure("pg_dump archive exceeded the caller byte limit")
+            output.write(chunk)
+            written += len(chunk)
+            digest.update(chunk)
+            if len(header) < len(_PGDMP_MAGIC):
+                header += chunk[: len(_PGDMP_MAGIC) - len(header)]
+        while True:
+            try:
+                returncode = process.wait(timeout=min(1, _pg_dump_wait_remaining(deadline)))
+                break
+            except subprocess.TimeoutExpired:
+                continue
+        if returncode != 0:
+            raise ToolFailure(f"pg_dump archive failed (exit={returncode})")
+        if header != _PGDMP_MAGIC:
+            raise ToolFailure("pg_dump archive is not a non-empty PGDMP archive")
+        return written, digest.hexdigest()
+    finally:
+        reaped = _stop_and_reap(process)
+        if stdout is not None:
+            stdout.close()
+        if reaped is None:
+            raise ToolFailure("pg_dump archive process could not be reaped") from None
+
+
+def _publish_pg_dump_archive(partial: Path, final: Path) -> None:
+    try:
+        if os.name == "nt":
+            # Windows rename is atomic within the directory and refuses to replace final.
+            partial.rename(final)
+        else:
+            os.link(partial, final, follow_symlinks=False)
+            try:
+                partial.unlink()
+            except OSError:
+                final.unlink()
+                raise
+    except FileExistsError:
+        raise ContractError("pg_dump final target already exists") from None
+    except OSError:
+        raise ToolFailure("pg_dump archive could not be published") from None
+
+
 def _run_pg_dump_archive(
     plan: _PgDumpLaunchPlan,
     staging: str | Path,
@@ -479,11 +552,9 @@ def _run_pg_dump_archive(
     snapshot open and hold execution authorization. This runner writes only
     the fixed ``db.dump.partial`` below ``staging`` and, after the child exits
     cleanly with a non-empty PGDMP stream and after its bytes are fsynced,
-    publishes the fixed ``db.dump`` through one same-directory exclusive
-    link. Neither name is ever overwritten, no manifest or completion marker
-    is written, and every failure leaves the partial residue without
-    ``db.dump``. On success the partial stays in place as the staged original
-    behind the published link.
+    publishes the fixed ``db.dump`` without replacing an existing file.
+    An interrupted stream leaves an uncompleted partial. No manifest or
+    completion marker is written.
     """
     if not isinstance(plan, _PgDumpLaunchPlan):
         raise ContractError("pg_dump archive requires a prepared launch plan")
@@ -494,8 +565,7 @@ def _run_pg_dump_archive(
     if (
         isinstance(timeout, bool)
         or not isinstance(timeout, (int, float))
-        or not math.isfinite(float(timeout))
-        or timeout <= 0
+        or not 0 < timeout <= threading.TIMEOUT_MAX
     ):
         raise ContractError("pg_dump archive wait limit must be positive and finite")
     candidate = Path(staging)
@@ -510,128 +580,55 @@ def _run_pg_dump_archive(
         if path.exists() or path.is_symlink() or path.is_junction():
             raise ContractError("pg_dump staging target already exists")
     staging_identity = _directory_file_identity(staging_path)
+    _verify_directory_identity(staging_path, staging_identity, "pg_dump staging set")
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     try:
         descriptor = os.open(partial, flags, 0o600)
     except FileExistsError:
         raise ContractError("pg_dump partial already exists") from None
-    deadline = time.monotonic() + float(timeout)
     try:
-        process = subprocess.Popen(
-            list(plan.argv),
-            stdin=subprocess.DEVNULL,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            env=plan.environment.as_dict(),
-            shell=False,
-        )
+        with os.fdopen(descriptor, "wb") as output:
+            deadline = time.monotonic() + float(timeout)
+            try:
+                process = subprocess.Popen(
+                    list(plan.argv),
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.DEVNULL,
+                    env=plan.environment.as_dict(),
+                    shell=False,
+                )
+            except OSError, ValueError:
+                raise ToolFailure("pg_dump archive could not be started") from None
+            written, digest = _stream_pg_dump(process, output, deadline, byte_limit)
+            output.flush()
+            os.fsync(output.fileno())
+            written_file = os.fstat(output.fileno())
     except OSError:
-        os.close(descriptor)
-        raise ToolFailure("pg_dump archive could not be started") from None
-    stdout = process.stdout
-    if stdout is None:
-        os.close(descriptor)
-        _stop_and_reap(process)
-        raise ToolFailure("pg_dump archive has no stdout stream")
-
-    expired = threading.Event()
-    stopped = threading.Event()
-
-    def watch() -> None:
-        if stopped.wait(max(0.0, deadline - time.monotonic())):
-            return
-        expired.set()
-        try:
-            if process.poll() is None:
-                process.kill()
-        except OSError:
-            pass
-
-    watcher = threading.Thread(target=watch, name="pg-dump-wait-limit", daemon=True)
-    watcher.start()
-    digest = hashlib.sha256()
-    header = b""
-    written = 0
-    failure: str | None = None
-    returncode: int | None = None
+        raise ToolFailure("pg_dump archive could not be written") from None
+    _verify_directory_identity(staging_path, staging_identity, "pg_dump staging set")
+    if not is_regular_file(partial):
+        raise IntegrityFailure("pg_dump archive partial is no longer a regular file")
     try:
-        try:
-            with os.fdopen(descriptor, "wb") as output:
-                while True:
-                    if expired.is_set() or time.monotonic() >= deadline:
-                        failure = "exceeded the caller wait limit"
-                        break
-                    try:
-                        chunk = os.read(stdout.fileno(), _PG_DUMP_CHUNK_BYTES)
-                    except OSError:
-                        failure = "stream could not be read"
-                        break
-                    if not chunk:
-                        break
-                    if written + len(chunk) > byte_limit:
-                        failure = "exceeded the caller byte limit"
-                        break
-                    output.write(chunk)
-                    written += len(chunk)
-                    digest.update(chunk)
-                    if len(header) < len(_PGDMP_MAGIC):
-                        header += chunk[: len(_PGDMP_MAGIC) - len(header)]
-                if failure is None:
-                    output.flush()
-                    os.fsync(output.fileno())
-        except OSError:
-            failure = "could not be written"
-        if failure is None:
-            remaining = deadline - time.monotonic()
-            if remaining <= 0:
-                failure = "exceeded the caller wait limit"
-            else:
-                try:
-                    returncode = process.wait(timeout=remaining)
-                except subprocess.TimeoutExpired:
-                    failure = "exceeded the caller wait limit"
-    finally:
-        stopped.set()
-        watcher.join(timeout=_PG_DUMP_REAP_SECONDS)
-        reaped = _stop_and_reap(process)
-        if reaped is None:
-            failure = "process could not be reaped"
-        elif returncode is None:
-            returncode = reaped
-        stdout.close()
-
-    if expired.is_set():
-        failure = "exceeded the caller wait limit"
-    if failure is None and returncode is None:
-        failure = "did not report an exit code"
-    if failure is None and returncode != 0:
-        failure = "failed"
-    if failure is None and (written == 0 or header != _PGDMP_MAGIC):
-        failure = "is not a non-empty PGDMP archive"
-    if failure is not None:
-        raise ToolFailure(f"pg_dump archive {failure} (exit={returncode})")
-
-    try:
-        size_on_disk = partial.stat().st_size
+        observed_file = partial.lstat()
+        if (
+            not os.path.samestat(written_file, observed_file)
+            or observed_file.st_size != written
+            or file_sha256(partial) != digest
+        ):
+            raise IntegrityFailure("pg_dump archive partial identity or bytes changed")
     except OSError:
         raise ToolFailure("pg_dump archive could not be inspected") from None
-    if size_on_disk != written:
-        raise IntegrityFailure("pg_dump archive size mismatch")
     artifact = DatabaseArtifact(
         file=_DB_DUMP_NAME,
         format="custom",
-        sha256=digest.hexdigest(),
+        sha256=digest,
         size=written,
     )
     _verify_directory_identity(staging_path, staging_identity, "pg_dump staging set")
     if final.exists() or final.is_symlink() or final.is_junction():
         raise ContractError("pg_dump final target already exists")
-    try:
-        os.link(partial, final)
-    except FileExistsError:
-        raise ContractError("pg_dump final target already exists") from None
-    except OSError:
-        raise ToolFailure("pg_dump archive could not be published") from None
+    _publish_pg_dump_archive(partial, final)
     return artifact
 
 

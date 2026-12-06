@@ -2442,11 +2442,7 @@ def test_pg_dump_archive_stages_and_publishes_fixed_members(tmp_path: Path) -> N
         size=len(_PG_DUMP_ARCHIVE_BYTES),
     )
     assert (staging / "db.dump").read_bytes() == _PG_DUMP_ARCHIVE_BYTES
-    assert (staging / "db.dump.partial").read_bytes() == _PG_DUMP_ARCHIVE_BYTES
-    assert sorted(path.name for path in staging.iterdir()) == [
-        "db.dump",
-        "db.dump.partial",
-    ]
+    assert [path.name for path in staging.iterdir()] == ["db.dump"]
 
 
 @pytest.mark.parametrize(
@@ -2459,6 +2455,7 @@ def test_pg_dump_archive_stages_and_publishes_fixed_members(tmp_path: Path) -> N
         (1024, -1),
         (1024, float("nan")),
         (1024, float("inf")),
+        (1024, 10**100),
         (1024, True),
     ],
 )
@@ -2507,6 +2504,74 @@ def test_pg_dump_archive_requires_absolute_existing_staging(tmp_path: Path) -> N
         _run_pg_dump_archive(plan, Path("relative-set"), byte_limit=1024, timeout=30)
     with pytest.raises(PathError):
         _run_pg_dump_archive(plan, tmp_path / "missing", byte_limit=1024, timeout=30)
+
+
+@pytest.mark.parametrize("replace_file", [True, False])
+def test_pg_dump_archive_rejects_same_size_partial_changes(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, replace_file: bool
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    staging = tmp_path / "set"
+    staging.mkdir()
+    partial = staging / "db.dump.partial"
+    code = f"import sys; sys.stdout.buffer.write({_PG_DUMP_ARCHIVE_BYTES!r})"
+    original = recovery_module._verify_directory_identity
+    checked = 0
+
+    def verify(path: Path, expected: str, label: str) -> None:
+        nonlocal checked
+        original(path, expected, label)
+        checked += 1
+        if checked != 2:
+            return
+        wrong = b"x" * len(_PG_DUMP_ARCHIVE_BYTES)
+        if replace_file:
+            replacement = staging / "replacement"
+            replacement.write_bytes(wrong)
+            replacement.replace(partial)
+        else:
+            partial.write_bytes(wrong)
+
+    monkeypatch.setattr(recovery_module, "_verify_directory_identity", verify)
+    with pytest.raises(IntegrityFailure, match="identity or bytes changed"):
+        _run_pg_dump_archive(_pg_dump_archive_plan(code), staging, byte_limit=1024, timeout=30)
+
+    assert partial.is_file()
+    assert not (staging / "db.dump").exists()
+
+
+def test_pg_dump_archive_returns_when_stop_fails_with_an_open_pipe(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    staging = tmp_path / "set"
+    staging.mkdir()
+    read_descriptor, write_descriptor = os.pipe()
+
+    class UnreapableChild:
+        stdout = os.fdopen(read_descriptor, "rb")
+
+        def poll(self) -> None:
+            return None
+
+        def kill(self) -> None:
+            raise OSError("simulated inability to stop")
+
+        def wait(self, timeout: float) -> int:
+            raise subprocess.TimeoutExpired("fake pg_dump", timeout)
+
+    child = UnreapableChild()
+    monkeypatch.setattr(subprocess, "Popen", lambda *args, **kwargs: child)
+    try:
+        with pytest.raises(ToolFailure, match="could not be reaped"):
+            _run_pg_dump_archive(
+                _pg_dump_archive_plan("pass"), staging, byte_limit=1024, timeout=0.05
+            )
+        assert child.stdout.closed
+        assert (staging / "db.dump.partial").is_file()
+        assert not (staging / "db.dump").exists()
+    finally:
+        os.close(write_descriptor)
 
 
 @pytest.mark.parametrize(
