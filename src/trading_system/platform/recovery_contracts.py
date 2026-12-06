@@ -53,6 +53,9 @@ PERSONAL_TARGET_PLAN_VERSION: Literal["t18p.target-plan@1"] = "t18p.target-plan@
 PERSONAL_TARGET_INTENT_VERSION: Literal["t18p.target-creation-intent@1"] = (
     "t18p.target-creation-intent@1"
 )
+PERSONAL_TARGET_CREATION_RECEIPT_VERSION: Literal["t18p.target-creation-receipt@1"] = (
+    "t18p.target-creation-receipt@1"
+)
 SCHEMA_REVISION = "0023_fill_delivery"
 AUTHORIZED_WINDOWS_ROOT = Path(r"D:\TradingSystem_Development\T18-A-runtime-20261102")
 SOURCE_PORT = 63181
@@ -721,6 +724,53 @@ class PersonalTargetCreationIntent(FrozenModel):
         return self
 
 
+class PersonalTargetCreationReceipt(FrozenModel):
+    """Associated content from one v2 target creation; not a qualification.
+
+    The value only carries the claimed creation binding. It is not an
+    observation made by this contract, a Verified/clean target result, an
+    empty-database proof, an approval, a restore authorization, or a PASS.
+    """
+
+    receipt_version: Literal["t18p.target-creation-receipt@1"]
+    intent_sha256: Hash
+    root: Identifier
+    target: ResourceIdentity
+    root_file_identity: str = Field(pattern=r"^[0-9]+:[0-9]+$")
+    pgdata_file_identity: str = Field(pattern=r"^[0-9]+:[0-9]+$")
+    pg_version: Literal[18]
+    code_sha: GitSHA
+    created_at: Timestamp
+    receipt_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_target(self) -> Self:
+        target = self.target
+        root = PureWindowsPath(self.root)
+        pgdata = PureWindowsPath(target.cluster.data_directory)
+        cas_root = PureWindowsPath(target.cas.root)
+        if root != PERSONAL_TARGET_ROOT:
+            raise ValueError("target creation receipt requires the approved root")
+        if pgdata != PERSONAL_TARGET_PGDATA:
+            raise ValueError("target creation receipt requires the approved PGDATA")
+        if cas_root != PERSONAL_TARGET_CAS_ROOT:
+            raise ValueError("target creation receipt requires the approved CAS root")
+        if root not in pgdata.parents or root not in cas_root.parents:
+            raise ValueError("target creation receipt paths are outside the approved root")
+        if (target.cluster.host, target.cluster.port) != (TEST_HOST, PERSONAL_TARGET_PORT):
+            raise ValueError("target creation receipt requires the approved endpoint")
+        if (target.database.name, target.database.app_role) != (TEST_DATABASE, EXPECTED_ROLE):
+            raise ValueError("target creation receipt requires the dedicated TEST database")
+        identities = (
+            self.root_file_identity,
+            self.pgdata_file_identity,
+            target.cas.file_identity,
+        )
+        if len(set(identities)) != len(identities):
+            raise ValueError("target physical identities must be distinct across members")
+        return self
+
+
 class PersonalTargetPrecreation(FrozenModel):
     """Workflow draft only; the value does not observe the filesystem or port."""
 
@@ -1299,13 +1349,10 @@ def validate_personal_target_separation(source: ResourceIdentity, target: Resour
         raise ContractError("v2 target paths overlap the source")
 
 
-def load_personal_target_intent(
-    path: Path,
-    *,
-    expected_source_manifest_sha256: str,
+def _validate_personal_target_source_manifest(
     expected_source_manifest: PersonalRecoveryManifest,
-) -> PersonalTargetCreationIntent:
-    """Read a target draft against a separately supplied manifest and its pinned SHA."""
+    expected_source_manifest_sha256: str,
+) -> PersonalRecoveryManifest:
     if (
         not isinstance(expected_source_manifest_sha256, str)
         or re.fullmatch(r"[0-9a-f]{64}", expected_source_manifest_sha256) is None
@@ -1324,6 +1371,19 @@ def load_personal_target_intent(
         or document_digest(manifest, exclude="manifest_sha256") != expected_source_manifest_sha256
     ):
         raise IntegrityFailure("expected source manifest digest mismatch")
+    return manifest
+
+
+def load_personal_target_intent(
+    path: Path,
+    *,
+    expected_source_manifest_sha256: str,
+    expected_source_manifest: PersonalRecoveryManifest,
+) -> PersonalTargetCreationIntent:
+    """Read a target draft against a separately supplied manifest and its pinned SHA."""
+    manifest = _validate_personal_target_source_manifest(
+        expected_source_manifest, expected_source_manifest_sha256
+    )
     raw = _read_bounded_personal_document(path, "creation intent")
     try:
         intent = PersonalTargetCreationIntent.model_validate_json(raw)
@@ -1336,13 +1396,110 @@ def load_personal_target_intent(
     canonical = canonical_bytes(intent.model_dump(mode="json"))
     if raw not in (canonical, canonical + b"\n"):
         raise IntegrityFailure("creation intent is not canonical")
-    if intent.source_manifest_sha256 != expected_source_manifest_sha256:
-        raise IntegrityFailure("creation intent source manifest mismatch")
+    _bind_personal_target_intent_source(intent, manifest)
+    return intent
+
+
+def _bind_personal_target_intent_source(
+    intent: PersonalTargetCreationIntent, manifest: PersonalRecoveryManifest
+) -> None:
+    if intent.source_manifest_sha256 != manifest.manifest_sha256:
+        raise IntegrityFailure("creation intent does not match the source manifest pin")
     if intent.source != manifest.source:
         raise IntegrityFailure("creation intent source does not match the pinned manifest source")
     if intent.created_at < manifest.created_at:
         raise IntegrityFailure("creation intent precedes the pinned manifest")
-    return intent
+
+
+def load_personal_target_creation_receipt(
+    path: Path,
+    *,
+    expected_receipt_sha256: str,
+    expected_intent: PersonalTargetCreationIntent,
+    expected_intent_sha256: str,
+    expected_source_manifest_sha256: str,
+    expected_source_manifest: PersonalRecoveryManifest,
+) -> PersonalTargetCreationReceipt:
+    """Read one v2 creation receipt against independent receipt, intent and source pins.
+
+    ``expected_receipt_sha256`` is the caller's independent pin of the
+    canonical receipt self-digest. ``expected_intent`` is the independently
+    fixed creation intent, and must itself be the exact typed intent pinned by
+    ``expected_intent_sha256`` and bound to ``expected_source_manifest_sha256``.
+    The receipt's own reported intent or receipt digest is never accepted as
+    either independent pin.
+
+    The returned value is only the associated receipt content. It observes no
+    target, database, filesystem or process, and is neither a Verified/clean
+    target result nor an approval, restore authorization or PASS.
+    """
+    for label, value in (
+        ("expected receipt digest", expected_receipt_sha256),
+        ("expected intent digest", expected_intent_sha256),
+        ("expected source manifest digest", expected_source_manifest_sha256),
+    ):
+        if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+            raise ContractError(f"{label} is invalid")
+    if not isinstance(expected_intent, PersonalTargetCreationIntent):
+        raise ContractError("an independently pinned creation intent is required")
+    try:
+        intent = PersonalTargetCreationIntent.model_validate_json(
+            canonical_bytes(expected_intent.model_dump(mode="json"))
+        )
+    except ValidationError as exc:
+        raise ContractError("pinned creation intent violates its contract") from exc
+    if intent.intent_sha256 != document_digest(intent, exclude="intent_sha256"):
+        raise IntegrityFailure("pinned creation intent digest mismatch")
+    if intent.intent_sha256 != expected_intent_sha256:
+        raise IntegrityFailure("pinned creation intent does not match the independent pin")
+    manifest = _validate_personal_target_source_manifest(
+        expected_source_manifest, expected_source_manifest_sha256
+    )
+    _bind_personal_target_intent_source(intent, manifest)
+
+    raw = _read_bounded_personal_document(path, "target creation receipt")
+    try:
+        receipt = PersonalTargetCreationReceipt.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError(
+            "target creation receipt does not match the "
+            f"{PERSONAL_TARGET_CREATION_RECEIPT_VERSION} contract"
+        ) from exc
+    if receipt.receipt_version != PERSONAL_TARGET_CREATION_RECEIPT_VERSION:
+        raise ContractError("unsupported target creation receipt version")
+    if receipt.receipt_sha256 != document_digest(receipt, exclude="receipt_sha256"):
+        raise IntegrityFailure("target creation receipt digest mismatch")
+    canonical = canonical_bytes(receipt.model_dump(mode="json"))
+    if raw not in (canonical, canonical + b"\n"):
+        raise IntegrityFailure("target creation receipt is not canonical")
+    if receipt.receipt_sha256 != expected_receipt_sha256:
+        raise IntegrityFailure("target creation receipt does not match the independent pin")
+    if receipt.intent_sha256 != intent.intent_sha256:
+        raise IntegrityFailure("target creation receipt does not bind the pinned intent")
+    if receipt.created_at < intent.created_at:
+        raise IntegrityFailure("target creation receipt precedes the pinned intent")
+    if receipt.code_sha != intent.code_sha:
+        raise IntegrityFailure("target creation receipt code SHA differs from the pinned intent")
+
+    target = receipt.target
+    if target.incarnation != intent.target.nonce:
+        raise ContractError("target resource incarnation differs from the creation intent nonce")
+    if (target.cluster.host, target.cluster.port) != (intent.target.host, intent.target.port):
+        raise ContractError("target resource endpoint differs from the creation intent")
+    if PureWindowsPath(target.cluster.data_directory) != PureWindowsPath(intent.target.pgdata):
+        raise ContractError("target resource data directory differs from the creation intent")
+    if target.database.name != intent.target.database:
+        raise ContractError("target resource database differs from the creation intent")
+    if PureWindowsPath(target.cas.root) != PureWindowsPath(intent.target.cas_root):
+        raise ContractError("target resource CAS root differs from the creation intent")
+    if PureWindowsPath(receipt.root) != PureWindowsPath(intent.target.root):
+        raise ContractError("target root differs from the creation intent")
+    validate_personal_target_separation(intent.source.resource, target)
+
+    members = (receipt.root_file_identity, receipt.pgdata_file_identity, target.cas.file_identity)
+    if manifest.source.resource.cas.file_identity in members:
+        raise ContractError("target physical identity is reused across members")
+    return receipt
 
 
 def personal_target_precreation(intent: PersonalTargetCreationIntent) -> PersonalTargetPrecreation:
@@ -1495,6 +1652,7 @@ __all__ = [
     "PERSONAL_RECOVERY_PROFILE",
     "PERSONAL_RECOVERY_SET_VERSION",
     "PERSONAL_TARGET_CAS_ROOT",
+    "PERSONAL_TARGET_CREATION_RECEIPT_VERSION",
     "PERSONAL_TARGET_INTENT_VERSION",
     "PERSONAL_TARGET_PGDATA",
     "PERSONAL_TARGET_PLAN_VERSION",
@@ -1503,6 +1661,7 @@ __all__ = [
     "PersonalCoordinationEvidence",
     "PersonalRecoveryManifest",
     "PersonalRecoverySource",
+    "PersonalTargetCreationReceipt",
     "PersonalTargetCreationIntent",
     "PersonalTargetPlan",
     "PersonalTargetPrecreation",
@@ -1549,6 +1708,7 @@ __all__ = [
     "load_manifest",
     "load_personal_coordination",
     "load_personal_manifest",
+    "load_personal_target_creation_receipt",
     "load_personal_target_intent",
     "load_restore_receipt",
     "new_personal_target_intent",

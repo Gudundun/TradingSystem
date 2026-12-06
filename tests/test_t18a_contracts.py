@@ -64,6 +64,7 @@ from trading_system.platform.recovery_contracts import (
     PERSONAL_RECOVERY_PROFILE,
     PERSONAL_RECOVERY_SET_VERSION,
     PERSONAL_TARGET_CAS_ROOT,
+    PERSONAL_TARGET_CREATION_RECEIPT_VERSION,
     PERSONAL_TARGET_INTENT_VERSION,
     PERSONAL_TARGET_PGDATA,
     PERSONAL_TARGET_PORT,
@@ -85,6 +86,7 @@ from trading_system.platform.recovery_contracts import (
     PersonalRecoveryManifest,
     PersonalRecoverySource,
     PersonalTargetCreationIntent,
+    PersonalTargetCreationReceipt,
     PersonalTargetPlan,
     RecoveryManifest,
     RestoreReceipt,
@@ -101,6 +103,7 @@ from trading_system.platform.recovery_contracts import (
     load_creation_receipt,
     load_manifest,
     load_personal_manifest,
+    load_personal_target_creation_receipt,
     load_personal_target_intent,
     load_restore_receipt,
     new_personal_target_intent,
@@ -2358,6 +2361,63 @@ def _target_resource(incarnation: str | None = None) -> ResourceIdentity:
     )
 
 
+def _creation_receipt(
+    intent: PersonalTargetCreationIntent,
+    *,
+    target: ResourceIdentity | None = None,
+    root: str | None = None,
+    root_file_identity: str = "100:1",
+    pgdata_file_identity: str = "100:2",
+    code_sha: str | None = None,
+    created_at: datetime | None = None,
+    intent_sha256: str | None = None,
+) -> PersonalTargetCreationReceipt:
+    if target is None:
+        base = _target_resource(intent.target.nonce)
+        target = base.model_copy(
+            update={
+                "cas": base.cas.model_copy(update={"file_identity": "100:3"}),
+            }
+        )
+    receipt = PersonalTargetCreationReceipt(
+        receipt_version=PERSONAL_TARGET_CREATION_RECEIPT_VERSION,
+        intent_sha256=intent.intent_sha256 if intent_sha256 is None else intent_sha256,
+        root=PERSONAL_TARGET_ROOT.as_posix() if root is None else root,
+        target=target,
+        root_file_identity=root_file_identity,
+        pgdata_file_identity=pgdata_file_identity,
+        pg_version=18,
+        code_sha=intent.code_sha if code_sha is None else code_sha,
+        created_at=intent.created_at + timedelta(seconds=5) if created_at is None else created_at,
+        receipt_sha256="0" * 64,
+    )
+    return receipt.model_copy(
+        update={"receipt_sha256": document_digest(receipt, exclude="receipt_sha256")}
+    )
+
+
+def _write_creation_receipt(tmp_path: Path, receipt: PersonalTargetCreationReceipt) -> Path:
+    path = tmp_path / "target-creation-receipt.json"
+    write_json_new(path, receipt)
+    return path
+
+
+def _load_creation_receipt(
+    path: Path,
+    manifest: PersonalRecoveryManifest,
+    intent: PersonalTargetCreationIntent,
+    receipt: PersonalTargetCreationReceipt,
+) -> PersonalTargetCreationReceipt:
+    return load_personal_target_creation_receipt(
+        path,
+        expected_receipt_sha256=receipt.receipt_sha256,
+        expected_intent=intent,
+        expected_intent_sha256=intent.intent_sha256,
+        expected_source_manifest=manifest,
+        expected_source_manifest_sha256=manifest.manifest_sha256,
+    )
+
+
 def test_personal_target_intent_is_legal_precreation_only(tmp_path: Path) -> None:
     manifest, intent = _target_intent(tmp_path)
     path = tmp_path / "target-intent.json"
@@ -2578,6 +2638,378 @@ def test_personal_target_loader_rejects_legacy_a_documents(tmp_path: Path) -> No
                 expected_source_manifest_sha256=manifest.manifest_sha256,
                 expected_source_manifest=manifest,
             )
+
+
+def test_personal_target_creation_receipt_binds_two_independent_pins(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    receipt = _creation_receipt(intent)
+    path = _write_creation_receipt(tmp_path, receipt)
+
+    loaded = _load_creation_receipt(path, manifest, intent, receipt)
+
+    assert loaded.receipt_version == PERSONAL_TARGET_CREATION_RECEIPT_VERSION
+    assert loaded.intent_sha256 == intent.intent_sha256
+    assert loaded.target == receipt.target
+    assert loaded.target.incarnation == intent.target.nonce
+    assert loaded.root == intent.target.root
+    assert loaded.root_file_identity == "100:1"
+    assert loaded.pgdata_file_identity == "100:2"
+    assert loaded.target.cas.file_identity == "100:3"
+    assert loaded.pg_version == 18
+    assert loaded.code_sha == intent.code_sha
+    assert loaded.receipt_sha256 == document_digest(loaded, exclude="receipt_sha256")
+    assert not hasattr(loaded, "clean_qualified")
+    assert not hasattr(loaded, "verified")
+
+
+def test_personal_target_creation_receipt_rejects_resealed_receipt_pin_mismatch(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    receipt = _creation_receipt(intent)
+    resealed = receipt.model_copy(update={"root_file_identity": "100:9"})
+    resealed = resealed.model_copy(
+        update={"receipt_sha256": document_digest(resealed, exclude="receipt_sha256")}
+    )
+    path = _write_creation_receipt(tmp_path, resealed)
+
+    with pytest.raises(IntegrityFailure, match="independent pin"):
+        _load_creation_receipt(path, manifest, intent, receipt)
+
+
+def test_personal_target_creation_receipt_rejects_wrong_intent_pin(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    other = new_personal_target_intent(
+        manifest.source,
+        manifest.manifest_sha256,
+        nonce=str(uuid4()),
+        created_at=intent.created_at,
+        code_sha=intent.code_sha,
+    )
+    receipt = _creation_receipt(intent)
+    path = _write_creation_receipt(tmp_path, receipt)
+
+    with pytest.raises(IntegrityFailure, match="independent pin"):
+        load_personal_target_creation_receipt(
+            path,
+            expected_receipt_sha256=receipt.receipt_sha256,
+            expected_intent=other,
+            expected_intent_sha256=intent.intent_sha256,
+            expected_source_manifest=manifest,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+        )
+
+
+def test_personal_target_creation_receipt_rejects_receipt_reported_intent(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    other = new_personal_target_intent(
+        manifest.source,
+        manifest.manifest_sha256,
+        nonce=str(uuid4()),
+        created_at=intent.created_at,
+        code_sha=intent.code_sha,
+    )
+    receipt = _creation_receipt(intent, intent_sha256=other.intent_sha256)
+    path = _write_creation_receipt(tmp_path, receipt)
+
+    with pytest.raises(IntegrityFailure, match="bind the pinned intent"):
+        _load_creation_receipt(path, manifest, intent, receipt)
+
+
+def test_personal_target_creation_receipt_rejects_tampered_or_wrong_source_intent(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    receipt = _creation_receipt(intent)
+    path = _write_creation_receipt(tmp_path, receipt)
+    tampered = intent.model_copy(update={"intent_sha256": "0" * 64})
+
+    with pytest.raises(IntegrityFailure, match="pinned creation intent digest"):
+        _load_creation_receipt(path, manifest, tampered, receipt)
+    with pytest.raises(IntegrityFailure, match="source manifest digest mismatch"):
+        load_personal_target_creation_receipt(
+            path,
+            expected_receipt_sha256=receipt.receipt_sha256,
+            expected_intent=intent,
+            expected_intent_sha256=intent.intent_sha256,
+            expected_source_manifest=manifest,
+            expected_source_manifest_sha256="f" * 64,
+        )
+
+
+def test_personal_target_creation_receipt_rejects_intent_with_a_different_manifest_source(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    wrong_source = manifest.source.model_copy(update={"operation_id": str(uuid4())})
+    altered = new_personal_target_intent(
+        wrong_source,
+        manifest.manifest_sha256,
+        nonce=intent.target.nonce,
+        created_at=intent.created_at,
+        code_sha=intent.code_sha,
+    )
+    receipt = _creation_receipt(altered)
+    path = _write_creation_receipt(tmp_path, receipt)
+
+    with pytest.raises(IntegrityFailure, match="does not match the pinned manifest source"):
+        _load_creation_receipt(path, manifest, altered, receipt)
+
+
+def test_personal_target_creation_receipt_rejects_wrong_nonce(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    target = _target_resource(str(uuid4()))
+    target = target.model_copy(
+        update={"cas": target.cas.model_copy(update={"file_identity": "100:3"})}
+    )
+    receipt = _creation_receipt(intent, target=target)
+    path = _write_creation_receipt(tmp_path, receipt)
+
+    with pytest.raises(ContractError, match="incarnation"):
+        _load_creation_receipt(path, manifest, intent, receipt)
+
+
+@pytest.mark.parametrize(
+    "member,value",
+    [
+        ("root", "D:/TradingSystem_Development/T18-v2-TEST-target-2"),
+        ("pg_version", 17),
+        ("cluster_port", 63371),
+        ("cluster_path", "D:/TradingSystem_Development/T18-v2-TEST-source/cluster"),
+        ("database", "other_test"),
+        ("database_oid", 0),
+        ("cas_root", "D:/TradingSystem_Development/T18-v2-TEST-source/storage/objects"),
+        ("cas_nonce", None),
+    ],
+)
+def test_personal_target_creation_receipt_rejects_wrong_target_member(
+    tmp_path: Path, member: str, value: str | int | None
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    receipt = _creation_receipt(intent)
+    document = receipt.model_dump(mode="json")
+    if member == "root":
+        document["root"] = value
+    elif member == "pg_version":
+        document["pg_version"] = value
+    elif member == "cluster_port":
+        document["target"]["cluster"]["port"] = value
+    elif member == "cluster_path":
+        document["target"]["cluster"]["data_directory"] = value
+    elif member == "database":
+        document["target"]["database"]["name"] = value
+    elif member == "database_oid":
+        document["target"]["database"]["oid"] = value
+    elif member == "cas_root":
+        document["target"]["cas"]["root"] = value
+    elif member == "cas_nonce":
+        document["target"]["cas"]["nonce"] = intent.source.resource.cas.nonce
+    document.pop("receipt_sha256")
+    document["receipt_sha256"] = canonical_digest(document)
+    path = tmp_path / f"wrong-{member}-creation-receipt.json"
+    write_json_new(path, document)
+
+    with pytest.raises(ContractError):
+        load_personal_target_creation_receipt(
+            path,
+            expected_receipt_sha256=document["receipt_sha256"],
+            expected_intent=intent,
+            expected_intent_sha256=intent.intent_sha256,
+            expected_source_manifest=manifest,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+        )
+
+
+def test_personal_target_creation_receipt_rejects_wrong_target_members(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    base = _target_resource(intent.target.nonce)
+    target = base.model_copy(
+        update={
+            "cluster": base.cluster.model_copy(update={"system_identifier": "12345"}),
+            "cas": base.cas.model_copy(update={"file_identity": "100:3"}),
+        }
+    )
+    receipt = _creation_receipt(intent, target=target)
+    path = _write_creation_receipt(tmp_path, receipt)
+
+    with pytest.raises(ContractError, match="cluster identity equals the source"):
+        _load_creation_receipt(path, manifest, intent, receipt)
+
+
+def test_personal_target_creation_receipt_rejects_chained_physical_identity(
+    tmp_path: Path,
+) -> None:
+    manifest = _personal_manifest(tmp_path)
+    source_cas = manifest.source.resource.cas.model_copy(update={"file_identity": "100:9"})
+    source = manifest.source.model_copy(
+        update={
+            "resource": manifest.source.resource.model_copy(update={"cas": source_cas}),
+        }
+    )
+    manifest = manifest.model_copy(update={"source": source})
+    manifest = manifest.model_copy(
+        update={"manifest_sha256": document_digest(manifest, exclude="manifest_sha256")}
+    )
+    intent = new_personal_target_intent(
+        source,
+        manifest.manifest_sha256,
+        nonce=str(uuid4()),
+        created_at=manifest.created_at + timedelta(minutes=1),
+        code_sha="9" * 40,
+    )
+    base = _target_resource(intent.target.nonce)
+    target = base.model_copy(
+        update={
+            "cas": base.cas.model_copy(
+                update={"file_identity": intent.source.resource.cas.file_identity}
+            )
+        }
+    )
+    receipt = _creation_receipt(intent, target=target)
+    path = _write_creation_receipt(tmp_path, receipt)
+
+    with pytest.raises(ContractError, match="CAS file identity equals the source"):
+        _load_creation_receipt(path, manifest, intent, receipt)
+
+    document = receipt.model_dump(mode="json")
+    document["root_file_identity"] = intent.source.resource.cas.file_identity
+    document["target"]["cas"]["file_identity"] = "100:3"
+    document.pop("receipt_sha256")
+    document["receipt_sha256"] = canonical_digest(document)
+    chained = tmp_path / "chained-creation-receipt.json"
+    write_json_new(chained, document)
+    with pytest.raises(ContractError, match="physical identity is reused"):
+        load_personal_target_creation_receipt(
+            chained,
+            expected_receipt_sha256=document["receipt_sha256"],
+            expected_intent=intent,
+            expected_intent_sha256=intent.intent_sha256,
+            expected_source_manifest=manifest,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+        )
+
+
+def test_personal_target_creation_receipt_rejects_duplicate_member_identity(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    receipt = _creation_receipt(intent)
+    document = receipt.model_dump(mode="json")
+    document["root_file_identity"] = document["pgdata_file_identity"]
+    document.pop("receipt_sha256")
+    document["receipt_sha256"] = canonical_digest(document)
+    path = tmp_path / "duplicate-creation-receipt.json"
+    write_json_new(path, document)
+
+    with pytest.raises(ContractError, match="target-creation-receipt"):
+        load_personal_target_creation_receipt(
+            path,
+            expected_receipt_sha256=document["receipt_sha256"],
+            expected_intent=intent,
+            expected_intent_sha256=intent.intent_sha256,
+            expected_source_manifest=manifest,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+        )
+
+
+def test_personal_target_creation_receipt_rejects_timing_and_code_sha(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    early = _creation_receipt(intent, created_at=intent.created_at - timedelta(seconds=1))
+    early_path = tmp_path / "early-creation-receipt.json"
+    write_json_new(early_path, early)
+    with pytest.raises(IntegrityFailure, match="precedes"):
+        _load_creation_receipt(early_path, manifest, intent, early)
+
+    other_code = _creation_receipt(intent, code_sha="8" * 40)
+    code_path = tmp_path / "wrong-code-creation-receipt.json"
+    write_json_new(code_path, other_code)
+    with pytest.raises(IntegrityFailure, match="code SHA"):
+        _load_creation_receipt(code_path, manifest, intent, other_code)
+
+
+def test_personal_target_creation_receipt_rejects_noncanonical_wrong_version_and_verdicts(
+    tmp_path: Path,
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    receipt = _creation_receipt(intent)
+    pretty = tmp_path / "pretty-creation-receipt.json"
+    pretty.write_bytes(json.dumps(receipt.model_dump(mode="json"), indent=1).encode("utf-8"))
+    with pytest.raises(IntegrityFailure, match="not canonical"):
+        _load_creation_receipt(pretty, manifest, intent, receipt)
+
+    wrong_version = receipt.model_dump(mode="json")
+    wrong_version["receipt_version"] = "t18p.target-creation-receipt@2"
+    wrong_version.pop("receipt_sha256")
+    wrong_version["receipt_sha256"] = canonical_digest(wrong_version)
+    version_path = tmp_path / "wrong-version-creation-receipt.json"
+    write_json_new(version_path, wrong_version)
+    with pytest.raises(ContractError, match="target-creation-receipt"):
+        load_personal_target_creation_receipt(
+            version_path,
+            expected_receipt_sha256=wrong_version["receipt_sha256"],
+            expected_intent=intent,
+            expected_intent_sha256=intent.intent_sha256,
+            expected_source_manifest=manifest,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+        )
+
+    verdict = receipt.model_dump(mode="json")
+    verdict["clean_qualified"] = True
+    verdict.pop("receipt_sha256")
+    verdict["receipt_sha256"] = canonical_digest(verdict)
+    verdict_path = tmp_path / "verdict-creation-receipt.json"
+    write_json_new(verdict_path, verdict)
+    with pytest.raises(ContractError, match="target-creation-receipt"):
+        load_personal_target_creation_receipt(
+            verdict_path,
+            expected_receipt_sha256=verdict["receipt_sha256"],
+            expected_intent=intent,
+            expected_intent_sha256=intent.intent_sha256,
+            expected_source_manifest=manifest,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+        )
+
+
+def test_personal_target_creation_receipt_rejects_oversized_document(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    manifest, intent = _target_intent(tmp_path)
+    receipt = _creation_receipt(intent)
+    path = _write_creation_receipt(tmp_path, receipt)
+    monkeypatch.setattr(recovery_contracts_module, "MAX_DOCUMENT_BYTES", 64)
+
+    with pytest.raises(ContractError, match="too large"):
+        _load_creation_receipt(path, manifest, intent, receipt)
+
+
+def test_personal_target_creation_receipt_rejects_legacy_a_receipt(
+    tmp_path: Path,
+) -> None:
+    _intent_path, receipt_path = _legacy_creation_documents(tmp_path)
+    manifest, intent = _target_intent(tmp_path)
+
+    assert load_creation_receipt(receipt_path).receipt_version == "t18a.creation@1"
+    with pytest.raises(ContractError, match="target-creation-receipt"):
+        load_personal_target_creation_receipt(
+            receipt_path,
+            expected_receipt_sha256="a" * 64,
+            expected_intent=intent,
+            expected_intent_sha256=intent.intent_sha256,
+            expected_source_manifest=manifest,
+            expected_source_manifest_sha256=manifest.manifest_sha256,
+        )
 
 
 def test_personal_target_separation_accepts_independent_physical_identity(
@@ -3292,6 +3724,29 @@ def test_personal_target_storage_rechecks_pg_version_after_cas_enumeration(
 
     monkeypatch.setattr(recovery_module, "_cas_inventory", inventory_then_change)
     with pytest.raises(IntegrityFailure, match="PG_VERSION is not exactly 18"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+def test_personal_target_storage_rejects_pgdata_swap_during_final_version_read(
+    tmp_path: Path,
+    personal_target_storage: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    read_version = recovery_module._personal_target_pg_version
+    reads = 0
+
+    def read_after_swap(pgdata: Path) -> Literal[18]:
+        nonlocal reads
+        reads += 1
+        if reads == 2:
+            pgdata.rename(pgdata.with_name("original-pgdata"))
+            pgdata.mkdir()
+            (pgdata / "PG_VERSION").write_bytes(b"18\n")
+        return read_version(pgdata)
+
+    monkeypatch.setattr(recovery_module, "_personal_target_pg_version", read_after_swap)
+    with pytest.raises(IntegrityFailure, match="PGDATA.*identity changed"):
         _observe_storage(intent, expected, personal_target_storage)
 
 

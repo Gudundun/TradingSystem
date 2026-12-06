@@ -3267,6 +3267,8 @@ def observe_personal_target_storage(
     for label, path, identity in protected_identities:
         _verify_directory_identity(path, identity, label)
     pg_version = _personal_target_pg_version(pgdata)
+    _verify_directory_identity(root, root_identity, "personal target root")
+    _verify_directory_identity(pgdata, expected_pgdata_identity, "personal target PGDATA")
     return PersonalTargetStorageObservation(
         intent_sha256=intent.intent_sha256,
         resource_incarnation=expected.incarnation,
