@@ -22,6 +22,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -30,15 +31,19 @@ from uuid import uuid4
 
 import psycopg
 from psycopg import sql
-from sqlalchemy import create_engine, text
+from sqlalchemy import Engine, create_engine, text
 from sqlalchemy.engine import URL
 
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
+from trading_system.platform.maintenance_close import hold_closed_collection_snapshot
 from trading_system.platform.maintenance_contracts import (
     CASIdentity,
+    ClusterIdentity,
+    GateSnapshot,
     ResourceIdentity,
     absolute_path,
 )
+from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.maintenance_release_transport import (
     GATE_OWNER,
     TEST_DATABASE,
@@ -2839,6 +2844,154 @@ def _capture_personal_source_database(
     if _capture_transaction_identity(connection) != transaction_identity:
         raise IntegrityFailure("personal source transaction changed during archive capture")
     return _PersonalSourceCapture(documents=documents, artifact=artifact)
+
+
+@dataclass(frozen=True)
+class _ClosedPersonalSourceCapture:
+    """Offline database and CAS capture from one admitted CLOSED boundary."""
+
+    database: _PersonalSourceCapture
+    cas: MaintenanceCASCollection
+    staging_file_identity: str
+
+
+def _verify_joint_staging(staging: str | Path, expected_file_identity: str) -> Path:
+    if not isinstance(expected_file_identity, str) or not expected_file_identity:
+        raise ContractError("joint staging requires an admitted physical identity")
+    candidate = Path(staging)
+    if not candidate.is_absolute():
+        raise PathError("joint staging root must be absolute")
+    path = ensure_no_symlink(candidate, "joint staging root")
+    _verify_directory_identity(path, expected_file_identity, "joint staging root")
+    return path
+
+
+def _verify_personal_source_cluster(
+    connection: psycopg.Connection[Any], expected: ClusterIdentity
+) -> None:
+    try:
+        rows = connection.execute("""
+            SELECT system_identifier, data_directory
+              FROM platform.maintenance_cluster_identity_v2()
+        """).fetchall()
+    except psycopg.Error:
+        raise EnvironmentError("personal source cluster identity is unavailable") from None
+    if len(rows) != 1 or len(rows[0]) != 2:
+        raise EnvironmentError("personal source cluster identity is unavailable")
+    system_identifier, data_directory = rows[0]
+    if not isinstance(system_identifier, str) or not isinstance(data_directory, str):
+        raise EnvironmentError("personal source cluster identity is invalid")
+    actual, declared = Path(data_directory), Path(expected.data_directory)
+    if (
+        system_identifier != expected.system_identifier
+        or actual != declared
+        or not declared.is_absolute()
+        or any(p.is_symlink() or p.is_junction() for p in (declared, *declared.parents))
+        or not declared.is_dir()
+    ):
+        raise EnvironmentError(
+            "personal source cluster identity differs from the approved CLOSED resource"
+        )
+
+
+def _capture_closed_personal_source(
+    engine: Engine,
+    files: MaintenanceFiles,
+    digest: str,
+    expected: GateSnapshot,
+    source_reader: Callable[[], AbstractContextManager[psycopg.Connection[Any]]],
+    *,
+    staging: str | Path,
+    staging_file_identity: str,
+    expected_revision: str,
+    database_byte_limit: int,
+    cas_byte_limit: int,
+    binary: str | os.PathLike[str],
+    password: str,
+    ca_file: str | os.PathLike[str],
+    certificate_file: str | os.PathLike[str],
+    private_key_file: str | os.PathLike[str],
+    timeout: float,
+    base_environment: Mapping[str, str] | None = None,
+) -> _ClosedPersonalSourceCapture:
+    """Collect one database archive, inventories and CAS below one CLOSED source.
+
+    The caller supplies an already authorized source-reader context factory.
+    That factory is entered only after the CLOSED maintenance locks and the
+    initial drain check succeed.  It must yield an authenticated, non-autocommit
+    PostgreSQL connection already in a REPEATABLE READ, READ ONLY transaction,
+    and must close that connection on exit.
+
+    The reader's physical cluster identity is checked through the existing
+    maintenance identity function before any inventory or archive work.  The
+    database capture then reuses that reader transaction.  The reader is closed
+    before the exact CAS copy is taken while the original maintenance locks
+    remain held.  The admitted staging root must retain one physical identity
+    before database capture, between database and CAS capture, and after CAS
+    capture.
+
+    The result is returned only after the CLOSED holder's exit recheck of the
+    real gate, original transaction and drained database/process state succeeds.
+    This function writes no manifest, completion marker, release or closure.
+    Failure deliberately leaves staged residue for explicit reconciliation.
+    """
+    if not isinstance(expected, GateSnapshot):
+        raise ContractError("joint collection requires an admitted CLOSED snapshot")
+    if expected.state != "CLOSED":
+        raise ContractError("joint collection requires an admitted CLOSED snapshot")
+    if not callable(source_reader):
+        raise ContractError("joint collection requires a source-reader context factory")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported personal source revision is required")
+    if (
+        isinstance(database_byte_limit, bool)
+        or not isinstance(database_byte_limit, int)
+        or database_byte_limit <= 0
+    ):
+        raise ContractError("joint database byte limit must be a positive integer")
+    if (
+        isinstance(cas_byte_limit, bool)
+        or not isinstance(cas_byte_limit, int)
+        or cas_byte_limit < 0
+    ):
+        raise ContractError("joint CAS byte limit is invalid")
+
+    staging_path = _verify_joint_staging(staging, staging_file_identity)
+    capture: _ClosedPersonalSourceCapture | None = None
+    with hold_closed_collection_snapshot(engine, files, digest, expected):
+        _verify_joint_staging(staging_path, staging_file_identity)
+        with source_reader() as reader:
+            _verify_personal_source_cluster(reader, expected.resource.cluster)
+            database = _capture_personal_source_database(
+                reader,
+                expected_role=expected.resource.database.app_role,
+                expected_database_oid=expected.resource.database.oid,
+                expected_revision=expected_revision,
+                binary=binary,
+                password=password,
+                ca_file=ca_file,
+                certificate_file=certificate_file,
+                private_key_file=private_key_file,
+                staging=staging_path,
+                byte_limit=database_byte_limit,
+                timeout=timeout,
+                base_environment=base_environment,
+            )
+        _verify_joint_staging(staging_path, staging_file_identity)
+        cas = collect_locked_maintenance_cas(
+            expected.resource.cas,
+            staging_path,
+            byte_limit=cas_byte_limit,
+        )
+        _verify_joint_staging(staging_path, staging_file_identity)
+        capture = _ClosedPersonalSourceCapture(
+            database=database,
+            cas=cas,
+            staging_file_identity=staging_file_identity,
+        )
+    if capture is None:
+        raise IntegrityFailure("closed personal source capture did not complete")
+    return capture
 
 
 def _walk_nested(

@@ -9,6 +9,8 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PureWindowsPath
 from types import SimpleNamespace
@@ -24,11 +26,16 @@ from trading_system.platform.maintenance_contracts import (
     CASIdentity,
     ClusterIdentity,
     DatabaseIdentity,
+    GateSnapshot,
     ResourceIdentity,
+    RuntimeSession,
 )
 from trading_system.platform.recovery import (
+    MaintenanceCASCollection,
     PersonalSourceDocuments,
+    _capture_closed_personal_source,
     _capture_personal_source_database,
+    _ClosedPersonalSourceCapture,
     _PersonalSourceCapture,
     _pg_dump_launch_plan,
     _PgDumpEnvironment,
@@ -1310,6 +1317,8 @@ class _PersonalSourceConnection:
         apply_row_security: bool = True,
         unsupported_objects: bool = False,
         export_snapshot: str | BaseException = "00000003-0000001B-1",
+        cluster_system_identifier: str = "7000000001",
+        cluster_data_directory: str | None = None,
         events: list[str] | None = None,
     ) -> None:
         self.autocommit = autocommit
@@ -1326,6 +1335,8 @@ class _PersonalSourceConnection:
         self.apply_row_security = apply_row_security
         self.unsupported_objects = unsupported_objects
         self.export_snapshot = export_snapshot
+        self.cluster_system_identifier = cluster_system_identifier
+        self.cluster_data_directory = cluster_data_directory
         self.events = [] if events is None else events
         self.lifecycle: list[str] = []
         self.virtual_transaction = "3/27"
@@ -1340,6 +1351,9 @@ class _PersonalSourceConnection:
             if isinstance(self.export_snapshot, BaseException):
                 raise self.export_snapshot
             return _ClosureRows([(self.export_snapshot,)])
+        if "platform.maintenance_cluster_identity_v2()" in statement_text:
+            self.events.append("cluster")
+            return _ClosureRows([(self.cluster_system_identifier, self.cluster_data_directory)])
         if "virtualtransaction" in statement_text:
             return _ClosureRows(
                 [(43, self.virtual_transaction, self.current_user, self.session_user)]
@@ -3008,3 +3022,378 @@ def test_personal_database_capture_rejects_another_active_transaction(
     assert bool(launches) is should_launch
     assert connection.info.transaction_status == TransactionStatus.INTRANS
     assert connection.lifecycle == []
+
+
+def _joint_gate(tmp_path: Path) -> GateSnapshot:
+    nonce = str(uuid4())
+    cluster = tmp_path / "cluster"
+    cluster.mkdir()
+    return GateSnapshot(
+        gate_contract="t18.personal-maintenance@2",
+        state="CLOSED",
+        epoch=3,
+        resource=ResourceIdentity(
+            environment="TEST",
+            incarnation=nonce,
+            database=DatabaseIdentity(name="ai_investment_test", oid=7, app_role="ts_test"),
+            cluster=ClusterIdentity(
+                system_identifier="7000000001",
+                data_directory=str(cluster),
+                host="127.0.0.1",
+                port=63371,
+            ),
+            cas=CASIdentity(
+                root=str(tmp_path / "cas"),
+                file_identity="synthetic-device:synthetic-node",
+                nonce=nonce,
+            ),
+        ),
+        operation_id=str(uuid4()),
+        from_release_hash=None,
+        to_release_hash="b" * 64,
+        last_verified_hash="c" * 64,
+        runtime_session=RuntimeSession(
+            nonce=None,
+            root_process_identity=None,
+            backend_identity=None,
+            start_epoch=None,
+            state="NONE",
+            outcome=None,
+            verification_hash=None,
+        ),
+    )
+
+
+def _joint_staging(tmp_path: Path) -> tuple[Path, str]:
+    staging = tmp_path / "set"
+    staging.mkdir()
+    info = staging.stat()
+    return staging, f"{info.st_dev}:{info.st_ino}"
+
+
+def _patch_joint_hold(
+    monkeypatch: pytest.MonkeyPatch,
+    events: list[str],
+    *,
+    enter_error: BaseException | None = None,
+    exit_error: BaseException | None = None,
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    @contextmanager
+    def hold(*args: Any, **kwargs: Any) -> Iterator[None]:
+        events.append("hold-open")
+        if enter_error is not None:
+            raise enter_error
+        try:
+            yield
+        finally:
+            events.append("hold-close")
+            if exit_error is not None:
+                raise exit_error
+
+    monkeypatch.setattr(recovery_module, "hold_closed_collection_snapshot", hold)
+
+
+def _joint_reader(connection: _PersonalSourceConnection, events: list[str]) -> Any:
+    @contextmanager
+    def open_reader() -> Iterator[_PersonalSourceConnection]:
+        events.append("reader-open")
+        try:
+            yield connection
+        finally:
+            events.append("reader-close")
+
+    return open_reader
+
+
+def _joint_database(
+    documents: PersonalSourceDocuments | None = None,
+) -> _PersonalSourceCapture:
+    return _PersonalSourceCapture(
+        documents=PersonalSourceDocuments(
+            schema={"kind": "schema"},
+            content={"kind": "content"},
+            sequences={"kind": "sequences"},
+            permissions={"kind": "permissions"},
+        )
+        if documents is None
+        else documents,
+        artifact=DatabaseArtifact(
+            file="db.dump",
+            format="custom",
+            sha256="d" * 64,
+            size=len(_PG_DUMP_ARCHIVE_BYTES),
+        ),
+    )
+
+
+def _joint_inputs(
+    gate: GateSnapshot, staging: Path, staging_identity: str, **overrides: Any
+) -> dict[str, Any]:
+    values: dict[str, Any] = {
+        "staging": staging,
+        "staging_file_identity": staging_identity,
+        "expected_revision": "0025_learning_review",
+        "database_byte_limit": 2048,
+        "cas_byte_limit": 4096,
+        "binary": _PG_DUMP_BIN,
+        "password": _PG_DUMP_PASSWORD,
+        "ca_file": _PG_DUMP_CA,
+        "certificate_file": _PG_DUMP_CERT,
+        "private_key_file": _PG_DUMP_KEY,
+        "timeout": 30,
+        "base_environment": _PG_DUMP_CALLER_ENVIRONMENT,
+    }
+    values.update(overrides)
+    return values
+
+
+def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_after_hold(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    connection = _PersonalSourceConnection(
+        current_user=gate.resource.database.app_role,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    database_capture = _joint_database()
+    cas_marker = object()
+    database_calls: list[dict[str, Any]] = []
+    cas_calls: list[tuple[CASIdentity, Path, int]] = []
+
+    def capture(reader: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        assert reader is connection
+        database_calls.append(kwargs)
+        return database_capture
+
+    def capture_cas(
+        identity: CASIdentity, set_path: str | Path, *, byte_limit: int
+    ) -> MaintenanceCASCollection:
+        events.append("cas")
+        cas_calls.append((identity, Path(set_path), byte_limit))
+        return cast(MaintenanceCASCollection, cas_marker)
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+
+    result = _capture_closed_personal_source(
+        cast(Any, object()),
+        cast(Any, object()),
+        "a" * 64,
+        gate,
+        _joint_reader(connection, events),
+        **_joint_inputs(gate, staging, staging_identity),
+    )
+
+    assert result == _ClosedPersonalSourceCapture(
+        database=database_capture,
+        cas=cast(MaintenanceCASCollection, cas_marker),
+        staging_file_identity=staging_identity,
+    )
+    assert events == [
+        "hold-open",
+        "reader-open",
+        "cluster",
+        "database",
+        "reader-close",
+        "cas",
+        "hold-close",
+    ]
+    assert database_calls[0]["expected_role"] == "ts_test"
+    assert database_calls[0]["expected_database_oid"] == 7
+    assert database_calls[0]["staging"] == staging
+    assert database_calls[0]["byte_limit"] == 2048
+    assert cas_calls == [(gate.resource.cas, staging, 4096)]
+    assert connection.lifecycle == []
+
+
+def test_closed_personal_capture_does_not_enter_reader_when_hold_entry_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events, enter_error=RuntimeError("maintenance lock busy"))
+    opened: list[str] = []
+
+    def source_reader() -> Any:
+        opened.append("unexpected")
+        raise AssertionError("the reader must not be created before the CLOSED locks")
+
+    with pytest.raises(RuntimeError, match="maintenance lock busy"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            source_reader,
+            **_joint_inputs(gate, staging, staging_identity),
+        )
+
+    assert events == ["hold-open"]
+    assert opened == []
+
+
+def test_closed_personal_capture_rejects_another_cluster_before_archive(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    connection = _PersonalSourceConnection(
+        current_user=gate.resource.database.app_role,
+        database_oid=gate.resource.database.oid,
+        cluster_system_identifier="7000000002",
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    unexpected: list[str] = []
+
+    def capture(*args: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        unexpected.append("database")
+        raise AssertionError("a different cluster must not reach database capture")
+
+    def capture_cas(*args: Any, **kwargs: Any) -> MaintenanceCASCollection:
+        unexpected.append("cas")
+        raise AssertionError("a different cluster must not reach CAS capture")
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+
+    with pytest.raises(EnvironmentError, match="cluster identity differs"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(connection, events),
+            **_joint_inputs(gate, staging, staging_identity),
+        )
+
+    assert unexpected == []
+    assert events == ["hold-open", "reader-open", "cluster", "reader-close", "hold-close"]
+    assert all(
+        "maintenance_cluster_identity_v2" in statement for statement in connection.statements
+    )
+    assert not any("alembic_version" in statement for statement in connection.statements)
+
+
+def test_closed_personal_capture_rejects_staging_identity_replacement_before_cas(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    connection = _PersonalSourceConnection(
+        current_user=gate.resource.database.app_role,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    cas_calls: list[str] = []
+
+    def replace_staging(reader: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        staging.rename(tmp_path / "replaced-set")
+        staging.mkdir()
+        return _joint_database()
+
+    def capture_cas(*args: Any, **kwargs: Any) -> MaintenanceCASCollection:
+        cas_calls.append("unexpected")
+        raise AssertionError("a replaced staging directory must not receive CAS")
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", replace_staging)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+
+    with pytest.raises(IntegrityFailure, match="joint staging root identity changed"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(connection, events),
+            **_joint_inputs(gate, staging, staging_identity),
+        )
+
+    assert cas_calls == []
+    assert not (staging / "cas").exists()
+    assert (tmp_path / "replaced-set").is_dir()
+    assert events == [
+        "hold-open",
+        "reader-open",
+        "cluster",
+        "database",
+        "reader-close",
+        "hold-close",
+    ]
+
+
+def test_closed_personal_capture_does_not_return_when_hold_exit_recheck_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(
+        monkeypatch,
+        events,
+        exit_error=RuntimeError("final gate and drain recheck failed"),
+    )
+    connection = _PersonalSourceConnection(
+        current_user=gate.resource.database.app_role,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+
+    def capture(reader: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        return _joint_database()
+
+    def capture_cas(*args: Any, **kwargs: Any) -> MaintenanceCASCollection:
+        events.append("cas")
+        return cast(MaintenanceCASCollection, object())
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+    returned: list[_ClosedPersonalSourceCapture] = []
+
+    with pytest.raises(RuntimeError, match="final gate and drain recheck failed"):
+        returned.append(
+            _capture_closed_personal_source(
+                cast(Any, object()),
+                cast(Any, object()),
+                "a" * 64,
+                gate,
+                _joint_reader(connection, events),
+                **_joint_inputs(gate, staging, staging_identity),
+            )
+        )
+
+    assert returned == []
+    assert events == [
+        "hold-open",
+        "reader-open",
+        "cluster",
+        "database",
+        "reader-close",
+        "cas",
+        "hold-close",
+    ]
