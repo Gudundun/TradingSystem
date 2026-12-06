@@ -2750,7 +2750,7 @@ _PERSONAL_TARGET_SYSTEM_SCHEMAS = frozenset(
 )
 # PostgreSQL 18 reserves lower OIDs for bootstrap and initdb objects.
 _PG18_FIRST_NORMAL_OID = 16384
-_TARGET_ROOT_IDENTITY = re.compile(r"[0-9]+:[0-9]+")
+_TARGET_DIRECTORY_IDENTITY = re.compile(r"[0-9]+:[0-9]+")
 
 
 @dataclass(frozen=True)
@@ -3124,13 +3124,14 @@ def observe_personal_target_storage(
     intent: PersonalTargetCreationIntent,
     expected: ResourceIdentity,
     expected_root_identity: str,
+    expected_pgdata_identity: str,
     backup_staging: str | Path,
 ) -> PersonalTargetStorageObservation:
     """Observe only the fixed P3 target root, PGDATA and empty CAS on disk.
 
     The caller supplies a draft already loaded against its pinned source, the
-    admitted target resource identity, and the physical identity of the
-    separately controlled target root.  The creation receipt and trusted
+    admitted target resource identity, and independently pinned physical
+    identities for the target root and PGDATA.  The creation receipt and trusted
     originals remain outer inputs.  This function reads no database, opens no
     connection, changes no file, and creates no directory.
 
@@ -3150,11 +3151,9 @@ def observe_personal_target_storage(
         raise ContractError("a personal target creation draft is required")
     if not isinstance(expected, ResourceIdentity):
         raise ContractError("an admitted target resource identity is required")
-    if (
-        not isinstance(expected_root_identity, str)
-        or _TARGET_ROOT_IDENTITY.fullmatch(expected_root_identity) is None
-    ):
-        raise ContractError("a controlled target root physical identity is required")
+    for label, identity in (("root", expected_root_identity), ("PGDATA", expected_pgdata_identity)):
+        if not isinstance(identity, str) or _TARGET_DIRECTORY_IDENTITY.fullmatch(identity) is None:
+            raise ContractError(f"a controlled target {label} physical identity is required")
     if not isinstance(backup_staging, (str, Path)):
         raise ContractError("an independent backup staging path is required")
 
@@ -3186,7 +3185,7 @@ def observe_personal_target_storage(
         raise PathError("personal target PGDATA must be the approved directory")
     if root not in pgdata.parents:
         raise PathError("personal target PGDATA is outside the approved root")
-    pgdata_identity = _directory_file_identity(pgdata)
+    _verify_directory_identity(pgdata, expected_pgdata_identity, "personal target PGDATA")
 
     cas_candidate = Path(PERSONAL_TARGET_CAS_ROOT.as_posix())
     cas_root = ensure_no_symlink(cas_candidate, "personal target CAS root")
@@ -3223,17 +3222,21 @@ def observe_personal_target_storage(
     if staging != staging_candidate or not staging.is_dir():
         raise PathError("independent backup staging must be the approved directory")
 
+    protected_paths = (
+        ("source PGDATA", source_pgdata),
+        ("source CAS root", source_cas),
+        ("independent backup staging", staging),
+    )
+    protected_identities = [
+        (label, path, _directory_file_identity(path)) for label, path in protected_paths
+    ]
     _reject_personal_target_storage_crossing(
         (
             ("personal target root", root),
             ("personal target PGDATA", pgdata),
             ("personal target CAS root", cas_root),
         ),
-        (
-            ("source PGDATA", source_pgdata),
-            ("source CAS root", source_cas),
-            ("independent backup staging", staging),
-        ),
+        protected_paths,
     )
 
     pg_version = _personal_target_pg_version(pgdata)
@@ -3242,8 +3245,10 @@ def observe_personal_target_storage(
         raise ContractError("personal target CAS root is not empty")
 
     _verify_directory_identity(root, root_identity, "personal target root")
-    _verify_directory_identity(pgdata, pgdata_identity, "personal target PGDATA")
+    _verify_directory_identity(pgdata, expected_pgdata_identity, "personal target PGDATA")
     _verify_directory_identity(cas_root, cas_identity, "personal target CAS root")
+    for label, path, identity in protected_identities:
+        _verify_directory_identity(path, identity, label)
     return PersonalTargetStorageObservation(
         intent_sha256=intent.intent_sha256,
         resource_incarnation=expected.incarnation,
@@ -3251,7 +3256,7 @@ def observe_personal_target_storage(
         pgdata=str(pgdata),
         cas_root=str(cas_root),
         root_file_identity=root_identity,
-        pgdata_file_identity=pgdata_identity,
+        pgdata_file_identity=expected_pgdata_identity,
         cas_file_identity=cas_identity,
         cas_nonce=expected.cas.nonce,
         pg_version=pg_version,

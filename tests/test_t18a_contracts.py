@@ -3065,6 +3065,7 @@ def personal_target_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> 
         source_root=source_root,
         target_root=target_root,
         pgdata=pgdata,
+        pgdata_identity=recovery_module._directory_file_identity(pgdata),
         cas_root=cas_root,
         staging=staging,
     )
@@ -3098,6 +3099,7 @@ def _observe_storage(
         intent=intent,
         expected=expected,
         expected_root_identity=identity,
+        expected_pgdata_identity=storage.pgdata_identity,
         backup_staging=storage.staging if staging is None else staging,
     )
 
@@ -3189,6 +3191,47 @@ def test_personal_target_storage_rejects_root_identity_mismatch(
 
     with pytest.raises(IntegrityFailure, match="identity differs"):
         _observe_storage(intent, expected, personal_target_storage, root_identity=wrong)
+
+
+def test_personal_target_storage_rejects_pgdata_replaced_before_observation(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    pgdata = personal_target_storage.pgdata
+    pgdata.rename(pgdata.with_name("original-cluster"))
+    pgdata.mkdir()
+    (pgdata / "PG_VERSION").write_bytes(b"18\n")
+
+    with pytest.raises(IntegrityFailure, match="PGDATA.*identity changed"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+@pytest.mark.parametrize(
+    "member", ["source PGDATA", "source CAS root", "independent backup staging"]
+)
+def test_personal_target_storage_rejects_isolation_directory_drift(
+    tmp_path: Path,
+    personal_target_storage: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+    member: str,
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    protected = {
+        "source PGDATA": Path(intent.source.resource.cluster.data_directory),
+        "source CAS root": Path(intent.source.resource.cas.root),
+        "independent backup staging": personal_target_storage.staging,
+    }[member]
+    original = recovery_module._cas_inventory
+
+    def inventory_then_swap(root: Path, *, strict: bool) -> tuple[list[CASObject], int]:
+        result = original(root, strict=strict)
+        protected.rename(protected.with_name(protected.name + "-original"))
+        protected.mkdir()
+        return result
+
+    monkeypatch.setattr(recovery_module, "_cas_inventory", inventory_then_swap)
+    with pytest.raises(IntegrityFailure, match=f"{member}.*identity changed"):
+        _observe_storage(intent, expected, personal_target_storage)
 
 
 def test_personal_target_storage_rejects_root_identity_drift(
