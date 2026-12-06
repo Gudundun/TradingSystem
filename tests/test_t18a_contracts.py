@@ -22,6 +22,8 @@ import pytest
 from psycopg.pq import TransactionStatus
 from pydantic import ValidationError
 
+from trading_system.platform import recovery as recovery_module
+from trading_system.platform import recovery_contracts as recovery_contracts_module
 from trading_system.platform.maintenance_contracts import (
     GATE_CONTRACT,
     CASIdentity,
@@ -35,6 +37,7 @@ from trading_system.platform.recovery import (
     MaintenanceCASCollection,
     PersonalSourceDocuments,
     PersonalTargetObservation,
+    PersonalTargetStorageObservation,
     _capture_closed_personal_source,
     _capture_personal_source_database,
     _ClosedPersonalSourceCapture,
@@ -48,6 +51,7 @@ from trading_system.platform.recovery import (
     collect_personal_source_documents,
     isolate_cas,
     observe_personal_target,
+    observe_personal_target_storage,
     provision_owner,
     read_personal_recovery_set,
     reference_closure,
@@ -1698,6 +1702,7 @@ def test_personal_source_documents_abort_incomplete_content(
 
 def _personal_manifest(tmp_path: Path) -> PersonalRecoveryManifest:
     now = datetime.now(UTC)
+    source_root = recovery_contracts_module._PERSONAL_SOURCE_ROOT
     assert GATE_CONTRACT == "t18.personal-maintenance@2"
     dump = tmp_path / "db.dump"
     dump.write_bytes(b"synthetic personal dump")
@@ -1722,12 +1727,12 @@ def _personal_manifest(tmp_path: Path) -> PersonalRecoveryManifest:
                 database=DatabaseIdentity(name="ai_investment_test", oid=1, app_role="ts_test"),
                 cluster=ClusterIdentity(
                     system_identifier="12345",
-                    data_directory="D:/TradingSystem_Development/T18-v2-TEST-source/cluster",
+                    data_directory=(source_root / "cluster").as_posix(),
                     host="127.0.0.1",
                     port=63371,
                 ),
                 cas=CASIdentity(
-                    root="D:/TradingSystem_Development/T18-v2-TEST-source/storage/objects",
+                    root=(source_root / "storage" / "objects").as_posix(),
                     file_identity="synthetic-cas",
                     nonce=str(uuid4()),
                 ),
@@ -2341,12 +2346,12 @@ def _target_resource(incarnation: str | None = None) -> ResourceIdentity:
         database=DatabaseIdentity(name="ai_investment_test", oid=2, app_role="ts_test"),
         cluster=ClusterIdentity(
             system_identifier="67890",
-            data_directory=PERSONAL_TARGET_PGDATA.as_posix(),
+            data_directory=recovery_contracts_module.PERSONAL_TARGET_PGDATA.as_posix(),
             host="127.0.0.1",
-            port=PERSONAL_TARGET_PORT,
+            port=recovery_contracts_module.PERSONAL_TARGET_PORT,
         ),
         cas=CASIdentity(
-            root=PERSONAL_TARGET_CAS_ROOT.as_posix(),
+            root=recovery_contracts_module.PERSONAL_TARGET_CAS_ROOT.as_posix(),
             file_identity="synthetic-target-cas",
             nonce=str(uuid4()),
         ),
@@ -3018,6 +3023,327 @@ def test_personal_target_observation_requires_default_extension(tmp_path: Path) 
 
     with pytest.raises(ContractError, match="default plpgsql"):
         _observe_target(connection, intent)
+
+
+@pytest.fixture
+def personal_target_storage(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> SimpleNamespace:
+    source_root = tmp_path / "source"
+    target_root = tmp_path / "target"
+    pgdata = target_root / "cluster"
+    cas_root = target_root / "storage" / "objects"
+    staging = tmp_path / "backup-staging"
+    for path in (
+        source_root / "cluster",
+        source_root / "storage" / "objects",
+        pgdata,
+        cas_root,
+        staging,
+    ):
+        path.mkdir(parents=True, exist_ok=True)
+    (pgdata / "PG_VERSION").write_bytes(b"18\n")
+
+    source_pure = PureWindowsPath(source_root.as_posix())
+    target_pure = PureWindowsPath(target_root.as_posix())
+    monkeypatch.setattr(recovery_contracts_module, "_PERSONAL_SOURCE_ROOT", source_pure)
+    monkeypatch.setattr(recovery_contracts_module, "PERSONAL_TARGET_ROOT", target_pure)
+    monkeypatch.setattr(
+        recovery_contracts_module, "PERSONAL_TARGET_PGDATA", target_pure / "cluster"
+    )
+    monkeypatch.setattr(
+        recovery_contracts_module,
+        "PERSONAL_TARGET_CAS_ROOT",
+        target_pure / "storage" / "objects",
+    )
+    monkeypatch.setattr(recovery_module, "PERSONAL_TARGET_ROOT", target_pure)
+    monkeypatch.setattr(recovery_module, "PERSONAL_TARGET_PGDATA", target_pure / "cluster")
+    monkeypatch.setattr(
+        recovery_module,
+        "PERSONAL_TARGET_CAS_ROOT",
+        target_pure / "storage" / "objects",
+    )
+    return SimpleNamespace(
+        source_root=source_root,
+        target_root=target_root,
+        pgdata=pgdata,
+        cas_root=cas_root,
+        staging=staging,
+    )
+
+
+def _storage_subject(
+    tmp_path: Path,
+) -> tuple[PersonalTargetCreationIntent, ResourceIdentity]:
+    _, intent = _target_intent(tmp_path)
+    expected = _target_resource(intent.target.nonce)
+    cas_identity = recovery_module._directory_file_identity(Path(expected.cas.root))
+    return intent, expected.model_copy(
+        update={"cas": expected.cas.model_copy(update={"file_identity": cas_identity})}
+    )
+
+
+def _observe_storage(
+    intent: PersonalTargetCreationIntent,
+    expected: ResourceIdentity,
+    storage: SimpleNamespace,
+    *,
+    root_identity: str | None = None,
+    staging: Path | None = None,
+) -> PersonalTargetStorageObservation:
+    identity = (
+        recovery_module._directory_file_identity(storage.target_root)
+        if root_identity is None
+        else root_identity
+    )
+    return observe_personal_target_storage(
+        intent=intent,
+        expected=expected,
+        expected_root_identity=identity,
+        backup_staging=storage.staging if staging is None else staging,
+    )
+
+
+def test_personal_target_storage_observation_accepts_fixed_empty_target(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    before = sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*"))
+
+    observation = _observe_storage(intent, expected, personal_target_storage)
+
+    after = sorted(path.relative_to(tmp_path) for path in tmp_path.rglob("*"))
+    assert before == after
+    assert isinstance(observation, PersonalTargetStorageObservation)
+    assert observation.intent_sha256 == intent.intent_sha256
+    assert observation.resource_incarnation == intent.target.nonce
+    assert Path(observation.root) == personal_target_storage.target_root
+    assert Path(observation.pgdata) == personal_target_storage.pgdata
+    assert Path(observation.cas_root) == personal_target_storage.cas_root
+    assert observation.root_file_identity == recovery_module._directory_file_identity(
+        personal_target_storage.target_root
+    )
+    assert observation.pgdata_file_identity == recovery_module._directory_file_identity(
+        personal_target_storage.pgdata
+    )
+    assert observation.cas_file_identity == expected.cas.file_identity
+    assert observation.cas_file_identity == recovery_module._directory_file_identity(
+        personal_target_storage.cas_root
+    )
+    assert observation.cas_nonce == expected.cas.nonce
+    assert observation.pg_version == 18
+    assert observation.cas_object_count == 0
+    assert observation.cas_total_bytes == 0
+    assert observation.empty_cas is True
+    assert observation.clean_qualified is False
+    assert (personal_target_storage.pgdata / "PG_VERSION").read_bytes() == b"18\n"
+    assert not any(personal_target_storage.cas_root.iterdir())
+
+
+def test_personal_target_storage_rejects_nonempty_cas(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    content = b"synthetic target object"
+    digest = hashlib.sha256(content).hexdigest()
+    target = personal_target_storage.cas_root / "sha256" / digest[:2] / digest
+    target.parent.mkdir(parents=True)
+    target.write_bytes(content)
+
+    with pytest.raises(ContractError, match="not empty"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+def test_personal_target_storage_rejects_unknown_cas_path(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    (personal_target_storage.cas_root / "unexpected").write_bytes(b"x")
+
+    with pytest.raises(IntegrityFailure, match="unknown object path"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+@pytest.mark.parametrize("member", ["root", "pgdata", "cas_root"])
+def test_personal_target_storage_rejects_linked_target_member(
+    tmp_path: Path, personal_target_storage: SimpleNamespace, member: str
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    path = {
+        "root": personal_target_storage.target_root,
+        "pgdata": personal_target_storage.pgdata,
+        "cas_root": personal_target_storage.cas_root,
+    }[member]
+    real = path.with_name(path.name + "-real")
+    path.rename(real)
+    _make_directory_link(real, path)
+
+    with pytest.raises(PathError, match="links are forbidden"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+def test_personal_target_storage_rejects_root_identity_mismatch(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    actual = recovery_module._directory_file_identity(personal_target_storage.target_root)
+    wrong = "0:0" if actual != "0:0" else "0:1"
+
+    with pytest.raises(IntegrityFailure, match="identity differs"):
+        _observe_storage(intent, expected, personal_target_storage, root_identity=wrong)
+
+
+def test_personal_target_storage_rejects_root_identity_drift(
+    tmp_path: Path,
+    personal_target_storage: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    original = recovery_module._cas_inventory
+
+    def inventory_then_swap(root: Path, *, strict: bool) -> tuple[list[CASObject], int]:
+        objects = original(root, strict=strict)
+        target_root = personal_target_storage.target_root
+        target_root.rename(target_root.with_name("target-moved"))
+        target_root.mkdir()
+        return objects
+
+    monkeypatch.setattr(recovery_module, "_cas_inventory", inventory_then_swap)
+    with pytest.raises(IntegrityFailure, match="identity changed"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+@pytest.mark.parametrize("content", [b"17\n", b"18x", b"", b"18\n\n", b"19\r\n"])
+def test_personal_target_storage_rejects_wrong_pg_version(
+    tmp_path: Path, personal_target_storage: SimpleNamespace, content: bytes
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    (personal_target_storage.pgdata / "PG_VERSION").write_bytes(content)
+
+    with pytest.raises(IntegrityFailure, match="PG_VERSION"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+def test_personal_target_storage_rejects_missing_pg_version(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    (personal_target_storage.pgdata / "PG_VERSION").unlink()
+
+    with pytest.raises(IntegrityFailure, match="must be a regular file"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+def test_personal_target_storage_rejects_directory_pg_version(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    version = personal_target_storage.pgdata / "PG_VERSION"
+    version.unlink()
+    version.mkdir()
+
+    with pytest.raises(IntegrityFailure, match="must be a regular file"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+def test_personal_target_storage_rejects_linked_pg_version(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    version = personal_target_storage.pgdata / "PG_VERSION"
+    real = personal_target_storage.pgdata / "version-real"
+    version.unlink()
+    real.mkdir()
+    _make_directory_link(real, version)
+
+    with pytest.raises(IntegrityFailure, match="must be a regular file"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+def test_personal_target_storage_rejects_staging_inside_target(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    staging = personal_target_storage.target_root / "backup-staging"
+    staging.mkdir()
+
+    with pytest.raises(PathError, match="overlaps"):
+        _observe_storage(intent, expected, personal_target_storage, staging=staging)
+
+
+def test_personal_target_storage_rejects_physically_aliased_staging(
+    tmp_path: Path,
+    personal_target_storage: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    original = recovery_module._directory_file_identity
+    root_identity = original(personal_target_storage.target_root)
+
+    def alias_identity(path: Path) -> str:
+        if path == personal_target_storage.staging:
+            return root_identity
+        return original(path)
+
+    monkeypatch.setattr(recovery_module, "_directory_file_identity", alias_identity)
+    with pytest.raises(PathError, match="physically overlaps"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+def test_personal_target_storage_rejects_physically_aliased_source(
+    tmp_path: Path,
+    personal_target_storage: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+    source_pgdata = Path(intent.source.resource.cluster.data_directory)
+    original = recovery_module._directory_file_identity
+    root_identity = original(personal_target_storage.target_root)
+
+    def alias_identity(path: Path) -> str:
+        if path == source_pgdata:
+            return root_identity
+        return original(path)
+
+    monkeypatch.setattr(recovery_module, "_directory_file_identity", alias_identity)
+    with pytest.raises(PathError, match="physically overlaps"):
+        _observe_storage(intent, expected, personal_target_storage)
+
+
+def test_personal_target_storage_rejects_wrong_resource(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, _expected = _storage_subject(tmp_path)
+    wrong = _target_resource(str(uuid4()))
+
+    with pytest.raises(ContractError, match="incarnation"):
+        _observe_storage(intent, wrong, personal_target_storage)
+
+
+def test_personal_target_storage_rejects_invalid_root_identity(
+    tmp_path: Path, personal_target_storage: SimpleNamespace
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+
+    with pytest.raises(ContractError, match="physical identity"):
+        _observe_storage(intent, expected, personal_target_storage, root_identity="not-an-identity")
+
+
+def test_personal_target_storage_rejects_abnormal_cas_enumeration(
+    tmp_path: Path,
+    personal_target_storage: SimpleNamespace,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    intent, expected = _storage_subject(tmp_path)
+
+    def failing_walk(
+        root: str, *, followlinks: bool, onerror: Callable[[OSError], None]
+    ) -> Iterator[tuple[str, list[str], list[str]]]:
+        assert followlinks is False
+        onerror(OSError("denied"))
+        return iter(())
+
+    monkeypatch.setattr(os, "walk", failing_walk)
+    with pytest.raises(IntegrityFailure, match="enumeration failed"):
+        _observe_storage(intent, expected, personal_target_storage)
 
 
 _PG_DUMP_ROLE = "t18p_operator"

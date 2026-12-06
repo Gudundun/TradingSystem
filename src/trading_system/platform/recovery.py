@@ -75,8 +75,10 @@ from trading_system.platform.recovery_contracts import (
     MAX_ROUND_BYTES,
     NESTED_CAS_KEYS,
     PERSONAL_COORDINATION_MEMBER,
+    PERSONAL_TARGET_CAS_ROOT,
     PERSONAL_TARGET_PGDATA,
     PERSONAL_TARGET_PORT,
+    PERSONAL_TARGET_ROOT,
     RECOVERY_SET_VERSION,
     REF_SUFFIX,
     REF_TABLE_REGISTRY,
@@ -2748,6 +2750,7 @@ _PERSONAL_TARGET_SYSTEM_SCHEMAS = frozenset(
 )
 # PostgreSQL 18 reserves lower OIDs for bootstrap and initdb objects.
 _PG18_FIRST_NORMAL_OID = 16384
+_TARGET_ROOT_IDENTITY = re.compile(r"[0-9]+:[0-9]+")
 
 
 @dataclass(frozen=True)
@@ -2771,6 +2774,32 @@ class PersonalTargetObservation:
     system_schemas: tuple[str, ...]
     extensions: tuple[str, ...]
     empty_database: Literal[True] = True
+    clean_qualified: Literal[False] = False
+
+
+@dataclass(frozen=True)
+class PersonalTargetStorageObservation:
+    """Read-only disk facts from the fixed P3 target root.
+
+    The value is not creation evidence, a clean-target qualification, a SQL
+    empty-database or ACL/budget proof, a restore authorization, or a PASS.
+    The creation receipt, trusted original and source recoverability remain
+    independent outer checks.
+    """
+
+    intent_sha256: str
+    resource_incarnation: str
+    root: str
+    pgdata: str
+    cas_root: str
+    root_file_identity: str
+    pgdata_file_identity: str
+    cas_file_identity: str
+    cas_nonce: str
+    pg_version: Literal[18] = 18
+    cas_object_count: Literal[0] = 0
+    cas_total_bytes: Literal[0] = 0
+    empty_cas: Literal[True] = True
     clean_qualified: Literal[False] = False
 
 
@@ -3061,6 +3090,171 @@ def observe_personal_target(
         server_version_num=identity["server_version_num"],
         system_schemas=system_schemas,
         extensions=extensions,
+    )
+
+
+def _personal_target_pg_version(pgdata: Path) -> Literal[18]:
+    version = pgdata / "PG_VERSION"
+    if version.is_symlink() or version.is_junction() or not is_regular_file(version):
+        raise IntegrityFailure("target PG_VERSION must be a regular file")
+    try:
+        with version.open("rb") as stream:
+            raw = stream.read(17)
+    except OSError as exc:
+        raise IntegrityFailure("target PG_VERSION cannot be read") from exc
+    if len(raw) > 16 or raw not in (b"18", b"18\n", b"18\r\n"):
+        raise IntegrityFailure("target PG_VERSION is not exactly 18")
+    return 18
+
+
+def _reject_personal_target_storage_crossing(
+    targets: Sequence[tuple[str, Path]],
+    references: Sequence[tuple[str, Path]],
+) -> None:
+    for target_label, target in targets:
+        for reference_label, reference in references:
+            if _directory_paths_overlap(target, reference):
+                raise PathError(f"{target_label} overlaps {reference_label}")
+            if _directory_identities_overlap(target, reference):
+                raise PathError(f"{target_label} physically overlaps {reference_label}")
+
+
+def observe_personal_target_storage(
+    *,
+    intent: PersonalTargetCreationIntent,
+    expected: ResourceIdentity,
+    expected_root_identity: str,
+    backup_staging: str | Path,
+) -> PersonalTargetStorageObservation:
+    """Observe only the fixed P3 target root, PGDATA and empty CAS on disk.
+
+    The caller supplies a draft already loaded against its pinned source, the
+    admitted target resource identity, and the physical identity of the
+    separately controlled target root.  The creation receipt and trusted
+    originals remain outer inputs.  This function reads no database, opens no
+    connection, changes no file, and creates no directory.
+
+    The target root, PGDATA and CAS root are fixed to the approved P3 paths.
+    Links, junctions, identity drift, path or physical-ancestor crossings
+    between the target resources and the source PGDATA/CAS or independent
+    backup staging, a ``PG_VERSION`` other than exactly 18, a CAS root that
+    differs from the admitted file identity, and any CAS object or nonempty
+    CAS total reject the observation.  The admitted CAS nonce is returned, but
+    no on-disk nonce file is asserted.
+
+    The value is not creation evidence, a clean-target qualification, an
+    empty-database/ACL/budget/approval proof, a restore authorization, or a
+    PASS.
+    """
+    if not isinstance(intent, PersonalTargetCreationIntent):
+        raise ContractError("a personal target creation draft is required")
+    if not isinstance(expected, ResourceIdentity):
+        raise ContractError("an admitted target resource identity is required")
+    if (
+        not isinstance(expected_root_identity, str)
+        or _TARGET_ROOT_IDENTITY.fullmatch(expected_root_identity) is None
+    ):
+        raise ContractError("a controlled target root physical identity is required")
+    if not isinstance(backup_staging, (str, Path)):
+        raise ContractError("an independent backup staging path is required")
+
+    _verify_personal_target_draft(intent, expected)
+    target = intent.target
+    if (
+        PureWindowsPath(target.root) != PERSONAL_TARGET_ROOT
+        or PureWindowsPath(target.pgdata) != PERSONAL_TARGET_PGDATA
+        or PureWindowsPath(target.cas_root) != PERSONAL_TARGET_CAS_ROOT
+    ):
+        raise ContractError("creation draft does not use the approved P3 target paths")
+    if (
+        PureWindowsPath(expected.cluster.data_directory) != PERSONAL_TARGET_PGDATA
+        or PureWindowsPath(expected.cas.root) != PERSONAL_TARGET_CAS_ROOT
+    ):
+        raise ContractError("admitted target resource does not use the approved P3 paths")
+
+    root_candidate = Path(PERSONAL_TARGET_ROOT.as_posix())
+    root = ensure_no_symlink(root_candidate, "personal target root")
+    if root != root_candidate or not root.is_dir():
+        raise PathError("personal target root must be the approved directory")
+    root_identity = _directory_file_identity(root)
+    if root_identity != expected_root_identity:
+        raise IntegrityFailure("personal target root identity differs from the controlled root")
+
+    pgdata_candidate = Path(PERSONAL_TARGET_PGDATA.as_posix())
+    pgdata = ensure_no_symlink(pgdata_candidate, "personal target PGDATA")
+    if pgdata != pgdata_candidate or not pgdata.is_dir():
+        raise PathError("personal target PGDATA must be the approved directory")
+    if root not in pgdata.parents:
+        raise PathError("personal target PGDATA is outside the approved root")
+    pgdata_identity = _directory_file_identity(pgdata)
+
+    cas_candidate = Path(PERSONAL_TARGET_CAS_ROOT.as_posix())
+    cas_root = ensure_no_symlink(cas_candidate, "personal target CAS root")
+    if cas_root != cas_candidate or not cas_root.is_dir():
+        raise PathError("personal target CAS root must be the approved directory")
+    if root not in cas_root.parents:
+        raise PathError("personal target CAS root is outside the approved root")
+    try:
+        verify_maintenance_cas(expected.cas)
+    except ValueError as exc:
+        raise IntegrityFailure(
+            "personal target CAS root differs from the admitted identity"
+        ) from exc
+    cas_identity = _directory_file_identity(cas_root)
+    if cas_identity != expected.cas.file_identity:
+        raise IntegrityFailure(
+            "personal target CAS root identity differs from the admitted identity"
+        )
+    if _directory_identities_overlap(pgdata, cas_root):
+        raise PathError("personal target PGDATA and CAS root physically overlap")
+
+    source_pgdata = ensure_no_symlink(
+        Path(intent.source.resource.cluster.data_directory), "source PGDATA"
+    )
+    if not source_pgdata.is_dir():
+        raise PathError("source PGDATA must be a directory")
+    source_cas = ensure_no_symlink(Path(intent.source.resource.cas.root), "source CAS root")
+    if not source_cas.is_dir():
+        raise PathError("source CAS root must be a directory")
+    staging_candidate = Path(backup_staging)
+    if not staging_candidate.is_absolute():
+        raise PathError("independent backup staging must be absolute")
+    staging = ensure_no_symlink(staging_candidate, "independent backup staging")
+    if staging != staging_candidate or not staging.is_dir():
+        raise PathError("independent backup staging must be the approved directory")
+
+    _reject_personal_target_storage_crossing(
+        (
+            ("personal target root", root),
+            ("personal target PGDATA", pgdata),
+            ("personal target CAS root", cas_root),
+        ),
+        (
+            ("source PGDATA", source_pgdata),
+            ("source CAS root", source_cas),
+            ("independent backup staging", staging),
+        ),
+    )
+
+    pg_version = _personal_target_pg_version(pgdata)
+    objects, total = _cas_inventory(cas_root, strict=True)
+    if objects or total:
+        raise ContractError("personal target CAS root is not empty")
+
+    _verify_directory_identity(root, root_identity, "personal target root")
+    _verify_directory_identity(pgdata, pgdata_identity, "personal target PGDATA")
+    _verify_directory_identity(cas_root, cas_identity, "personal target CAS root")
+    return PersonalTargetStorageObservation(
+        intent_sha256=intent.intent_sha256,
+        resource_incarnation=expected.incarnation,
+        root=str(root),
+        pgdata=str(pgdata),
+        cas_root=str(cas_root),
+        root_file_identity=root_identity,
+        pgdata_file_identity=pgdata_identity,
+        cas_file_identity=cas_identity,
+        cas_nonce=expected.cas.nonce,
+        pg_version=pg_version,
     )
 
 
