@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Literal
 
+from psycopg.pq import TransactionStatus
 from pydantic import BaseModel
 from sqlalchemy import Connection, text
 from sqlalchemy.engine import RowMapping
@@ -374,6 +375,10 @@ def learning_owner_transaction_identity(
     if expected_driver is not None and driver is not expected_driver:
         raise LearningOwnerOriginIntegrityError(
             "Learning Owner recovery SQLAlchemy driver differs from the capture driver"
+        )
+    if driver.info.transaction_status != TransactionStatus.INTRANS:
+        raise LearningOwnerOriginIntegrityError(
+            "Learning Owner recovery requires an active psycopg transaction"
         )
     _require_read_only_snapshot(connection, LearningOwnerOriginIntegrityError, "Learning origins")
     key = connection.scalar(

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from psycopg.pq import TransactionStatus
 from sqlalchemy import Connection
 
 from trading_system.de.verified_contracts import ExactRef
@@ -121,7 +122,12 @@ class FakeConnection:
         self.invalidated = False
         self.virtual_transaction = "43:3/27"
         self.dialect = SimpleNamespace(name="postgresql", driver=dialect_driver)
-        self.connection = SimpleNamespace(driver_connection=SimpleNamespace(autocommit=autocommit))
+        self.connection = SimpleNamespace(
+            driver_connection=SimpleNamespace(
+                autocommit=autocommit,
+                info=SimpleNamespace(transaction_status=TransactionStatus.INTRANS),
+            )
+        )
         self.current_user = current_user
         self.session_user = session_user
         self.isolation = isolation
@@ -1480,6 +1486,23 @@ def test_owner_transaction_identity_rejects_a_non_psycopg_sqlalchemy_driver() ->
 
     with pytest.raises(LearningOwnerOriginIntegrityError, match="psycopg SQLAlchemy driver"):
         learning_owner_transaction_identity(cast(Connection, connection))
+
+
+@pytest.mark.parametrize(
+    "status", [TransactionStatus.IDLE, TransactionStatus.INERROR, TransactionStatus.UNKNOWN]
+)
+def test_owner_transaction_identity_rejects_raw_transaction_state_before_sql(
+    status: TransactionStatus,
+) -> None:
+    connection = FakeConnection()
+    driver = connection.connection.driver_connection
+    driver.info.transaction_status = status
+
+    assert connection.in_transaction()
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="active psycopg transaction"):
+        learning_owner_transaction_identity(cast(Connection, connection), expected_driver=driver)
+
+    assert connection.statements == []
 
 
 def test_owner_transaction_identity_rejects_a_replaced_raw_driver() -> None:
