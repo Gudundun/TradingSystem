@@ -2857,6 +2857,7 @@ class _ClosedPersonalSourceCapture:
 
     database: _PersonalSourceCapture
     cas: MaintenanceCASCollection
+    inventories: _PersonalInventoryArtifacts
     staging_file_identity: str
 
 
@@ -2869,6 +2870,80 @@ def _verify_joint_staging(staging: str | Path, expected_file_identity: str) -> P
     path = ensure_no_symlink(candidate, "joint staging root")
     _verify_directory_identity(path, expected_file_identity, "joint staging root")
     return path
+
+
+_PERSONAL_INVENTORY_ARTIFACTS: tuple[tuple[str, str], ...] = (
+    ("schema.json", "schema"),
+    ("content.json", "content"),
+    ("sequences.json", "sequences"),
+    ("permissions.json", "permissions"),
+)
+
+
+@dataclass(frozen=True)
+class _PersonalInventoryArtifacts:
+    """Raw-byte digests of the four fixed personal source inventory files."""
+
+    schema_sha256: str
+    content_sha256: str
+    sequences_sha256: str
+    permissions_sha256: str
+
+
+def _reject_existing_personal_inventory_target(staging: Path, name: str) -> None:
+    target = staging / name
+    if target.exists() or target.is_symlink() or target.is_junction():
+        raise ContractError(f"personal source inventory target {name} already exists")
+
+
+def _reject_existing_personal_inventory_targets(staging: Path) -> None:
+    for name, _ in _PERSONAL_INVENTORY_ARTIFACTS:
+        _reject_existing_personal_inventory_target(staging, name)
+
+
+def _write_personal_source_inventories(
+    staging: Path,
+    staging_file_identity: str,
+    documents: PersonalSourceDocuments,
+) -> _PersonalInventoryArtifacts:
+    """Write the four fixed inventory documents below one admitted staging root.
+
+    The caller already holds the CLOSED boundary, has closed the source reader
+    and has copied CAS. Every target must be new. The staging root identity is
+    rechecked before and after each write, and the raw canonical bytes are read
+    back and compared with the writer digest. Any failure leaves the files
+    already written in place and returns no result.
+    """
+    documents_by_name = {
+        "schema.json": documents.schema,
+        "content.json": documents.content,
+        "sequences.json": documents.sequences,
+        "permissions.json": documents.permissions,
+    }
+    digests: dict[str, str] = {}
+    for name, _ in _PERSONAL_INVENTORY_ARTIFACTS:
+        _verify_joint_staging(staging, staging_file_identity)
+        _reject_existing_personal_inventory_target(staging, name)
+        value = documents_by_name[name]
+        expected = canonical_bytes(value) + b"\n"
+        digest = write_json_new(staging / name, value)
+        _verify_joint_staging(staging, staging_file_identity)
+        member = _personal_member_file(staging, name)
+        try:
+            raw = member.read_bytes()
+        except OSError as exc:
+            raise IntegrityFailure(f"personal source inventory {name} readback failed") from exc
+        if raw != expected:
+            raise IntegrityFailure(f"personal source inventory {name} is not canonical")
+        if hashlib.sha256(raw).hexdigest() != digest:
+            raise IntegrityFailure(f"personal source inventory {name} digest changed")
+        digests[name] = digest
+    return _PersonalInventoryArtifacts(
+        schema_sha256=digests["schema.json"],
+        content_sha256=digests["content.json"],
+        sequences_sha256=digests["sequences.json"],
+        permissions_sha256=digests["permissions.json"],
+    )
 
 
 def _require_joint_source_isolation(staging: Path, resource: ResourceIdentity) -> None:
@@ -2947,10 +3022,14 @@ def _capture_closed_personal_source(
     before database capture, between database and CAS capture, and after CAS
     capture.
 
-    The result is returned only after the CLOSED holder's exit recheck of the
-    real gate, original transaction and drained database/process state succeeds.
-    This function writes no manifest, completion marker, release or closure.
-    Failure deliberately leaves staged residue for explicit reconciliation.
+    After CAS capture, still below the same CLOSED boundary, the four fixed
+    inventory documents are written once each into the admitted staging root
+    and read back as canonical bytes. The result carries their raw-byte SHA-256
+    digests. The result is returned only after the CLOSED holder's exit recheck
+    of the real gate, original transaction and drained database/process state
+    succeeds. This function writes no manifest, completion marker, release or
+    closure. Failure deliberately leaves staged residue for explicit
+    reconciliation.
     """
     if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
         raise ContractError("joint collection requires an admitted CLOSED snapshot")
@@ -2985,6 +3064,7 @@ def _capture_closed_personal_source(
         raise ContractError("joint CAS byte limit is invalid")
 
     staging_path = _verify_joint_staging(staging, staging_file_identity)
+    _reject_existing_personal_inventory_targets(staging_path)
     capture: _ClosedPersonalSourceCapture | None = None
     with hold_closed_collection_snapshot(engine, files, digest, expected):
         _verify_joint_staging(staging_path, staging_file_identity)
@@ -3019,9 +3099,16 @@ def _capture_closed_personal_source(
             byte_limit=cas_byte_limit,
         )
         _verify_joint_staging(staging_path, staging_file_identity)
+        inventories = _write_personal_source_inventories(
+            staging_path,
+            staging_file_identity,
+            database.documents,
+        )
+        _verify_joint_staging(staging_path, staging_file_identity)
         capture = _ClosedPersonalSourceCapture(
             database=database,
             cas=cas,
+            inventories=inventories,
             staging_file_identity=staging_file_identity,
         )
     if capture is None:

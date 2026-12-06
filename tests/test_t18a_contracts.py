@@ -3193,6 +3193,13 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
 
     monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture)
     monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+    original_write = write_json_new
+
+    def tracked_write(path: Path, value: Any) -> str:
+        events.append(f"write:{path.name}")
+        return original_write(path, value)
+
+    monkeypatch.setattr(recovery_module, "write_json_new", tracked_write)
 
     result = _capture_closed_personal_source(
         cast(Any, object()),
@@ -3203,11 +3210,134 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
         **_joint_inputs(gate, staging, staging_identity),
     )
 
-    assert result == _ClosedPersonalSourceCapture(
-        database=database_capture,
-        cas=cast(MaintenanceCASCollection, cas_marker),
-        staging_file_identity=staging_identity,
+    assert result.database == database_capture
+    assert result.cas is cas_marker
+    assert result.staging_file_identity == staging_identity
+    expected_fields = {
+        "schema.json": "schema_sha256",
+        "content.json": "content_sha256",
+        "sequences.json": "sequences_sha256",
+        "permissions.json": "permissions_sha256",
+    }
+    expected_documents = {
+        "schema.json": database_capture.documents.schema,
+        "content.json": database_capture.documents.content,
+        "sequences.json": database_capture.documents.sequences,
+        "permissions.json": database_capture.documents.permissions,
+    }
+    for name, field in expected_fields.items():
+        raw = (staging / name).read_bytes()
+        assert raw == canonical_bytes(expected_documents[name]) + b"\n"
+        assert hashlib.sha256(raw).hexdigest() == getattr(result.inventories, field)
+    assert events == [
+        "hold-open",
+        "reader-open",
+        "cluster",
+        "database",
+        "reader-close",
+        "cas",
+        "write:schema.json",
+        "write:content.json",
+        "write:sequences.json",
+        "write:permissions.json",
+        "hold-close",
+    ]
+    assert database_calls[0]["expected_role"] == _JOINT_READER_ROLE
+    assert database_calls[0]["expected_database_oid"] == 7
+    assert database_calls[0]["staging"] == staging
+    assert database_calls[0]["byte_limit"] == 2048
+    assert cas_calls == [(gate.resource.cas, staging, 4096)]
+    assert connection.lifecycle == []
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["schema.json", "content.json", "sequences.json", "permissions.json"],
+)
+def test_closed_personal_capture_refuses_existing_inventory_before_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    target = staging / name
+    target.write_bytes(b'{"existing":true}\n')
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    opened: list[str] = []
+
+    def source_reader() -> Any:
+        opened.append("unexpected")
+        raise AssertionError("the reader must not be created for an existing inventory target")
+
+    with pytest.raises(ContractError, match=f"{re.escape(name)} already exists"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            source_reader,
+            **_joint_inputs(gate, staging, staging_identity),
+        )
+
+    assert opened == []
+    assert events == []
+    assert target.read_bytes() == b'{"existing":true}\n'
+
+
+def test_closed_personal_capture_does_not_return_when_inventory_readback_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    connection = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
     )
+
+    def capture(reader: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        return _joint_database()
+
+    def capture_cas(*args: Any, **kwargs: Any) -> MaintenanceCASCollection:
+        events.append("cas")
+        return cast(MaintenanceCASCollection, object())
+
+    original_write = write_json_new
+
+    def corrupt_after_write(path: Path, value: Any) -> str:
+        digest = original_write(path, value)
+        if path.name == "content.json":
+            path.write_bytes(path.read_bytes() + b" ")
+        return digest
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+    monkeypatch.setattr(recovery_module, "write_json_new", corrupt_after_write)
+    returned: list[_ClosedPersonalSourceCapture] = []
+
+    with pytest.raises(IntegrityFailure, match="content.json is not canonical"):
+        returned.append(
+            _capture_closed_personal_source(
+                cast(Any, object()),
+                cast(Any, object()),
+                "a" * 64,
+                gate,
+                _joint_reader(connection, events),
+                **_joint_inputs(gate, staging, staging_identity),
+            )
+        )
+
+    assert returned == []
+    assert (staging / "schema.json").is_file()
+    assert (staging / "content.json").read_bytes().endswith(b" ")
+    assert not (staging / "sequences.json").exists()
+    assert not (staging / "permissions.json").exists()
     assert events == [
         "hold-open",
         "reader-open",
@@ -3217,12 +3347,71 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
         "cas",
         "hold-close",
     ]
-    assert database_calls[0]["expected_role"] == _JOINT_READER_ROLE
-    assert database_calls[0]["expected_database_oid"] == 7
-    assert database_calls[0]["staging"] == staging
-    assert database_calls[0]["byte_limit"] == 2048
-    assert cas_calls == [(gate.resource.cas, staging, 4096)]
-    assert connection.lifecycle == []
+
+
+def test_closed_personal_capture_does_not_return_when_staging_replaced_during_inventory_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    replaced = tmp_path / "inventory-replaced"
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    connection = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+
+    def capture(reader: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        return _joint_database()
+
+    def capture_cas(*args: Any, **kwargs: Any) -> MaintenanceCASCollection:
+        events.append("cas")
+        return cast(MaintenanceCASCollection, object())
+
+    original_write = write_json_new
+
+    def replace_staging_after_write(path: Path, value: Any) -> str:
+        digest = original_write(path, value)
+        if path.name == "schema.json":
+            staging.rename(replaced)
+            staging.mkdir()
+        return digest
+
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+    monkeypatch.setattr(recovery_module, "write_json_new", replace_staging_after_write)
+    returned: list[_ClosedPersonalSourceCapture] = []
+
+    with pytest.raises(IntegrityFailure, match="joint staging root identity changed"):
+        returned.append(
+            _capture_closed_personal_source(
+                cast(Any, object()),
+                cast(Any, object()),
+                "a" * 64,
+                gate,
+                _joint_reader(connection, events),
+                **_joint_inputs(gate, staging, staging_identity),
+            )
+        )
+
+    assert returned == []
+    assert (replaced / "schema.json").is_file()
+    assert list(staging.iterdir()) == []
+    assert events == [
+        "hold-open",
+        "reader-open",
+        "cluster",
+        "database",
+        "reader-close",
+        "cas",
+        "hold-close",
+    ]
 
 
 def test_closed_personal_capture_does_not_enter_reader_when_hold_entry_fails(
