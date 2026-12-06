@@ -3254,15 +3254,26 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
     "name",
     ["schema.json", "content.json", "sequences.json", "permissions.json"],
 )
+@pytest.mark.parametrize("during_lock_entry", [False, True])
 def test_closed_personal_capture_refuses_existing_inventory_before_reader(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str, during_lock_entry: bool
 ) -> None:
+    from trading_system.platform import recovery as recovery_module
+
     gate = _joint_gate(tmp_path)
     staging, staging_identity = _joint_staging(tmp_path)
     target = staging / name
-    target.write_bytes(b'{"existing":true}\n')
     events: list[str] = []
-    _patch_joint_hold(monkeypatch, events)
+    if not during_lock_entry:
+        target.write_bytes(b'{"existing":true}\n')
+
+    @contextmanager
+    def hold(*args: Any, **kwargs: Any) -> Iterator[None]:
+        events.append("hold-open")
+        target.write_bytes(b'{"existing":true}\n')
+        yield
+
+    monkeypatch.setattr(recovery_module, "hold_closed_collection_snapshot", hold)
     opened: list[str] = []
 
     def source_reader() -> Any:
@@ -3280,7 +3291,7 @@ def test_closed_personal_capture_refuses_existing_inventory_before_reader(
         )
 
     assert opened == []
-    assert events == []
+    assert events == (["hold-open"] if during_lock_entry else [])
     assert target.read_bytes() == b'{"existing":true}\n'
 
 
@@ -3309,16 +3320,35 @@ def test_closed_personal_capture_does_not_return_when_inventory_readback_fails(
         return cast(MaintenanceCASCollection, object())
 
     original_write = write_json_new
+    original_open = Path.open
+    read_sizes: list[int] = []
+
+    @contextmanager
+    def record_content_read(path: Path) -> Iterator[SimpleNamespace]:
+        with original_open(path, "rb") as disk:
+
+            def read(size: int = -1) -> bytes:
+                read_sizes.append(size)
+                return disk.read(size)
+
+            yield SimpleNamespace(read=read)
+
+    def track_open(path: Path, mode: str = "r", *args: Any, **kwargs: Any) -> Any:
+        if mode == "rb" and path == staging / "content.json":
+            return record_content_read(path)
+        return original_open(path, mode, *args, **kwargs)
 
     def corrupt_after_write(path: Path, value: Any) -> str:
         digest = original_write(path, value)
         if path.name == "content.json":
-            path.write_bytes(path.read_bytes() + b" ")
+            with original_open(path, "ab") as disk:
+                disk.write(b" " * 65536)
         return digest
 
     monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture)
     monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
     monkeypatch.setattr(recovery_module, "write_json_new", corrupt_after_write)
+    monkeypatch.setattr(Path, "open", track_open)
     returned: list[_ClosedPersonalSourceCapture] = []
 
     with pytest.raises(IntegrityFailure, match="content.json is not canonical"):
@@ -3335,7 +3365,9 @@ def test_closed_personal_capture_does_not_return_when_inventory_readback_fails(
 
     assert returned == []
     assert (staging / "schema.json").is_file()
-    assert (staging / "content.json").read_bytes().endswith(b" ")
+    assert (staging / "content.json").stat().st_size > 65536
+    expected_bytes = canonical_bytes(_joint_database().documents.content) + b"\n"
+    assert read_sizes == [len(expected_bytes) + 1]
     assert not (staging / "sequences.json").exists()
     assert not (staging / "permissions.json").exists()
     assert events == [

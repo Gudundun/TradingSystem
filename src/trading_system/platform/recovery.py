@@ -2872,11 +2872,11 @@ def _verify_joint_staging(staging: str | Path, expected_file_identity: str) -> P
     return path
 
 
-_PERSONAL_INVENTORY_ARTIFACTS: tuple[tuple[str, str], ...] = (
-    ("schema.json", "schema"),
-    ("content.json", "content"),
-    ("sequences.json", "sequences"),
-    ("permissions.json", "permissions"),
+_PERSONAL_INVENTORY_ARTIFACTS = (
+    ("schema.json", "schema", "structure_sha256"),
+    ("content.json", "content", "content_sha256"),
+    ("sequences.json", "sequences", "sequences_sha256"),
+    ("permissions.json", "permissions", "roles_sha256"),
 )
 
 
@@ -2897,7 +2897,7 @@ def _reject_existing_personal_inventory_target(staging: Path, name: str) -> None
 
 
 def _reject_existing_personal_inventory_targets(staging: Path) -> None:
-    for name, _ in _PERSONAL_INVENTORY_ARTIFACTS:
+    for name, _, _ in _PERSONAL_INVENTORY_ARTIFACTS:
         _reject_existing_personal_inventory_target(staging, name)
 
 
@@ -2914,23 +2914,18 @@ def _write_personal_source_inventories(
     back and compared with the writer digest. Any failure leaves the files
     already written in place and returns no result.
     """
-    documents_by_name = {
-        "schema.json": documents.schema,
-        "content.json": documents.content,
-        "sequences.json": documents.sequences,
-        "permissions.json": documents.permissions,
-    }
     digests: dict[str, str] = {}
-    for name, _ in _PERSONAL_INVENTORY_ARTIFACTS:
+    for name, attribute, _ in _PERSONAL_INVENTORY_ARTIFACTS:
         _verify_joint_staging(staging, staging_file_identity)
         _reject_existing_personal_inventory_target(staging, name)
-        value = documents_by_name[name]
+        value: dict[str, Any] = getattr(documents, attribute)
         expected = canonical_bytes(value) + b"\n"
         digest = write_json_new(staging / name, value)
         _verify_joint_staging(staging, staging_file_identity)
         member = _personal_member_file(staging, name)
         try:
-            raw = member.read_bytes()
+            with member.open("rb") as stream:
+                raw = stream.read(len(expected) + 1)
         except OSError as exc:
             raise IntegrityFailure(f"personal source inventory {name} readback failed") from exc
         if raw != expected:
@@ -3069,12 +3064,14 @@ def _capture_closed_personal_source(
     with hold_closed_collection_snapshot(engine, files, digest, expected):
         _verify_joint_staging(staging_path, staging_file_identity)
         _require_joint_source_isolation(staging_path, resource)
+        _reject_existing_personal_inventory_targets(staging_path)
         database = None
         with source_reader() as reader:
             _capture_transaction_identity(reader)
             _verify_personal_source_identity(reader, reader_role, resource.database.oid)
             _verify_personal_source_cluster(reader, resource.cluster)
             _verify_joint_staging(staging_path, staging_file_identity)
+            _reject_existing_personal_inventory_targets(staging_path)
             database = _capture_personal_source_database(
                 reader,
                 expected_role=reader_role,
@@ -4153,13 +4150,9 @@ def _fault(
 # Only members whose names are already fixed by the layout are read. The
 # personal manifest has no artifact-name map; its coordination evidence member
 # is the single fixed name below rather than a caller-supplied path.
-_PERSONAL_SET_ARTIFACTS: tuple[tuple[str, str], ...] = (
-    ("schema.json", "structure_sha256"),
-    ("content.json", "content_sha256"),
-    ("permissions.json", "roles_sha256"),
-    ("sequences.json", "sequences_sha256"),
-    ("closure.json", "closure_sha256"),
-)
+_PERSONAL_SET_ARTIFACTS = tuple(
+    (name, field) for name, _, field in _PERSONAL_INVENTORY_ARTIFACTS
+) + (("closure.json", "closure_sha256"),)
 
 
 @dataclass(frozen=True)
