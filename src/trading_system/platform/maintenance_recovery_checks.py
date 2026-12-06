@@ -123,6 +123,20 @@ class LearningOriginReaders:
 
 
 @dataclass(frozen=True)
+class LearningOwnerTransactionIdentity:
+    """One active PostgreSQL reader transaction bound to its exact raw driver."""
+
+    backend_pid: int
+    virtual_transaction: str
+    current_role: str
+    session_role: str
+
+    @property
+    def key(self) -> str:
+        return f"{self.backend_pid}:{self.virtual_transaction}"
+
+
+@dataclass(frozen=True)
 class VerifiedLearningOrigin:
     horizon_key: str
     plan_ref: str
@@ -291,6 +305,9 @@ def verify_learning_owner_origins(
     connection: Connection,
     cas: LocalCAS,
     readers: LearningOriginReaders,
+    *,
+    expected_driver: object | None = None,
+    expected_transaction: LearningOwnerTransactionIdentity | None = None,
 ) -> LearningOwnerOriginIntegrity:
     """Rebind the typed Plan/State/Market refs frozen inside each horizon.
 
@@ -301,24 +318,64 @@ def verify_learning_owner_origins(
     returned origin to carry the same exact ref, Owner role and frozen payload. It is
     read-only, starts no transaction, rebuilds no Owner state and neither
     establishes P3 completion nor enables runtime activation.
+
+    A caller that already captured the raw psycopg reader may bind it through
+    ``expected_driver`` and ``expected_transaction``.  The connection must
+    expose that exact driver object, and PostgreSQL must report the same
+    backend PID, virtual transaction, current role and session role throughout
+    the Owner reads.
     """
     if type(cas) is not LocalCAS:
         raise TypeError("Exact LocalCAS required")
     _require_read_only_snapshot(connection, LearningOwnerOriginIntegrityError, "Learning origins")
-    transaction_id = _learning_owner_transaction_id(connection)
+    transaction_identity = learning_owner_transaction_identity(
+        connection, expected_driver=expected_driver
+    )
+    if expected_transaction is not None and transaction_identity != expected_transaction:
+        raise LearningOwnerOriginIntegrityError(
+            "Learning Owner recovery transaction differs from the capture transaction"
+        )
     horizons = verify_learning_horizons(connection, cas)
     origins = tuple(
         _verify_origin(connection, cas, record, readers) for record in horizons.horizons
     )
-    if _learning_owner_transaction_id(connection) != transaction_id:
+    if (
+        learning_owner_transaction_identity(connection, expected_driver=expected_driver)
+        != transaction_identity
+    ):
         raise LearningOwnerOriginIntegrityError("Learning Owner recovery transaction changed")
     return LearningOwnerOriginIntegrity(horizons.revision, origins)
 
 
-def _learning_owner_transaction_id(connection: Connection) -> str:
+def learning_owner_transaction_identity(
+    connection: Connection,
+    *,
+    expected_driver: object | None = None,
+) -> LearningOwnerTransactionIdentity:
+    """Return the active read-only transaction identity from PostgreSQL itself.
+
+    ``expected_driver`` is the exact psycopg connection used by the caller for
+    the archive and SQL closure. The SQLAlchemy connection must resolve to that
+    same live driver object; a second session, a different driver or a replaced
+    connection is rejected before any Owner record is read.
+    """
+    _require_read_only_snapshot(connection, LearningOwnerOriginIntegrityError, "Learning origins")
+    if connection.dialect.driver != "psycopg":
+        raise LearningOwnerOriginIntegrityError(
+            "Learning Owner recovery requires the psycopg SQLAlchemy driver"
+        )
+    driver = connection.connection.driver_connection
+    if driver is None or driver.autocommit is not False:
+        raise LearningOwnerOriginIntegrityError(
+            "Learning Owner recovery requires a non-autocommit driver"
+        )
+    if expected_driver is not None and driver is not expected_driver:
+        raise LearningOwnerOriginIntegrityError(
+            "Learning Owner recovery SQLAlchemy driver differs from the capture driver"
+        )
     if not connection.in_transaction():
         raise LearningOwnerOriginIntegrityError("Learning Owner recovery transaction ended")
-    value = connection.scalar(
+    key = connection.scalar(
         text("""
         SELECT pid::text || ':' || virtualtransaction FROM pg_catalog.pg_locks
         WHERE pid = pg_catalog.pg_backend_pid()
@@ -326,11 +383,30 @@ def _learning_owner_transaction_id(connection: Connection) -> str:
           AND virtualxid = virtualtransaction
     """)
     )
-    if not isinstance(value, str) or not value:
+    current_role = connection.scalar(text("SELECT current_user"))
+    session_role = connection.scalar(text("SELECT session_user"))
+    if (
+        not isinstance(key, str)
+        or not key
+        or not isinstance(current_role, str)
+        or not current_role
+        or not isinstance(session_role, str)
+        or not session_role
+    ):
         raise LearningOwnerOriginIntegrityError(
             "Learning Owner recovery transaction is unavailable"
         )
-    return value
+    backend_text, separator, virtual_transaction = key.partition(":")
+    if not separator or not backend_text.isdecimal() or not virtual_transaction:
+        raise LearningOwnerOriginIntegrityError(
+            "Learning Owner recovery transaction identity is malformed"
+        )
+    return LearningOwnerTransactionIdentity(
+        backend_pid=int(backend_text),
+        virtual_transaction=virtual_transaction,
+        current_role=current_role,
+        session_role=session_role,
+    )
 
 
 def verify_schedule_event_sequence(connection: Connection) -> ScheduleEventSequence:

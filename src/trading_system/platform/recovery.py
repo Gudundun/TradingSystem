@@ -23,7 +23,7 @@ import tempfile
 import threading
 import time
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import AbstractContextManager
+from contextlib import AbstractContextManager, ExitStack
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
@@ -47,6 +47,15 @@ from trading_system.platform.maintenance_contracts import (
 )
 from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.maintenance_observer import _read_history
+from trading_system.platform.maintenance_recovery_checks import (
+    LearningHorizonIntegrityError,
+    LearningOriginReaders,
+    LearningOwnerOriginIntegrity,
+    LearningOwnerOriginIntegrityError,
+    LearningOwnerTransactionIdentity,
+    learning_owner_transaction_identity,
+    verify_learning_owner_origins,
+)
 from trading_system.platform.maintenance_release_transport import (
     GATE_OWNER,
     TEST_DATABASE,
@@ -3441,6 +3450,7 @@ class _ClosedPersonalSourceCapture:
     coordination: _PersonalCoordinationArtifact
     staging_file_identity: str
     closure: _PersonalClosureArtifact | None = None
+    learning_owner_origins: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -3684,6 +3694,137 @@ def _observe_maintenance_cas_for_closure(
     return source_identity, tuple(objects), total, inventory_sha256
 
 
+def _owner_capture_transaction_identity(
+    connection: Connection,
+    driver: psycopg.Connection[Any],
+) -> LearningOwnerTransactionIdentity:
+    """Bind the SQLAlchemy reader to the exact raw capture transaction."""
+    try:
+        identity = learning_owner_transaction_identity(
+            connection,
+            expected_driver=driver,
+        )
+    except LearningOwnerOriginIntegrityError as exc:
+        raise IntegrityFailure(f"Learning Owner reader identity is unavailable: {exc}") from exc
+    raw_identity = _capture_transaction_identity(driver)
+    observed = (
+        identity.backend_pid,
+        identity.virtual_transaction,
+        identity.current_role,
+        identity.session_role,
+    )
+    if observed != raw_identity:
+        raise IntegrityFailure("Learning Owner reader identity differs from the capture driver")
+    return identity
+
+
+def _owner_mode_driver(connection: Connection) -> psycopg.Connection[Any]:
+    """Return the exact psycopg driver behind one active SQLAlchemy reader."""
+    driver = connection.connection.driver_connection
+    if not isinstance(driver, psycopg.Connection):
+        raise IntegrityFailure("explicit Owner mode requires the exact psycopg driver")
+    return driver
+
+
+def _learning_owner_origin_segment(
+    integrity: LearningOwnerOriginIntegrity,
+    *,
+    expected_revision: str,
+    sql_closure_sha256: str,
+    source_cas_inventory_sha256: str,
+) -> dict[str, Any]:
+    """Build the bounded Learning Horizon Owner segment before CAS copy binding."""
+    if integrity.revision != expected_revision:
+        raise IntegrityFailure("Learning Owner origin revision differs from the source")
+    coverage = dict(integrity.coverage)
+    if (
+        coverage.get("scope") != "REGISTERED_LEARNING_HORIZON_OWNER_ORIGINS"
+        or coverage.get("complete_recovery_set") is not False
+        or coverage.get("runtime_activation") is not False
+    ):
+        raise IntegrityFailure("Learning Owner origin coverage exceeds its bounded scope")
+    origins = [
+        {
+            "horizon_key": origin.horizon_key,
+            "plan_ref": origin.plan_ref,
+            "state_ref": origin.state_ref,
+            "market_ref": origin.market_ref,
+        }
+        for origin in integrity.origins
+    ]
+    origins_sha256 = canonical_digest({"revision": integrity.revision, "origins": origins})
+    if origins_sha256 != integrity.sha256:
+        raise IntegrityFailure("Learning Owner origin segment digest does not bind its rows")
+    coverage.update(
+        {
+            "source_cas": "EXACT_SOURCE_LOCAL_CAS",
+            "sql_closure": "BOUND",
+            "staged_cas": "PENDING_COPY_BINDING",
+            "authority_directory": "NOT_COVERED",
+            "completion_marker": False,
+        }
+    )
+    return {
+        "segment_version": "t18p.learning-owner-origins@1",
+        "schema_revision": integrity.revision,
+        "origin_count": len(origins),
+        "empty": integrity.empty,
+        "origins_sha256": origins_sha256,
+        "origins": origins,
+        "sql_closure_sha256": sql_closure_sha256,
+        "source_cas_inventory_sha256": source_cas_inventory_sha256,
+        "coverage": coverage,
+    }
+
+
+def _bind_learning_owner_origins_to_staged_cas(
+    segment: Mapping[str, Any],
+    *,
+    expected_revision: str,
+    sql_closure_sha256: str,
+    source_cas_inventory_sha256: str,
+    staged_cas_inventory_sha256: str,
+) -> dict[str, Any]:
+    """Bind the Owner segment to the same SQL closure and exact copied inventory."""
+    document = dict(segment)
+    if document.get("segment_version") != "t18p.learning-owner-origins@1":
+        raise IntegrityFailure("Learning Owner origin segment version is unknown")
+    if document.get("schema_revision") != expected_revision:
+        raise IntegrityFailure("Learning Owner origin segment revision differs from the source")
+    if document.get("sql_closure_sha256") != sql_closure_sha256:
+        raise IntegrityFailure("Learning Owner origin segment does not bind the SQL closure")
+    if document.get("source_cas_inventory_sha256") != source_cas_inventory_sha256:
+        raise IntegrityFailure("Learning Owner origin segment does not bind the source CAS")
+    origins = document.get("origins")
+    if not isinstance(origins, list) or any(not isinstance(item, dict) for item in origins):
+        raise IntegrityFailure("Learning Owner origin segment rows are malformed")
+    count = document.get("origin_count")
+    if isinstance(count, bool) or not isinstance(count, int) or count != len(origins):
+        raise IntegrityFailure("Learning Owner origin segment count is inconsistent")
+    if document.get("empty") is not (count == 0):
+        raise IntegrityFailure("Learning Owner origin empty flag is inconsistent")
+    origins_sha256 = canonical_digest({"revision": expected_revision, "origins": origins})
+    if document.get("origins_sha256") != origins_sha256:
+        raise IntegrityFailure("Learning Owner origin segment digest is inconsistent")
+    coverage = document.get("coverage")
+    if (
+        not isinstance(coverage, Mapping)
+        or coverage.get("scope") != "REGISTERED_LEARNING_HORIZON_OWNER_ORIGINS"
+        or coverage.get("complete_recovery_set") is not False
+        or coverage.get("runtime_activation") is not False
+        or coverage.get("completion_marker") is not False
+        or coverage.get("authority_directory") != "NOT_COVERED"
+    ):
+        raise IntegrityFailure("Learning Owner origin coverage is not bounded")
+    document["staged_cas_inventory_sha256"] = staged_cas_inventory_sha256
+    document["coverage"] = {
+        **dict(coverage),
+        "staged_cas": "BOUND_EXACT_COPY_INVENTORY",
+    }
+    document["owner_segment_sha256"] = canonical_digest(document)
+    return document
+
+
 def _bind_learning_closure_to_staged_cas(
     closure: Mapping[str, Any],
     *,
@@ -3694,6 +3835,7 @@ def _bind_learning_closure_to_staged_cas(
     source_total: int,
     source_inventory_sha256: str,
     staged: MaintenanceCASCollection,
+    learning_owner_origins: Mapping[str, Any] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Bind one same-transaction SQL closure to the exact copied CAS inventory."""
     if closure.get("closure_mode") != CLOSURE_MODE_LEARNING_V2:
@@ -3730,6 +3872,14 @@ def _bind_learning_closure_to_staged_cas(
     document = dict(closure)
     document.pop("closure_sha256", None)
     document["sql_closure_sha256"] = sql_sha256
+    if learning_owner_origins is not None:
+        document["learning_owner_origins"] = _bind_learning_owner_origins_to_staged_cas(
+            learning_owner_origins,
+            expected_revision=expected_revision,
+            sql_closure_sha256=sql_sha256,
+            source_cas_inventory_sha256=source_inventory_sha256,
+            staged_cas_inventory_sha256=staged.inventory_sha256,
+        )
     document["staged_cas_binding"] = {
         "binding_version": "t18p.staged-cas-closure@1",
         "closure_mode": CLOSURE_MODE_LEARNING_V2,
@@ -3836,7 +3986,7 @@ def _capture_closed_personal_source(
     files: MaintenanceFiles,
     digest: str,
     expected: GateSnapshot,
-    source_reader: Callable[[], AbstractContextManager[psycopg.Connection[Any]]],
+    source_reader: Callable[[], AbstractContextManager[psycopg.Connection[Any]]] | None = None,
     *,
     staging: str | Path,
     staging_file_identity: str,
@@ -3852,6 +4002,8 @@ def _capture_closed_personal_source(
     timeout: float,
     base_environment: Mapping[str, str] | None = None,
     closure_mode: str = CLOSURE_MODE_LEGACY,
+    source_owner_reader: Callable[[], AbstractContextManager[Connection]] | None = None,
+    source_owner_origins: LearningOriginReaders | None = None,
 ) -> _ClosedPersonalSourceCapture:
     """Collect one database archive, inventories and CAS below one CLOSED source.
 
@@ -3861,16 +4013,32 @@ def _capture_closed_personal_source(
     PostgreSQL connection already in a REPEATABLE READ, READ ONLY transaction,
     and must close that connection on exit.
 
+    An explicit Owner mode instead supplies ``source_owner_reader``, yielding
+    one already-open SQLAlchemy ``Connection`` in that same active READ ONLY,
+    REPEATABLE READ transaction, plus the original ``LearningOriginReaders``.
+    Its exact ``connection.driver_connection`` is the single psycopg connection
+    used for the archive, SQL closure and Owner-origin check.  In this mode the
+    raw ``source_reader`` must be absent, so no second connection or
+    transaction can be opened.  The SQLAlchemy driver, backend PID, virtual
+    transaction, current role and session role are rechecked around each
+    segment.
+
     The reader's physical cluster identity is checked through the existing
     maintenance identity function before any inventory or archive work.  The
     database capture then reuses that reader transaction.
 
     With the explicit Learning v2 closure mode, the source CAS inventory is
     observed and ``reference_closure(... closure_mode=...)`` runs on that same
-    active REPEATABLE READ, READ ONLY reader transaction before it closes.  The
-    post-copy binding then requires the exact observed objects, count, total
-    bytes and inventory digest, and writes the fixed SQL-only ``closure.json``
-    member.  With the default legacy mode no closure is read or written.
+    active REPEATABLE READ, READ ONLY reader transaction before it closes.
+    When Owner mode is explicitly selected, the audited
+    ``verify_learning_owner_origins`` segment also runs on that transaction and
+    reads the exact source ``LocalCAS``.  The post-copy binding then requires
+    the exact observed objects, count, total bytes and inventory digest, and
+    writes the fixed Learning v2 ``closure.json`` member.  The Owner segment is
+    bounded to registered Learning Horizon origins and is bound to the SQL
+    closure digest and the exact copied CAS inventory.  A genuinely empty
+    horizon registry remains empty evidence only.  With the default legacy
+    mode no closure is read or written.
 
     The reader is closed before the exact CAS copy is taken while the original
     maintenance locks remain held.  The admitted staging root must retain one
@@ -3883,9 +4051,10 @@ def _capture_closed_personal_source(
     digests. The result is returned only after the CLOSED holder's exit recheck
     of the real gate, original transaction and drained database/process state
     succeeds. This function writes no manifest, completion marker or release;
-    the Learning v2 closure member is SQL-only evidence and does not claim
-    Owner origin, Authority, a complete RecoverySet or completion. Failure
-    deliberately leaves staged residue for explicit reconciliation.
+    the Learning v2 closure member claims only the selected SQL and Owner
+    segments; it does not claim the full Authority directory, a complete
+    RecoverySet, runtime activation or completion. Failure deliberately leaves
+    staged residue for explicit reconciliation.
     """
     if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
         raise ContractError("joint collection requires an admitted CLOSED snapshot")
@@ -3902,7 +4071,21 @@ def _capture_closed_personal_source(
         raise ContractError("joint collection requires a designated reader role") from None
     if reader_role in (resource.database.app_role, "t18p_session"):
         raise ContractError("joint collection reader must be independent of the CLOSED writers")
-    if not callable(source_reader):
+    owner_mode = source_owner_reader is not None or source_owner_origins is not None
+    if owner_mode:
+        if source_owner_reader is None or source_owner_origins is None:
+            raise ContractError(
+                "explicit Owner mode requires both the SQLAlchemy reader and Owner ports"
+            )
+        if not callable(source_owner_reader):
+            raise ContractError("explicit Owner mode requires a SQLAlchemy reader context")
+        if type(source_owner_origins) is not LearningOriginReaders:
+            raise ContractError("explicit Owner mode requires exact LearningOriginReaders")
+        if source_reader is not None:
+            raise ContractError("explicit Owner mode must not supply a second raw reader")
+        if closure_mode != CLOSURE_MODE_LEARNING_V2:
+            raise ContractError("explicit Owner mode requires the Learning v2 closure")
+    elif not callable(source_reader):
         raise ContractError("joint collection requires a source-reader context factory")
     if expected_revision not in LEARNING_CLOSURE_REVISIONS:
         raise ContractError("a supported personal source revision is required")
@@ -3944,8 +4127,24 @@ def _capture_closed_personal_source(
         closure_observation: tuple[str, tuple[CASObject, ...], int, str, dict[str, Any]] | None = (
             None
         )
-        with source_reader() as reader:
+        owner_origin_segment: dict[str, Any] | None = None
+        owner_connection: Connection | None = None
+        reader: psycopg.Connection[Any]
+        with ExitStack() as stack:
+            if owner_mode:
+                assert source_owner_reader is not None
+                owner_connection = stack.enter_context(source_owner_reader())
+                reader = _owner_mode_driver(owner_connection)
+            else:
+                assert source_reader is not None
+                reader = stack.enter_context(source_reader())
             transaction_identity = _capture_transaction_identity(reader)
+            owner_transaction_identity: LearningOwnerTransactionIdentity | None = None
+            if owner_connection is not None:
+                owner_transaction_identity = _owner_capture_transaction_identity(
+                    owner_connection,
+                    reader,
+                )
             _verify_personal_source_identity(reader, reader_role, resource.database.oid)
             _verify_personal_source_cluster(reader, resource.cluster)
             _verify_joint_staging(staging_path, staging_file_identity)
@@ -3983,6 +4182,70 @@ def _capture_closed_personal_source(
                 )
                 if _capture_transaction_identity(reader) != transaction_identity:
                     raise IntegrityFailure("personal source transaction changed during SQL closure")
+                if owner_connection is not None:
+                    if (
+                        _owner_capture_transaction_identity(owner_connection, reader)
+                        != owner_transaction_identity
+                    ):
+                        raise IntegrityFailure(
+                            "Learning Owner reader transaction changed before Owner check"
+                        )
+                    try:
+                        source_cas = verify_maintenance_cas(resource.cas)
+                    except ValueError as exc:
+                        raise IntegrityFailure(
+                            "maintenance CAS source identity does not match"
+                        ) from exc
+                    _verify_directory_identity(
+                        source_cas.root,
+                        resource.cas.file_identity,
+                        "maintenance CAS source",
+                    )
+                    assert source_owner_origins is not None
+                    assert owner_transaction_identity is not None
+                    sql_sha256 = sql_closure.get("closure_sha256")
+                    if (
+                        not isinstance(sql_sha256, str)
+                        or re.fullmatch(r"[0-9a-f]{64}", sql_sha256) is None
+                    ):
+                        raise IntegrityFailure("SQL closure digest is invalid")
+                    try:
+                        owner_integrity = verify_learning_owner_origins(
+                            owner_connection,
+                            source_cas,
+                            source_owner_origins,
+                            expected_driver=reader,
+                            expected_transaction=owner_transaction_identity,
+                        )
+                    except (
+                        LearningHorizonIntegrityError,
+                        LearningOwnerOriginIntegrityError,
+                    ) as exc:
+                        raise IntegrityFailure(
+                            f"Learning Owner origin segment failed: {exc}"
+                        ) from exc
+                    _verify_directory_identity(
+                        source_cas.root,
+                        resource.cas.file_identity,
+                        "maintenance CAS source",
+                    )
+                    if (
+                        _owner_capture_transaction_identity(owner_connection, reader)
+                        != owner_transaction_identity
+                    ):
+                        raise IntegrityFailure(
+                            "Learning Owner reader transaction changed during Owner check"
+                        )
+                    if _capture_transaction_identity(reader) != transaction_identity:
+                        raise IntegrityFailure(
+                            "personal source transaction changed during Owner check"
+                        )
+                    owner_origin_segment = _learning_owner_origin_segment(
+                        owner_integrity,
+                        expected_revision=expected_revision,
+                        sql_closure_sha256=sql_sha256,
+                        source_cas_inventory_sha256=source_inventory,
+                    )
                 closure_observation = (
                     source_identity,
                     source_objects,
@@ -3990,7 +4253,11 @@ def _capture_closed_personal_source(
                     source_inventory,
                     sql_closure,
                 )
-        if not reader.closed or database is None:
+        if (
+            not reader.closed
+            or (owner_connection is not None and not owner_connection.closed)
+            or (database is None)
+        ):
             raise IntegrityFailure("joint collection reader did not complete and close")
         _verify_joint_staging(staging_path, staging_file_identity)
         cas = collect_locked_maintenance_cas(
@@ -4019,6 +4286,7 @@ def _capture_closed_personal_source(
                 source_total=source_total,
                 source_inventory_sha256=source_inventory,
                 staged=cas,
+                learning_owner_origins=owner_origin_segment,
             )
             closure = _write_personal_closure(
                 staging_path,
@@ -4060,6 +4328,11 @@ def _capture_closed_personal_source(
             coordination=coordination,
             staging_file_identity=staging_file_identity,
             closure=closure,
+            learning_owner_origins=(
+                None
+                if closure is None
+                else cast(dict[str, Any] | None, closure.document.get("learning_owner_origins"))
+            ),
         )
     if capture is None:
         raise IntegrityFailure("closed personal source capture did not complete")

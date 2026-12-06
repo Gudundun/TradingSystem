@@ -33,6 +33,13 @@ from trading_system.platform.maintenance_contracts import (
     ResourceIdentity,
     RuntimeSession,
 )
+from trading_system.platform.maintenance_recovery_checks import (
+    LearningOriginReaders,
+    LearningOwnerOriginIntegrity,
+    LearningOwnerOriginIntegrityError,
+    LearningOwnerTransactionIdentity,
+    VerifiedLearningOrigin,
+)
 from trading_system.platform.recovery import (
     MaintenanceCASCollection,
     PersonalSourceDocuments,
@@ -4936,6 +4943,7 @@ def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_afte
     assert result.cas is cas_marker
     assert result.staging_file_identity == staging_identity
     assert result.closure is None
+    assert result.learning_owner_origins is None
     assert not (staging / "closure.json").exists()
     expected_fields = {
         "schema.json": "schema_sha256",
@@ -5106,6 +5114,613 @@ def test_closed_personal_v2_closure_uses_same_reader_and_binds_staged_cas(
     assert reader.lifecycle == []
     assert not (staging / "manifest.json").exists()
     assert not (staging / "completion.json").exists()
+
+
+def test_closed_personal_v2_owner_mode_uses_one_reader_and_binds_owner_segment(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    source = _joint_cas_object(Path(gate.resource.cas.root), b"owner-segment-object")
+    sql_closure = _joint_sql_closure((source,))
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    owner_connection = SimpleNamespace(
+        connection=SimpleNamespace(driver_connection=reader),
+        closed=False,
+    )
+    transaction_identity = LearningOwnerTransactionIdentity(
+        backend_pid=43,
+        virtual_transaction=reader.virtual_transaction,
+        current_role=_JOINT_READER_ROLE,
+        session_role=_JOINT_READER_ROLE,
+    )
+    integrity = LearningOwnerOriginIntegrity(
+        revision="0025_learning_review",
+        origins=(
+            VerifiedLearningOrigin(
+                horizon_key=source.key,
+                plan_ref="plan-1@1",
+                state_ref="run-1@0",
+                market_ref="market-1@1",
+            ),
+        ),
+    )
+    identity_calls: list[tuple[object, object]] = []
+    owner_calls: list[tuple[Any, Any, Any, Any]] = []
+    readers = LearningOriginReaders(
+        plans=cast(Any, object()),
+        states=cast(Any, object()),
+        markets=cast(Any, object()),
+    )
+
+    @contextmanager
+    def owner_reader() -> Iterator[SimpleNamespace]:
+        events.append("owner-reader-open")
+        try:
+            yield owner_connection
+        finally:
+            owner_connection.closed = True
+            reader.closed = True
+            events.append("owner-reader-close")
+
+    def capture_database(connection: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        assert connection is reader
+        return _joint_database()
+
+    def capture_closure(connection: Any, inventory: Any, **kwargs: Any) -> dict[str, Any]:
+        events.append("closure")
+        assert connection is reader
+        assert connection.closed is False
+        assert connection.info.transaction_status == TransactionStatus.INTRANS
+        return sql_closure
+
+    def transaction_identity_query(
+        connection: Any, *, expected_driver: object
+    ) -> LearningOwnerTransactionIdentity:
+        identity_calls.append((connection, expected_driver))
+        assert connection is owner_connection
+        assert expected_driver is reader
+        return transaction_identity
+
+    def verify_origins(
+        connection: Any,
+        cas: Any,
+        origins: Any,
+        *,
+        expected_driver: object,
+        expected_transaction: object,
+    ) -> LearningOwnerOriginIntegrity:
+        events.append("owner")
+        assert connection is owner_connection
+        assert cas.root == Path(gate.resource.cas.root).resolve()
+        assert origins is readers
+        assert expected_driver is reader
+        assert expected_transaction == transaction_identity
+        owner_calls.append((connection, cas, origins, expected_driver))
+        return integrity
+
+    original_cas = recovery_module.collect_locked_maintenance_cas
+
+    def capture_cas(identity: CASIdentity, set_path: str | Path, *, byte_limit: int) -> Any:
+        events.append("cas")
+        return original_cas(identity, set_path, byte_limit=byte_limit)
+
+    original_write = write_json_new
+
+    def tracked_write(path: Path, value: Any) -> str:
+        events.append(f"write:{path.name}")
+        return original_write(path, value)
+
+    monkeypatch.setattr(recovery_module, "_owner_mode_driver", lambda connection: reader)
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
+    monkeypatch.setattr(recovery_module, "reference_closure", capture_closure)
+    monkeypatch.setattr(
+        recovery_module,
+        "learning_owner_transaction_identity",
+        transaction_identity_query,
+    )
+    monkeypatch.setattr(recovery_module, "verify_learning_owner_origins", verify_origins)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+    monkeypatch.setattr(recovery_module, "write_json_new", tracked_write)
+
+    result = _capture_closed_personal_source(
+        cast(Any, object()),
+        cast(Any, object()),
+        "a" * 64,
+        gate,
+        None,
+        **_joint_inputs(
+            gate,
+            staging,
+            staging_identity,
+            closure_mode=CLOSURE_MODE_LEARNING_V2,
+            source_owner_reader=owner_reader,
+            source_owner_origins=readers,
+        ),
+    )
+
+    assert len(identity_calls) == 3
+    assert owner_calls == [(owner_connection, owner_calls[0][1], readers, reader)]
+    assert owner_calls[0][1].root == Path(gate.resource.cas.root).resolve()
+    assert result.learning_owner_origins is not None
+    assert result.closure is not None
+    document = result.closure.document
+    segment = document["learning_owner_origins"]
+    assert segment == result.learning_owner_origins
+    assert segment["schema_revision"] == "0025_learning_review"
+    assert segment["origin_count"] == 1
+    assert segment["empty"] is False
+    assert segment["origins"] == [
+        {
+            "horizon_key": source.key,
+            "plan_ref": "plan-1@1",
+            "state_ref": "run-1@0",
+            "market_ref": "market-1@1",
+        }
+    ]
+    assert segment["origins_sha256"] == integrity.sha256
+    assert segment["sql_closure_sha256"] == sql_closure["closure_sha256"]
+    assert segment["source_cas_inventory_sha256"] == result.cas.inventory_sha256
+    assert segment["staged_cas_inventory_sha256"] == result.cas.inventory_sha256
+    assert segment["coverage"]["scope"] == "REGISTERED_LEARNING_HORIZON_OWNER_ORIGINS"
+    assert segment["coverage"]["complete_recovery_set"] is False
+    assert segment["coverage"]["runtime_activation"] is False
+    assert segment["coverage"]["authority_directory"] == "NOT_COVERED"
+    assert segment["coverage"]["completion_marker"] is False
+    assert segment["coverage"]["staged_cas"] == "BOUND_EXACT_COPY_INVENTORY"
+    assert segment["owner_segment_sha256"] == canonical_digest(
+        {key: value for key, value in segment.items() if key != "owner_segment_sha256"}
+    )
+    assert document["closure_sha256"] == canonical_digest(
+        {key: value for key, value in document.items() if key != "closure_sha256"}
+    )
+    assert owner_connection.closed is True
+    assert reader.closed is True
+    assert events == [
+        "hold-open",
+        "owner-reader-open",
+        "cluster",
+        "database",
+        "closure",
+        "owner",
+        "owner-reader-close",
+        "cas",
+        "write:closure.json",
+        "write:schema.json",
+        "write:content.json",
+        "write:sequences.json",
+        "write:permissions.json",
+        "write:coordination.json",
+        "hold-close",
+    ]
+
+
+def test_owner_origin_segment_keeps_an_empty_registry_empty() -> None:
+    segment = recovery_module._learning_owner_origin_segment(
+        LearningOwnerOriginIntegrity(
+            revision="0025_learning_review",
+            origins=(),
+        ),
+        expected_revision="0025_learning_review",
+        sql_closure_sha256="a" * 64,
+        source_cas_inventory_sha256="b" * 64,
+    )
+
+    assert segment["origin_count"] == 0
+    assert segment["empty"] is True
+    assert segment["origins"] == []
+    assert segment["coverage"]["scope"] == "REGISTERED_LEARNING_HORIZON_OWNER_ORIGINS"
+    assert segment["coverage"]["complete_recovery_set"] is False
+    assert segment["coverage"]["runtime_activation"] is False
+    assert segment["coverage"]["authority_directory"] == "NOT_COVERED"
+    assert segment["coverage"]["completion_marker"] is False
+
+
+def test_closed_personal_v2_owner_mode_rejects_a_non_psycopg_driver(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    raw = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    owner_connection = SimpleNamespace(
+        connection=SimpleNamespace(driver_connection=SimpleNamespace(autocommit=False)),
+        closed=False,
+    )
+
+    @contextmanager
+    def owner_reader() -> Iterator[SimpleNamespace]:
+        events.append("owner-reader-open")
+        try:
+            yield owner_connection
+        finally:
+            owner_connection.closed = True
+            events.append("owner-reader-close")
+
+    with pytest.raises(IntegrityFailure, match="exact psycopg driver"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            None,
+            **_joint_inputs(
+                gate,
+                staging,
+                staging_identity,
+                closure_mode=CLOSURE_MODE_LEARNING_V2,
+                source_owner_reader=owner_reader,
+                source_owner_origins=LearningOriginReaders(
+                    plans=cast(Any, object()),
+                    states=cast(Any, object()),
+                    markets=cast(Any, object()),
+                ),
+            ),
+        )
+
+    assert events == ["hold-open", "owner-reader-open", "owner-reader-close", "hold-close"]
+    assert owner_connection.closed is True
+    assert raw.lifecycle == []
+    assert not (staging / "closure.json").exists()
+
+
+def test_closed_personal_v2_owner_mode_rejects_a_second_raw_reader(
+    tmp_path: Path,
+) -> None:
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    raw = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+    )
+
+    @contextmanager
+    def owner_reader() -> Iterator[Any]:
+        yield SimpleNamespace()
+
+    with pytest.raises(ContractError, match="must not supply a second raw reader"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            _joint_reader(raw, []),
+            **_joint_inputs(
+                gate,
+                staging,
+                staging_identity,
+                closure_mode=CLOSURE_MODE_LEARNING_V2,
+                source_owner_reader=owner_reader,
+                source_owner_origins=LearningOriginReaders(
+                    plans=cast(Any, object()),
+                    states=cast(Any, object()),
+                    markets=cast(Any, object()),
+                ),
+            ),
+        )
+
+    assert raw.closed is False
+    assert not (staging / "closure.json").exists()
+
+
+def test_closed_personal_v2_owner_mode_rejects_staged_inventory_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    source = _joint_cas_object(Path(gate.resource.cas.root), b"owner-staged-drift")
+    sql_closure = _joint_sql_closure((source,))
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    owner_connection = SimpleNamespace(
+        connection=SimpleNamespace(driver_connection=reader),
+        closed=False,
+    )
+    transaction_identity = LearningOwnerTransactionIdentity(
+        backend_pid=43,
+        virtual_transaction=reader.virtual_transaction,
+        current_role=_JOINT_READER_ROLE,
+        session_role=_JOINT_READER_ROLE,
+    )
+    integrity = LearningOwnerOriginIntegrity(
+        revision="0025_learning_review",
+        origins=(),
+    )
+
+    @contextmanager
+    def owner_reader() -> Iterator[SimpleNamespace]:
+        events.append("owner-reader-open")
+        try:
+            yield owner_connection
+        finally:
+            owner_connection.closed = True
+            reader.closed = True
+            events.append("owner-reader-close")
+
+    def capture_database(connection: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        return _joint_database()
+
+    def capture_closure(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        events.append("closure")
+        return sql_closure
+
+    def transaction_identity_query(
+        connection: Any, *, expected_driver: object
+    ) -> LearningOwnerTransactionIdentity:
+        assert connection is owner_connection
+        assert expected_driver is reader
+        return transaction_identity
+
+    def verify_origins(*args: Any, **kwargs: Any) -> LearningOwnerOriginIntegrity:
+        events.append("owner")
+        return integrity
+
+    def drift_cas(identity: CASIdentity, set_path: str | Path, *, byte_limit: int) -> Any:
+        events.append("cas")
+        return MaintenanceCASCollection(
+            identity=identity,
+            set_path=Path(set_path),
+            cas_path=Path(set_path) / "cas",
+            objects=(source,),
+            total_bytes=source.size,
+            inventory_sha256="f" * 64,
+            source_file_identity=identity.file_identity,
+            target_file_identity="1:2",
+        )
+
+    monkeypatch.setattr(recovery_module, "_owner_mode_driver", lambda connection: reader)
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
+    monkeypatch.setattr(recovery_module, "reference_closure", capture_closure)
+    monkeypatch.setattr(
+        recovery_module,
+        "learning_owner_transaction_identity",
+        transaction_identity_query,
+    )
+    monkeypatch.setattr(recovery_module, "verify_learning_owner_origins", verify_origins)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", drift_cas)
+
+    with pytest.raises(IntegrityFailure, match="staged CAS inventory digest differs"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            None,
+            **_joint_inputs(
+                gate,
+                staging,
+                staging_identity,
+                closure_mode=CLOSURE_MODE_LEARNING_V2,
+                source_owner_reader=owner_reader,
+                source_owner_origins=LearningOriginReaders(
+                    plans=cast(Any, object()),
+                    states=cast(Any, object()),
+                    markets=cast(Any, object()),
+                ),
+            ),
+        )
+
+    assert owner_connection.closed is True
+    assert reader.closed is True
+    assert not (staging / "closure.json").exists()
+
+
+def test_closed_personal_v2_owner_mode_rejects_reader_transaction_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    source = _joint_cas_object(Path(gate.resource.cas.root), b"owner-drift-object")
+    sql_closure = _joint_sql_closure((source,))
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    owner_connection = SimpleNamespace(
+        connection=SimpleNamespace(driver_connection=reader),
+        closed=False,
+    )
+    transaction_identity = LearningOwnerTransactionIdentity(
+        backend_pid=43,
+        virtual_transaction=reader.virtual_transaction,
+        current_role=_JOINT_READER_ROLE,
+        session_role=_JOINT_READER_ROLE,
+    )
+    readers = LearningOriginReaders(
+        plans=cast(Any, object()),
+        states=cast(Any, object()),
+        markets=cast(Any, object()),
+    )
+
+    @contextmanager
+    def owner_reader() -> Iterator[SimpleNamespace]:
+        events.append("owner-reader-open")
+        try:
+            yield owner_connection
+        finally:
+            owner_connection.closed = True
+            reader.closed = True
+            events.append("owner-reader-close")
+
+    def capture_database(connection: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        return _joint_database()
+
+    def capture_closure(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        events.append("closure")
+        return sql_closure
+
+    def transaction_identity_query(
+        connection: Any, *, expected_driver: object
+    ) -> LearningOwnerTransactionIdentity:
+        assert connection is owner_connection
+        assert expected_driver is reader
+        return transaction_identity
+
+    def verify_origins(*args: Any, **kwargs: Any) -> LearningOwnerOriginIntegrity:
+        events.append("owner")
+        reader.virtual_transaction = "3/28"
+        return LearningOwnerOriginIntegrity(
+            revision="0025_learning_review",
+            origins=(),
+        )
+
+    monkeypatch.setattr(recovery_module, "_owner_mode_driver", lambda connection: reader)
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
+    monkeypatch.setattr(recovery_module, "reference_closure", capture_closure)
+    monkeypatch.setattr(
+        recovery_module,
+        "learning_owner_transaction_identity",
+        transaction_identity_query,
+    )
+    monkeypatch.setattr(recovery_module, "verify_learning_owner_origins", verify_origins)
+
+    with pytest.raises(IntegrityFailure, match="differs from the capture driver"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            None,
+            **_joint_inputs(
+                gate,
+                staging,
+                staging_identity,
+                closure_mode=CLOSURE_MODE_LEARNING_V2,
+                source_owner_reader=owner_reader,
+                source_owner_origins=readers,
+            ),
+        )
+
+    assert owner_connection.closed is True
+    assert reader.closed is True
+    assert not (staging / "cas").exists()
+    assert not (staging / "closure.json").exists()
+
+
+def test_closed_personal_v2_owner_mode_stops_on_owner_failure(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    sql_closure = _joint_sql_closure(())
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    owner_connection = SimpleNamespace(
+        connection=SimpleNamespace(driver_connection=reader),
+        closed=False,
+    )
+    transaction_identity = LearningOwnerTransactionIdentity(
+        backend_pid=43,
+        virtual_transaction=reader.virtual_transaction,
+        current_role=_JOINT_READER_ROLE,
+        session_role=_JOINT_READER_ROLE,
+    )
+
+    @contextmanager
+    def owner_reader() -> Iterator[SimpleNamespace]:
+        events.append("owner-reader-open")
+        try:
+            yield owner_connection
+        finally:
+            owner_connection.closed = True
+            reader.closed = True
+            events.append("owner-reader-close")
+
+    def capture_database(connection: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        return _joint_database()
+
+    def capture_closure(*args: Any, **kwargs: Any) -> dict[str, Any]:
+        events.append("closure")
+        return sql_closure
+
+    def transaction_identity_query(
+        connection: Any, *, expected_driver: object
+    ) -> LearningOwnerTransactionIdentity:
+        assert connection is owner_connection
+        assert expected_driver is reader
+        return transaction_identity
+
+    def failed_origins(*args: Any, **kwargs: Any) -> LearningOwnerOriginIntegrity:
+        events.append("owner")
+        raise LearningOwnerOriginIntegrityError("Owner record is missing")
+
+    monkeypatch.setattr(recovery_module, "_owner_mode_driver", lambda connection: reader)
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
+    monkeypatch.setattr(recovery_module, "reference_closure", capture_closure)
+    monkeypatch.setattr(
+        recovery_module,
+        "learning_owner_transaction_identity",
+        transaction_identity_query,
+    )
+    monkeypatch.setattr(recovery_module, "verify_learning_owner_origins", failed_origins)
+
+    with pytest.raises(IntegrityFailure, match="Learning Owner origin segment failed"):
+        _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            None,
+            **_joint_inputs(
+                gate,
+                staging,
+                staging_identity,
+                closure_mode=CLOSURE_MODE_LEARNING_V2,
+                source_owner_reader=owner_reader,
+                source_owner_origins=LearningOriginReaders(
+                    plans=cast(Any, object()),
+                    states=cast(Any, object()),
+                    markets=cast(Any, object()),
+                ),
+            ),
+        )
+
+    assert owner_connection.closed is True
+    assert reader.closed is True
+    assert not (staging / "cas").exists()
+    assert not (staging / "closure.json").exists()
 
 
 @pytest.mark.parametrize("change_at", ["archive", "closure"])

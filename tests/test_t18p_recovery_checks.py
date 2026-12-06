@@ -28,9 +28,11 @@ from trading_system.platform.maintenance_recovery_checks import (
     LearningOriginReaders,
     LearningOwnerOriginIntegrity,
     LearningOwnerOriginIntegrityError,
+    LearningOwnerTransactionIdentity,
     ScheduleDefinitionIntegrityError,
     ScheduleEventSequence,
     ScheduleEventSequenceError,
+    learning_owner_transaction_identity,
     verify_learning_horizons,
     verify_learning_inputs,
     verify_learning_owner_origins,
@@ -110,11 +112,16 @@ class FakeConnection:
         learning_relations: Mapping[str, tuple[str, bool, bool]] | None = None,
         horizons: Sequence[Mapping[str, Any]] = (),
         results: Mapping[str, Mapping[str, Any]] | None = None,
+        dialect_driver: str = "psycopg",
+        current_user: str = "t18p_reader",
+        session_user: str = "t18p_reader",
     ) -> None:
         self.active, self.read_only = active, read_only
         self.virtual_transaction = "43:3/27"
-        self.dialect = SimpleNamespace(name="postgresql")
+        self.dialect = SimpleNamespace(name="postgresql", driver=dialect_driver)
         self.connection = SimpleNamespace(driver_connection=SimpleNamespace(autocommit=autocommit))
+        self.current_user = current_user
+        self.session_user = session_user
         self.isolation = isolation
         self.revisions = revisions
         self.table = table
@@ -237,6 +244,10 @@ class FakeConnection:
             return _Result(scalar_value=self.max_event_id)
         if "virtualtransaction" in sql and "pg_catalog.pg_locks" in sql:
             return _Result(scalar_value=self.virtual_transaction)
+        if sql.strip() == "SELECT current_user":
+            return _Result(scalar_value=self.current_user)
+        if sql.strip() == "SELECT session_user":
+            return _Result(scalar_value=self.session_user)
         raise AssertionError(f"unexpected SQL: {sql}")
 
     def scalar(self, statement: object, params: object = None) -> object:
@@ -1442,6 +1453,65 @@ def _verify_origins(
     connection: FakeConnection, cas: LocalCAS, readers: LearningOriginReaders
 ) -> LearningOwnerOriginIntegrity:
     return verify_learning_owner_origins(cast(Connection, connection), cas, readers)
+
+
+def test_owner_transaction_identity_binds_exact_psycopg_driver_and_roles() -> None:
+    connection = FakeConnection()
+
+    identity = learning_owner_transaction_identity(
+        cast(Connection, connection),
+        expected_driver=connection.connection.driver_connection,
+    )
+
+    assert identity == LearningOwnerTransactionIdentity(
+        backend_pid=43,
+        virtual_transaction="3/27",
+        current_role="t18p_reader",
+        session_role="t18p_reader",
+    )
+    assert identity.key == "43:3/27"
+    assert all(statement.lstrip().startswith("SELECT") for statement in connection.statements)
+
+
+def test_owner_transaction_identity_rejects_a_non_psycopg_sqlalchemy_driver() -> None:
+    connection = FakeConnection(dialect_driver="psycopg2")
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="psycopg SQLAlchemy driver"):
+        learning_owner_transaction_identity(cast(Connection, connection))
+
+
+def test_owner_transaction_identity_rejects_a_replaced_raw_driver() -> None:
+    connection = FakeConnection()
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="capture driver"):
+        learning_owner_transaction_identity(
+            cast(Connection, connection),
+            expected_driver=object(),
+        )
+
+
+def test_owner_origin_rejects_a_captured_transaction_from_another_reader(
+    tmp_path: Path,
+) -> None:
+    cas = _cas(tmp_path)
+    volumes = _origin_volumes()
+    horizon = _horizon(plan_ref=AssessmentRef(**PLAN_REF), state_ref=PortfolioStateRef(**STATE_REF))
+    row, result, _ = _register_horizon(
+        cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
+    )
+
+    with pytest.raises(LearningOwnerOriginIntegrityError, match="capture transaction"):
+        verify_learning_owner_origins(
+            cast(Connection, _origin_connection(row, result)),
+            cas,
+            _origin_readers(volumes),
+            expected_transaction=LearningOwnerTransactionIdentity(
+                backend_pid=44,
+                virtual_transaction="3/27",
+                current_role="t18p_reader",
+                session_role="t18p_reader",
+            ),
+        )
 
 
 def test_owner_origin_rebinds_exact_plan_state_market_refs(tmp_path: Path) -> None:
