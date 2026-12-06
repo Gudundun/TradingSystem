@@ -35,6 +35,7 @@ from psycopg import sql
 from pydantic import ValidationError
 from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.engine import URL
+from sqlalchemy.pool import NullPool
 
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
 from trading_system.platform.maintenance_close import hold_closed_collection_snapshot
@@ -3719,7 +3720,13 @@ def _owner_capture_transaction_identity(
 
 
 def _owner_mode_driver(connection: Connection) -> psycopg.Connection[Any]:
-    """Return the exact psycopg driver behind one active SQLAlchemy reader."""
+    """Return the exact driver without reconnecting or accepting a pooled session."""
+    if connection.closed or connection.invalidated or not connection.in_transaction():
+        raise IntegrityFailure("explicit Owner mode requires a live SQLAlchemy transaction")
+    if (connection.dialect.name, connection.dialect.driver) != ("postgresql", "psycopg"):
+        raise IntegrityFailure("explicit Owner mode requires the exact psycopg driver")
+    if not isinstance(connection.engine.pool, NullPool):
+        raise IntegrityFailure("explicit Owner mode requires a dedicated non-pooled reader")
     driver = connection.connection.driver_connection
     if not isinstance(driver, psycopg.Connection):
         raise IntegrityFailure("explicit Owner mode requires the exact psycopg driver")
@@ -3757,7 +3764,9 @@ def _learning_owner_origin_segment(
         raise IntegrityFailure("Learning Owner origin segment digest does not bind its rows")
     coverage.update(
         {
-            "source_cas": "EXACT_SOURCE_LOCAL_CAS",
+            "horizon_source_cas": "EXACT_INVENTORIED_SOURCE_LOCAL_CAS",
+            "plan_state_market": "PORT_RESULTS_COMPARED",
+            "owner_ports_source_binding": "UNVERIFIED",
             "sql_closure": "BOUND",
             "staged_cas": "PENDING_COPY_BINDING",
             "authority_directory": "NOT_COVERED",
@@ -3906,6 +3915,10 @@ def _bind_learning_closure_to_staged_cas(
             "prior_real_collections": "NOT_MODIFIED",
         },
     }
+    if learning_owner_origins is not None:
+        document["staged_cas_binding"]["coverage"]["learning_horizon_owner_segment"] = (
+            "PORT_RESULTS_BOUND"
+        )
     document["closure_sha256"] = canonical_digest(document)
     return document, sql_sha256
 
@@ -4191,7 +4204,10 @@ def _capture_closed_personal_source(
                             "Learning Owner reader transaction changed before Owner check"
                         )
                     try:
-                        source_cas = verify_maintenance_cas(resource.cas)
+                        source_cas = verify_maintenance_cas(
+                            resource.cas,
+                            read_sizes={item.key: item.size for item in source_objects},
+                        )
                     except ValueError as exc:
                         raise IntegrityFailure(
                             "maintenance CAS source identity does not match"

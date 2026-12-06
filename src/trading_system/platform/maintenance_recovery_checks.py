@@ -327,7 +327,6 @@ def verify_learning_owner_origins(
     """
     if type(cas) is not LocalCAS:
         raise TypeError("Exact LocalCAS required")
-    _require_read_only_snapshot(connection, LearningOwnerOriginIntegrityError, "Learning origins")
     transaction_identity = learning_owner_transaction_identity(
         connection, expected_driver=expected_driver
     )
@@ -359,8 +358,11 @@ def learning_owner_transaction_identity(
     same live driver object; a second session, a different driver or a replaced
     connection is rejected before any Owner record is read.
     """
-    _require_read_only_snapshot(connection, LearningOwnerOriginIntegrityError, "Learning origins")
-    if connection.dialect.driver != "psycopg":
+    if connection.closed or connection.invalidated or not connection.in_transaction():
+        raise LearningOwnerOriginIntegrityError(
+            "Learning Owner recovery requires a live connection"
+        )
+    if (connection.dialect.name, connection.dialect.driver) != ("postgresql", "psycopg"):
         raise LearningOwnerOriginIntegrityError(
             "Learning Owner recovery requires the psycopg SQLAlchemy driver"
         )
@@ -373,8 +375,7 @@ def learning_owner_transaction_identity(
         raise LearningOwnerOriginIntegrityError(
             "Learning Owner recovery SQLAlchemy driver differs from the capture driver"
         )
-    if not connection.in_transaction():
-        raise LearningOwnerOriginIntegrityError("Learning Owner recovery transaction ended")
+    _require_read_only_snapshot(connection, LearningOwnerOriginIntegrityError, "Learning origins")
     key = connection.scalar(
         text("""
         SELECT pid::text || ':' || virtualtransaction FROM pg_catalog.pg_locks

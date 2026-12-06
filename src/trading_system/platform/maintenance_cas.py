@@ -1,6 +1,6 @@
 """CAS writes scoped to one admitted database transaction and resource."""
 
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -10,9 +10,11 @@ from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.maintenance_permit import MaintenancePermit, recheck_maintenance_permit
 
 
-def verify_maintenance_cas(identity: CASIdentity) -> LocalCAS:
+def verify_maintenance_cas(
+    identity: CASIdentity, *, read_sizes: Mapping[str, int] | None = None
+) -> LocalCAS:
     root = Path(identity.root)
-    cas = LocalCAS(root)
+    cas = LocalCAS(root, read_sizes=read_sizes)
     info = cas.root.stat()
     if (
         cas.root != root

@@ -117,6 +117,8 @@ class FakeConnection:
         session_user: str = "t18p_reader",
     ) -> None:
         self.active, self.read_only = active, read_only
+        self.closed = False
+        self.invalidated = False
         self.virtual_transaction = "43:3/27"
         self.dialect = SimpleNamespace(name="postgresql", driver=dialect_driver)
         self.connection = SimpleNamespace(driver_connection=SimpleNamespace(autocommit=autocommit))

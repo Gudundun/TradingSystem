@@ -21,9 +21,12 @@ import psycopg
 import pytest
 from psycopg.pq import TransactionStatus
 from pydantic import ValidationError
+from sqlalchemy.pool import NullPool
 
 from trading_system.platform import recovery as recovery_module
 from trading_system.platform import recovery_contracts as recovery_contracts_module
+from trading_system.platform.cas import IntegrityError as CASIntegrityError
+from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_contracts import (
     GATE_CONTRACT,
     CASIdentity,
@@ -206,6 +209,22 @@ def test_environment_contract(tmp_path: Path) -> None:
     duplicate.write_text(path.read_text(encoding="utf-8") + "TS_DB_PORT=1\n", encoding="utf-8")
     with pytest.raises(EnvironmentError):
         read_environment_file(duplicate)
+
+
+def test_inventory_bound_local_cas_rejects_unknown_or_grown_objects(tmp_path: Path) -> None:
+    store = LocalCAS(tmp_path)
+    key = store.put_bytes(b"expected")
+    other = store.put_bytes(b"outside inventory")
+    reader = LocalCAS(tmp_path, read_sizes={key: len(b"expected")})
+    assert reader.read(key) == b"expected"
+    with pytest.raises(CASIntegrityError, match="outside the admitted read inventory"):
+        reader.read(other)
+
+    path = tmp_path / key
+    path.chmod(0o600)
+    path.write_bytes(b"expected with trailing bytes")
+    with pytest.raises(CASIntegrityError, match="differs from the admitted read inventory"):
+        reader.read(key)
 
 
 def test_cas_key_and_path_containment(tmp_path: Path) -> None:
@@ -5278,6 +5297,10 @@ def test_closed_personal_v2_owner_mode_uses_one_reader_and_binds_owner_segment(
     assert segment["coverage"]["authority_directory"] == "NOT_COVERED"
     assert segment["coverage"]["completion_marker"] is False
     assert segment["coverage"]["staged_cas"] == "BOUND_EXACT_COPY_INVENTORY"
+    assert segment["coverage"]["owner_ports_source_binding"] == "UNVERIFIED"
+    assert document["staged_cas_binding"]["coverage"]["learning_horizon_owner_segment"] == (
+        "PORT_RESULTS_BOUND"
+    )
     assert segment["owner_segment_sha256"] == canonical_digest(
         {key: value for key, value in segment.items() if key != "owner_segment_sha256"}
     )
@@ -5342,6 +5365,10 @@ def test_closed_personal_v2_owner_mode_rejects_a_non_psycopg_driver(
     owner_connection = SimpleNamespace(
         connection=SimpleNamespace(driver_connection=SimpleNamespace(autocommit=False)),
         closed=False,
+        invalidated=False,
+        in_transaction=lambda: True,
+        dialect=SimpleNamespace(name="postgresql", driver="psycopg"),
+        engine=SimpleNamespace(pool=NullPool(lambda: pytest.fail("no connection expected"))),
     )
 
     @contextmanager
@@ -5378,6 +5405,25 @@ def test_closed_personal_v2_owner_mode_rejects_a_non_psycopg_driver(
     assert owner_connection.closed is True
     assert raw.lifecycle == []
     assert not (staging / "closure.json").exists()
+
+
+@pytest.mark.parametrize("state", ["invalidated", "inactive", "pooled"])
+def test_owner_mode_rejects_reader_before_driver_access(state: str) -> None:
+    class Reader:
+        closed = False
+        invalidated = state == "invalidated"
+        dialect = SimpleNamespace(name="postgresql", driver="psycopg")
+        engine = SimpleNamespace(pool=object())
+
+        def in_transaction(self) -> bool:
+            return state != "inactive"
+
+        @property
+        def connection(self) -> Any:
+            raise AssertionError("inadmissible reader must not access its driver")
+
+    with pytest.raises(IntegrityFailure, match="live SQLAlchemy transaction|non-pooled reader"):
+        recovery_module._owner_mode_driver(cast(Any, Reader()))
 
 
 def test_closed_personal_v2_owner_mode_rejects_a_second_raw_reader(
