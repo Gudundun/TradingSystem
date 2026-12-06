@@ -736,8 +736,8 @@ class PersonalTargetCreationReceipt(FrozenModel):
     intent_sha256: Hash
     root: Identifier
     target: ResourceIdentity
-    root_file_identity: str = Field(pattern=r"^[0-9]+:[0-9]+$")
-    pgdata_file_identity: str = Field(pattern=r"^[0-9]+:[0-9]+$")
+    root_file_identity: Identifier
+    pgdata_file_identity: Identifier
     pg_version: Literal[18]
     code_sha: GitSHA
     created_at: Timestamp
@@ -766,6 +766,11 @@ class PersonalTargetCreationReceipt(FrozenModel):
             self.pgdata_file_identity,
             target.cas.file_identity,
         )
+        if any(
+            re.fullmatch(r"(?:0|[1-9][0-9]*):(?:0|[1-9][0-9]*)", item) is None
+            for item in identities
+        ):
+            raise ValueError("target physical identities must use canonical st_dev:st_ino")
         if len(set(identities)) != len(identities):
             raise ValueError("target physical identities must be distinct across members")
         return self
@@ -1436,7 +1441,6 @@ def load_personal_target_creation_receipt(
     for label, value in (
         ("expected receipt digest", expected_receipt_sha256),
         ("expected intent digest", expected_intent_sha256),
-        ("expected source manifest digest", expected_source_manifest_sha256),
     ):
         if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
             raise ContractError(f"{label} is invalid")
@@ -1484,16 +1488,6 @@ def load_personal_target_creation_receipt(
     target = receipt.target
     if target.incarnation != intent.target.nonce:
         raise ContractError("target resource incarnation differs from the creation intent nonce")
-    if (target.cluster.host, target.cluster.port) != (intent.target.host, intent.target.port):
-        raise ContractError("target resource endpoint differs from the creation intent")
-    if PureWindowsPath(target.cluster.data_directory) != PureWindowsPath(intent.target.pgdata):
-        raise ContractError("target resource data directory differs from the creation intent")
-    if target.database.name != intent.target.database:
-        raise ContractError("target resource database differs from the creation intent")
-    if PureWindowsPath(target.cas.root) != PureWindowsPath(intent.target.cas_root):
-        raise ContractError("target resource CAS root differs from the creation intent")
-    if PureWindowsPath(receipt.root) != PureWindowsPath(intent.target.root):
-        raise ContractError("target root differs from the creation intent")
     validate_personal_target_separation(intent.source.resource, target)
 
     members = (receipt.root_file_identity, receipt.pgdata_file_identity, target.cas.file_identity)

@@ -2788,6 +2788,10 @@ def test_personal_target_creation_receipt_rejects_wrong_nonce(
         ("database_oid", 0),
         ("cas_root", "D:/TradingSystem_Development/T18-v2-TEST-source/storage/objects"),
         ("cas_nonce", None),
+        ("root_file_identity", "0100:01"),
+        ("pgdata_file_identity", "100:00"),
+        ("cas_file_identity", "0100:1"),
+        ("cas_file_identity", "arbitrary-identifier"),
     ],
 )
 def test_personal_target_creation_receipt_rejects_wrong_target_member(
@@ -2812,6 +2816,10 @@ def test_personal_target_creation_receipt_rejects_wrong_target_member(
         document["target"]["cas"]["root"] = value
     elif member == "cas_nonce":
         document["target"]["cas"]["nonce"] = intent.source.resource.cas.nonce
+    elif member == "cas_file_identity":
+        document["target"]["cas"]["file_identity"] = value
+    elif member in ("root_file_identity", "pgdata_file_identity"):
+        document[member] = value
     document.pop("receipt_sha256")
     document["receipt_sha256"] = canonical_digest(document)
     path = tmp_path / f"wrong-{member}-creation-receipt.json"
