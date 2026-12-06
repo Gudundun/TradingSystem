@@ -45,11 +45,132 @@ def connection(transaction: object) -> Connection:
     return transaction
 
 
-class PolicyLifecycle[Parameters: BaseModel]:
-    """Explicit synthetic bootstrap, not a production ChangePromotion platform."""
+class PolicySnapshotReader[Parameters: BaseModel]:
+    """Exact snapshot, original and activation history without an engine.
+
+    The reader owns a CAS handle and the family contract only. It opens no
+    connection, takes no family head lock and exposes no lifecycle write, so an
+    independent replay can use it inside a caller-owned transaction.
+    """
 
     environment = "TEST"
     definition = DEFINITION
+
+    def __init__(
+        self,
+        cas: LocalCAS,
+        environment: str,
+        evaluators: dict[str, Any],
+        redactor: SecretRedactor,
+        *,
+        family: Literal[
+            "InvestmentScopePolicy",
+            "PortfolioConstraintPolicy",
+            "ApprovalPolicy",
+            "ExecutionPolicy",
+        ],
+        parameter_type: type[Parameters],
+    ) -> None:
+        if environment != "TEST":
+            raise ValueError("T07 synthetic governance requires TEST")
+        self.cas = cas
+        if family not in {FAMILY, "PortfolioConstraintPolicy", "ApprovalPolicy", "ExecutionPolicy"}:
+            raise ValueError("Unsupported policy family")
+        self.family, self.parameter_type = family, parameter_type
+        # Copy the registry; lookup is always by exact frozen method version.
+        self.evaluators = dict(evaluators)
+        self.redactor = redactor
+
+    def _safe(self, value: Any) -> None:
+        if self.redactor.redact(value) != value:
+            raise ValueError("Governance input contains secret material")
+
+    def _version(self, c: Connection, version: str) -> RowMapping:
+        row = (
+            c.execute(
+                text("SELECT * FROM governance.versions WHERE family=:f AND version=:v"),
+                {"f": self.family, "v": exact(version)},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if row is None:
+            raise ValueError("Exact policy version unavailable")
+        return row
+
+    def _state(self, c: Connection, version: str) -> str:
+        state = c.scalar(
+            text("""SELECT state FROM governance.events
+            WHERE family=:f AND version=:v ORDER BY sequence DESC LIMIT 1"""),
+            {"f": self.family, "v": version},
+        )
+        if state is None:
+            raise IntegrityError("Policy lifecycle missing")
+        return str(state)
+
+    def _parameters(self, row: RowMapping) -> Parameters:
+        raw = self.cas.read(str(row["parameter_key"]))
+        if digest(raw) != row["parameter_hash"]:
+            raise IntegrityError("Policy parameter hash mismatch")
+        return self.parameter_type.model_validate_json(raw)
+
+    def _activation_time(
+        self, c: Connection, snapshot_id: Any, *, exact_event: bool = False
+    ) -> datetime | None:
+        """Read the snapshot's event time and optionally verify exact activation provenance."""
+        return cast(
+            datetime | None,
+            c.scalar(
+                text("""SELECT e.recorded_at
+            FROM governance.snapshots s JOIN governance.events e ON e.id=s.event_id
+            WHERE s.id=:id AND (
+                NOT :exact_event OR (
+                    e.family=s.family AND e.version=s.policy_version
+                    AND e.state='ACTIVE' AND e.action IN ('ACTIVATE','RESTORE')
+                )
+            )"""),
+                {"id": snapshot_id, "exact_event": exact_event},
+            ),
+        )
+
+    def _snapshot(
+        self, c: Connection, ref: dict[str, Any], *, historical: bool = False
+    ) -> tuple[RowMapping, Parameters]:
+        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
+            raise ValueError("Exact PolicySnapshotRef required")
+        snap = (
+            c.execute(
+                text("SELECT * FROM governance.snapshots WHERE id=:id"), {"id": ref["object_id"]}
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if snap is None or snap["family"] != self.family:
+            raise ValueError("Policy snapshot unavailable")
+        raw = self.cas.read(str(snap["content_key"]))
+        if digest(raw) != snap["content_hash"]:
+            raise IntegrityError("Policy snapshot hash mismatch")
+        row = self._version(c, str(snap["policy_version"]))
+        expected = {
+            "family": self.family,
+            "policy_version": row["version"],
+            "method": row["method"],
+            "parameter_key": row["parameter_key"],
+            "parameter_hash": row["parameter_hash"],
+            "provenance": "SYNTHETIC_TEST",
+            "event_id": snap["event_id"],
+        }
+        if json.loads(raw) != expected:
+            raise IntegrityError("Policy snapshot member mismatch")
+        if row["method"] not in self.evaluators:
+            raise ValueError("Exact evaluator unavailable")
+        if not historical and self._state(c, str(row["version"])) == "REVOKED":
+            raise ValueError("Revoked policy cannot execute")
+        return row, self._parameters(row)
+
+
+class PolicyLifecycle[Parameters: BaseModel](PolicySnapshotReader[Parameters]):
+    """Explicit synthetic bootstrap, not a production ChangePromotion platform."""
 
     def __init__(
         self,
@@ -67,25 +188,21 @@ class PolicyLifecycle[Parameters: BaseModel]:
         ],
         parameter_type: type[Parameters],
     ) -> None:
-        if environment != "TEST":
-            raise ValueError("T07 synthetic governance requires TEST")
+        super().__init__(
+            cas,
+            environment,
+            evaluators,
+            redactor,
+            family=family,
+            parameter_type=parameter_type,
+        )
         with engine.connect() as c:
             if c.execute(text("SELECT current_database(), current_user")).one() != (
                 "ai_investment_test",
                 "ts_test",
             ):
                 raise ValueError("Governance database identity mismatch")
-        self.engine, self.cas = engine, cas
-        if family not in {FAMILY, "PortfolioConstraintPolicy", "ApprovalPolicy", "ExecutionPolicy"}:
-            raise ValueError("Unsupported policy family")
-        self.family, self.parameter_type = family, parameter_type
-        # Copy the registry; lookup is always by exact frozen method version.
-        self.evaluators = dict(evaluators)
-        self.redactor = redactor
-
-    def _safe(self, value: Any) -> None:
-        if self.redactor.redact(value) != value:
-            raise ValueError("Governance input contains secret material")
+        self.engine = engine
 
     def _now(self, c: Connection) -> datetime:
         return cast(datetime, c.scalar(text("SELECT clock_timestamp()")))
@@ -126,29 +243,6 @@ class PolicyLifecycle[Parameters: BaseModel]:
             raise ValueError("Policy family unavailable")
         return head
 
-    def _version(self, c: Connection, version: str) -> RowMapping:
-        row = (
-            c.execute(
-                text("SELECT * FROM governance.versions WHERE family=:f AND version=:v"),
-                {"f": self.family, "v": exact(version)},
-            )
-            .mappings()
-            .one_or_none()
-        )
-        if row is None:
-            raise ValueError("Exact policy version unavailable")
-        return row
-
-    def _state(self, c: Connection, version: str) -> str:
-        state = c.scalar(
-            text("""SELECT state FROM governance.events
-            WHERE family=:f AND version=:v ORDER BY sequence DESC LIMIT 1"""),
-            {"f": self.family, "v": version},
-        )
-        if state is None:
-            raise IntegrityError("Policy lifecycle missing")
-        return str(state)
-
     def _event(
         self, c: Connection, version: str, state: str, action: str, actor: str, reason: str
     ) -> str:
@@ -170,12 +264,6 @@ class PolicyLifecycle[Parameters: BaseModel]:
             },
         )
         return event_id
-
-    def _parameters(self, row: RowMapping) -> Parameters:
-        raw = self.cas.read(str(row["parameter_key"]))
-        if digest(raw) != row["parameter_hash"]:
-            raise IntegrityError("Policy parameter hash mismatch")
-        return self.parameter_type.model_validate_json(raw)
 
     def register(
         self, version: str, parameters: Parameters, *, method: str, actor: str, reason: str
@@ -324,41 +412,6 @@ class PolicyLifecycle[Parameters: BaseModel]:
                   THEN NULL ELSE snapshot_id END WHERE family=:f"""),
                 {"f": self.family, "v": version, "event": event_id},
             )
-
-    def _snapshot(
-        self, c: Connection, ref: dict[str, Any], *, historical: bool = False
-    ) -> tuple[RowMapping, Parameters]:
-        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
-            raise ValueError("Exact PolicySnapshotRef required")
-        snap = (
-            c.execute(
-                text("SELECT * FROM governance.snapshots WHERE id=:id"), {"id": ref["object_id"]}
-            )
-            .mappings()
-            .one_or_none()
-        )
-        if snap is None or snap["family"] != self.family:
-            raise ValueError("Policy snapshot unavailable")
-        raw = self.cas.read(str(snap["content_key"]))
-        if digest(raw) != snap["content_hash"]:
-            raise IntegrityError("Policy snapshot hash mismatch")
-        row = self._version(c, str(snap["policy_version"]))
-        expected = {
-            "family": self.family,
-            "policy_version": row["version"],
-            "method": row["method"],
-            "parameter_key": row["parameter_key"],
-            "parameter_hash": row["parameter_hash"],
-            "provenance": "SYNTHETIC_TEST",
-            "event_id": snap["event_id"],
-        }
-        if json.loads(raw) != expected:
-            raise IntegrityError("Policy snapshot member mismatch")
-        if row["method"] not in self.evaluators:
-            raise ValueError("Exact evaluator unavailable")
-        if not historical and self._state(c, str(row["version"])) == "REVOKED":
-            raise ValueError("Revoked policy cannot execute")
-        return row, self._parameters(row)
 
 
 class GovernanceStore(PolicyLifecycle[ScopeParameters]):
