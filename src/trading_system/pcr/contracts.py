@@ -89,11 +89,14 @@ class StateReader(HistoricalStateReader, Protocol):
     def approval_path(self, transaction: object, ref: dict[str, Any]) -> str | None: ...
 
 
-class ConstraintPolicyReader(Protocol):
-    def freeze_portfolio(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+class ConstraintPolicyHistoryReader(Protocol):
     def read_portfolio(
         self, transaction: object, ref: dict[str, Any], *, historical: bool = False
     ) -> dict[str, Any]: ...
+
+
+class ConstraintPolicyReader(ConstraintPolicyHistoryReader, Protocol):
+    def freeze_portfolio(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
 
 
 class ReplanningCommand(ConstructionCommand):

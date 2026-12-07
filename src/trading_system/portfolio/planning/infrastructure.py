@@ -19,11 +19,47 @@ from trading_system.portfolio.projection import money
 from trading_system.workflow.contracts import WorkflowConflict
 
 
-class PlanningStore:
+class PlanningSnapshotHistoryReader:
+    """Exact PlanningSnapshot history on a caller-owned transaction.
+
+    The reader owns no engine, opens no connection and exposes no write method.
+    It is constructible with :class:`PortfolioHistoryReader` and the real
+    :class:`MarketCapability`, while the production :class:`PlanningStore` keeps
+    enrollment/context checks, transaction boundaries and snapshot creation.
+    """
+
+    def __init__(self, states: StateProjectionReader, markets: Any) -> None:
+        self.states, self.markets = states, markets
+
+    def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        c = cast(Connection, transaction)
+        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
+            raise ValueError("Exact PlanningSnapshot required")
+        row = (
+            c.execute(
+                text("SELECT * FROM portfolio.planning_snapshots WHERE id=:id"),
+                {"id": ref["object_id"]},
+            )
+            .mappings()
+            .one()
+        )
+        body = checked(row)
+        if (
+            digest(body) != ref["object_id"]
+            or self.states.read(c, body["state"]["state_ref"]) != body["state"]
+        ):
+            raise ValueError("PlanningSnapshot State/identity mismatch")
+        if self.markets.read_snapshot(c, body["market"]["snapshot_ref"]) != body["market"]:
+            raise ValueError("PlanningSnapshot market mismatch")
+        return body
+
+
+class PlanningStore(PlanningSnapshotHistoryReader):
     def __init__(
         self, engine: Engine, states: StateProjectionReader, markets: Any, effects: ExposureReader
     ) -> None:
-        self.engine, self.states, self.markets, self.effects = engine, states, markets, effects
+        super().__init__(states, markets)
+        self.engine, self.effects = engine, effects
 
     def _context(self, c: Connection, identity: str) -> dict[str, Any]:
         observed = self.effects.operational(c, identity)
@@ -133,28 +169,6 @@ class PlanningStore:
                 {"id": identity, "body": encoded(body), "hash": identity},
             )
             return {"object_id": identity, "version": "1"}
-
-    def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
-        c = cast(Connection, transaction)
-        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
-            raise ValueError("Exact PlanningSnapshot required")
-        row = (
-            c.execute(
-                text("SELECT * FROM portfolio.planning_snapshots WHERE id=:id"),
-                {"id": ref["object_id"]},
-            )
-            .mappings()
-            .one()
-        )
-        body = checked(row)
-        if (
-            digest(body) != ref["object_id"]
-            or self.states.read(c, body["state"]["state_ref"]) != body["state"]
-        ):
-            raise ValueError("PlanningSnapshot State/identity mismatch")
-        if self.markets.read_snapshot(c, body["market"]["snapshot_ref"]) != body["market"]:
-            raise ValueError("PlanningSnapshot market mismatch")
-        return body
 
     def assert_current(self, transaction: object, ref: dict[str, Any]) -> None:
         c = cast(Connection, transaction)

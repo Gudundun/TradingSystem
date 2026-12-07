@@ -16,6 +16,7 @@ from trading_system.pcr.application import check_publication_time, construct
 from trading_system.pcr.contracts import (
     DEFINITION,
     CandidateReader,
+    ConstraintPolicyHistoryReader,
     ConstraintPolicyReader,
     ConstructionCommand,
     HistoricalStateReader,
@@ -26,7 +27,7 @@ from trading_system.pcr.contracts import (
 )
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.secrets import SecretRedactor
-from trading_system.portfolio.contracts import PlanningReader
+from trading_system.portfolio.contracts import PlanningReader, PlanningSnapshotReader
 from trading_system.thesis.contracts import VersionRef
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
@@ -61,9 +62,9 @@ class PlanHistoryReader:
         candidates: CandidateReader,
         markets: MarketReader,
         states: HistoricalStateReader,
-        policies: ConstraintPolicyReader,
+        policies: ConstraintPolicyHistoryReader,
         redactor: SecretRedactor,
-        planning: PlanningReader | None = None,
+        planning: PlanningSnapshotReader | None = None,
         execution_policies: Any = None,
     ) -> None:
         if environment != "TEST":
@@ -95,7 +96,9 @@ class PlanHistoryReader:
         market = self.markets.read_snapshot(c, command.market_ref.model_dump())
         state = self.states.read(c, command.state_ref.model_dump())
         policy = (
-            self.policies.freeze_portfolio(c, command.policy_snapshot_ref.model_dump())
+            cast(ConstraintPolicyReader, self.policies).freeze_portfolio(
+                c, command.policy_snapshot_ref.model_dump()
+            )
             if admission
             else self.policies.read_portfolio(
                 c, command.policy_snapshot_ref.model_dump(), historical=historical
@@ -332,6 +335,7 @@ class PlanStore(PlanHistoryReader):
     """Production PC&R writer sharing the exact history read path."""
 
     states: StateReader
+    planning: PlanningReader | None
 
     def __init__(
         self,

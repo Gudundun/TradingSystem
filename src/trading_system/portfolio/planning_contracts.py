@@ -4,12 +4,14 @@ from datetime import datetime
 from typing import Any, Protocol
 
 
-class PlanningReader(Protocol):
+class PlanningSnapshotReader(Protocol):
+    def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class PlanningReader(PlanningSnapshotReader, Protocol):
     def create(
         self, state_ref: dict[str, Any], market_ref: dict[str, Any], as_of: datetime
     ) -> dict[str, Any]: ...
-
-    def read_snapshot(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
 
     def assert_current(self, transaction: object, ref: dict[str, Any]) -> None: ...
 
