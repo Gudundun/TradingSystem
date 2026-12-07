@@ -240,7 +240,7 @@ def _definition_row(definition: ScheduleDefinition) -> dict[str, Any]:
 
 
 def _at(second: int) -> datetime:
-    return datetime(2026, 11, 20, 7, 35, second, tzinfo=UTC)
+    return datetime(2026, 11, 21, 7, 35, second, tzinfo=UTC)
 
 
 def _event(
@@ -639,6 +639,76 @@ def test_rejects_a_batch_for_run_all() -> None:
     )
     with pytest.raises(ScheduleEventIntegrityError, match="outside RUN_LATEST"):
         _verify(connection)
+
+
+@pytest.mark.parametrize("offset", [-86400, 0, 59, 60])
+def test_batch_member_must_have_missed_its_normal_window(offset: int) -> None:
+    definition = _definition()
+    tick = definition.due_at(DAY_2) + timedelta(seconds=offset)
+    rows = _payload(
+        _payload(_baseline()[:4], 1, tick_at=tick.isoformat()), 2, tick_at=tick.isoformat()
+    )
+    if offset == definition.on_time_seconds:
+        assert _verify(_fake(rows)).events[-1].logical_date == DAY_2
+    else:
+        with pytest.raises(ScheduleEventIntegrityError, match="normal window"):
+            _verify(_fake(rows))
+
+
+def test_rejects_batching_a_date_already_final() -> None:
+    tick, opened, first, second = _baseline()[:4]
+    rows = [
+        tick,
+        _event(
+            2,
+            _definition(),
+            "DISPOSITION",
+            day=DAY_2,
+            payload={"status": "CLOSED"},
+            recorded_at=_at(1),
+        ),
+        {**opened, "event_id": 3},
+        {**first, "event_id": 4, "batch_id": 3},
+        {**second, "event_id": 5, "batch_id": 3},
+    ]
+    with pytest.raises(ScheduleEventIntegrityError, match="already final"):
+        _verify(_fake(rows))
+
+
+@pytest.mark.parametrize("prior_final", [True, False])
+def test_run_all_requires_all_earlier_dates_to_be_final(prior_final: bool) -> None:
+    definition = _definition().model_copy(update={"catch_up_policy": "RUN_ALL"})
+    rows = _claim_rows()[:1]
+    if prior_final:
+        rows.append(
+            _event(
+                2,
+                definition,
+                "DISPOSITION",
+                day=DAY_1,
+                payload={"status": "CLOSED"},
+                recorded_at=_at(1),
+            )
+        )
+    rows.append(
+        _event(
+            3,
+            definition,
+            "INTENT",
+            day=DAY_2,
+            trigger_id="trigger-new",
+            payload=_work_payload(definition, DAY_2, trigger_id="trigger-new"),
+            recorded_at=_at(2),
+        )
+    )
+    connection = FakeConnection(
+        definitions={"s": (_definition_row(definition),)}, events={("s", 1): tuple(rows)}
+    )
+    if prior_final:
+        assert _verify(connection).events[-1].kind == "INTENT"
+    else:
+        with pytest.raises(ScheduleEventIntegrityError, match="RUN_ALL work precedes"):
+            _verify(connection)
 
 
 @pytest.mark.parametrize("duplicate_id", [True, False])

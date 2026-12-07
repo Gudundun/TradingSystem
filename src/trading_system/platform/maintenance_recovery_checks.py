@@ -1859,7 +1859,7 @@ def verify_schedule_events(connection: Connection) -> ScheduleEventInventory:
                     f"schedule {schedule_id!r} version {definition.version} events are malformed"
                 ) from exc
             _verify_schedule_version_events(version_rows, definition)
-            _verify_schedule_dispositions(version_rows)
+            _verify_schedule_dispositions(version_rows, definition)
             schedule_rows.extend(version_rows)
         _verify_schedule_receipts(schedule_rows)
         rows.extend(schedule_rows)
@@ -2435,6 +2435,7 @@ def _verify_schedule_version_events(
     previous_id = 0
     last_tick: datetime | None = None
     open_batch: int | None = None
+    batch_tick: datetime | None = None
     batch_members: list[_ScheduleEventRow] = []
     selected: _ScheduleEventRow | None = None
     accepting_members = False
@@ -2475,6 +2476,7 @@ def _verify_schedule_version_events(
                     f"schedule event {event.event_id} opens a second batch"
                 )
             open_batch = event.event_id
+            batch_tick = tick_at
             if definition.catch_up_policy != "RUN_LATEST":
                 raise ScheduleEventIntegrityError("schedule opens a batch outside RUN_LATEST")
             batch_members = []
@@ -2484,6 +2486,16 @@ def _verify_schedule_version_events(
             if open_batch is None or event.batch_id != open_batch or not accepting_members:
                 raise ScheduleEventIntegrityError(
                     f"schedule event {event.event_id} is outside its open batch"
+                )
+            day = event.logical_date
+            if day is None or batch_tick is None:
+                raise ScheduleEventIntegrityError(
+                    "schedule batch member has no date or opening tick"
+                )
+            window_end = definition.due_at(day) + timedelta(seconds=definition.on_time_seconds)
+            if batch_tick < window_end or day in final_days:
+                raise ScheduleEventIntegrityError(
+                    "schedule batch member had not missed its normal window or was already final"
                 )
             batch_members.append(event)
         elif event.kind == "INTENT" and event.batch_id is not None:
@@ -2648,15 +2660,24 @@ def _verify_schedule_receipts(events: list[_ScheduleEventRow]) -> None:
             )
 
 
-def _verify_schedule_dispositions(events: list[_ScheduleEventRow]) -> None:
-    work_by_day: dict[date | None, _ScheduleEventRow] = {}
-    final_days: set[date | None] = set()
+def _verify_schedule_dispositions(
+    events: list[_ScheduleEventRow], definition: ScheduleDefinition
+) -> None:
+    work_by_day: dict[int, _ScheduleEventRow] = {}
+    final_days: set[int] = set()
+    first_unfinished = definition.first_date.toordinal()
     for event in events:
-        day = event.logical_date
+        if event.logical_date is None:
+            continue
+        day = event.logical_date.toordinal()
         if event.kind in {"INTENT", "CLAIM"}:
             if day in final_days:
                 raise ScheduleEventIntegrityError(
                     "schedule authorizes work after final disposition"
+                )
+            if definition.catch_up_policy == "RUN_ALL" and day > first_unfinished:
+                raise ScheduleEventIntegrityError(
+                    "RUN_ALL work precedes an earlier final disposition"
                 )
             work_by_day[day] = event
             continue
@@ -2668,6 +2689,8 @@ def _verify_schedule_dispositions(events: list[_ScheduleEventRow]) -> None:
         work = work_by_day.get(day)
         if status in _SCHEDULE_FINAL_STATUSES:
             final_days.add(day)
+            while first_unfinished in final_days:
+                first_unfinished += 1
         if status in _SCHEDULE_ABSENCE_STATUSES and work is not None:
             raise ScheduleEventIntegrityError("schedule records absence despite existing work")
         if status not in {"COMPLETED", "TERMINAL_FAILURE", "WAITING"}:
