@@ -7,6 +7,7 @@ policy remains usable by its frozen runs; revocation blocks further execution.
 
 import hashlib
 import json
+from collections.abc import Callable
 from datetime import datetime
 from typing import Any, Literal, cast
 from uuid import uuid4
@@ -414,6 +415,138 @@ class PolicyLifecycle[Parameters: BaseModel](PolicySnapshotReader[Parameters]):
             )
 
 
+class ScopePolicyHistoryReader(PolicySnapshotReader[ScopeParameters]):
+    """Exact historical InvestmentScopePolicy evaluations on a caller transaction.
+
+    The reader owns no engine, opens no connection and takes no family head
+    lock. The caller supplies its transaction and CAS; the production store
+    keeps the live FOR SHARE gate and revocation check.
+    """
+
+    def __init__(
+        self,
+        cas: LocalCAS,
+        environment: str,
+        evaluators: dict[str, ScopeEvaluator],
+        redactor: SecretRedactor,
+    ) -> None:
+        super().__init__(
+            cas,
+            environment,
+            evaluators,
+            redactor,
+            family=FAMILY,
+            parameter_type=ScopeParameters,
+        )
+
+    def _load_history(
+        self, c: Connection, inputs: dict[str, Any], *, historical: bool = False
+    ) -> tuple[RowMapping, ScopeParameters, ScopeInput]:
+        if not historical:
+            raise ValueError("ScopePolicyHistoryReader requires exact historical replay")
+        return _scope_inputs(self, c, inputs, historical=True)
+
+    def research_policy(
+        self, transaction: object, evaluation_id: str, *, historical: bool = False
+    ) -> dict[str, Any]:
+        if not historical:
+            raise ValueError("ScopePolicyHistoryReader requires exact historical replay")
+        return _scope_policy_content(
+            self,
+            connection(transaction),
+            evaluation_id,
+            historical=True,
+            load=self._load_history,
+            exact_provenance=True,
+        )
+
+
+def _require_scope_inputs(inputs: dict[str, Any]) -> None:
+    if set(inputs) != {"policy_snapshot_ref", "evaluation_context_ref", "head_generation"}:
+        raise ValueError("Frozen governance inputs required")
+
+
+def _scope_inputs(
+    reader: PolicySnapshotReader[ScopeParameters],
+    c: Connection,
+    inputs: dict[str, Any],
+    *,
+    historical: bool,
+) -> tuple[RowMapping, ScopeParameters, ScopeInput]:
+    _require_scope_inputs(inputs)
+    row, parameters = reader._snapshot(c, inputs["policy_snapshot_ref"], historical=historical)
+    ref = inputs["evaluation_context_ref"]
+    if set(ref) != {"object_id", "version"} or ref["version"] != "1":
+        raise ValueError("Exact PolicyEvaluationContextRef required")
+    context = (
+        c.execute(text("SELECT * FROM governance.contexts WHERE id=:id"), {"id": ref["object_id"]})
+        .mappings()
+        .one_or_none()
+    )
+    if context is None:
+        raise ValueError("Evaluation context unavailable")
+    raw = reader.cas.read(str(context["content_key"]))
+    if digest(raw) != context["content_hash"]:
+        raise IntegrityError("Evaluation context hash mismatch")
+    return row, parameters, ScopeInput.model_validate_json(raw)
+
+
+def _scope_policy_content(
+    reader: PolicySnapshotReader[ScopeParameters],
+    c: Connection,
+    evaluation_id: str,
+    *,
+    historical: bool,
+    load: Callable[..., tuple[RowMapping, ScopeParameters, ScopeInput]],
+    exact_provenance: bool = False,
+) -> dict[str, Any]:
+    result = (
+        c.execute(
+            text("""SELECT e.* FROM governance.evaluations e
+            JOIN governance.publications p ON p.evaluation_id=e.id
+            WHERE e.id=:id AND (
+                NOT :exact_provenance OR (
+                    p.completion_id=e.completion_id AND p.attempt_id=e.attempt_id
+                    AND EXISTS (
+                        SELECT 1 FROM governance.outbox o
+                        WHERE o.id=p.id AND o.evaluation_id=e.id
+                    )
+                )
+            )"""),
+            {"id": exact(evaluation_id), "exact_provenance": exact_provenance},
+        )
+        .mappings()
+        .one()
+    )
+    row, parameters, context = load(
+        c,
+        {
+            "policy_snapshot_ref": {"object_id": result["snapshot_id"], "version": "1"},
+            "evaluation_context_ref": {"object_id": result["context_id"], "version": "1"},
+            "head_generation": 0,
+        },
+        historical=historical,
+    )
+    if exact_provenance:
+        if row["method"] != result["method"]:
+            raise IntegrityError("Evaluation method mismatch")
+        if reader._activation_time(c, result["snapshot_id"], exact_event=True) is None:
+            raise IntegrityError("Policy activation event unavailable")
+    evaluator = cast(ScopeEvaluator, reader.evaluators[str(row["method"])])
+    decision = evaluator(parameters, context)
+    if decision.model_dump(mode="json") != result["decision"]:
+        raise IntegrityError("Policy evaluation mismatch")
+    return {
+        "evaluation_ref": {"object_id": evaluation_id, "version": "1"},
+        "policy_snapshot_ref": {"object_id": result["snapshot_id"], "version": "1"},
+        "policy_version": row["version"],
+        "method": row["method"],
+        "input": context.model_dump(mode="json"),
+        "decision": decision.model_dump(mode="json"),
+        "evaluated_at": result["evaluated_at"].isoformat(),
+    }
+
+
 class GovernanceStore(PolicyLifecycle[ScopeParameters]):
     """Investment scope consumer, sharing the established family lifecycle."""
 
@@ -464,26 +597,9 @@ class GovernanceStore(PolicyLifecycle[ScopeParameters]):
     def _load(
         self, c: Connection, inputs: dict[str, Any], *, historical: bool = False
     ) -> tuple[RowMapping, ScopeParameters, ScopeInput]:
-        if set(inputs) != {"policy_snapshot_ref", "evaluation_context_ref", "head_generation"}:
-            raise ValueError("Frozen governance inputs required")
+        _require_scope_inputs(inputs)
         self._head(c, read_only=True)  # fence revocation through the outer publication commit
-        row, parameters = self._snapshot(c, inputs["policy_snapshot_ref"], historical=historical)
-        ref = inputs["evaluation_context_ref"]
-        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
-            raise ValueError("Exact PolicyEvaluationContextRef required")
-        context = (
-            c.execute(
-                text("SELECT * FROM governance.contexts WHERE id=:id"), {"id": ref["object_id"]}
-            )
-            .mappings()
-            .one_or_none()
-        )
-        if context is None:
-            raise ValueError("Evaluation context unavailable")
-        raw = self.cas.read(str(context["content_key"]))
-        if digest(raw) != context["content_hash"]:
-            raise IntegrityError("Evaluation context hash mismatch")
-        return row, parameters, ScopeInput.model_validate_json(raw)
+        return _scope_inputs(self, c, inputs, historical=historical)
 
     def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
         self._load(connection(transaction), inputs)
@@ -576,38 +692,13 @@ class GovernanceStore(PolicyLifecycle[ScopeParameters]):
         self, transaction: object, evaluation_id: str, *, historical: bool = False
     ) -> dict[str, Any]:
         """Exact frozen policy read; revocation still fences new Research publication."""
-        c = connection(transaction)
-        result = (
-            c.execute(
-                text("""SELECT e.* FROM governance.evaluations e
-            JOIN governance.publications p ON p.evaluation_id=e.id WHERE e.id=:id"""),
-                {"id": exact(evaluation_id)},
-            )
-            .mappings()
-            .one()
-        )
-        row, parameters, context = self._load(
-            c,
-            {
-                "policy_snapshot_ref": {"object_id": result["snapshot_id"], "version": "1"},
-                "evaluation_context_ref": {"object_id": result["context_id"], "version": "1"},
-                "head_generation": 0,
-            },
+        return _scope_policy_content(
+            self,
+            connection(transaction),
+            evaluation_id,
             historical=historical,
+            load=self._load,
         )
-        evaluator = cast(ScopeEvaluator, self.evaluators[str(row["method"])])
-        decision = evaluator(parameters, context)
-        if decision.model_dump(mode="json") != result["decision"]:
-            raise IntegrityError("Policy evaluation mismatch")
-        return {
-            "evaluation_ref": {"object_id": evaluation_id, "version": "1"},
-            "policy_snapshot_ref": {"object_id": result["snapshot_id"], "version": "1"},
-            "policy_version": row["version"],
-            "method": row["method"],
-            "input": context.model_dump(mode="json"),
-            "decision": decision.model_dump(mode="json"),
-            "evaluated_at": result["evaluated_at"].isoformat(),
-        }
 
     def reevaluate(self, evaluation_id: str) -> ScopeDecision:
         """Read-only historical calculation; grants no current execution eligibility."""
