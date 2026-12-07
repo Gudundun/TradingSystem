@@ -1,7 +1,7 @@
 """Monitoring owns observations and semantic dedupe, never business dispatch."""
 
 from datetime import UTC, datetime
-from typing import Any, cast
+from typing import Any, Protocol, cast
 
 from sqlalchemy import Connection, Engine, text
 
@@ -31,34 +31,17 @@ def checked(row: Any) -> dict[str, Any]:
     return body
 
 
-class MonitoringStore:
-    def __init__(
-        self,
-        engine: Engine,
-        markets: MarketSnapshotReader,
-        portfolio: MonitoringStateReader,
-        registry: ProducerRegistry,
-        redactor: SecretRedactor,
-    ) -> None:
-        with engine.connect() as c:
-            if tuple(c.execute(text("SELECT current_database(),current_user")).one()) != (
-                "ai_investment_test",
-                "ts_test",
-            ):
-                raise ValueError("Monitoring TEST database identity mismatch")
-        self.engine, self.markets, self.portfolio, self.registry = (
-            engine,
-            markets,
-            portfolio,
-            registry,
-        )
-        self.redactor = redactor
+class MonitoringStateHistoryReader(Protocol):
+    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
 
-    def rule(self, ref: dict[str, str]) -> MonitoringSpec:
-        for rule in self.registry.rules:
-            if rule.ref() == ref:
-                return rule
-        raise ValueError("Unregistered Portfolio Producer declaration")
+
+class MonitoringHistoryReader:
+    """Engine-free exact historical reads shared with the production Store."""
+
+    def __init__(
+        self, markets: MarketSnapshotReader, portfolio: MonitoringStateHistoryReader
+    ) -> None:
+        self.markets, self.portfolio = markets, portfolio
 
     def _resolve(
         self, c: Connection, rule: MonitoringSpec, command: ObservationCommand, observed: datetime
@@ -95,6 +78,136 @@ class MonitoringStore:
             **evaluate(rule, command, previous, current, state, observed),
         }
 
+    def read_in(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        body, _ = self._historical_trigger(transaction, ref)
+        return body
+
+    def read_schedule_evidence(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        trigger, observation = self._historical_trigger(transaction, ref)
+        return {
+            "trigger": trigger,
+            "calendar_ref": observation["current"]["snapshot"]["input"]["calendar_ref"],
+            "trade_date": observation["sessions"][1],
+            "cutoff_at": observation["command"]["cutoff_at"],
+            "observed_at": observation["observed_at"],
+        }
+
+    def read_observation(self, transaction: object, observation_id: str) -> dict[str, Any]:
+        body, _ = self._historical_observation(cast(Connection, transaction), observation_id)
+        return body
+
+    def read_rule(self, transaction: object, ref: dict[str, str]) -> dict[str, Any]:
+        c = cast(Connection, transaction)
+        if set(ref) != {"producer", "rule_id", "version", "content_hash"}:
+            raise ValueError("Exact Monitoring rule reference required")
+        registered = checked(
+            c.execute(
+                text("""SELECT * FROM monitoring.rules
+        WHERE producer=:p AND rule_id=:id AND version=:v"""),
+                {"p": ref["producer"], "id": ref["rule_id"], "v": ref["version"]},
+            )
+            .mappings()
+            .one()
+        )
+        rule = MonitoringSpec.model_validate_json(encoded(registered))
+        if rule.content() != registered or rule.ref() != ref:
+            raise IntegrityError("Monitoring rule provenance mismatch")
+        return registered
+
+    def _historical_observation(
+        self, c: Connection, observation_id: str
+    ) -> tuple[dict[str, Any], MonitoringSpec]:
+        row = (
+            c.execute(
+                text("SELECT * FROM monitoring.observations WHERE id=:id"),
+                {"id": observation_id},
+            )
+            .mappings()
+            .one()
+        )
+        observation = checked(row)
+        observed_at = datetime.fromisoformat(observation["observed_at"])
+        if observation_id != row["content_hash"] or observed_at != row["observed_at"]:
+            raise IntegrityError("Monitoring observation identity or time mismatch")
+        command = ObservationCommand.model_validate_json(encoded(observation["command"]))
+        rule = MonitoringSpec.model_validate_json(encoded(observation["rule"]))
+        rebuilt = self._resolve(c, rule, command, observed_at)
+        registered = self.read_rule(c, rule.ref())
+        if rebuilt != observation or registered != rule.content():
+            raise IntegrityError("Monitoring observation provenance mismatch")
+        return rebuilt, rule
+
+    def _historical_trigger(
+        self, transaction: object, ref: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        c = cast(Connection, transaction)
+        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
+            raise ValueError("Exact MonitoringTrigger version required")
+        row = (
+            c.execute(
+                text("SELECT * FROM monitoring.triggers WHERE id=:id"), {"id": ref["object_id"]}
+            )
+            .mappings()
+            .one()
+        )
+        body = checked(row)
+        rebuilt, rule = self._historical_observation(c, str(row["observation_id"]))
+        semantic = digest(
+            {
+                "rule_ref": rule.ref(),
+                "portfolio": rule.portfolio_id,
+                "mode": [rule.environment, rule.portfolio_mode],
+                "instrument": rule.instrument,
+                "sessions": rebuilt["sessions"],
+                "transition": rebuilt["transition"],
+            }
+        )
+        if (
+            body["trigger_ref"] != ref
+            or body["rule_ref"] != rule.ref()
+            or body["observation_id"] != row["observation_id"]
+            or semantic != row["id"]
+            or row["semantic_key"] != semantic
+            or body["evidence"]
+            != {
+                k: rebuilt[k]
+                for k in ("rule", "previous", "current", "state", "sessions", "transition")
+            }
+            or rebuilt["transition"] != "FALSE_TO_TRUE"
+            or datetime.fromisoformat(body["published_at"]) != row["published_at"]
+            or datetime.fromisoformat(body["published_at"])
+            < datetime.fromisoformat(rebuilt["observed_at"])
+            or body["expires_at"] != rule.expires_at.isoformat()
+        ):
+            raise IntegrityError("Monitoring publication provenance mismatch")
+        return body, rebuilt
+
+
+class MonitoringStore(MonitoringHistoryReader):
+    def __init__(
+        self,
+        engine: Engine,
+        markets: MarketSnapshotReader,
+        portfolio: MonitoringStateReader,
+        registry: ProducerRegistry,
+        redactor: SecretRedactor,
+    ) -> None:
+        with engine.connect() as c:
+            if tuple(c.execute(text("SELECT current_database(),current_user")).one()) != (
+                "ai_investment_test",
+                "ts_test",
+            ):
+                raise ValueError("Monitoring TEST database identity mismatch")
+        super().__init__(markets, portfolio)
+        self.engine, self.registry, self.redactor = engine, registry, redactor
+        self.state = portfolio
+
+    def rule(self, ref: dict[str, str]) -> MonitoringSpec:
+        for rule in self.registry.rules:
+            if rule.ref() == ref:
+                return rule
+        raise ValueError("Unregistered Portfolio Producer declaration")
+
     def observe(self, inputs: dict[str, Any]) -> dict[str, Any]:
         command = ObservationCommand.model_validate_json(encoded(inputs))
         rule = self.rule(command.rule_ref)
@@ -126,8 +239,8 @@ class MonitoringStore:
             if checked(row) != rule.content():
                 raise WorkflowConflict("Producer rule version content conflict")
             if command.state_ref is not None:
-                self.portfolio.fence(c, command.state_ref.model_dump())
-                self.portfolio.assert_planning_current(c, command.state_ref.model_dump())
+                self.state.fence(c, command.state_ref.model_dump())
+                self.state.assert_planning_current(c, command.state_ref.model_dump())
             observed = now(c)
             body = self._resolve(c, rule, command, observed)
             if self.redactor.redact(encoded(body)) != encoded(body):
@@ -204,95 +317,13 @@ class MonitoringStore:
                     )
             return {"observation": body, "trigger": trigger}
 
-    def read_in(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
-        body, _ = self._historical_trigger(transaction, ref)
-        return body
-
-    def read_schedule_evidence(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
-        trigger, observation = self._historical_trigger(transaction, ref)
-        return {
-            "trigger": trigger,
-            "calendar_ref": observation["current"]["snapshot"]["input"]["calendar_ref"],
-            "trade_date": observation["sessions"][1],
-            "cutoff_at": observation["command"]["cutoff_at"],
-            "observed_at": observation["observed_at"],
-        }
-
-    def _historical_trigger(
-        self, transaction: object, ref: dict[str, Any]
-    ) -> tuple[dict[str, Any], dict[str, Any]]:
-        c = cast(Connection, transaction)
-        if set(ref) != {"object_id", "version"} or ref["version"] != "1":
-            raise ValueError("Exact MonitoringTrigger version required")
-        row = (
-            c.execute(
-                text("SELECT * FROM monitoring.triggers WHERE id=:id"), {"id": ref["object_id"]}
-            )
-            .mappings()
-            .one()
-        )
-        body = checked(row)
-        observation = checked(
-            c.execute(
-                text("SELECT * FROM monitoring.observations WHERE id=:id"),
-                {"id": row["observation_id"]},
-            )
-            .mappings()
-            .one()
-        )
-        command = ObservationCommand.model_validate_json(encoded(observation["command"]))
-        rule = MonitoringSpec.model_validate_json(encoded(observation["rule"]))
-        rebuilt = self._resolve(
-            c, rule, command, datetime.fromisoformat(observation["observed_at"])
-        )
-        registered = checked(
-            c.execute(
-                text("""SELECT * FROM monitoring.rules
-        WHERE producer=:p AND rule_id=:id AND version=:v"""),
-                {"p": rule.producer, "id": rule.rule_id, "v": rule.version},
-            )
-            .mappings()
-            .one()
-        )
-        semantic = digest(
-            {
-                "rule_ref": rule.ref(),
-                "portfolio": rule.portfolio_id,
-                "mode": [rule.environment, rule.portfolio_mode],
-                "instrument": rule.instrument,
-                "sessions": rebuilt["sessions"],
-                "transition": rebuilt["transition"],
-            }
-        )
-        if (
-            rebuilt != observation
-            or registered != rule.content()
-            or body["trigger_ref"] != ref
-            or body["rule_ref"] != rule.ref()
-            or body["observation_id"] != row["observation_id"]
-            or semantic != row["id"]
-            or row["semantic_key"] != semantic
-            or body["evidence"]
-            != {
-                k: rebuilt[k]
-                for k in ("rule", "previous", "current", "state", "sessions", "transition")
-            }
-            or rebuilt["transition"] != "FALSE_TO_TRUE"
-            or datetime.fromisoformat(body["published_at"]) != row["published_at"]
-            or datetime.fromisoformat(body["published_at"])
-            < datetime.fromisoformat(rebuilt["observed_at"])
-            or body["expires_at"] != rule.expires_at.isoformat()
-        ):
-            raise IntegrityError("Monitoring publication provenance mismatch")
-        return body, rebuilt
-
     def eligible(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
         c = cast(Connection, transaction)
         trigger = self.read_in(c, ref)
         rule = self.rule(trigger["rule_ref"])
         state_ref = trigger["evidence"]["state"]["state_ref"]
-        self.portfolio.fence(c, state_ref)
-        self.portfolio.assert_planning_current(c, state_ref)
+        self.state.fence(c, state_ref)
+        self.state.assert_planning_current(c, state_ref)
         actual = now(c)  # after all Portfolio lock waits
         if not datetime.fromisoformat(trigger["published_at"]) <= actual < rule.expires_at:
             raise ValueError("Trigger expired or not yet published")

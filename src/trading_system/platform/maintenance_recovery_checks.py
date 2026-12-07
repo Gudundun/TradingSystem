@@ -1,9 +1,9 @@
-"""Read-only integrity evidence for frozen Learning inputs and Scheduler state.
+"""Read-only integrity evidence for Learning, Monitoring and Scheduler state.
 
 The caller supplies an already-open PostgreSQL connection for the maintenance
-resource, and the exact LocalCAS when verifying Learning inputs. This module
-performs no writes, starts no transaction, and does not establish P3 completion
-or publication.
+resource and the exact LocalCAS for Learning or Monitoring history. This module performs no
+writes, starts no transaction, and does not establish P3 completion or
+publication.
 """
 
 from __future__ import annotations
@@ -31,6 +31,7 @@ from trading_system.learning.infrastructure import (
     decode_horizon_bytes,
     encoded,
 )
+from trading_system.monitoring.infrastructure import MonitoringHistoryReader
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.recovery_contracts import canonical_digest
 from trading_system.portfolio.contracts import PortfolioStateRef
@@ -38,9 +39,11 @@ from trading_system.thesis.contracts import AssessmentRef
 from trading_system.workflow.scheduling.infrastructure import ScheduleStore
 
 LEARNING_REVISION = "0025_learning_review"
+MONITORING_REVISION = "0024_monitoring_reevaluation"
 SCHEDULE_EVENTS_REVISION = "0026_scheduler"
 # The merged T21 revision adds tables in workflow and leaves Learning inputs unchanged.
 _LEARNING_INPUT_REVISIONS = frozenset({LEARNING_REVISION, "0026_scheduler"})
+_MONITORING_REVISIONS = _LEARNING_INPUT_REVISIONS | {MONITORING_REVISION}
 _BIGINT_MAX = 2**63 - 1
 _SCHEDULE_SEQUENCE = "workflow.schedule_events_event_id_seq"
 _DIGEST = re.compile(r"[0-9a-f]{64}\Z")
@@ -66,6 +69,10 @@ class LearningHorizonIntegrityError(ValueError):
 
 class LearningOwnerOriginIntegrityError(ValueError):
     """A frozen Learning horizon does not bind exact Plan/State/Market Owner origins."""
+
+
+class MonitoringHistoryIntegrityError(ValueError):
+    """The restored Monitoring history does not close over its exact origins."""
 
 
 class ScheduleEventSequenceError(ValueError):
@@ -178,6 +185,82 @@ class LearningOwnerOriginIntegrity:
                         "market_ref": origin.market_ref,
                     }
                     for origin in self.origins
+                ],
+            }
+        )
+
+
+@dataclass(frozen=True)
+class VerifiedMonitoringTrigger:
+    trigger_ref: str
+    observation_id: str
+    rule_ref: str
+    previous_market_ref: str | None
+    current_market_ref: str | None
+    state_ref: str | None
+    content_sha256: str
+
+
+@dataclass(frozen=True)
+class MonitoringHistoryIntegrity:
+    revision: str
+    rules: tuple[str, ...]
+    observations: tuple[str, ...]
+    triggers: tuple[VerifiedMonitoringTrigger, ...]
+
+    @property
+    def empty(self) -> bool:
+        """True only when all three restored Monitoring tables have no rows."""
+        return not (self.rules or self.observations or self.triggers)
+
+    @property
+    def coverage(self) -> dict[str, Any]:
+        return {
+            "scope": "MONITORING_HISTORY_OWNER_ORIGINS",
+            "monitoring_tables": [
+                "monitoring.rules",
+                "monitoring.observations",
+                "monitoring.triggers",
+            ],
+            "market_portfolio_originals": "EXACT_OWNER_READ",
+            "main_tables": "NOT_COVERED",
+            "main_tables_pending": [
+                "workflow.monitoring_inputs",
+                "workflow.monitoring_requests",
+                "workflow.monitoring_outbox",
+            ],
+            "main_causal_chain_pending": [
+                "workflow.requests",
+                "workflow.runs",
+                "workflow.attempts",
+                "decision.results",
+                "decision.publications",
+                "decision.outbox",
+                "T02 child Decision route",
+            ],
+            "authority_directory": "NOT_COVERED",
+            "complete_recovery_set": False,
+            "runtime_activation": False,
+        }
+
+    @property
+    def sha256(self) -> str:
+        return canonical_digest(
+            {
+                "revision": self.revision,
+                "rules": list(self.rules),
+                "observations": list(self.observations),
+                "triggers": [
+                    {
+                        "trigger_ref": trigger.trigger_ref,
+                        "observation_id": trigger.observation_id,
+                        "rule_ref": trigger.rule_ref,
+                        "previous_market_ref": trigger.previous_market_ref,
+                        "current_market_ref": trigger.current_market_ref,
+                        "state_ref": trigger.state_ref,
+                        "content_sha256": trigger.content_sha256,
+                    }
+                    for trigger in self.triggers
                 ],
             }
         )
@@ -345,6 +428,114 @@ def verify_learning_owner_origins(
     ):
         raise LearningOwnerOriginIntegrityError("Learning Owner recovery transaction changed")
     return LearningOwnerOriginIntegrity(horizons.revision, origins)
+
+
+def _monitoring_history_reader(cas: LocalCAS) -> MonitoringHistoryReader:
+    from trading_system.de.market.infrastructure import MarketCapability
+    from trading_system.portfolio.infrastructure import PortfolioHistoryReader
+
+    return MonitoringHistoryReader(MarketCapability(cas, "TEST"), PortfolioHistoryReader("TEST"))
+
+
+def verify_monitoring_history(
+    connection: Connection,
+    cas: LocalCAS,
+) -> MonitoringHistoryIntegrity:
+    """Rebind every restored Monitoring rule, observation and trigger.
+
+    The caller supplies the exact CAS and a consistent read-only PostgreSQL
+    transaction. The check constructs the Market and Portfolio history ports.
+    Every registered rule is checked against its frozen
+    digest and canonical content. Every observation is replayed through the
+    Owner's exact Market/Portfolio history read. Every trigger is then read
+    through the same Owner path, which also checks its rule, observation,
+    semantic identity, evidence and upstream/downstream references.
+
+    The Monitoring rule/observation contract carries no Owner reference beyond
+    the exact Market snapshots and Portfolio state, so no other Owner is read
+    for this closure.
+
+    This bounded slice covers the three Monitoring tables only. Main's
+    ``workflow.monitoring_*`` tables, their Decision/T02 causal chain, the
+    complete Authority directory, a RecoverySet and any P3 completion remain
+    explicitly unverified.
+    """
+    if type(cas) is not LocalCAS:
+        raise TypeError("Exact LocalCAS required")
+    try:
+        transaction = learning_owner_transaction_identity(connection)
+        driver = connection.connection.driver_connection
+    except LearningOwnerOriginIntegrityError as exc:
+        raise MonitoringHistoryIntegrityError(
+            "Monitoring history transaction is unavailable"
+        ) from exc
+    history = _monitoring_history_reader(cas)
+    revision = _require_supported_revision(
+        connection,
+        _MONITORING_REVISIONS,
+        MonitoringHistoryIntegrityError,
+        "Monitoring history",
+    )
+    _require_monitoring_tables(connection)
+
+    rules: list[str] = []
+    for row in (
+        connection.execute(
+            text(
+                "SELECT producer,rule_id,version,content_hash "
+                "FROM monitoring.rules ORDER BY producer,rule_id,version"
+            )
+        )
+        .mappings()
+        .all()
+    ):
+        ref = {
+            "producer": str(row["producer"]),
+            "rule_id": str(row["rule_id"]),
+            "version": str(row["version"]),
+            "content_hash": str(row["content_hash"]),
+        }
+        try:
+            history.read_rule(connection, ref)
+        except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+            raise MonitoringHistoryIntegrityError(
+                "restored Monitoring rule failed its exact content check"
+            ) from exc
+        rules.append(f"{ref['producer']}:{ref['rule_id']}@{ref['version']}#{ref['content_hash']}")
+
+    observations: list[str] = []
+    for observation_id in (
+        connection.execute(text("SELECT id FROM monitoring.observations ORDER BY id"))
+        .scalars()
+        .all()
+    ):
+        try:
+            history.read_observation(connection, str(observation_id))
+        except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+            raise MonitoringHistoryIntegrityError(
+                f"restored Monitoring observation {observation_id!r} has no exact origins"
+            ) from exc
+        observations.append(str(observation_id))
+
+    triggers: list[VerifiedMonitoringTrigger] = []
+    for trigger_id in (
+        connection.execute(text("SELECT id FROM monitoring.triggers ORDER BY id")).scalars().all()
+    ):
+        try:
+            body = history.read_in(connection, {"object_id": str(trigger_id), "version": "1"})
+            triggers.append(_verified_monitoring_trigger(body))
+        except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+            raise MonitoringHistoryIntegrityError(
+                f"restored Monitoring trigger {trigger_id!r} has no exact cause"
+            ) from exc
+
+    try:
+        final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
+    except LearningOwnerOriginIntegrityError as exc:
+        raise MonitoringHistoryIntegrityError("Monitoring history transaction changed") from exc
+    if final_transaction != transaction:
+        raise MonitoringHistoryIntegrityError("Monitoring history transaction changed")
+    return MonitoringHistoryIntegrity(revision, tuple(rules), tuple(observations), tuple(triggers))
 
 
 def learning_owner_transaction_identity(
@@ -937,6 +1128,101 @@ def _verify_row(cas: LocalCAS, input_id: str, key: object, expected: object) -> 
     if hashlib.sha256(raw).hexdigest() != expected:
         return InputFailure(input_id, "HASH_MISMATCH", "CAS bytes differ from content_hash")
     return None
+
+
+def _require_monitoring_tables(connection: Connection) -> None:
+    for table in ("monitoring.rules", "monitoring.observations", "monitoring.triggers"):
+        ordinary = connection.scalar(
+            text("""
+                SELECT c.relkind = 'r' AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
+                    AND NOT EXISTS (
+                        SELECT 1 FROM pg_catalog.pg_inherits AS child WHERE child.inhparent=c.oid
+                    )
+                FROM pg_catalog.pg_class AS c WHERE c.oid=pg_catalog.to_regclass(:relation)
+            """),
+            {"relation": table},
+        )
+        if ordinary is not True:
+            raise MonitoringHistoryIntegrityError(
+                f"{table} must be an ordinary table without row security or inheritance children"
+            )
+
+
+def _verified_monitoring_trigger(body: Mapping[str, Any]) -> VerifiedMonitoringTrigger:
+    if (
+        body.get("owner") != "monitoring"
+        or body.get("contract_version") != "monitoring.trigger@1"
+        or "route_hint" not in body
+        or body["route_hint"] is not None
+    ):
+        raise ValueError("Monitoring Trigger authority envelope differs from the Owner contract")
+    if datetime.fromisoformat(body["published_at"]) >= datetime.fromisoformat(body["expires_at"]):
+        raise ValueError("Monitoring Trigger publication was outside its rule lifetime")
+    trigger_ref = body.get("trigger_ref")
+    rule_ref = body.get("rule_ref")
+    evidence = body.get("evidence")
+    observation_id = body.get("observation_id")
+    if not isinstance(trigger_ref, dict) or not isinstance(rule_ref, dict):
+        raise ValueError("Monitoring trigger references are not exact objects")
+    if not isinstance(evidence, dict) or not isinstance(observation_id, str):
+        raise ValueError("Monitoring trigger evidence is not a closed record")
+    return VerifiedMonitoringTrigger(
+        trigger_ref=_exact_monitoring_ref(trigger_ref, "trigger"),
+        observation_id=observation_id,
+        rule_ref=_monitoring_rule_ref(rule_ref),
+        previous_market_ref=_monitoring_market_ref(evidence.get("previous")),
+        current_market_ref=_monitoring_market_ref(evidence.get("current")),
+        state_ref=_monitoring_state_ref(evidence.get("state")),
+        content_sha256=canonical_digest(body),
+    )
+
+
+def _exact_monitoring_ref(value: Mapping[str, Any], label: str) -> str:
+    object_id = value.get("object_id")
+    version = value.get("version")
+    if (
+        not isinstance(object_id, str)
+        or not object_id
+        or isinstance(version, bool)
+        or not isinstance(version, (str, int))
+        or version == ""
+    ):
+        raise ValueError(f"Monitoring {label} reference is not exact")
+    return f"{object_id}@{version}"
+
+
+def _monitoring_rule_ref(value: Mapping[str, Any]) -> str:
+    producer = value.get("producer")
+    rule_id = value.get("rule_id")
+    version = value.get("version")
+    content_hash = value.get("content_hash")
+    if not all(
+        isinstance(item, str) and item for item in (producer, rule_id, version, content_hash)
+    ):
+        raise ValueError("Monitoring rule reference is not exact")
+    return f"{producer}:{rule_id}@{version}#{content_hash}"
+
+
+def _monitoring_market_ref(fact: object) -> str | None:
+    if fact is None:
+        return None
+    if not isinstance(fact, dict):
+        raise ValueError("Monitoring Market evidence is not an object")
+    snapshot_ref = fact.get("snapshot_ref")
+    if not isinstance(snapshot_ref, dict):
+        raise ValueError("Monitoring Market evidence has no exact reference")
+    return _exact_monitoring_ref(snapshot_ref, "Market")
+
+
+def _monitoring_state_ref(state: object) -> str | None:
+    if state is None:
+        return None
+    if not isinstance(state, dict):
+        raise ValueError("Monitoring State evidence is not an object")
+    state_ref = state.get("state_ref")
+    if not isinstance(state_ref, dict):
+        raise ValueError("Monitoring State evidence has no exact reference")
+    return _exact_monitoring_ref(state_ref, "State")
 
 
 def _require_schedule_table(connection: Connection) -> None:
