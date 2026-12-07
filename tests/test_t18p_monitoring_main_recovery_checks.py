@@ -505,7 +505,7 @@ def _fixture(
             "operation": CHILD_OPERATION,
             "specification": deepcopy(child_specification),
             "completion_id": "completion-child",
-            "state": "READY",
+            "state": "RUNNING" if child == "PUBLISHED" else "READY",
             "result_ref": None,
         }
         snapshots[str(decision["decision_id"])] = {
@@ -727,6 +727,28 @@ def test_child_result_and_publication_must_bind_the_t02_completion(tmp_path: Pat
     }
     with pytest.raises(MonitoringMainHistoryIntegrityError, match="different T02 completion"):
         _verify(fixture, tmp_path)
+
+
+@pytest.mark.parametrize("state", ["READY", "TERMINAL_FAILURE"])
+def test_published_child_requires_running_until_confirmed(tmp_path: Path, state: str) -> None:
+    fixture = _fixture(child="PUBLISHED")
+    fixture.connection.workflow_requests[CHILD_REQUEST_ID] = {
+        **fixture.connection.workflow_requests[CHILD_REQUEST_ID],
+        "state": state,
+    }
+    with pytest.raises(MonitoringMainHistoryIntegrityError, match="invalid unconfirmed T02 state"):
+        _verify(fixture, tmp_path)
+
+
+def test_published_main_stays_valid_while_awaiting_t02_confirmation(tmp_path: Path) -> None:
+    fixture = _fixture()
+    fixture.connection.workflow_requests[REQUEST_ID] = {
+        **fixture.connection.workflow_requests[REQUEST_ID],
+        "state": "RUNNING",
+        "result_ref": None,
+    }
+
+    assert _verify(fixture, tmp_path).records[0].state == "PUBLISHED"
 
 
 def test_succeeded_child_request_without_publication_is_rejected(tmp_path: Path) -> None:

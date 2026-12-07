@@ -1255,6 +1255,10 @@ def _verify_t02_result(request: RowMapping, publication_id: str | None, subject:
         raise MonitoringMainHistoryIntegrityError(
             f"incomplete {subject} request has a canonical result reference"
         )
+    elif publication_id is not None and request["state"] != "RUNNING":
+        raise MonitoringMainHistoryIntegrityError(
+            f"published {subject} request has an invalid unconfirmed T02 state"
+        )
 
 
 def _verify_main_child(
