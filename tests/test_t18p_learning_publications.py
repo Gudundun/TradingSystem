@@ -2,6 +2,7 @@
 
 import hashlib
 from collections.abc import Mapping, Sequence
+from dataclasses import asdict
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
@@ -38,6 +39,7 @@ from trading_system.platform.maintenance_recovery_checks import (
 )
 from trading_system.portfolio.contracts import PortfolioStateRef
 from trading_system.thesis.contracts import AssessmentRef
+from trading_system.workflow.contracts import ExecutionPolicy
 
 
 def _operation(operation_id: str, horizon: EvaluationHorizon) -> dict[str, Any]:
@@ -108,12 +110,17 @@ def _published_declaration(
         "run_id": "run-1",
         "generated_at": generated,
     }
-    specification = {
+    admission_specification = {
+        "value": 0,
+        "policy": asdict(ExecutionPolicy(3, 60, 10, 1)),
         "definition": DEFINITION,
-        "operation": OPERATION,
         "environment": "TEST",
+        "inputs": frozen["command"],
+    }
+    specification = {
+        **admission_specification,
         "inputs": {"learning_input_ref": {"object_id": input_row["id"], "version": "1"}},
-        "admission_specification": {"inputs": frozen["command"]},
+        "admission_specification": admission_specification,
     }
     publication_row = {
         "outbox_result": input_row["id"],
@@ -402,6 +409,31 @@ def test_learning_run_cannot_disappear_from_the_reverse_check(tmp_path: Path, de
     )
     with pytest.raises(LearningPublicationIntegrityError, match="Learning (request|run)"):
         _verify(connection, cas)
+
+
+def test_learning_ready_request_can_have_only_frozen_input(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    frozen, _, publication, _ = _published_declaration(cas, _horizon())
+    request = _request(
+        publication,
+        state="READY",
+        run_state="PENDING",
+        result_ref=None,
+        attempts=0,
+        attempt_id=None,
+        attempt_state=None,
+        attempt_ordinal=None,
+    )
+    connection = _PublicationConnection(
+        input_rows=(frozen,),
+        result_rows=(),
+        publication_rows=(),
+        horizon_rows=(),
+        request_rows=(request,),
+    )
+    evidence = _verify(connection, cas)
+    assert evidence.unpublished == (frozen["id"],)
+    assert evidence.published == ()
 
 
 def test_learning_refuses_a_filtered_workflow_request_scan(tmp_path: Path) -> None:

@@ -671,7 +671,6 @@ def _verify_learning_request_results(
             or request["operation"] != LEARNING_OPERATION
             or not isinstance(specification, Mapping)
             or specification.get("definition") != LEARNING_DEFINITION
-            or specification.get("operation") != LEARNING_OPERATION
             or specification.get("environment") != "TEST"
             or not isinstance(input_id, str)
             or input_id not in frozen_ids
