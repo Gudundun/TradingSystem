@@ -12,7 +12,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, cast
 
@@ -42,6 +42,7 @@ from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.recovery_contracts import canonical_digest
 from trading_system.portfolio.contracts import PortfolioStateRef
 from trading_system.thesis.contracts import AssessmentRef
+from trading_system.workflow.contracts import ExecutionPolicy
 from trading_system.workflow.monitoring.infrastructure import (
     CHILD_OPERATION as MAIN_CHILD_OPERATION,
 )
@@ -119,6 +120,10 @@ class ScheduleEventIntegrityError(ValueError):
 
 class ScheduleTriggerIntegrityError(ValueError):
     """Restored schedule work entries do not bind their exact T20 Trigger."""
+
+
+class ScheduleMainBindingIntegrityError(ValueError):
+    """Restored schedule work entries do not bind their exact Main admission."""
 
 
 @dataclass(frozen=True)
@@ -562,6 +567,78 @@ class ScheduleTriggerBindings:
                         "published_at": binding.published_at.isoformat(),
                         "expires_at": binding.expires_at.isoformat(),
                         "content_sha256": binding.content_sha256,
+                    }
+                    for binding in self.bindings
+                ],
+            }
+        )
+
+
+ScheduleMainState = Literal["UNSUBMITTED", "ADMITTED", "CLAIMED"]
+
+
+@dataclass(frozen=True)
+class VerifiedScheduleMainBinding:
+    event_id: int
+    kind: Literal["INTENT", "CLAIM"]
+    schedule_id: str
+    version: int
+    logical_date: date
+    trigger_ref: str
+    intake_key: str
+    state: ScheduleMainState
+    run_id: str | None
+    request_id: str | None
+
+
+@dataclass(frozen=True)
+class ScheduleMainBindings:
+    revision: str
+    bindings: tuple[VerifiedScheduleMainBinding, ...]
+
+    @property
+    def empty(self) -> bool:
+        """True only when the restored schedules claim no Main work entry."""
+        return not self.bindings
+
+    @property
+    def coverage(self) -> dict[str, Any]:
+        return {
+            "scope": "SCHEDULE_WORK_ENTRY_TO_MAIN_ADMISSION",
+            "work_entry_events": ["INTENT", "CLAIM"],
+            "main_intake_key": "monitoring:<trigger_id>:MAIN",
+            "main_run_and_request": "EXACT_PERSISTED_ADMISSION_SPECIFICATION",
+            "command_budget_and_trigger": "EXACT_SCHEDULE_TO_MAIN_BINDING",
+            "claim_run_id": "EXACT_EXISTING_MAIN_RUN",
+            "unsubmitted_intent": "EXPLICIT_WITHOUT_RUN_OR_FROZEN_INPUT",
+            "admitted_intent_without_claim": "EXPLICIT_IN_FLIGHT",
+            "frozen_main_command": "REUSED_MAIN_HISTORY_READER",
+            "schedule_event_inventory": "VERIFY_SEPARATELY",
+            "schedule_receipt_and_disposition_publication": "NOT_COVERED",
+            "main_publication_and_outbox": "VERIFY_SEPARATELY",
+            "decision_originals": "NOT_INDEPENDENTLY_VERIFIED",
+            "authority_directory": "NOT_COVERED",
+            "complete_recovery_set": False,
+            "runtime_activation": False,
+        }
+
+    @property
+    def sha256(self) -> str:
+        return canonical_digest(
+            {
+                "revision": self.revision,
+                "bindings": [
+                    {
+                        "event_id": binding.event_id,
+                        "kind": binding.kind,
+                        "schedule_id": binding.schedule_id,
+                        "version": binding.version,
+                        "logical_date": binding.logical_date.isoformat(),
+                        "trigger_ref": binding.trigger_ref,
+                        "intake_key": binding.intake_key,
+                        "state": binding.state,
+                        "run_id": binding.run_id,
+                        "request_id": binding.request_id,
                     }
                     for binding in self.bindings
                 ],
@@ -2084,6 +2161,319 @@ def verify_schedule_triggers(
     return ScheduleTriggerBindings(
         revision, tuple(sorted(bindings, key=lambda binding: binding.event_id))
     )
+
+
+def verify_schedule_main_bindings(
+    connection: Connection,
+    cas: LocalCAS,
+) -> ScheduleMainBindings:
+    """Rebind every restored Scheduler work entry to its exact Main admission.
+
+    Only ``INTENT`` and ``CLAIM`` rows are in scope. The exact
+    ``monitoring:<trigger>:MAIN`` intake key is resolved through
+    ``workflow.runs``, and the persisted ``workflow.requests`` row must bind the
+    same run and operation. The scheduled command, budget, Trigger reference and
+    claim run ID are compared with the frozen Main input and the persisted
+    production specification shape:
+
+    - ``specification.inputs`` is the frozen ``monitoring_ref``;
+    - ``specification.admission_specification.inputs`` is the original command;
+    - both policies equal the Scheduler budget; and
+    - the request specification is identical to the admitted run.
+
+    An ``INTENT`` may legitimately have no Main run or frozen input yet. If a
+    Main run exists after an interrupted submit, it is checked as an in-flight
+    ``ADMITTED`` state rather than treated as a missing claim. A ``CLAIM`` must
+    name an already persisted Main run.
+
+    The caller must supply the exact LocalCAS and the same live read-only
+    repeatable-read or serializable PostgreSQL transaction used for the schedule
+    event check. This function starts no transaction and performs no write, tick
+    or business admission. It reuses the Main history reader for the frozen
+    command, but leaves Scheduler receipt/disposition publication, Main
+    publication/outbox, Decision originals, the Authority directory and any
+    complete RecoverySet to separate verification.
+    """
+    if type(cas) is not LocalCAS:
+        raise TypeError("Exact LocalCAS required")
+    try:
+        transaction = learning_owner_transaction_identity(connection)
+        driver = connection.connection.driver_connection
+    except LearningOwnerOriginIntegrityError as exc:
+        raise ScheduleMainBindingIntegrityError(
+            "Schedule Main binding transaction is unavailable"
+        ) from exc
+    history = _monitoring_main_history_reader(cas)
+    _require_complete_history_tables(
+        connection,
+        "workflow",
+        ["schedule_definitions", "schedule_events", "runs", "requests", "monitoring_inputs"],
+        error=ScheduleMainBindingIntegrityError,
+    )
+    revision, saved = _read_schedule_definitions(
+        connection, ScheduleMainBindingIntegrityError, "Schedule Main bindings"
+    )
+    try:
+        _require_schedule_event_scopes(
+            connection,
+            {
+                (schedule_id, definition.version)
+                for schedule_id, versions in saved.items()
+                for definition, _ in versions
+            },
+        )
+    except ScheduleEventIntegrityError as exc:
+        raise ScheduleMainBindingIntegrityError(str(exc)) from exc
+
+    seen_runs: dict[str, int] = {}
+    bindings: list[VerifiedScheduleMainBinding] = []
+    for schedule_id in saved:
+        for definition, _ in saved[schedule_id]:
+            for row in ScheduleStore.events(connection, definition):
+                if row.get("kind") not in {"INTENT", "CLAIM"}:
+                    continue
+                try:
+                    event_id, kind, day, reference = _schedule_trigger_input(row, definition)
+                except ScheduleTriggerIntegrityError as exc:
+                    raise ScheduleMainBindingIntegrityError(str(exc)) from exc
+                payload = row.get("payload")
+                if not isinstance(payload, dict):
+                    raise ScheduleMainBindingIntegrityError(
+                        f"schedule event {event_id} payload is not an object"
+                    )
+                try:
+                    _verify_schedule_payload(
+                        kind,
+                        payload,
+                        day,
+                        row.get("batch_id"),
+                        row.get("trigger_id"),
+                        definition,
+                        event_id,
+                    )
+                except ScheduleEventIntegrityError as exc:
+                    raise ScheduleMainBindingIntegrityError(str(exc)) from exc
+                budget_value = payload.get("budget")
+                if not isinstance(budget_value, dict):
+                    raise ScheduleMainBindingIntegrityError(
+                        f"schedule event {event_id} budget is not an object"
+                    )
+                try:
+                    budget = ExecutionPolicy(**budget_value)
+                except (TypeError, ValueError) as exc:
+                    raise ScheduleMainBindingIntegrityError(
+                        f"schedule event {event_id} budget is not an exact ExecutionPolicy"
+                    ) from exc
+                if asdict(budget) != budget_value:
+                    raise ScheduleMainBindingIntegrityError(
+                        f"schedule event {event_id} budget differs from its exact fields"
+                    )
+                command = payload.get("command")
+                if not isinstance(command, dict):
+                    raise ScheduleMainBindingIntegrityError(
+                        f"schedule event {event_id} command is not an object"
+                    )
+                trigger_id = reference["object_id"]
+                intake_key = main_intake(trigger_id, "MAIN")
+                try:
+                    run = (
+                        connection.execute(
+                            text("SELECT * FROM workflow.runs WHERE intake_key=:key"),
+                            {"key": intake_key},
+                        )
+                        .mappings()
+                        .one_or_none()
+                    )
+                except SQLAlchemyError as exc:
+                    raise ScheduleMainBindingIntegrityError(
+                        f"schedule event {event_id} Main intake is unreadable"
+                    ) from exc
+                if run is None:
+                    if kind == "CLAIM":
+                        raise ScheduleMainBindingIntegrityError(
+                            f"schedule event {event_id} CLAIM has no exact Main run"
+                        )
+                    input_exists = connection.scalar(
+                        text(
+                            """SELECT EXISTS (
+                            SELECT 1 FROM workflow.monitoring_inputs WHERE id=:id)"""
+                        ),
+                        {"id": trigger_id},
+                    )
+                    if input_exists not in {True, False}:
+                        raise ScheduleMainBindingIntegrityError(
+                            f"schedule event {event_id} Main input state is unreadable"
+                        )
+                    if input_exists:
+                        raise ScheduleMainBindingIntegrityError(
+                            f"schedule event {event_id} unsubmitted INTENT has a frozen "
+                            "Main input without a run"
+                        )
+                    bindings.append(
+                        VerifiedScheduleMainBinding(
+                            event_id=event_id,
+                            kind="INTENT",
+                            schedule_id=schedule_id,
+                            version=definition.version,
+                            logical_date=day,
+                            trigger_ref=trigger_id + "@" + reference["version"],
+                            intake_key=intake_key,
+                            state="UNSUBMITTED",
+                            run_id=None,
+                            request_id=None,
+                        )
+                    )
+                    continue
+                claim_run_id = payload.get("run_id") if kind == "CLAIM" else None
+                run_id, request_id = _verify_schedule_main_admission(
+                    connection,
+                    history,
+                    run,
+                    event_id=event_id,
+                    kind=kind,
+                    reference=reference,
+                    command=command,
+                    budget=asdict(budget),
+                    claim_run_id=claim_run_id,
+                )
+                if run_id in seen_runs:
+                    raise ScheduleMainBindingIntegrityError(
+                        f"schedule event {event_id} reuses Main run {run_id!r} "
+                        f"from event {seen_runs[run_id]}"
+                    )
+                seen_runs[run_id] = event_id
+                event_kind: Literal["INTENT", "CLAIM"] = "CLAIM" if kind == "CLAIM" else "INTENT"
+                bindings.append(
+                    VerifiedScheduleMainBinding(
+                        event_id=event_id,
+                        kind=event_kind,
+                        schedule_id=schedule_id,
+                        version=definition.version,
+                        logical_date=day,
+                        trigger_ref=trigger_id + "@" + reference["version"],
+                        intake_key=intake_key,
+                        state="CLAIMED" if event_kind == "CLAIM" else "ADMITTED",
+                        run_id=run_id,
+                        request_id=request_id,
+                    )
+                )
+    try:
+        final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
+    except LearningOwnerOriginIntegrityError as exc:
+        raise ScheduleMainBindingIntegrityError(
+            "Schedule Main binding transaction changed"
+        ) from exc
+    if final_transaction != transaction:
+        raise ScheduleMainBindingIntegrityError("Schedule Main binding transaction changed")
+    return ScheduleMainBindings(
+        revision, tuple(sorted(bindings, key=lambda binding: binding.event_id))
+    )
+
+
+def _verify_schedule_main_admission(
+    connection: Connection,
+    history: MonitoringMainHistoryReader,
+    run: RowMapping,
+    *,
+    event_id: int,
+    kind: str,
+    reference: dict[str, str],
+    command: dict[str, Any],
+    budget: dict[str, Any],
+    claim_run_id: object,
+) -> tuple[str, str]:
+    trigger_id = reference["object_id"]
+    run_id = _schedule_main_text(run["id"], "run ID")
+    if run["intake_key"] != main_intake(trigger_id, "MAIN"):
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} Main run has a different causal intake key"
+        )
+    if run["definition"] != MAIN_DEFINITION:
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} Main run has a different definition"
+        )
+    try:
+        frozen = history.read_frozen(connection, trigger_id)
+    except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} has no exact frozen Main admission"
+        ) from exc
+    try:
+        admitted = history.parse_command(command).model_dump(mode="json")
+    except (TypeError, ValueError) as exc:
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} command is not an exact Main command"
+        ) from exc
+    if not isinstance(frozen, Mapping) or frozen.get("command") != admitted:
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} command differs from the frozen Main admission"
+        )
+    trigger = frozen.get("trigger")
+    if not isinstance(trigger, Mapping) or trigger.get("trigger_ref") != reference:
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} frozen Main Trigger reference differs from its command"
+        )
+    expected = _schedule_main_specification(reference, command, budget)
+    if run["specification"] != expected:
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} Main run specification differs from its frozen admission"
+        )
+    requests = (
+        connection.execute(
+            text("SELECT * FROM workflow.requests WHERE run_id=:id"),
+            {"id": run_id},
+        )
+        .mappings()
+        .all()
+    )
+    if len(requests) != 1:
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} Main run does not have exactly one request"
+        )
+    request = requests[0]
+    request_id = _schedule_main_text(request["id"], "request ID")
+    if (
+        request["run_id"] != run["id"]
+        or request["step"] != 0
+        or request["operation"] != MAIN_OPERATION
+    ):
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} Main request has a different run, step or operation"
+        )
+    if request["specification"] != expected:
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} Main request specification differs from its admitted run"
+        )
+    if kind == "CLAIM" and _schedule_main_text(claim_run_id, "claim run ID") != run_id:
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} claim run ID differs from its exact Main run"
+        )
+    return run_id, request_id
+
+
+def _schedule_main_specification(
+    reference: dict[str, str],
+    command: dict[str, Any],
+    budget: dict[str, Any],
+) -> dict[str, Any]:
+    admission = {
+        "value": 0,
+        "policy": budget,
+        "environment": "TEST",
+        "definition": MAIN_DEFINITION,
+        "inputs": command,
+    }
+    return {
+        **admission,
+        "inputs": {"monitoring_ref": reference},
+        "admission_specification": admission,
+    }
+
+
+def _schedule_main_text(value: object, field: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ScheduleMainBindingIntegrityError(f"schedule Main {field} is not a non-empty string")
+    return value
 
 
 def _schedule_trigger_input(
