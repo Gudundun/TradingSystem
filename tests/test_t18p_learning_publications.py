@@ -201,11 +201,20 @@ class _PublicationConnection(FakeConnection):
         horizon_rows: Sequence[Mapping[str, Any]],
         relations: Mapping[str, tuple[str, bool, bool]] | None = None,
         revision: str = LEARNING_REVISION,
+        request_rows: Sequence[Mapping[str, Any]] | None = None,
     ) -> None:
         self.input_rows = {str(row["id"]): row for row in input_rows}
         self.result_rows = {str(row["id"]): row for row in result_rows}
         self.publication_rows = {str(row["outbox_result"]): row for row in publication_rows}
         self.horizon_rows = tuple(horizon_rows)
+        self.workflow_relations = {
+            name: ("r", False, False) for name in ("requests", "runs", "attempts")
+        }
+        self.request_rows = (
+            tuple(_request(row) for row in publication_rows)
+            if request_rows is None
+            else tuple(request_rows)
+        )
         self.orphan_outbox = False
         self.publication_relations = (
             {
@@ -237,8 +246,14 @@ class _PublicationConnection(FakeConnection):
 
     def execute(self, statement: object, params: object = None) -> _Result:
         sql = str(statement)
-        if "c.relname IN ('inputs','results','publications','outbox','horizons')" in sql:
+        if "c.relname = ANY(:names)" in sql:
             self.statements.append(sql)
+            assert isinstance(params, dict)
+            if params["schema"] == "learning":
+                relations = self.publication_relations
+            else:
+                assert params["schema"] == "workflow"
+                relations = self.workflow_relations
             return _Result(
                 rows=tuple(
                     {
@@ -248,7 +263,8 @@ class _PublicationConnection(FakeConnection):
                         "relforcerowsecurity": forced,
                         "has_children": False,
                     }
-                    for name, (kind, rls, forced) in sorted(self.publication_relations.items())
+                    for name, (kind, rls, forced) in sorted(relations.items())
+                    if name in params["names"]
                 )
             )
         if "FROM learning.inputs WHERE id=:id" in sql:
@@ -272,6 +288,10 @@ class _PublicationConnection(FakeConnection):
             assert "FROM ONLY learning.outbox o" in sql
             missing_results = any(key not in self.result_rows for key in self.publication_rows)
             return _Result(scalar_value=missing_results or self.orphan_outbox)
+        if "FROM ONLY workflow.requests q" in sql:
+            self.statements.append(sql)
+            assert params == {"operation": OPERATION, "definition": DEFINITION}
+            return _Result(rows=self.request_rows)
         if "FROM learning.publications p" in sql:
             self.statements.append(sql)
             assert isinstance(params, dict)
@@ -289,6 +309,74 @@ class _PublicationConnection(FakeConnection):
 
 def _verify(connection: _PublicationConnection, cas: LocalCAS) -> LearningPublicationIntegrity:
     return verify_learning_publications(cast(Connection, connection), cas)
+
+
+def _request(publication: Mapping[str, Any], **changes: Any) -> dict[str, Any]:
+    return {
+        "id": publication["request_id"],
+        "operation": OPERATION,
+        "specification": publication["specification"],
+        "state": "SUCCEEDED",
+        "result_ref": publication["outbox_result"],
+        "attempt_id": publication["attempt_id"],
+        "attempt_state": "SUCCEEDED",
+        **changes,
+    }
+
+
+@pytest.mark.parametrize(
+    ("changes", "error"),
+    [
+        ({"state": "RUNNING", "attempt_state": "RUNNING", "result_ref": None}, None),
+        ({"state": "READY", "result_ref": None}, "invalid unconfirmed"),
+        ({"state": "TERMINAL_FAILURE", "result_ref": None}, "invalid unconfirmed"),
+        ({"result_ref": "other-result"}, "no matching publication"),
+        ({"attempt_state": "FAILED"}, "attempt and publication differ"),
+        ({"attempt_id": "other-attempt"}, "attempt and publication differ"),
+    ],
+)
+def test_learning_publication_requires_exact_t02_state(
+    tmp_path: Path, changes: dict[str, Any], error: str | None
+) -> None:
+    cas = _cas(tmp_path)
+    frozen, result, publication, horizon = _published_declaration(cas, _horizon())
+    connection = _PublicationConnection(
+        input_rows=(frozen,),
+        result_rows=(result,),
+        publication_rows=(publication,),
+        horizon_rows=(horizon,),
+        request_rows=(_request(publication, **changes),),
+    )
+    if error is None:
+        assert len(_verify(connection, cas).published) == 1
+    else:
+        with pytest.raises(LearningPublicationIntegrityError, match=error):
+            _verify(connection, cas)
+
+
+def test_learning_succeeded_request_cannot_be_reported_as_only_frozen(tmp_path: Path) -> None:
+    cas = _cas(tmp_path)
+    frozen, _, publication, _ = _published_declaration(cas, _horizon())
+    connection = _PublicationConnection(
+        input_rows=(frozen,),
+        result_rows=(),
+        publication_rows=(),
+        horizon_rows=(),
+        request_rows=(_request(publication, attempt_state=None, attempt_id=None),),
+    )
+    with pytest.raises(LearningPublicationIntegrityError, match="no matching publication"):
+        _verify(connection, cas)
+
+
+def test_learning_refuses_a_filtered_workflow_request_scan(tmp_path: Path) -> None:
+    connection = _PublicationConnection(
+        input_rows=(), result_rows=(), publication_rows=(), horizon_rows=()
+    )
+    connection.workflow_relations["requests"] = ("r", True, False)
+    with pytest.raises(
+        LearningPublicationIntegrityError, match=r"workflow\.requests.*row security"
+    ):
+        _verify(connection, _cas(tmp_path))
 
 
 @pytest.mark.parametrize("missing", ["result", "publication"])

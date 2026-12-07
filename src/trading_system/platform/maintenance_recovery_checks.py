@@ -34,6 +34,8 @@ from trading_system.learning.infrastructure import (
     encoded,
 )
 from trading_system.learning.publication.infrastructure import LearningHistoryReader
+from trading_system.learning.workflow_contracts import DEFINITION as LEARNING_DEFINITION
+from trading_system.learning.workflow_contracts import OPERATION as LEARNING_OPERATION
 from trading_system.monitoring.infrastructure import MonitoringHistoryReader
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.recovery_contracts import canonical_digest
@@ -179,6 +181,7 @@ class LearningPublicationIntegrity:
             "published_results": "EXACT_OWNER_HISTORY_READ",
             "unpublished_inputs": "FROZEN_BYTES_ONLY",
             "t02_publication_outbox": "EXACT_OWNER_READ",
+            "t02_request_attempt": "BIDIRECTIONAL_RESULT_CHECK",
             "authority_directory": "NOT_COVERED",
             "complete_recovery_set": False,
             "runtime_activation": False,
@@ -585,6 +588,7 @@ def verify_learning_publications(
             )
         )
     _require_no_orphan_learning_publications(connection)
+    _verify_learning_request_results(connection, set(inputs.verified), published)
     try:
         final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
     except LearningOwnerOriginIntegrityError as exc:
@@ -594,6 +598,55 @@ def verify_learning_publications(
     result_set = set(result_ids)
     unpublished = tuple(identity for identity in inputs.verified if identity not in result_set)
     return LearningPublicationIntegrity(revision, tuple(published), unpublished)
+
+
+def _verify_learning_request_results(
+    connection: Connection, frozen_ids: set[str], published: list[PublishedLearningResult]
+) -> None:
+    outstanding = {publication.request_id: publication for publication in published}
+    rows = connection.execute(
+        text("""
+            SELECT q.id, q.operation, q.specification, q.state, q.result_ref,
+                   a.id AS attempt_id, a.state AS attempt_state
+              FROM ONLY workflow.requests q
+              LEFT JOIN ONLY learning.publications p ON p.request_id=q.id
+              LEFT JOIN ONLY workflow.attempts a ON a.id=p.attempt_id AND a.request_id=q.id
+             WHERE q.operation=:operation OR q.specification ->> 'definition'=:definition
+             ORDER BY q.id
+        """),
+        {"operation": LEARNING_OPERATION, "definition": LEARNING_DEFINITION},
+    ).mappings()
+    for request in rows:
+        specification = request["specification"]
+        inputs = specification.get("inputs") if isinstance(specification, Mapping) else None
+        ref = inputs.get("learning_input_ref") if isinstance(inputs, Mapping) else None
+        input_id = ref.get("object_id") if isinstance(ref, Mapping) else None
+        if (
+            request["operation"] != LEARNING_OPERATION
+            or not isinstance(specification, Mapping)
+            or specification.get("definition") != LEARNING_DEFINITION
+            or not isinstance(input_id, str)
+            or input_id not in frozen_ids
+            or inputs != {"learning_input_ref": {"object_id": input_id, "version": "1"}}
+        ):
+            raise LearningPublicationIntegrityError("Learning request lacks an exact frozen input")
+        publication = outstanding.pop(request["id"], None)
+        _verify_t02_result(
+            request,
+            publication.result_id if publication is not None else None,
+            "Learning",
+            error=LearningPublicationIntegrityError,
+        )
+        if publication is not None and (
+            publication.result_id != input_id
+            or request["attempt_id"] != publication.attempt_id
+            or request["attempt_state"] != request["state"]
+        ):
+            raise LearningPublicationIntegrityError(
+                "Learning request, attempt and publication differ"
+            )
+    if outstanding:
+        raise LearningPublicationIntegrityError("Learning publication lacks its T02 request")
 
 
 def _require_no_orphan_learning_publications(connection: Connection) -> None:
@@ -1244,21 +1297,21 @@ def _verify_main_request(
     return str(request["id"])
 
 
-def _verify_t02_result(request: RowMapping, publication_id: str | None, subject: str) -> None:
+def _verify_t02_result(
+    request: RowMapping,
+    publication_id: str | None,
+    subject: str,
+    *,
+    error: type[ValueError] = MonitoringMainHistoryIntegrityError,
+) -> None:
     result_ref = request["result_ref"]
     if request["state"] == "SUCCEEDED":
         if publication_id is None or result_ref != publication_id:
-            raise MonitoringMainHistoryIntegrityError(
-                f"succeeded {subject} request has no matching publication result"
-            )
+            raise error(f"succeeded {subject} request has no matching publication result")
     elif result_ref is not None:
-        raise MonitoringMainHistoryIntegrityError(
-            f"incomplete {subject} request has a canonical result reference"
-        )
+        raise error(f"incomplete {subject} request has a canonical result reference")
     elif publication_id is not None and request["state"] != "RUNNING":
-        raise MonitoringMainHistoryIntegrityError(
-            f"published {subject} request has an invalid unconfirmed T02 state"
-        )
+        raise error(f"published {subject} request has an invalid unconfirmed T02 state")
 
 
 def _verify_main_child(
@@ -1704,6 +1757,13 @@ def _require_inputs_schema(connection: Connection) -> None:
 
 
 def _require_learning_publication_relations(connection: Connection) -> None:
+    _require_publication_tables(
+        connection, "learning", ["inputs", "results", "publications", "outbox", "horizons"]
+    )
+    _require_publication_tables(connection, "workflow", ["requests", "runs", "attempts"])
+
+
+def _require_publication_tables(connection: Connection, schema: str, names: list[str]) -> None:
     rows = (
         connection.execute(
             text(
@@ -1714,28 +1774,27 @@ def _require_learning_publication_relations(connection: Connection) -> None:
                                WHERE child.inhparent = c.oid) AS has_children
                 FROM pg_catalog.pg_class AS c
                 JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
-                WHERE n.nspname = 'learning'
-                  AND c.relname IN ('inputs','results','publications','outbox','horizons')
+                WHERE n.nspname = :schema AND c.relname = ANY(:names)
                 ORDER BY c.relname
                 """
-            )
+            ),
+            {"schema": schema, "names": names},
         )
         .mappings()
         .all()
     )
     relations = {str(row["relation"]): row for row in rows}
-    for name in ("inputs", "results", "publications", "outbox", "horizons"):
+    for name in names:
         row = relations.get(name)
+        relation = f"{schema}.{name}"
         if row is None:
-            raise LearningPublicationIntegrityError(f"learning.{name} is absent")
+            raise LearningPublicationIntegrityError(f"{relation} is absent")
         if row["relkind"] != "r":
-            raise LearningPublicationIntegrityError(f"learning.{name} is not an ordinary table")
+            raise LearningPublicationIntegrityError(f"{relation} is not an ordinary table")
         if row["has_children"] is not False:
-            raise LearningPublicationIntegrityError(f"learning.{name} has inheritance children")
+            raise LearningPublicationIntegrityError(f"{relation} has inheritance children")
         if row["relrowsecurity"] is not False or row["relforcerowsecurity"] is not False:
-            raise LearningPublicationIntegrityError(
-                f"learning.{name} may be filtered by row security"
-            )
+            raise LearningPublicationIntegrityError(f"{relation} may be filtered by row security")
 
 
 def _require_horizon_relations(connection: Connection) -> None:
