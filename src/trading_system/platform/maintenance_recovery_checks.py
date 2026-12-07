@@ -897,6 +897,19 @@ def verify_monitoring_main_history(
         )
 
     _verify_no_orphan_main_runs(connection, input_ids, published_ids)
+    expected_children = {
+        record.decision_id for record in records if record.child_run_id is not None
+    }
+    frozen_children = set(
+        connection.execute(
+            text("""SELECT decision_id FROM decision.snapshots
+                WHERE decision_id LIKE 'monitoring-decision:%' ORDER BY decision_id""")
+        ).scalars()
+    )
+    if frozen_children != expected_children:
+        raise MonitoringMainHistoryIntegrityError(
+            "restored Monitoring Decision snapshots do not match the recorded child runs"
+        )
     try:
         final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
     except LearningOwnerOriginIntegrityError as exc:
@@ -1018,6 +1031,7 @@ def _verify_main_request(
         raise MonitoringMainHistoryIntegrityError(
             f"Main request for {trigger_id!r} differs from its frozen input"
         )
+    _verify_t02_result(request, trigger_id if published else None, "Main Monitoring")
     if not published:
         claimed = connection.scalar(
             text(
@@ -1031,6 +1045,19 @@ def _verify_main_request(
                 f"frozen Main request for {trigger_id!r} already has an outbox row"
             )
     return str(request["id"])
+
+
+def _verify_t02_result(request: RowMapping, publication_id: str | None, subject: str) -> None:
+    result_ref = request["result_ref"]
+    if request["state"] == "SUCCEEDED":
+        if publication_id is None or result_ref != publication_id:
+            raise MonitoringMainHistoryIntegrityError(
+                f"succeeded {subject} request has no matching publication result"
+            )
+    elif result_ref is not None:
+        raise MonitoringMainHistoryIntegrityError(
+            f"incomplete {subject} request has a canonical result reference"
+        )
 
 
 def _verify_main_child(
@@ -1135,11 +1162,22 @@ def _verify_main_child(
             f"child Decision request for {trigger_id!r} has no exact snapshot reference"
         )
 
+    try:
+        decisions = cast(DecisionHistoryReader, history.decisions)
+        frozen = decisions.read_frozen_input(connection, dict(snapshot_ref))
+        if frozen["command"] != expected["decision"]:
+            raise IntegrityError("Frozen Decision command differs from the Main route")
+    except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError, OSError) as exc:
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision run for {trigger_id!r} has no exact frozen snapshot bytes"
+        ) from exc
+
     result = (
         connection.execute(text("SELECT * FROM decision.results WHERE id=:id"), {"id": decision_id})
         .mappings()
         .one_or_none()
     )
+    _verify_t02_result(request, decision_id if result is not None else None, "child Decision")
     if result is None:
         snapshot = (
             connection.execute(
@@ -1153,15 +1191,6 @@ def _verify_main_child(
             raise MonitoringMainHistoryIntegrityError(
                 f"child Decision run for {trigger_id!r} has no exact frozen snapshot"
             )
-        try:
-            decisions = cast(DecisionHistoryReader, history.decisions)
-            frozen = decisions.read_frozen_input(connection, dict(snapshot_ref))
-            if frozen["command"] != expected["decision"]:
-                raise IntegrityError("Frozen Decision command differs from the Main route")
-        except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError, OSError) as exc:
-            raise MonitoringMainHistoryIntegrityError(
-                f"child Decision run for {trigger_id!r} has no exact frozen snapshot bytes"
-            ) from exc
         for table in ("decision.publications", "decision.outbox"):
             exists = connection.scalar(
                 text(f"SELECT EXISTS (SELECT 1 FROM {table} WHERE decision_id=:id)"),
@@ -1204,6 +1233,13 @@ def _verify_main_child(
     if publication is None or outbox is None or str(outbox["id"]) != str(publication["id"]):
         raise MonitoringMainHistoryIntegrityError(
             f"published child Decision {decision_id!r} has no exact outbox ownership"
+        )
+    if (
+        result["completion_id"] != request["completion_id"]
+        or publication["completion_id"] != request["completion_id"]
+    ):
+        raise MonitoringMainHistoryIntegrityError(
+            f"published child Decision {decision_id!r} binds a different T02 completion"
         )
     if str(publication["attempt_id"]) != str(published["attempt_id"]):
         raise MonitoringMainHistoryIntegrityError(

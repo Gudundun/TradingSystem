@@ -236,6 +236,12 @@ class _MainConnection:
             assert isinstance(params, dict)
             found = self.results.get(str(params["id"]))
             return _Result(rows=() if found is None else (found,))
+        if "SELECT decision_id FROM decision.snapshots" in sql:
+            return _Result(
+                scalar_values=tuple(
+                    key for key in self.snapshots if key.startswith("monitoring-decision:")
+                )
+            )
         if "SELECT * FROM decision.snapshots WHERE decision_id=:id" in sql:
             assert isinstance(params, dict)
             found = self.snapshots.get(str(params["id"]))
@@ -393,6 +399,7 @@ def _parent_rows(fixture_command: dict[str, Any]) -> dict[str, Any]:
             "specification": deepcopy(specification),
             "completion_id": COMPLETION_ID,
             "state": "SUCCEEDED",
+            "result_ref": TRIGGER_ID,
         },
         "attempt": {"id": ATTEMPT_ID, "request_id": REQUEST_ID, "ordinal": 1},
     }
@@ -442,6 +449,12 @@ def _fixture(
         parent = _parent_rows(command)
         runs[intake(TRIGGER_ID, "MAIN")] = parent["run"]
         workflow_requests[REQUEST_ID] = parent["request"]
+        if consumed == "FROZEN":
+            workflow_requests[REQUEST_ID] = {
+                **parent["request"],
+                "state": "READY",
+                "result_ref": None,
+            }
         attempts[ATTEMPT_ID] = parent["attempt"]
         inputs.append(
             {
@@ -493,6 +506,7 @@ def _fixture(
             "specification": deepcopy(child_specification),
             "completion_id": "completion-child",
             "state": "READY",
+            "result_ref": None,
         }
         snapshots[str(decision["decision_id"])] = {
             "id": SNAPSHOT_ID,
@@ -525,6 +539,7 @@ def _fixture(
             "id": CHILD_PUBLICATION_ID,
             "decision_id": decision["decision_id"],
             "attempt_id": CHILD_ATTEMPT_ID,
+            "completion_id": "completion-child",
         }
         decision_outbox[str(decision["decision_id"])] = {
             "id": CHILD_PUBLICATION_ID,
@@ -689,12 +704,57 @@ def test_main_history_rejects_an_incomplete_or_filtered_causal_relation(tmp_path
         _verify(fixture, tmp_path)
 
 
-def test_unpublished_child_frozen_command_must_match_the_main_route(tmp_path: Path) -> None:
-    fixture = _fixture(child="FROZEN")
+@pytest.mark.parametrize("child", ["FROZEN", "PUBLISHED"])
+def test_child_frozen_command_must_match_the_main_route(tmp_path: Path, child: str) -> None:
+    fixture = _fixture(child=child)
     decisions = cast(_DecisionHistory, fixture.history.decisions)
     decisions.frozen_command["decision_id"] = "another-decision"
 
     with pytest.raises(MonitoringMainHistoryIntegrityError, match="exact frozen snapshot bytes"):
+        _verify(fixture, tmp_path)
+
+
+def test_child_result_and_publication_must_bind_the_t02_completion(tmp_path: Path) -> None:
+    fixture = _fixture(child="PUBLISHED")
+    decision_id = fixture.child_inputs["decision"]["decision_id"]
+    fixture.connection.results[decision_id] = {
+        **fixture.connection.results[decision_id],
+        "completion_id": "another-completion",
+    }
+    fixture.connection.publications[decision_id] = {
+        **fixture.connection.publications[decision_id],
+        "completion_id": "another-completion",
+    }
+    with pytest.raises(MonitoringMainHistoryIntegrityError, match="different T02 completion"):
+        _verify(fixture, tmp_path)
+
+
+def test_succeeded_child_request_without_publication_is_rejected(tmp_path: Path) -> None:
+    fixture = _fixture(child="FROZEN")
+    fixture.connection.workflow_requests[CHILD_REQUEST_ID] = {
+        **fixture.connection.workflow_requests[CHILD_REQUEST_ID],
+        "state": "SUCCEEDED",
+        "result_ref": fixture.child_inputs["decision"]["decision_id"],
+    }
+    with pytest.raises(MonitoringMainHistoryIntegrityError, match="succeeded child Decision"):
+        _verify(fixture, tmp_path)
+
+
+def test_frozen_snapshot_without_a_child_run_is_rejected(tmp_path: Path) -> None:
+    fixture = _fixture(child="NOT_RECORDED")
+    identity = fixture.child_inputs["decision"]["decision_id"]
+    fixture.connection.snapshots[identity] = {"id": SNAPSHOT_ID, "decision_id": identity}
+    with pytest.raises(MonitoringMainHistoryIntegrityError, match="recorded child runs"):
+        _verify(fixture, tmp_path)
+
+
+def test_succeeded_main_request_without_a_matching_result_is_rejected(tmp_path: Path) -> None:
+    fixture = _fixture()
+    fixture.connection.workflow_requests[REQUEST_ID] = {
+        **fixture.connection.workflow_requests[REQUEST_ID],
+        "result_ref": "another-Trigger",
+    }
+    with pytest.raises(MonitoringMainHistoryIntegrityError, match="matching publication result"):
         _verify(fixture, tmp_path)
 
 
