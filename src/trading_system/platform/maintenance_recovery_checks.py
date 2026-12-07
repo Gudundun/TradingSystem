@@ -504,13 +504,18 @@ def verify_monitoring_history(
         rules.append(f"{ref['producer']}:{ref['rule_id']}@{ref['version']}#{ref['content_hash']}")
 
     observations: list[str] = []
+    expected_triggers: dict[str, dict[str, Any]] = {}
     for observation_id in (
         connection.execute(text("SELECT id FROM monitoring.observations ORDER BY id"))
         .scalars()
         .all()
     ):
         try:
-            history.read_observation(connection, str(observation_id))
+            expected = history.read_observation_trigger(connection, str(observation_id))
+            if expected is not None:
+                key, evidence = expected
+                if expected_triggers.setdefault(key, evidence) != evidence:
+                    raise ValueError("Monitoring observation has conflicting Trigger evidence")
         except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
             raise MonitoringHistoryIntegrityError(
                 f"restored Monitoring observation {observation_id!r} has no exact origins"
@@ -524,11 +529,17 @@ def verify_monitoring_history(
         try:
             body = history.read_in(connection, {"object_id": str(trigger_id), "version": "1"})
             triggers.append(_verified_monitoring_trigger(body))
+            if expected_triggers.pop(str(trigger_id), None) != body["evidence"]:
+                raise ValueError("Monitoring Trigger does not close a replayed observation")
         except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
             raise MonitoringHistoryIntegrityError(
                 f"restored Monitoring trigger {trigger_id!r} has no exact cause"
             ) from exc
 
+    if expected_triggers:
+        raise MonitoringHistoryIntegrityError(
+            "Monitoring transition is missing its semantic Trigger"
+        )
     try:
         final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
     except LearningOwnerOriginIntegrityError as exc:
@@ -1149,11 +1160,20 @@ def _require_monitoring_tables(connection: Connection) -> None:
 
 
 def _verified_monitoring_trigger(body: Mapping[str, Any]) -> VerifiedMonitoringTrigger:
-    if (
-        body.get("owner") != "monitoring"
-        or body.get("contract_version") != "monitoring.trigger@1"
-        or "route_hint" not in body
-        or body["route_hint"] is not None
+    if set(body) != {
+        "owner",
+        "contract_version",
+        "trigger_ref",
+        "rule_ref",
+        "route_hint",
+        "observation_id",
+        "evidence",
+        "published_at",
+        "expires_at",
+    } or (body["owner"], body["contract_version"], body["route_hint"]) != (
+        "monitoring",
+        "monitoring.trigger@1",
+        None,
     ):
         raise ValueError("Monitoring Trigger authority envelope differs from the Owner contract")
     if datetime.fromisoformat(body["published_at"]) >= datetime.fromisoformat(body["expires_at"]):

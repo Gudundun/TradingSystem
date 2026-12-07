@@ -35,6 +35,26 @@ class MonitoringStateHistoryReader(Protocol):
     def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
 
 
+def _trigger_key(rule: MonitoringSpec, observation: dict[str, Any]) -> str:
+    return digest(
+        {
+            "rule_ref": rule.ref(),
+            "portfolio": rule.portfolio_id,
+            "mode": [rule.environment, rule.portfolio_mode],
+            "instrument": rule.instrument,
+            "sessions": observation["sessions"],
+            "transition": observation["transition"],
+        }
+    )
+
+
+def _trigger_evidence(observation: dict[str, Any]) -> dict[str, Any]:
+    return {
+        key: observation[key]
+        for key in ("rule", "previous", "current", "state", "sessions", "transition")
+    }
+
+
 class MonitoringHistoryReader:
     """Engine-free exact historical reads shared with the production Store."""
 
@@ -96,6 +116,16 @@ class MonitoringHistoryReader:
         body, _ = self._historical_observation(cast(Connection, transaction), observation_id)
         return body
 
+    def read_observation_trigger(
+        self, transaction: object, observation_id: str
+    ) -> tuple[str, dict[str, Any]] | None:
+        observation, rule = self._historical_observation(
+            cast(Connection, transaction), observation_id
+        )
+        if observation["transition"] is None:
+            return None
+        return _trigger_key(rule, observation), _trigger_evidence(observation)
+
     def read_rule(self, transaction: object, ref: dict[str, str]) -> dict[str, Any]:
         c = cast(Connection, transaction)
         if set(ref) != {"producer", "rule_id", "version", "content_hash"}:
@@ -131,6 +161,8 @@ class MonitoringHistoryReader:
             raise IntegrityError("Monitoring observation identity or time mismatch")
         command = ObservationCommand.model_validate_json(encoded(observation["command"]))
         rule = MonitoringSpec.model_validate_json(encoded(observation["rule"]))
+        if command.rule_ref != rule.ref():
+            raise IntegrityError("Monitoring command rule differs from its frozen rule")
         rebuilt = self._resolve(c, rule, command, observed_at)
         registered = self.read_rule(c, rule.ref())
         if rebuilt != observation or registered != rule.content():
@@ -152,27 +184,14 @@ class MonitoringHistoryReader:
         )
         body = checked(row)
         rebuilt, rule = self._historical_observation(c, str(row["observation_id"]))
-        semantic = digest(
-            {
-                "rule_ref": rule.ref(),
-                "portfolio": rule.portfolio_id,
-                "mode": [rule.environment, rule.portfolio_mode],
-                "instrument": rule.instrument,
-                "sessions": rebuilt["sessions"],
-                "transition": rebuilt["transition"],
-            }
-        )
+        semantic = _trigger_key(rule, rebuilt)
         if (
             body["trigger_ref"] != ref
             or body["rule_ref"] != rule.ref()
             or body["observation_id"] != row["observation_id"]
             or semantic != row["id"]
             or row["semantic_key"] != semantic
-            or body["evidence"]
-            != {
-                k: rebuilt[k]
-                for k in ("rule", "previous", "current", "state", "sessions", "transition")
-            }
+            or body["evidence"] != _trigger_evidence(rebuilt)
             or rebuilt["transition"] != "FALSE_TO_TRUE"
             or datetime.fromisoformat(body["published_at"]) != row["published_at"]
             or datetime.fromisoformat(body["published_at"])
@@ -258,16 +277,7 @@ class MonitoringStore(MonitoringHistoryReader):
             )
             trigger = None
             if body["transition"] is not None:
-                semantic = digest(
-                    {
-                        "rule_ref": rule.ref(),
-                        "portfolio": rule.portfolio_id,
-                        "mode": [rule.environment, rule.portfolio_mode],
-                        "instrument": rule.instrument,
-                        "sessions": body["sessions"],
-                        "transition": body["transition"],
-                    }
-                )
+                semantic = _trigger_key(rule, body)
                 c.execute(
                     text("SELECT pg_advisory_xact_lock(hashtextextended(:id,25))"), {"id": semantic}
                 )
@@ -280,10 +290,7 @@ class MonitoringStore(MonitoringHistoryReader):
                     .one_or_none()
                 )
                 # Observation wall clock is deliberately excluded from semantic identity.
-                evidence = {
-                    k: body[k]
-                    for k in ("rule", "previous", "current", "state", "sessions", "transition")
-                }
+                evidence = _trigger_evidence(body)
                 if old is not None:
                     prior = checked(old)
                     if prior["evidence"] != evidence:

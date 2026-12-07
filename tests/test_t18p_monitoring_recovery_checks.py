@@ -396,6 +396,46 @@ def test_monitoring_rejects_replacement_transaction(
         _verify(fixture)
 
 
+def test_transition_requires_atomic_semantic_trigger() -> None:
+    fixture = _fixture()
+    fixture.connection.triggers.clear()
+    with pytest.raises(MonitoringHistoryIntegrityError, match="missing its semantic Trigger"):
+        _verify(fixture)
+
+
+def test_duplicate_observations_share_the_original_trigger() -> None:
+    fixture = _fixture()
+    replay = deepcopy(fixture.observation_row)
+    replay["observed_at"] = OBSERVED + timedelta(seconds=1)
+    replay["content"]["observed_at"] = replay["observed_at"].isoformat()
+    replay["id"] = replay["content_hash"] = digest(replay["content"])
+    fixture.connection.observations.append(replay)
+
+    result = _verify(fixture)
+
+    assert set(result.observations) == {fixture.observation_id, replay["id"]}
+    assert len(result.triggers) == 1
+    assert result.triggers[0].observation_id == fixture.observation_id
+
+
+def test_rehashed_observation_requires_the_command_to_name_the_frozen_rule() -> None:
+    fixture = _fixture()
+    fixture.observation_row["content"]["command"]["rule_ref"]["version"] = "different"
+    changed = digest(fixture.observation_row["content"])
+    fixture.observation_row["id"] = fixture.observation_row["content_hash"] = changed
+    with pytest.raises(MonitoringHistoryIntegrityError, match="observation") as caught:
+        _verify(fixture)
+    assert "command rule differs" in str(caught.value.__cause__)
+
+
+def test_trigger_rejects_an_unregistered_reference_field() -> None:
+    fixture = _fixture()
+    fixture.trigger_row["content"]["extra_ref"] = {"object_id": "unknown", "version": "1"}
+    fixture.trigger_row["content_hash"] = digest(fixture.trigger_row["content"])
+    with pytest.raises(MonitoringHistoryIntegrityError, match="trigger"):
+        _verify(fixture)
+
+
 def test_missing_market_original_is_rejected() -> None:
     fixture = _fixture()
     del fixture.markets.records[("market-snapshot:current", "1")]
