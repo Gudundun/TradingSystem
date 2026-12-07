@@ -1424,6 +1424,21 @@ def verify_monitoring_main_history(
             raise MonitoringMainHistoryIntegrityError(
                 f"child Decision history for {trigger_id!r} is not exact"
             ) from exc
+        parent_confirmed = False
+        if run["state"] == request["state"] == "SUCCEEDED":
+            attempt = (
+                connection.execute(
+                    text("SELECT * FROM workflow.attempts WHERE id=:id"),
+                    {"id": str(record["attempt_id"])},
+                )
+                .mappings()
+                .one_or_none()
+            )
+            parent_confirmed = (
+                attempt is not None
+                and attempt["request_id"] == request["id"]
+                and attempt["state"] == "SUCCEEDED"
+            )
         published_ids.add(trigger_id)
         records.append(
             VerifiedMonitoringMainRecord(
@@ -1437,7 +1452,7 @@ def verify_monitoring_main_history(
                 child_state=child.state,
                 child_run_id=child.run_id,
                 child_publication_id=child.publication_id,
-                parent_confirmed=run["state"] == request["state"] == "SUCCEEDED",
+                parent_confirmed=parent_confirmed,
                 child_confirmed=child.confirmed,
             )
         )
@@ -1811,7 +1826,7 @@ def _verify_main_child(
         "PUBLISHED",
         str(child_run["id"]),
         str(publication["id"]),
-        confirmed=child_run["state"] == request["state"] == "SUCCEEDED",
+        confirmed=child_run["state"] == request["state"] == attempt["state"] == "SUCCEEDED",
     )
 
 

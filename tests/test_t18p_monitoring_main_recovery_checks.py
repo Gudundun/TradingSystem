@@ -402,7 +402,7 @@ def _parent_rows(fixture_command: dict[str, Any]) -> dict[str, Any]:
             "state": "SUCCEEDED",
             "result_ref": TRIGGER_ID,
         },
-        "attempt": {"id": ATTEMPT_ID, "request_id": REQUEST_ID, "ordinal": 1},
+        "attempt": {"id": ATTEMPT_ID, "request_id": REQUEST_ID, "ordinal": 1, "state": "SUCCEEDED"},
     }
 
 
@@ -520,6 +520,7 @@ def _fixture(
             "id": CHILD_ATTEMPT_ID,
             "request_id": CHILD_REQUEST_ID,
             "ordinal": 1,
+            "state": "RUNNING",
         }
         decision_results[str(decision["decision_id"])] = {
             "id": decision["decision_id"],
@@ -694,7 +695,27 @@ def test_child_confirmation_requires_canonical_result_and_succeeded_run(tmp_path
     assert not _verify(fixture, tmp_path).records[0].child_confirmed
     key = intake(TRIGGER_ID, "DECISION")
     fixture.connection.runs[key] = {**fixture.connection.runs[key], "state": "SUCCEEDED"}
+    fixture.connection.attempts[CHILD_ATTEMPT_ID] = {
+        **fixture.connection.attempts[CHILD_ATTEMPT_ID],
+        "state": "FAILED",
+    }
+    assert not _verify(fixture, tmp_path).records[0].child_confirmed
+    fixture.connection.attempts[CHILD_ATTEMPT_ID] = {
+        **fixture.connection.attempts[CHILD_ATTEMPT_ID],
+        "state": "SUCCEEDED",
+    }
     assert _verify(fixture, tmp_path).records[0].child_confirmed
+
+
+def test_parent_confirmation_requires_the_published_attempt_to_succeed(tmp_path: Path) -> None:
+    fixture = _fixture()
+    fixture.connection.attempts[ATTEMPT_ID] = {
+        **fixture.connection.attempts[ATTEMPT_ID],
+        "state": "FAILED",
+    }
+    record = _verify(fixture, tmp_path).records[0]
+    assert record.state == "PUBLISHED"
+    assert not record.parent_confirmed
 
 
 def test_frozen_input_with_outbox_is_rejected(tmp_path: Path) -> None:
