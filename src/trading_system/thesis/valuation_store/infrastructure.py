@@ -11,7 +11,7 @@ from sqlalchemy import Connection, text
 from trading_system.platform.cas import IntegrityError
 from trading_system.platform.clock import verified_timestamp
 from trading_system.thesis.contracts import AssessmentRef
-from trading_system.thesis.infrastructure import ThesisStore, encoded
+from trading_system.thesis.infrastructure import ThesisHistoryReader, ThesisStore, encoded
 from trading_system.thesis.valuation import calculate
 from trading_system.thesis.valuation_contracts import (
     BRANCH_DEFINITION,
@@ -129,19 +129,33 @@ def evaluate(
     return outcome
 
 
-class ValuationStore:
-    """Two concrete T02 operations; no configurable method/provider framework."""
+class ValuationHistoryReader:
+    """Exact published Valuation history on a caller-owned transaction.
+
+    The reader owns no engine, opens no connection and exposes no write method.
+    It reuses the production Branch/execution replay unchanged; the caller
+    supplies its read-only repeatable-read transaction, exact CAS and the
+    upstream Thesis history reader.
+    """
 
     environment = "TEST"
 
-    def __init__(self, theses: ThesisStore, phase: Literal["EXECUTE", "FINALIZE"]) -> None:
+    def __init__(self, theses: ThesisHistoryReader, phase: Literal["EXECUTE", "FINALIZE"]) -> None:
         self.theses, self.phase = theses, phase
-        self.engine, self.cas = theses.engine, theses.cas
+        self.cas = theses.cas
         self.definition = EXEC_DEFINITION if phase == "EXECUTE" else BRANCH_DEFINITION
+
+    def _require_history(self, *, historical: bool) -> None:
+        if not historical:
+            raise ValueError("ValuationHistoryReader requires exact historical replay")
+
+    def _execute_reader(self) -> ValuationHistoryReader:
+        return ValuationHistoryReader(self.theses, "EXECUTE")
 
     def _resolve(
         self, c: Connection, command: dict[str, Any], *, historical: bool = False
     ) -> dict[str, Any]:
+        self._require_history(historical=historical)
         if self.phase == "FINALIZE":
             finalize = FinalizeCommand.model_validate(command)
             execution = self._execution(c, finalize.execution_ref.object_id, historical=historical)
@@ -165,28 +179,10 @@ class ValuationStore:
             raise ValueError("Secret material refused")
         return frozen
 
-    def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
-        c = cast(Connection, transaction)
-        c.execute(text("LOCK TABLE thesis.valuation_inputs IN ROW EXCLUSIVE MODE"))
-        frozen = self._resolve(c, inputs)
-        raw = encoded(frozen)
-        identity = str(uuid4())
-        key = self.cas.put_bytes(raw)
-        c.execute(
-            text("""INSERT INTO thesis.valuation_inputs
-            VALUES (:id,:phase,:key,:hash,clock_timestamp())"""),
-            {
-                "id": identity,
-                "phase": self.phase,
-                "key": key,
-                "hash": hashlib.sha256(raw).hexdigest(),
-            },
-        )
-        return {"input_snapshot_ref": {"object_id": identity, "version": "1"}}
-
     def _load(
         self, c: Connection, inputs: dict[str, Any], *, historical: bool = False
     ) -> tuple[str, dict[str, Any]]:
+        self._require_history(historical=historical)
         if set(inputs) != {"input_snapshot_ref"}:
             raise ValueError("Actual ValuationInputSnapshot required")
         ref = AssessmentRef.model_validate(inputs["input_snapshot_ref"])
@@ -204,42 +200,6 @@ class ValuationStore:
         if encoded(self._resolve(c, frozen["command"], historical=historical)) != raw:
             raise IntegrityError("Valuation actual input mismatch")
         return ref.object_id, frozen
-
-    def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
-        c = cast(Connection, transaction)
-        ref = inputs.get("input_snapshot_ref")
-        identity = ref.get("object_id") if isinstance(ref, dict) else None
-        published = (
-            c.execute(
-                text("""SELECT p.* FROM thesis.valuation_publications p
-            JOIN thesis.valuation_inputs i ON i.id=p.snapshot_id
-            WHERE p.snapshot_id=:id AND i.phase=:phase"""),
-                {"id": identity, "phase": self.phase},
-            )
-            .mappings()
-            .one_or_none()
-        )
-        self._load(c, inputs, historical=published is not None)
-        if published is not None:
-            if self.phase == "EXECUTE":
-                self._execution(c, str(published["execution_id"]), historical=True)
-            else:
-                self._branch(c, str(published["branch_id"]))
-
-    def publication(self, transaction: object, completion_id: str) -> str | None:
-        row = (
-            cast(Connection, transaction)
-            .execute(
-                text("""SELECT p.*
-            FROM thesis.valuation_publications p
-            JOIN thesis.valuation_inputs i ON i.id=p.snapshot_id
-            WHERE completion_id=:id AND i.phase=:phase"""),
-                {"id": completion_id, "phase": self.phase},
-            )
-            .mappings()
-            .one_or_none()
-        )
-        return str(row["branch_id"] or row["execution_id"]) if row else None
 
     def _execution_content(
         self,
@@ -288,7 +248,7 @@ class ValuationStore:
             .mappings()
             .one()
         )
-        execute = self if self.phase == "EXECUTE" else ValuationStore(self.theses, "EXECUTE")
+        execute = self if self.phase == "EXECUTE" else self._execute_reader()
         snapshot, frozen = execute._load(
             c,
             {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
@@ -334,6 +294,134 @@ class ValuationStore:
             if actual != {**assertion, "input_snapshot_ref": expected["input_snapshot_ref"]}:
                 raise IntegrityError("BNE declaration/actual input mismatch")
         return expected
+
+    def read(
+        self, transaction: object, ref: dict[str, Any], *, historical: bool = False
+    ) -> dict[str, Any]:
+        """Public exact Branch read; replay preserves Owner authority.
+
+        New consumers must also validate their own current Policy eligibility.
+        This read does not grant downstream publication or execution permission.
+        """
+        self._require_history(historical=historical)
+        if self.phase != "FINALIZE":
+            raise ValueError("Decision consumes completed Branches only")
+        identity = AssessmentRef.model_validate(ref).object_id
+        c = cast(Connection, transaction)
+        branch = self._branch(c, identity)
+        # _branch verifies historical lineage; this also enforces current eligibility
+        # when a new downstream publication resolves its inputs.
+        self._execution(c, branch["execution_ref"]["object_id"], historical=historical)
+        return branch
+
+    def _branch(self, c: Connection, identity: str) -> dict[str, Any]:
+        row = (
+            c.execute(
+                text("""SELECT b.*,p.snapshot_id,p.attempt_id,
+            q.id AS request_id,q.run_id
+            FROM thesis.valuation_branches b JOIN thesis.valuation_publications p
+            ON p.branch_id=b.id AND p.execution_id=b.execution_id
+            JOIN workflow.requests q ON q.completion_id=p.completion_id WHERE b.id=:id"""),
+                {"id": identity},
+            )
+            .mappings()
+            .one()
+        )
+        snapshot, frozen = self._load(
+            c,
+            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
+            historical=True,
+        )
+        expected = branch_content(
+            frozen["execution"],
+            identity,
+            snapshot,
+            str(row["run_id"]),
+            str(row["request_id"]),
+            str(row["attempt_id"]),
+            row["generated_at"],
+        )
+        expected["generated_at"] = verified_timestamp(
+            row["content"].get("generated_at"), row["generated_at"]
+        )
+        expected_result = expected["result_ref"]
+        if (
+            row["content"] != expected
+            or row["outcome"] != expected["outcome"]
+            or row["execution_id"] != expected["execution_ref"]["object_id"]
+            or row["result_id"] != (expected_result["object_id"] if expected_result else None)
+        ):
+            raise IntegrityError("Valuation Branch identity/lineage replay mismatch")
+        return expected
+
+
+class ValuationStore(ValuationHistoryReader):
+    """Two concrete T02 operations; no configurable method/provider framework."""
+
+    def __init__(self, theses: ThesisStore, phase: Literal["EXECUTE", "FINALIZE"]) -> None:
+        super().__init__(theses, phase)
+        self.engine = theses.engine
+
+    def _require_history(self, *, historical: bool) -> None:
+        return None
+
+    def _execute_reader(self) -> ValuationStore:
+        return ValuationStore(cast(ThesisStore, self.theses), "EXECUTE")
+
+    def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        c = cast(Connection, transaction)
+        c.execute(text("LOCK TABLE thesis.valuation_inputs IN ROW EXCLUSIVE MODE"))
+        frozen = self._resolve(c, inputs)
+        raw = encoded(frozen)
+        identity = str(uuid4())
+        key = self.cas.put_bytes(raw)
+        c.execute(
+            text("""INSERT INTO thesis.valuation_inputs
+            VALUES (:id,:phase,:key,:hash,clock_timestamp())"""),
+            {
+                "id": identity,
+                "phase": self.phase,
+                "key": key,
+                "hash": hashlib.sha256(raw).hexdigest(),
+            },
+        )
+        return {"input_snapshot_ref": {"object_id": identity, "version": "1"}}
+
+    def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
+        c = cast(Connection, transaction)
+        ref = inputs.get("input_snapshot_ref")
+        identity = ref.get("object_id") if isinstance(ref, dict) else None
+        published = (
+            c.execute(
+                text("""SELECT p.* FROM thesis.valuation_publications p
+            JOIN thesis.valuation_inputs i ON i.id=p.snapshot_id
+            WHERE p.snapshot_id=:id AND i.phase=:phase"""),
+                {"id": identity, "phase": self.phase},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        self._load(c, inputs, historical=published is not None)
+        if published is not None:
+            if self.phase == "EXECUTE":
+                self._execution(c, str(published["execution_id"]), historical=True)
+            else:
+                self._branch(c, str(published["branch_id"]))
+
+    def publication(self, transaction: object, completion_id: str) -> str | None:
+        row = (
+            cast(Connection, transaction)
+            .execute(
+                text("""SELECT p.*
+            FROM thesis.valuation_publications p
+            JOIN thesis.valuation_inputs i ON i.id=p.snapshot_id
+            WHERE completion_id=:id AND i.phase=:phase"""),
+                {"id": completion_id, "phase": self.phase},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        return str(row["branch_id"] or row["execution_id"]) if row else None
 
     def publish(
         self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
@@ -454,64 +542,6 @@ class ValuationStore:
             if self.phase == "EXECUTE":
                 return self._execution(c, identity, historical=True)
             return self._branch(c, identity)
-
-    def read(
-        self, transaction: object, ref: dict[str, Any], *, historical: bool = False
-    ) -> dict[str, Any]:
-        """Public exact Branch read for Decision; replay preserves Owner authority.
-
-        New consumers must also validate their own current Policy eligibility.
-        This read does not grant downstream publication or execution permission.
-        """
-        if self.phase != "FINALIZE":
-            raise ValueError("Decision consumes completed Branches only")
-        identity = AssessmentRef.model_validate(ref).object_id
-        c = cast(Connection, transaction)
-        branch = self._branch(c, identity)
-        # _branch verifies historical lineage; this also enforces current eligibility
-        # when a new downstream publication resolves its inputs.
-        self._execution(c, branch["execution_ref"]["object_id"], historical=historical)
-        return branch
-
-    def _branch(self, c: Connection, identity: str) -> dict[str, Any]:
-        row = (
-            c.execute(
-                text("""SELECT b.*,p.snapshot_id,p.attempt_id,
-            q.id AS request_id,q.run_id
-            FROM thesis.valuation_branches b JOIN thesis.valuation_publications p
-            ON p.branch_id=b.id AND p.execution_id=b.execution_id
-            JOIN workflow.requests q ON q.completion_id=p.completion_id WHERE b.id=:id"""),
-                {"id": identity},
-            )
-            .mappings()
-            .one()
-        )
-        snapshot, frozen = self._load(
-            c,
-            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
-            historical=True,
-        )
-        expected = branch_content(
-            frozen["execution"],
-            identity,
-            snapshot,
-            str(row["run_id"]),
-            str(row["request_id"]),
-            str(row["attempt_id"]),
-            row["generated_at"],
-        )
-        expected["generated_at"] = verified_timestamp(
-            row["content"].get("generated_at"), row["generated_at"]
-        )
-        expected_result = expected["result_ref"]
-        if (
-            row["content"] != expected
-            or row["outcome"] != expected["outcome"]
-            or row["execution_id"] != expected["execution_ref"]["object_id"]
-            or row["result_id"] != (expected_result["object_id"] if expected_result else None)
-        ):
-            raise IntegrityError("Valuation Branch identity/lineage replay mismatch")
-        return expected
 
     def inspect(self, run_id: str) -> list[dict[str, Any]]:
         with self.engine.connect() as c:

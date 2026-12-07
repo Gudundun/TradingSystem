@@ -27,13 +27,21 @@ def encoded(value: Any) -> bytes:
     ).encode()
 
 
-class ThesisStore:
+class ThesisHistoryReader:
+    """Exact published Thesis history on a caller-owned transaction.
+
+    The reader owns no engine, opens no connection and exposes no write method.
+    Callers supply their own read-only repeatable-read transaction and the
+    exact CAS used by the source snapshot.
+    The production :class:`ThesisStore` keeps the TEST database identity check,
+    admission locks and publication while sharing this exact historical replay.
+    """
+
     environment = "TEST"
     definition = DEFINITION
 
     def __init__(
         self,
-        engine: Engine,
         cas: LocalCAS,
         environment: str,
         assessments: AssessmentReader,
@@ -42,18 +50,17 @@ class ThesisStore:
     ) -> None:
         if environment != "TEST":
             raise ValueError("T09 requires synthetic TEST")
-        with engine.connect() as c:
-            if tuple(c.execute(text("SELECT current_database(),current_user")).one()) != (
-                "ai_investment_test",
-                "ts_test",
-            ):
-                raise ValueError("Thesis database identity mismatch")
-        self.engine, self.cas = engine, cas
+        self.cas = cas
         self.assessments, self.policies, self.redactor = assessments, policies, redactor
+
+    def _require_history(self, *, historical: bool) -> None:
+        if not historical:
+            raise ValueError("ThesisHistoryReader requires exact historical replay")
 
     def _resolve(
         self, c: Connection, command: ThesisCommand, *, historical: bool = False
     ) -> dict[str, Any]:
+        self._require_history(historical=historical)
         assessment = self.assessments.thesis_assessment(c, command.assessment_ref.model_dump())
         inspection = inspect_assessment(
             self.assessments,
@@ -82,29 +89,10 @@ class ThesisStore:
             raise ValueError("Secret material refused")
         return result
 
-    def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
-        c = cast(Connection, transaction)
-        command = ThesisCommand.model_validate(inputs)
-        c.execute(text("LOCK TABLE thesis.snapshots IN ROW EXCLUSIVE MODE"))
-        frozen = self._resolve(c, command)
-        raw = encoded(frozen)
-        identity = str(uuid4())
-        key = self.cas.put_bytes(raw)
-        c.execute(
-            text("""INSERT INTO thesis.snapshots
-            VALUES (:id,:thesis,:key,:hash,clock_timestamp())"""),
-            {
-                "id": identity,
-                "thesis": command.thesis_id,
-                "key": key,
-                "hash": hashlib.sha256(raw).hexdigest(),
-            },
-        )
-        return {"input_snapshot_ref": {"object_id": identity, "version": "1"}}
-
     def _load(
         self, c: Connection, inputs: dict[str, Any], *, historical: bool = False
     ) -> tuple[str, dict[str, Any]]:
+        self._require_history(historical=historical)
         if set(inputs) != {"input_snapshot_ref"}:
             raise ValueError("Exact ThesisInputSnapshot required")
         ref = inputs["input_snapshot_ref"]
@@ -126,6 +114,96 @@ class ThesisStore:
         ):
             raise IntegrityError("Thesis actual input mismatch")
         return str(row["id"]), frozen
+
+    def read(
+        self, transaction: object, ref: dict[str, Any], *, historical: bool = False
+    ) -> dict[str, Any]:
+        self._require_history(historical=historical)
+        from trading_system.thesis.contracts import AssessmentRef
+
+        thesis_id = AssessmentRef.model_validate(ref).object_id
+        c = cast(Connection, transaction)
+        row = (
+            c.execute(
+                text("""SELECT v.* FROM thesis.versions v
+            JOIN thesis.publications p ON p.thesis_id=v.id AND p.completion_id=v.completion_id
+            WHERE v.id=:id"""),
+                {"id": thesis_id},
+            )
+            .mappings()
+            .one()
+        )
+        _, frozen = self._load(
+            c,
+            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
+            historical=historical,
+        )
+        replay = record_declarations(
+            ThesisCommand.model_validate(frozen["command"]), frozen["inspection"]
+        )
+        replay.update(
+            {
+                "input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"},
+                "generated_at": verified_timestamp(
+                    row["content"].get("generated_at"), row["generated_at"]
+                ),
+                "workflow_run_id": row["run_id"],
+                "request_id": row["request_id"],
+                "attempt_id": row["attempt_id"],
+            }
+        )
+        requirement = c.scalar(
+            text("SELECT content FROM thesis.requirements WHERE thesis_id=:id"),
+            {"id": thesis_id},
+        )
+        if row["content"] != replay or requirement != replay["valuation_requirement"]:
+            raise IntegrityError("Thesis/Requirement replay mismatch")
+        return replay
+
+
+class ThesisStore(ThesisHistoryReader):
+    """Production Thesis writer sharing the exact history read path."""
+
+    def __init__(
+        self,
+        engine: Engine,
+        cas: LocalCAS,
+        environment: str,
+        assessments: AssessmentReader,
+        policies: PolicyReader,
+        redactor: SecretRedactor,
+    ) -> None:
+        super().__init__(cas, environment, assessments, policies, redactor)
+        with engine.connect() as c:
+            if tuple(c.execute(text("SELECT current_database(),current_user")).one()) != (
+                "ai_investment_test",
+                "ts_test",
+            ):
+                raise ValueError("Thesis database identity mismatch")
+        self.engine = engine
+
+    def _require_history(self, *, historical: bool) -> None:
+        return None
+
+    def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        c = cast(Connection, transaction)
+        command = ThesisCommand.model_validate(inputs)
+        c.execute(text("LOCK TABLE thesis.snapshots IN ROW EXCLUSIVE MODE"))
+        frozen = self._resolve(c, command)
+        raw = encoded(frozen)
+        identity = str(uuid4())
+        key = self.cas.put_bytes(raw)
+        c.execute(
+            text("""INSERT INTO thesis.snapshots
+            VALUES (:id,:thesis,:key,:hash,clock_timestamp())"""),
+            {
+                "id": identity,
+                "thesis": command.thesis_id,
+                "key": key,
+                "hash": hashlib.sha256(raw).hexdigest(),
+            },
+        )
+        return {"input_snapshot_ref": {"object_id": identity, "version": "1"}}
 
     def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
         c = cast(Connection, transaction)
@@ -208,50 +286,6 @@ class ThesisStore:
     def result(self, thesis_id: str) -> dict[str, Any]:
         with self.engine.begin() as c:
             return self.read(c, {"object_id": thesis_id, "version": "1"}, historical=True)
-
-    def read(
-        self, transaction: object, ref: dict[str, Any], *, historical: bool = False
-    ) -> dict[str, Any]:
-        from trading_system.thesis.contracts import AssessmentRef
-
-        thesis_id = AssessmentRef.model_validate(ref).object_id
-        c = cast(Connection, transaction)
-        row = (
-            c.execute(
-                text("""SELECT v.* FROM thesis.versions v
-            JOIN thesis.publications p ON p.thesis_id=v.id AND p.completion_id=v.completion_id
-            WHERE v.id=:id"""),
-                {"id": thesis_id},
-            )
-            .mappings()
-            .one()
-        )
-        _, frozen = self._load(
-            c,
-            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
-            historical=historical,
-        )
-        replay = record_declarations(
-            ThesisCommand.model_validate(frozen["command"]), frozen["inspection"]
-        )
-        replay.update(
-            {
-                "input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"},
-                "generated_at": verified_timestamp(
-                    row["content"].get("generated_at"), row["generated_at"]
-                ),
-                "workflow_run_id": row["run_id"],
-                "request_id": row["request_id"],
-                "attempt_id": row["attempt_id"],
-            }
-        )
-        requirement = c.scalar(
-            text("SELECT content FROM thesis.requirements WHERE thesis_id=:id"),
-            {"id": thesis_id},
-        )
-        if row["content"] != replay or requirement != replay["valuation_requirement"]:
-            raise IntegrityError("Thesis/Requirement replay mismatch")
-        return replay
 
     def inspect(self, run_id: str) -> list[dict[str, Any]]:
         with self.engine.connect() as c:
