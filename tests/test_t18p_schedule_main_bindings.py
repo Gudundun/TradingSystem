@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import pytest
 from psycopg.pq import TransactionStatus
@@ -41,6 +42,7 @@ REGISTERED_AT = datetime(2026, 11, 1, 8, tzinfo=UTC)
 TRIGGER_ID = "trigger-main"
 RUN_ID = "run-main"
 REQUEST_ID = "request-main"
+SOURCE_UTC = ZoneInfo("UTC")
 BUDGET = ExecutionPolicy(
     max_attempts=3,
     elapsed_seconds=60.0,
@@ -413,7 +415,9 @@ def _fixture(*, kind: str = "INTENT", with_run: bool = True) -> _Fixture:
     )
 
 
-def _verify(fixture: _Fixture) -> ScheduleMainBindings:
+def _verify(
+    fixture: _Fixture, source_timezone: ZoneInfo | None = SOURCE_UTC
+) -> ScheduleMainBindings:
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(
             maintenance_recovery_checks,
@@ -421,7 +425,9 @@ def _verify(fixture: _Fixture) -> ScheduleMainBindings:
             lambda cas: fixture.history,
         )
         return verify_schedule_main_bindings(
-            cast(Connection, fixture.connection), LocalCAS(Path("cas"))
+            cast(Connection, fixture.connection),
+            LocalCAS(Path("cas")),
+            source_admission_timezone=source_timezone,
         )
 
 
@@ -562,6 +568,28 @@ def test_main_run_deadline_must_match_the_frozen_elapsed_budget(naive: bool) -> 
     )
     with pytest.raises(ScheduleMainBindingIntegrityError, match="deadline differs"):
         _verify(fixture)
+
+
+def test_main_run_deadline_replays_original_session_across_dst() -> None:
+    fixture = _fixture(kind="CLAIM")
+    assert fixture.run is not None
+    source = ZoneInfo("America/New_York")
+    created = datetime(2026, 11, 1, 1, 30, fold=1, tzinfo=source)
+    fixture.run["created_at"] = created.astimezone(UTC)
+    fixture.run["deadline"] = (created + timedelta(seconds=BUDGET.elapsed_seconds)).astimezone(UTC)
+
+    assert _verify(fixture, source).bindings[0].state == "CLAIMED"
+    with pytest.raises(ScheduleMainBindingIntegrityError, match="deadline differs"):
+        _verify(fixture, ZoneInfo("UTC"))
+
+
+def test_persisted_run_needs_its_independently_known_source_timezone() -> None:
+    with pytest.raises(
+        ScheduleMainBindingIntegrityError, match="original source admission timezone"
+    ):
+        _verify(_fixture(kind="CLAIM"), None)
+    pending = _verify(_fixture(kind="INTENT", with_run=False), None)
+    assert pending.bindings[0].state == "UNSUBMITTED"
 
 
 def test_rejects_a_request_specification_that_differs_from_its_admitted_run() -> None:

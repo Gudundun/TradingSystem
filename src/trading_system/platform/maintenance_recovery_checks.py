@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, cast
+from zoneinfo import ZoneInfo
 
 from psycopg.pq import TransactionStatus
 from pydantic import BaseModel
@@ -2251,6 +2252,8 @@ def verify_schedule_triggers(
 def verify_schedule_main_bindings(
     connection: Connection,
     cas: LocalCAS,
+    *,
+    source_admission_timezone: ZoneInfo | None = None,
 ) -> ScheduleMainBindings:
     """Rebind every restored Scheduler work entry to its exact Main admission.
 
@@ -2270,6 +2273,11 @@ def verify_schedule_main_bindings(
     Main run exists after an interrupted submit, it is checked as an in-flight
     ``ADMITTED`` state rather than treated as a missing claim. A ``CLAIM`` must
     name an already persisted Main run.
+
+    For persisted runs the caller supplies the independently established
+    timezone used by the source admission sessions. PostgreSQL preserves the
+    instants, so the restored session timezone cannot recover the original
+    wall-clock arithmetic used by T02 to compute its deadline.
 
     The caller must supply the exact LocalCAS and the same live read-only
     repeatable-read or serializable PostgreSQL transaction used for the schedule
@@ -2421,6 +2429,10 @@ def verify_schedule_main_bindings(
                     )
                     continue
                 claim_run_id = payload.get("run_id") if kind == "CLAIM" else None
+                if source_admission_timezone is None:
+                    raise ScheduleMainBindingIntegrityError(
+                        "persisted Main runs require the original source admission timezone"
+                    )
                 run_id, request_id = _verify_schedule_main_admission(
                     connection,
                     history,
@@ -2432,6 +2444,7 @@ def verify_schedule_main_bindings(
                     admitted_command=admitted_command,
                     budget=budget,
                     claim_run_id=claim_run_id,
+                    source_admission_timezone=source_admission_timezone,
                 )
                 if run_id in seen_runs:
                     raise ScheduleMainBindingIntegrityError(
@@ -2730,6 +2743,7 @@ def _verify_schedule_main_admission(
     admitted_command: dict[str, Any],
     budget: ExecutionPolicy,
     claim_run_id: object,
+    source_admission_timezone: ZoneInfo,
 ) -> tuple[str, str]:
     trigger_id = reference["object_id"]
     run_id = _schedule_main_text(run["id"], "run ID")
@@ -2763,19 +2777,24 @@ def _verify_schedule_main_admission(
         )
     created_at = run["created_at"]
     deadline = run["deadline"]
-    try:
-        expected_elapsed = timedelta(seconds=budget.elapsed_seconds)
-    except OverflowError as exc:
-        raise ScheduleMainBindingIntegrityError(
-            "Main elapsed budget exceeds timestamp range"
-        ) from exc
     if (
         not isinstance(created_at, datetime)
         or not isinstance(deadline, datetime)
         or created_at.utcoffset() is None
         or deadline.utcoffset() is None
-        or deadline.astimezone(UTC) - created_at.astimezone(UTC) != expected_elapsed
     ):
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} Main run deadline differs from its elapsed budget"
+        )
+    try:
+        expected_deadline = created_at.astimezone(source_admission_timezone) + timedelta(
+            seconds=budget.elapsed_seconds
+        )
+    except OverflowError as exc:
+        raise ScheduleMainBindingIntegrityError(
+            "Main elapsed budget exceeds timestamp range"
+        ) from exc
+    if deadline.astimezone(UTC) != expected_deadline.astimezone(UTC):
         raise ScheduleMainBindingIntegrityError(
             f"schedule event {event_id} Main run deadline differs from its elapsed budget"
         )
