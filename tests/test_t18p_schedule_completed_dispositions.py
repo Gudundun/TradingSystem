@@ -859,11 +859,26 @@ def test_matched_receipt_rejects_false_original_event(origin: int) -> None:
         _verify(_fixture(status="WAITING", extra_events=(receipt,)))
 
 
-@pytest.mark.parametrize("alter_budget", [False, True])
-def test_matched_comparison_can_bind_main_without_local_work(alter_budget: bool) -> None:
+@pytest.mark.parametrize(
+    ("policy", "status", "error"),
+    [
+        ("SKIP", "SKIPPED_POLICY", None),
+        ("RECONCILE", "RECONCILED_NO_ADMISSION", None),
+        ("RUN_LATEST", "SKIPPED_SUPERSEDED", None),
+        ("RUN_ALL", "EXPIRED", None),
+        ("SKIP", "WAITING", "disposition policy"),
+        ("RUN_ALL", "SKIPPED_POLICY", "disposition policy"),
+        ("RECONCILE", "SKIPPED_POLICY", "disposition policy"),
+        ("SKIP", "SKIPPED_POLICY", "comparison does not bind"),
+    ],
+)
+def test_matched_comparison_can_bind_main_without_local_work(
+    policy: str, status: str, error: str | None
+) -> None:
     command = _command()
-    definition = _definition()
+    definition = _definition().model_copy(update={"catch_up_policy": policy})
     fixture = _fixture(status="SKIPPED_POLICY")
+    fixture.connection.definitions = {"s": (_definition_row(definition),)}
     fixture.bindings = ScheduleMainBindings(SCHEDULE_EVENTS_REVISION, ())
     fixture.connection.comparison_rows = {
         "run": _run_row(command),
@@ -876,21 +891,21 @@ def test_matched_comparison_can_bind_main_without_local_work(alter_budget: bool)
         "intake": main_intake(TRIGGER_ID, "MAIN"),
         "checked_at": definition.due_at(DAY).isoformat(),
     }
-    if alter_budget:
+    if error == "comparison does not bind":
         comparison["budget"] = {**asdict(BUDGET), "lease_seconds": 11.0}
-    origin = _disposition_row(definition, 3, {"status": "SKIPPED_POLICY", "comparison": comparison})
+    disposition: dict[str, Any] = {"status": status, "comparison": comparison}
+    if status == "WAITING":
+        disposition["run_id"] = RUN_ID
+    origin = _disposition_row(definition, 3, disposition)
     receipt = _receipt_row(definition, 4, _matched_receipt_payload(original_event_id=3))
     with pytest.MonkeyPatch.context() as patch:
         history = _History(command, {"object_id": TRIGGER_ID, "version": "1"})
         patch.setattr(
             maintenance_recovery_checks, "_monitoring_main_history_reader", lambda cas: history
         )
-        if alter_budget:
-            fixture.bindings = ScheduleMainBindings(SCHEDULE_EVENTS_REVISION, (_binding(),))
-            fixture.connection.events[("s", 1)] = (_work_row(definition), origin, receipt)
-            with pytest.raises(
-                ScheduleCompletedDispositionIntegrityError, match="comparison does not bind"
-            ):
+        if error is not None:
+            fixture.connection.events[("s", 1)] = (origin, receipt)
+            with pytest.raises(ScheduleCompletedDispositionIntegrityError, match=error):
                 _verify(fixture)
         else:
             fixture.connection.events[("s", 1)] = (origin,)

@@ -2700,6 +2700,7 @@ def _read_schedule_completed_dispositions(
                         cas,
                         source_admission_timezone,
                         event,
+                        definition,
                         previous.get(event.payload["original_event_id"]),
                         work.get((schedule_id, definition.version, event.logical_date)),
                         records,
@@ -2761,6 +2762,7 @@ def _verify_schedule_matched_receipt(
     cas: LocalCAS,
     source_admission_timezone: ZoneInfo | None,
     event: _ScheduleEventRow,
+    definition: ScheduleDefinition,
     origin: _ScheduleEventRow | None,
     binding: VerifiedScheduleMainBinding | None,
     main_records: Mapping[str, VerifiedMonitoringMainRecord],
@@ -2777,6 +2779,8 @@ def _verify_schedule_matched_receipt(
         raise ScheduleCompletedDispositionIntegrityError(
             f"schedule event {event.event_id} MATCHED receipt lacks its exact earlier origin"
         )
+    if origin.kind == "DISPOSITION":
+        _require_matched_comparison_status(origin, definition)
     if not any(key in payload for key in _MATCHED_RECEIPT_PUBLICATION_KEYS):
         return None
     if ("monitoring_ref" in payload) != ("main_completion_id" in payload):
@@ -2894,6 +2898,21 @@ def _verify_matched_child_publication(
         raise ScheduleCompletedDispositionIntegrityError(
             f"schedule event {event.event_id} MATCHED receipt lacks confirmed Decision "
             "T02 completion"
+        )
+
+
+def _require_matched_comparison_status(
+    origin: _ScheduleEventRow, definition: ScheduleDefinition
+) -> None:
+    status = origin.payload["status"]
+    expected_status = {
+        "SKIP": "SKIPPED_POLICY",
+        "RECONCILE": "RECONCILED_NO_ADMISSION",
+        "RUN_LATEST": "SKIPPED_SUPERSEDED",
+    }.get(definition.catch_up_policy)
+    if status != "EXPIRED" and status != expected_status:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {origin.event_id} comparison does not match its disposition policy"
         )
 
 
