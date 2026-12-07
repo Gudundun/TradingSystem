@@ -390,6 +390,7 @@ def _parent_rows(fixture_command: dict[str, Any]) -> dict[str, Any]:
             "intake_key": intake(TRIGGER_ID, "MAIN"),
             "definition": DEFINITION,
             "specification": deepcopy(specification),
+            "state": "SUCCEEDED",
         },
         "request": {
             "id": REQUEST_ID,
@@ -450,6 +451,7 @@ def _fixture(
         runs[intake(TRIGGER_ID, "MAIN")] = parent["run"]
         workflow_requests[REQUEST_ID] = parent["request"]
         if consumed == "FROZEN":
+            parent["run"]["state"] = "PENDING"
             workflow_requests[REQUEST_ID] = {
                 **parent["request"],
                 "state": "READY",
@@ -497,6 +499,7 @@ def _fixture(
             "intake_key": intake(TRIGGER_ID, "DECISION"),
             "definition": DECISION_DEFINITION,
             "specification": deepcopy(child_specification),
+            "state": "RUNNING" if child == "PUBLISHED" else "PENDING",
         }
         workflow_requests[CHILD_REQUEST_ID] = {
             "id": CHILD_REQUEST_ID,
@@ -675,7 +678,23 @@ def test_published_child_closes_over_decision_publication_and_outbox(
     assert record.child_state == "PUBLISHED"
     assert record.child_run_id == CHILD_RUN_ID
     assert record.child_publication_id == CHILD_PUBLICATION_ID
+    assert record.parent_confirmed
+    assert not record.child_confirmed
     assert "SELECT * FROM decision.outbox WHERE decision_id=:id" in fixture.connection.statements
+
+
+def test_child_confirmation_requires_canonical_result_and_succeeded_run(tmp_path: Path) -> None:
+    fixture = _fixture(child="PUBLISHED")
+    request = fixture.connection.workflow_requests[CHILD_REQUEST_ID]
+    fixture.connection.workflow_requests[CHILD_REQUEST_ID] = {
+        **request,
+        "state": "SUCCEEDED",
+        "result_ref": fixture.decision_id,
+    }
+    assert not _verify(fixture, tmp_path).records[0].child_confirmed
+    key = intake(TRIGGER_ID, "DECISION")
+    fixture.connection.runs[key] = {**fixture.connection.runs[key], "state": "SUCCEEDED"}
+    assert _verify(fixture, tmp_path).records[0].child_confirmed
 
 
 def test_frozen_input_with_outbox_is_rejected(tmp_path: Path) -> None:
@@ -748,7 +767,9 @@ def test_published_main_stays_valid_while_awaiting_t02_confirmation(tmp_path: Pa
         "result_ref": None,
     }
 
-    assert _verify(fixture, tmp_path).records[0].state == "PUBLISHED"
+    record = _verify(fixture, tmp_path).records[0]
+    assert record.state == "PUBLISHED"
+    assert not record.parent_confirmed
 
 
 def test_succeeded_child_request_without_publication_is_rejected(tmp_path: Path) -> None:

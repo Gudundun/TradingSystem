@@ -391,6 +391,8 @@ class VerifiedMonitoringMainRecord:
     child_state: MonitoringChildState | None
     child_run_id: str | None
     child_publication_id: str | None
+    parent_confirmed: bool = False
+    child_confirmed: bool = False
 
 
 @dataclass(frozen=True)
@@ -442,6 +444,8 @@ class MonitoringMainHistoryIntegrity:
                         "child_state": record.child_state,
                         "child_run_id": record.child_run_id,
                         "child_publication_id": record.child_publication_id,
+                        "parent_confirmed": record.parent_confirmed,
+                        "child_confirmed": record.child_confirmed,
                     }
                     for record in self.records
                 ],
@@ -1217,6 +1221,7 @@ class _MainChild:
     state: MonitoringChildState
     run_id: str | None
     publication_id: str | None
+    confirmed: bool = False
 
 
 def verify_monitoring_main_history(
@@ -1362,7 +1367,7 @@ def verify_monitoring_main_history(
                     f"frozen Main input {trigger_id!r} has an outbox row without a request"
                 )
             try:
-                request_id = _verify_main_request(
+                request = _verify_main_request(
                     connection, run, frozen, history, trigger_id, published=False
                 )
             except MonitoringMainHistoryIntegrityError:
@@ -1377,7 +1382,7 @@ def verify_monitoring_main_history(
                     decision_id=decision_id,
                     state="FROZEN",
                     parent_run_id=str(run["id"]),
-                    parent_request_id=request_id,
+                    parent_request_id=str(request["id"]),
                     parent_attempt_id=None,
                     parent_completion_id=None,
                     child_state="NOT_RECORDED",
@@ -1398,7 +1403,9 @@ def verify_monitoring_main_history(
                 f"published Main request {trigger_id!r} binds a different run"
             )
         try:
-            _verify_main_request(connection, run, frozen, history, trigger_id, published=True)
+            request = _verify_main_request(
+                connection, run, frozen, history, trigger_id, published=True
+            )
         except MonitoringMainHistoryIntegrityError:
             raise
         except (KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
@@ -1430,6 +1437,8 @@ def verify_monitoring_main_history(
                 child_state=child.state,
                 child_run_id=child.run_id,
                 child_publication_id=child.publication_id,
+                parent_confirmed=run["state"] == request["state"] == "SUCCEEDED",
+                child_confirmed=child.confirmed,
             )
         )
 
@@ -1525,7 +1534,7 @@ def _verify_main_request(
     trigger_id: str,
     *,
     published: bool,
-) -> str:
+) -> RowMapping:
     rows = (
         connection.execute(
             text("SELECT * FROM workflow.requests WHERE run_id=:id"),
@@ -1581,7 +1590,7 @@ def _verify_main_request(
             raise MonitoringMainHistoryIntegrityError(
                 f"frozen Main request for {trigger_id!r} already has an outbox row"
             )
-    return str(request["id"])
+    return request
 
 
 def _verify_t02_result(
@@ -1798,7 +1807,12 @@ def _verify_main_child(
         raise MonitoringMainHistoryIntegrityError(
             f"published child Decision {decision_id!r} has no exact attempt ownership"
         )
-    return _MainChild("PUBLISHED", str(child_run["id"]), str(publication["id"]))
+    return _MainChild(
+        "PUBLISHED",
+        str(child_run["id"]),
+        str(publication["id"]),
+        confirmed=child_run["state"] == request["state"] == "SUCCEEDED",
+    )
 
 
 def _verify_no_orphan_main_runs(
@@ -2487,8 +2501,9 @@ _COMPLETED_DISPOSITION_KEYS = frozenset(
 
 def verify_schedule_completed_dispositions(
     connection: Connection,
-    bindings: ScheduleMainBindings,
-    main_history: MonitoringMainHistoryIntegrity,
+    cas: LocalCAS,
+    *,
+    source_admission_timezone: ZoneInfo | None = None,
 ) -> ScheduleCompletedDispositions:
     """Rebind every restored Scheduler COMPLETED disposition to its original publication.
 
@@ -2511,10 +2526,38 @@ def verify_schedule_completed_dispositions(
     transaction, replays no Scheduler step, infers no past absence from current
     state and fabricates no original.
     """
-    if type(bindings) is not ScheduleMainBindings:
-        raise TypeError("Exact ScheduleMainBindings required")
-    if type(main_history) is not MonitoringMainHistoryIntegrity:
-        raise TypeError("Exact MonitoringMainHistoryIntegrity required")
+    if type(cas) is not LocalCAS:
+        raise TypeError("Exact LocalCAS required")
+    try:
+        transaction = learning_owner_transaction_identity(connection)
+    except LearningOwnerOriginIntegrityError as exc:
+        raise ScheduleCompletedDispositionIntegrityError(
+            "completed disposition requires a live read-only snapshot"
+        ) from exc
+    driver = connection.connection.driver_connection
+    bindings = verify_schedule_main_bindings(
+        connection, cas, source_admission_timezone=source_admission_timezone
+    )
+    main_history = verify_monitoring_main_history(connection, cas)
+    completed = _read_schedule_completed_dispositions(connection, bindings, main_history)
+    try:
+        final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
+    except LearningOwnerOriginIntegrityError as exc:
+        raise ScheduleCompletedDispositionIntegrityError(
+            "completed disposition transaction changed"
+        ) from exc
+    if final_transaction != transaction:
+        raise ScheduleCompletedDispositionIntegrityError(
+            "completed disposition transaction changed"
+        )
+    return completed
+
+
+def _read_schedule_completed_dispositions(
+    connection: Connection,
+    bindings: ScheduleMainBindings,
+    main_history: MonitoringMainHistoryIntegrity,
+) -> ScheduleCompletedDispositions:
     if bindings.revision != main_history.revision:
         raise ScheduleCompletedDispositionIntegrityError(
             "Scheduler dispositions and Main history were not read at one revision"
@@ -2522,7 +2565,7 @@ def verify_schedule_completed_dispositions(
     _require_complete_history_tables(
         connection,
         "workflow",
-        ["schedule_events"],
+        ["schedule_definitions", "schedule_events"],
         error=ScheduleCompletedDispositionIntegrityError,
     )
     revision, saved = _read_schedule_definitions(
@@ -2667,6 +2710,10 @@ def _verify_completed_disposition(
         raise ScheduleCompletedDispositionIntegrityError(
             f"schedule event {event.event_id} decision_ref differs from the "
             "published child Decision"
+        )
+    if not (record.parent_confirmed and record.child_confirmed):
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} lacks confirmed Main and Decision T02 completion"
         )
     return VerifiedScheduleCompletedDisposition(
         event_id=event.event_id,

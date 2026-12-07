@@ -3,14 +3,18 @@
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import UTC, date, datetime, time, timedelta
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any, cast
+from zoneinfo import ZoneInfo
 
 import pytest
 from psycopg.pq import TransactionStatus
 from sqlalchemy import Connection
 
 from trading_system.de.verified_contracts import ExactRef
+from trading_system.platform import maintenance_recovery_checks
+from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_recovery_checks import (
     SCHEDULE_EVENTS_REVISION,
     MonitoringMainHistoryIntegrity,
@@ -95,6 +99,9 @@ class _Connection:
         self.definitions = dict(definitions)
         self.events = {scope: tuple(rows) for scope, rows in events.items()}
         self.read_only = read_only
+        self.closed = False
+        self.invalidated = False
+        self.transaction_key = "43:3/27"
         self.dialect = SimpleNamespace(name="postgresql", driver="psycopg")
         self.connection = SimpleNamespace(
             driver_connection=SimpleNamespace(
@@ -114,6 +121,10 @@ class _Connection:
             return _Result(scalar_value="on" if self.read_only else "off")
         if "transaction_isolation" in sql:
             return _Result(scalar_value="repeatable read")
+        if "virtualtransaction" in sql:
+            return _Result(scalar_value=self.transaction_key)
+        if "SELECT current_user" in sql or "SELECT session_user" in sql:
+            return _Result(scalar_value="t18p_reader")
         if "FROM public.alembic_version" in sql:
             return _Result(scalar_values=(SCHEDULE_EVENTS_REVISION,))
         if "c.relname = ANY(:names)" in sql:
@@ -136,6 +147,14 @@ class _Connection:
             return _Result(scalar_value=True)
         if "SELECT DISTINCT schedule_id COLLATE" in sql:
             return _Result(scalar_values=tuple(sorted(self.definitions)))
+        if "SELECT DISTINCT schedule_id, version" in sql:
+            return _Result(
+                rows=tuple(
+                    {"schedule_id": schedule_id, "version": version}
+                    for (schedule_id, version), events in self.events.items()
+                    if events
+                )
+            )
         if "FROM workflow.schedule_definitions" in sql:
             assert isinstance(params, dict)
             return _Result(rows=self.definitions.get(str(params["id"]), ()))
@@ -269,6 +288,8 @@ def _record(**overrides: Any) -> VerifiedMonitoringMainRecord:
         "child_state": "PUBLISHED",
         "child_run_id": CHILD_RUN_ID,
         "child_publication_id": CHILD_PUBLICATION_ID,
+        "parent_confirmed": True,
+        "child_confirmed": True,
     }
     values.update(overrides)
     return VerifiedMonitoringMainRecord(**values)
@@ -314,10 +335,31 @@ def _fixture(
     return _Fixture(connection, bindings, main)
 
 
-def _verify(fixture: _Fixture) -> ScheduleCompletedDispositions:
-    return verify_schedule_completed_dispositions(
-        cast(Connection, fixture.connection), fixture.bindings, fixture.main
-    )
+def _verify(fixture: _Fixture, *, drift: bool = False) -> ScheduleCompletedDispositions:
+    connection = cast(Connection, fixture.connection)
+    cas = LocalCAS(Path("cas"))
+    source_timezone = ZoneInfo("UTC")
+    calls: list[str] = []
+
+    def admission(
+        c: Connection, store: LocalCAS, *, source_admission_timezone: ZoneInfo
+    ) -> ScheduleMainBindings:
+        assert c is connection and store is cas and source_admission_timezone is source_timezone
+        calls.append("admission")
+        return fixture.bindings
+
+    def history(c: Connection, store: LocalCAS) -> MonitoringMainHistoryIntegrity:
+        assert c is connection and store is cas and calls == ["admission"]
+        if drift:
+            fixture.connection.transaction_key = "43:3/28"
+        return fixture.main
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(maintenance_recovery_checks, "verify_schedule_main_bindings", admission)
+        patch.setattr(maintenance_recovery_checks, "verify_monitoring_main_history", history)
+        return verify_schedule_completed_dispositions(
+            connection, cas, source_admission_timezone=source_timezone
+        )
 
 
 def test_completed_disposition_rebinds_published_main_publication() -> None:
@@ -350,6 +392,25 @@ def test_completed_disposition_rebinds_published_main_publication() -> None:
         statement.lstrip().upper().startswith("SELECT")
         for statement in fixture.connection.statements
     )
+
+
+@pytest.mark.parametrize("field", ["parent_confirmed", "child_confirmed"])
+def test_completed_disposition_rejects_unconfirmed_t02_publication(field: str) -> None:
+    with pytest.raises(ScheduleCompletedDispositionIntegrityError, match="lacks confirmed"):
+        _verify(_fixture(record=_record(**{field: False})))
+
+
+def test_completed_disposition_rejects_replaced_transaction() -> None:
+    with pytest.raises(ScheduleCompletedDispositionIntegrityError, match="transaction changed"):
+        _verify(_fixture(), drift=True)
+
+
+def test_completed_disposition_rejects_writable_transaction_before_owner_reads() -> None:
+    fixture = _fixture()
+    fixture.connection.read_only = False
+    with pytest.raises(ScheduleCompletedDispositionIntegrityError, match="live read-only snapshot"):
+        _verify(fixture)
+    assert all("workflow.runs" not in statement for statement in fixture.connection.statements)
 
 
 def test_completed_disposition_rejects_missing_publication_ref() -> None:
