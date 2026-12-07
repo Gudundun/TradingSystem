@@ -248,6 +248,44 @@ def _disposition_row(
     }
 
 
+def _receipt_row(
+    definition: ScheduleDefinition, event_id: int, payload: Mapping[str, Any]
+) -> dict[str, Any]:
+    return {
+        "event_id": event_id,
+        "schedule_id": definition.schedule_id,
+        "version": definition.version,
+        "logical_date": DAY,
+        "kind": "RECEIPT",
+        "batch_id": None,
+        "trigger_id": None,
+        "payload": dict(payload),
+        "recorded_at": definition.due_at(DAY) + timedelta(seconds=20),
+    }
+
+
+def _matched_receipt_payload(
+    *, refs: bool = True, decision: bool = True, **overrides: Any
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "status": "MATCHED",
+        "original_event_id": 3,
+        "run_id": RUN_ID,
+        "checked_at": (_definition().due_at(DAY) + timedelta(seconds=15)).isoformat(),
+    }
+    if refs:
+        payload.update(
+            monitoring_ref={"object_id": TRIGGER_ID, "version": "1"},
+            main_completion_id=COMPLETION_ID,
+        )
+    if decision:
+        payload.update(
+            decision_ref={"object_id": DECISION_ID, "version": "1"},
+        )
+    payload.update(overrides)
+    return payload
+
+
 def _completed_payload() -> dict[str, Any]:
     return {
         "status": "COMPLETED",
@@ -383,7 +421,9 @@ def test_completed_disposition_rebinds_published_main_publication() -> None:
     assert item.child_state == "PUBLISHED"
     assert result.empty is False
     assert result.coverage["scope"] == "SCHEDULE_COMPLETED_DISPOSITION_TO_MAIN_PUBLICATION"
-    assert result.coverage["receipts"] == "NOT_COVERED"
+    assert result.coverage["receipts"] == "MATCHED_PUBLICATION_REFS_WHEN_PRESENT"
+    assert result.coverage["matched_receipts_without_publication_refs"] == "LEGAL_OLD_STATE"
+    assert result.coverage["non_matched_receipts"] == "NOT_COVERED"
     assert result.coverage["waiting_dispositions"] == "NOT_COVERED"
     assert result.coverage["terminal_failure_dispositions"] == "NOT_COVERED"
     assert result.coverage["absence_dispositions"] == "NOT_COVERED"
@@ -511,3 +551,108 @@ def test_non_completed_disposition_is_explicitly_out_of_scope() -> None:
     assert result.empty is True
     assert result.coverage["disposition_status"] == "COMPLETED"
     assert result.coverage["waiting_dispositions"] == "NOT_COVERED"
+
+
+@pytest.mark.parametrize(
+    ("refs", "decision", "payload_overrides", "record_overrides", "message"),
+    [
+        pytest.param(True, True, {}, {}, None, id="exact-parent-child-chain"),
+        pytest.param(True, False, {}, {}, None, id="parent-refs-without-child"),
+        pytest.param(False, False, {}, {}, None, id="legacy-matched-without-refs"),
+        pytest.param(
+            False,
+            False,
+            {"monitoring_ref": {"object_id": TRIGGER_ID, "version": "1"}},
+            {},
+            "not paired",
+            id="unpaired-parent-refs",
+        ),
+        pytest.param(
+            False,
+            True,
+            {},
+            {},
+            "no parent publication references",
+            id="child-without-parent-refs",
+        ),
+        pytest.param(
+            True,
+            True,
+            {"run_id": "run-other"},
+            {},
+            "run differs",
+            id="wrong-main-run",
+        ),
+        pytest.param(
+            True,
+            True,
+            {"monitoring_ref": {"object_id": "trigger-other", "version": "1"}},
+            {},
+            "monitoring_ref differs",
+            id="wrong-monitoring-ref",
+        ),
+        pytest.param(
+            True,
+            True,
+            {"main_completion_id": "completion-other"},
+            {},
+            "main_completion_id differs",
+            id="wrong-main-completion",
+        ),
+        pytest.param(
+            True,
+            True,
+            {
+                "decision_ref": {
+                    "object_id": "monitoring-decision:other-trigger",
+                    "version": "1",
+                }
+            },
+            {},
+            "decision_ref differs",
+            id="wrong-child-decision",
+        ),
+        pytest.param(
+            True,
+            True,
+            {},
+            {"parent_confirmed": False},
+            "lacks confirmed Main",
+            id="unconfirmed-main",
+        ),
+        pytest.param(
+            True,
+            True,
+            {},
+            {"child_confirmed": False},
+            "lacks confirmed Decision",
+            id="unconfirmed-decision",
+        ),
+    ],
+)
+def test_matched_receipt_publication_refs_bind_exact_parent_child_chain(
+    refs: bool,
+    decision: bool,
+    payload_overrides: Mapping[str, Any],
+    record_overrides: Mapping[str, Any],
+    message: str | None,
+) -> None:
+    definition = _definition()
+    receipt = _receipt_row(
+        definition,
+        4,
+        _matched_receipt_payload(refs=refs, decision=decision, **payload_overrides),
+    )
+    fixture = _fixture(
+        status="WAITING",
+        record=_record(**record_overrides),
+        extra_events=(receipt,),
+    )
+
+    if message is None:
+        result = _verify(fixture)
+        assert result.dispositions == ()
+        assert result.coverage["receipts"] == "MATCHED_PUBLICATION_REFS_WHEN_PRESENT"
+        return
+    with pytest.raises(ScheduleCompletedDispositionIntegrityError, match=message):
+        _verify(fixture)
