@@ -131,6 +131,10 @@ class ScheduleCompletedDispositionIntegrityError(ValueError):
     """A restored Scheduler disposition does not bind its exact T02 history."""
 
 
+class ScheduleSnapshotIntegrityError(ValueError):
+    """Scheduler segments were not verified together in one read-only snapshot."""
+
+
 @dataclass(frozen=True)
 class InputFailure:
     input_id: str
@@ -771,6 +775,83 @@ class ScheduleCompletedDispositions:
                     }
                     for item in self.dispositions
                 ],
+            }
+        )
+
+
+SCHEDULE_SNAPSHOT_BUNDLE = "scheduler-snapshot@1"
+
+
+@dataclass(frozen=True)
+class ScheduleSnapshotIntegrity:
+    """Stable 0026 Scheduler evidence read from one read-only snapshot.
+
+    The bundle is computed only from the three Owner-check results obtained by
+    ``verify_schedule_snapshot``. The transaction identity is provenance, not
+    content: it proves the start/end reader but is excluded from ``sha256`` so
+    source and restored target content remain comparable across sessions.
+    """
+
+    bundle_version: str
+    revision: str
+    source_admission_timezone: str
+    transaction: LearningOwnerTransactionIdentity
+    events: ScheduleEventInventory
+    triggers: ScheduleTriggerBindings
+    completed_dispositions: ScheduleCompletedDispositions
+
+    @property
+    def events_sha256(self) -> str:
+        return _schedule_inventory_sha256(self.events)
+
+    @property
+    def triggers_sha256(self) -> str:
+        return self.triggers.sha256
+
+    @property
+    def completed_dispositions_sha256(self) -> str:
+        return self.completed_dispositions.sha256
+
+    @property
+    def coverage(self) -> dict[str, Any]:
+        return {
+            "bundle_version": self.bundle_version,
+            "scope": "SCHEDULER_DEFINITIONS_EVENTS_TRIGGERS_AND_PUBLICATIONS",
+            "snapshot": "ONE_READ_ONLY_REPEATABLE_READ_OR_SERIALIZABLE_TRANSACTION",
+            "source_admission_timezone": "EXPLICIT_CALLER_EVIDENCE",
+            "definition_and_event_inventory": "VERIFIED_BY_SEGMENT",
+            "event_identity_sequence": "READ_ONLY_NEXT_ID_CHECK",
+            "t20_trigger_originals": "VERIFIED_BY_SEGMENT_WITH_LOCAL_CAS",
+            "main_admission_and_publication": "REUSED_BY_COMPLETED_DISPOSITIONS",
+            "completed_and_terminal_failure_dispositions": "VERIFIED_BY_SEGMENT",
+            "matched_receipt_publication_refs": "VERIFIED_WHEN_PRESENT",
+            "other_receipt_statuses": "NOT_COVERED",
+            "waiting_closed_blocked_and_absence_dispositions": "NOT_COVERED",
+            "historical_transient_facts": "NOT_COVERED",
+            "authority_directory": "NOT_COVERED",
+            "complete_recovery_set": False,
+            "p3_orchestration": "NOT_RUN",
+            "runtime_activation": False,
+            "staging_manifest_or_completion_written": False,
+        }
+
+    @property
+    def sha256(self) -> str:
+        return canonical_digest(
+            {
+                "bundle_version": self.bundle_version,
+                "revision": self.revision,
+                "source_admission_timezone": self.source_admission_timezone,
+                "events_sha256": self.events_sha256,
+                "triggers_sha256": self.triggers_sha256,
+                "completed_dispositions_sha256": self.completed_dispositions_sha256,
+                "next_event_id": self.events.sequence.next_event_id,
+                "definition_count": len(self.events.definitions.records),
+                "event_count": len(self.events.events),
+                "trigger_binding_count": len(self.triggers.bindings),
+                "completed_disposition_count": len(self.completed_dispositions.dispositions),
+                "terminal_failure_count": len(self.completed_dispositions.terminal_failures),
+                "matched_receipt_count": len(self.completed_dispositions.matched_receipts),
             }
         )
 
@@ -2630,6 +2711,164 @@ def verify_schedule_completed_dispositions(
             "completed disposition transaction changed"
         )
     return completed
+
+
+def verify_schedule_snapshot(
+    connection: Connection,
+    cas: LocalCAS,
+    *,
+    source_admission_timezone: ZoneInfo,
+) -> ScheduleSnapshotIntegrity:
+    """Verify the 0026 Scheduler segments in one read-only snapshot.
+
+    The caller supplies an already-open read-only repeatable-read or
+    serializable PostgreSQL transaction, the exact LocalCAS, and the source
+    admission timezone as independently provable input. The timezone is never
+    inferred from the restored target.
+
+    The three reused segments run in a fixed order:
+
+    - ``verify_schedule_events`` reads the complete definitions, event sequence
+      and Scheduler-owned event history;
+    - ``verify_schedule_triggers`` rebinds each INTENT/CLAIM to its exact T20
+      Trigger original; and
+    - ``verify_schedule_completed_dispositions`` rebinds COMPLETED and
+      TERMINAL_FAILURE rows, reusing its internal Main admission and published
+      Main/T02 history checks instead of scanning Main again here.
+
+    The raw psycopg driver and transaction identity are captured before the
+    first segment and re-proved with the same driver after the last one. The
+    segment revisions and event references must close over one another. Only
+    then are the stable segment digests bound into ``SCHEDULE_SNAPSHOT_BUNDLE``.
+
+    Nothing is written: no staging, manifest, completion marker, tick,
+    migration or business admission. Other receipt statuses, WAITING/CLOSED/
+    BLOCKED/absence dispositions, historical transient facts, the Authority
+    directory and any RecoverySet or P3 acceptance remain unverified.
+    """
+    if type(cas) is not LocalCAS:
+        raise TypeError("Exact LocalCAS required")
+    if not isinstance(source_admission_timezone, ZoneInfo):
+        raise ScheduleSnapshotIntegrityError(
+            "Scheduler snapshot requires the explicit source admission timezone"
+        )
+    try:
+        transaction = learning_owner_transaction_identity(connection)
+        driver = connection.connection.driver_connection
+    except LearningOwnerOriginIntegrityError as exc:
+        raise ScheduleSnapshotIntegrityError(
+            "Scheduler snapshot requires a live read-only transaction"
+        ) from exc
+    try:
+        events = verify_schedule_events(connection)
+    except (ValueError, SQLAlchemyError) as exc:
+        raise ScheduleSnapshotIntegrityError(f"Scheduler event segment failed: {exc}") from exc
+    try:
+        triggers = verify_schedule_triggers(connection, cas)
+    except (ValueError, SQLAlchemyError) as exc:
+        raise ScheduleSnapshotIntegrityError(f"Scheduler trigger segment failed: {exc}") from exc
+    try:
+        completed = verify_schedule_completed_dispositions(
+            connection, cas, source_admission_timezone=source_admission_timezone
+        )
+    except (ValueError, SQLAlchemyError) as exc:
+        raise ScheduleSnapshotIntegrityError(
+            f"Scheduler disposition segment failed: {exc}"
+        ) from exc
+    try:
+        final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
+    except LearningOwnerOriginIntegrityError as exc:
+        raise ScheduleSnapshotIntegrityError("Scheduler snapshot transaction changed") from exc
+    if final_transaction != transaction:
+        raise ScheduleSnapshotIntegrityError("Scheduler snapshot transaction changed")
+    _require_schedule_snapshot_closure(events, triggers, completed)
+    return ScheduleSnapshotIntegrity(
+        bundle_version=SCHEDULE_SNAPSHOT_BUNDLE,
+        revision=events.revision,
+        source_admission_timezone=source_admission_timezone.key,
+        transaction=transaction,
+        events=events,
+        triggers=triggers,
+        completed_dispositions=completed,
+    )
+
+
+def _require_schedule_snapshot_closure(
+    events: ScheduleEventInventory,
+    triggers: ScheduleTriggerBindings,
+    completed: ScheduleCompletedDispositions,
+) -> None:
+    if not (events.revision == triggers.revision == completed.revision):
+        raise ScheduleSnapshotIntegrityError("Scheduler segments were not read at one revision")
+    event_ids = {event.event_id for event in events.events}
+    work_ids = {event.event_id for event in events.events if event.kind in {"INTENT", "CLAIM"}}
+    if {binding.event_id for binding in triggers.bindings} != work_ids:
+        raise ScheduleSnapshotIntegrityError(
+            "Scheduler trigger bindings do not cover exactly the INTENT/CLAIM events"
+        )
+    for disposition in completed.dispositions:
+        if disposition.event_id not in event_ids:
+            raise ScheduleSnapshotIntegrityError(
+                f"completed disposition {disposition.event_id} has no schedule event"
+            )
+        if disposition.work_event_id not in work_ids:
+            raise ScheduleSnapshotIntegrityError(
+                f"completed disposition {disposition.event_id} has no work entry"
+            )
+    for failure in completed.terminal_failures:
+        if failure.event_id not in event_ids:
+            raise ScheduleSnapshotIntegrityError(
+                f"terminal failure {failure.event_id} has no schedule event"
+            )
+        if failure.work_event_id not in work_ids:
+            raise ScheduleSnapshotIntegrityError(
+                f"terminal failure {failure.event_id} has no work entry"
+            )
+    for receipt in completed.matched_receipts:
+        if receipt.event_id not in event_ids or receipt.original_event_id not in event_ids:
+            raise ScheduleSnapshotIntegrityError(
+                f"matched receipt {receipt.event_id} does not close over schedule events"
+            )
+
+
+def _schedule_inventory_sha256(inventory: ScheduleEventInventory) -> str:
+    sequence = inventory.sequence
+    return canonical_digest(
+        {
+            "revision": inventory.revision,
+            "sequence": {
+                "last_value": sequence.last_value,
+                "is_called": sequence.is_called,
+                "max_event_id": sequence.max_event_id,
+                "next_event_id": sequence.next_event_id,
+            },
+            "definitions": [
+                {
+                    "schedule_id": definition.schedule_id,
+                    "version": definition.version,
+                    "content_hash": definition.content_hash,
+                    "registered_at": definition.registered_at.isoformat(),
+                }
+                for definition in inventory.definitions.records
+            ],
+            "events": [
+                {
+                    "event_id": event.event_id,
+                    "schedule_id": event.schedule_id,
+                    "version": event.version,
+                    "logical_date": (
+                        None if event.logical_date is None else event.logical_date.isoformat()
+                    ),
+                    "kind": event.kind,
+                    "batch_id": event.batch_id,
+                    "trigger_id": event.trigger_id,
+                    "recorded_at": event.recorded_at.isoformat(),
+                    "payload_hash": event.payload_hash,
+                }
+                for event in inventory.events
+            ],
+        }
+    )
 
 
 def _read_schedule_completed_dispositions(
