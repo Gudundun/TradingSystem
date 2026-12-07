@@ -729,6 +729,49 @@ def test_rejects_duplicate_global_event_or_trigger_identity(duplicate_id: bool) 
 
 
 @pytest.mark.parametrize(
+    ("kind", "policy", "normal_deadline", "valid"),
+    [
+        ("INTENT", "SKIP", True, True),
+        ("INTENT", "SKIP", False, False),
+        ("INTENT", "RECONCILE", False, False),
+        ("INTENT", "RUN_LATEST", True, False),
+        ("CLAIM", "SKIP", True, False),
+        ("CLAIM", "SKIP", False, True),
+    ],
+)
+def test_work_deadline_is_bound_to_kind_and_frozen_policy(
+    kind: str, policy: str, normal_deadline: bool, valid: bool
+) -> None:
+    definition = _definition().model_copy(update={"catch_up_policy": policy})
+    payload = _work_payload(
+        definition, DAY_1, trigger_id="trigger-1", run_id="run-1" if kind == "CLAIM" else None
+    )
+    if normal_deadline:
+        payload["admit_before"] = (
+            definition.due_at(DAY_1) + timedelta(seconds=definition.on_time_seconds)
+        ).isoformat()
+    rows = _claim_rows()[:1] + [
+        _event(
+            2,
+            definition,
+            kind,
+            day=DAY_1,
+            trigger_id="trigger-1",
+            payload=payload,
+            recorded_at=_at(1),
+        )
+    ]
+    connection = FakeConnection(
+        definitions={"s": (_definition_row(definition),)}, events={("s", 1): tuple(rows)}
+    )
+    if valid:
+        assert _verify(connection).events[-1].kind == kind
+    else:
+        with pytest.raises(ScheduleEventIntegrityError, match="admission deadline"):
+            _verify(connection)
+
+
+@pytest.mark.parametrize(
     ("status", "error"),
     [("EXPIRED", "absence despite"), ("WAITING", "changes a final disposition")],
 )

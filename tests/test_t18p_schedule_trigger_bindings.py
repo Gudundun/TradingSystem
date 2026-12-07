@@ -36,7 +36,7 @@ DAY_2 = date(2026, 11, 20)
 CUTOFF = datetime(2026, 11, 20, 7, 4, tzinfo=UTC)
 OBSERVED = datetime(2026, 11, 20, 7, 5, tzinfo=UTC)
 PUBLISHED = datetime(2026, 11, 20, 7, 6, tzinfo=UTC)
-EXPIRES = datetime(2026, 11, 20, 7, 10, tzinfo=UTC)
+EXPIRES = datetime(2026, 11, 20, 7, 40, tzinfo=UTC)
 REGISTERED_AT = datetime(2026, 11, 19, tzinfo=UTC)
 
 
@@ -161,6 +161,14 @@ class _Connection:
             return _Result(scalar_value=True)
         if "SELECT DISTINCT schedule_id COLLATE" in sql:
             return _Result(scalar_values=tuple(sorted(self.definitions)))
+        if "SELECT DISTINCT schedule_id, version" in sql:
+            return _Result(
+                rows=tuple(
+                    {"schedule_id": schedule_id, "version": version}
+                    for (schedule_id, version), rows in self.events.items()
+                    if rows
+                )
+            )
         if "FROM workflow.schedule_definitions" in sql:
             assert isinstance(params, dict)
             return _Result(rows=self.definitions.get(str(params["id"]), ()))
@@ -256,9 +264,9 @@ def _market_pair() -> tuple[dict[str, Any], dict[str, Any]]:
     return pair[0], pair[1]
 
 
-def _spec() -> MonitoringSpec:
+def _spec(expires_at: datetime) -> MonitoringSpec:
     body = rule_value()
-    body["expires_at"] = EXPIRES.isoformat()
+    body["expires_at"] = expires_at.isoformat()
     return MonitoringSpec.model_validate_json(json.dumps(body))
 
 
@@ -304,7 +312,7 @@ def _event(
     *,
     kind: str = "INTENT",
     day: date = DAY_2,
-    event_id: int = 1,
+    event_id: int = 2,
     recorded_at: datetime | None = None,
     reference: dict[str, str] | None = None,
     trigger_id: str | None = None,
@@ -328,7 +336,7 @@ def _event(
         "kind": kind,
         "trigger_id": column,
         "payload": payload,
-        "recorded_at": PUBLISHED + timedelta(minutes=1) if recorded_at is None else recorded_at,
+        "recorded_at": definition.due_at(day) if recorded_at is None else recorded_at,
     }
 
 
@@ -346,17 +354,21 @@ class _Fixture:
     def use_definition(self, definition: ScheduleDefinition) -> None:
         self.definition = definition
         self.connection.definitions = {definition.schedule_id: (_definition_row(definition),)}
-        self.connection.events = {(definition.schedule_id, definition.version): tuple(self.events)}
+        self.use_events(self.events)
 
-    def use_events(self, events: Sequence[dict[str, Any]]) -> None:
+    def use_events(self, events: Sequence[dict[str, Any]], *, with_tick: bool = True) -> None:
         self.events = [dict(event) for event in events]
+        tick: tuple[Mapping[str, Any], ...] = ()
+        if self.events and with_tick:
+            at = self.events[0]["recorded_at"]
+            tick = ({"kind": "TICK", "payload": {"tick_at": at.isoformat()}},)
         self.connection.events = {
-            (self.definition.schedule_id, self.definition.version): tuple(self.events)
+            (self.definition.schedule_id, self.definition.version): tick + tuple(self.events)
         }
 
 
-def _fixture() -> _Fixture:
-    spec = _spec()
+def _fixture(*, expires_at: datetime = EXPIRES) -> _Fixture:
+    spec = _spec(expires_at)
     previous_record, current_record = _market_pair()
     previous = {
         **previous_record,
@@ -464,7 +476,7 @@ def _fixture() -> _Fixture:
         ),
         _ExactPortfolio({("TEST:portfolio", "0"): portfolio_state}),
     )
-    return _Fixture(
+    fixture = _Fixture(
         spec=spec,
         observation_id=observation_id,
         semantic=semantic,
@@ -474,6 +486,8 @@ def _fixture() -> _Fixture:
         connection=connection,
         history=history,
     )
+    fixture.use_events(events)
+    return fixture
 
 
 def _verify(fixture: _Fixture) -> ScheduleTriggerBindings:
@@ -494,7 +508,7 @@ def test_binds_each_work_entry_to_the_exact_owner_trigger() -> None:
     assert result.revision == SCHEDULE_EVENTS_REVISION
     assert len(result.bindings) == 1
     binding = result.bindings[0]
-    assert binding.event_id == 1
+    assert binding.event_id == 2
     assert binding.kind == "INTENT"
     assert binding.schedule_id == "s"
     assert binding.version == 1
@@ -634,6 +648,32 @@ def test_rejects_a_trigger_published_after_its_frozen_due_time() -> None:
     fixture.use_definition(_definition(fixture.spec, local_due_time=time(14, 55)))
 
     with pytest.raises(ScheduleTriggerIntegrityError, match="not published inside"):
+        _verify(fixture)
+
+
+@pytest.mark.parametrize("with_tick", [False, True])
+def test_rejects_work_without_a_tick_at_or_after_due(with_tick: bool) -> None:
+    fixture = _fixture()
+    event = _event(
+        fixture.definition,
+        fixture.semantic,
+        recorded_at=fixture.definition.due_at(DAY_2) - timedelta(seconds=1),
+    )
+    fixture.use_events([event], with_tick=with_tick)
+    with pytest.raises(ScheduleTriggerIntegrityError, match="no preceding tick"):
+        _verify(fixture)
+
+
+def test_intent_cannot_use_a_trigger_already_expired_at_due() -> None:
+    fixture = _fixture(expires_at=datetime(2026, 11, 20, 7, 30, tzinfo=UTC))
+    with pytest.raises(ScheduleTriggerIntegrityError, match="no eligible Trigger window"):
+        _verify(fixture)
+
+
+def test_trigger_bindings_reject_an_event_without_a_frozen_scope() -> None:
+    fixture = _fixture()
+    fixture.connection.definitions.clear()
+    with pytest.raises(ScheduleTriggerIntegrityError, match="definition"):
         _verify(fixture)
 
 

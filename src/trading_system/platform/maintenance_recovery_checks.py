@@ -1901,9 +1901,10 @@ def verify_schedule_triggers(
     Scheduler's ``_verify_item`` actually persists are then checked against the
     frozen definition: exact Trigger reference and version, rule reference,
     calendar reference, trade date and
-    ``cutoff_at <= observed_at <= published_at <= due_at``. An already matched
-    run may legitimately be claimed after the Trigger expires, so expiry is
-    bound to the rule content and is never compared with the current clock.
+    ``cutoff_at <= observed_at <= published_at <= due_at``. The latest preceding
+    tick must have reached the due time. For an INTENT the Trigger must have
+    remained eligible beyond that due time. An already matched run may be
+    claimed after the Trigger expires.
 
     The caller must supply the exact LocalCAS and the same live read-only
     repeatable-read or serializable PostgreSQL transaction used for the schedule
@@ -1933,22 +1934,45 @@ def verify_schedule_triggers(
     revision, saved = _read_schedule_definitions(
         connection, ScheduleTriggerIntegrityError, "Schedule triggers"
     )
+    try:
+        _require_schedule_event_scopes(
+            connection,
+            {
+                (schedule_id, definition.version)
+                for schedule_id, versions in saved.items()
+                for definition, _ in versions
+            },
+        )
+    except ScheduleEventIntegrityError as exc:
+        raise ScheduleTriggerIntegrityError(str(exc)) from exc
     specs: dict[str, MonitoringSpec] = {}
     seen_triggers: set[tuple[str, str]] = set()
-    seen_days: set[tuple[str, int, date]] = set()
+    seen_days: set[tuple[str, date]] = set()
     bindings: list[VerifiedScheduleTrigger] = []
     for schedule_id in saved:
         for definition, _ in saved[schedule_id]:
+            latest_tick: datetime | None = None
             for row in ScheduleStore.events(connection, definition):
+                if row.get("kind") == "TICK":
+                    payload = row.get("payload")
+                    latest_tick = _schedule_trigger_instant(
+                        payload.get("tick_at") if isinstance(payload, Mapping) else None, "tick_at"
+                    )
+                    continue
                 if row.get("kind") not in {"INTENT", "CLAIM"}:
                     continue
                 event_id, kind, day, reference = _schedule_trigger_input(row, definition)
+                due_at = definition.due_at(day)
+                if latest_tick is None or latest_tick < due_at:
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} has no preceding tick at or after its due time"
+                    )
                 trigger_key = (reference["object_id"], reference["version"])
                 if trigger_key in seen_triggers:
                     raise ScheduleTriggerIntegrityError(
                         f"schedule event {event_id} reuses a T20 Trigger"
                     )
-                day_key = (definition.schedule_id, definition.version, day)
+                day_key = (definition.schedule_id, day)
                 if day_key in seen_days:
                     raise ScheduleTriggerIntegrityError(
                         f"schedule event {event_id} reuses a logical work date"
@@ -1991,10 +2015,14 @@ def verify_schedule_triggers(
                 observed_at = _schedule_trigger_instant(facts.get("observed_at"), "observed_at")
                 published = _schedule_trigger_instant(trigger.get("published_at"), "published_at")
                 expires = _schedule_trigger_instant(trigger.get("expires_at"), "expires_at")
-                if not cutoff <= observed_at <= published <= definition.due_at(day):
+                if not cutoff <= observed_at <= published <= due_at:
                     raise ScheduleTriggerIntegrityError(
                         f"schedule event {event_id} Trigger was not published inside "
                         "its frozen period"
+                    )
+                if kind == "INTENT" and expires <= due_at:
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} had no eligible Trigger window at its due time"
                     )
                 spec = specs.get(verified.rule_ref)
                 if spec is None:
@@ -2357,11 +2385,12 @@ def _verify_schedule_payload(
             )
         deadline = _schedule_event_instant(payload["admit_before"], "admit_before")
         due_at = definition.due_at(logical_date)
-        allowed = {
-            due_at + timedelta(seconds=definition.on_time_seconds),
-            due_at + timedelta(seconds=definition.catch_up_seconds),
+        uses_normal_window = kind == "INTENT" and definition.catch_up_policy in {
+            "SKIP",
+            "RECONCILE",
         }
-        if deadline not in allowed:
+        seconds = definition.on_time_seconds if uses_normal_window else definition.catch_up_seconds
+        if deadline != due_at + timedelta(seconds=seconds):
             raise ScheduleEventIntegrityError(
                 f"schedule event {event_id} admission deadline is outside its frozen period"
             )
