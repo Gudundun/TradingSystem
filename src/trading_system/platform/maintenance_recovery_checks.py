@@ -126,6 +126,10 @@ class ScheduleMainBindingIntegrityError(ValueError):
     """Restored schedule work entries do not bind their exact Main admission."""
 
 
+class ScheduleCompletedDispositionIntegrityError(ValueError):
+    """A restored COMPLETED disposition does not bind its exact Main publication."""
+
+
 @dataclass(frozen=True)
 class InputFailure:
     input_id: str
@@ -641,6 +645,81 @@ class ScheduleMainBindings:
                         "request_id": binding.request_id,
                     }
                     for binding in self.bindings
+                ],
+            }
+        )
+
+
+@dataclass(frozen=True)
+class VerifiedScheduleCompletedDisposition:
+    event_id: int
+    schedule_id: str
+    version: int
+    logical_date: date
+    run_id: str
+    monitoring_ref: str
+    main_completion_id: str
+    decision_ref: str
+    work_event_id: int
+    work_state: ScheduleMainState
+    main_state: MonitoringMainState
+    child_state: MonitoringChildState
+
+
+@dataclass(frozen=True)
+class ScheduleCompletedDispositions:
+    revision: str
+    dispositions: tuple[VerifiedScheduleCompletedDisposition, ...]
+
+    @property
+    def empty(self) -> bool:
+        """True only when the restored Scheduler has no COMPLETED disposition."""
+        return not self.dispositions
+
+    @property
+    def coverage(self) -> dict[str, Any]:
+        return {
+            "scope": "SCHEDULE_COMPLETED_DISPOSITION_TO_MAIN_PUBLICATION",
+            "disposition_status": "COMPLETED",
+            "disposition_shape": "SCHEDULER_ADVANCE_PUBLICATION_REFS",
+            "work_entry_to_main_admission": "REUSED_SCHEDULE_MAIN_BINDINGS",
+            "main_publication_and_child_decision": "REUSED_MONITORING_MAIN_HISTORY",
+            "exact_run": "DISPOSITION_TO_ADMITTED_AND_PUBLISHED_MAIN_RUN",
+            "monitoring_ref": "EXACT_PUBLISHED_MAIN_TRIGGER",
+            "main_completion_id": "EXACT_PUBLISHED_MAIN_COMPLETION",
+            "decision_ref": "EXACT_PUBLISHED_CHILD_DECISION",
+            "receipts": "NOT_COVERED",
+            "waiting_dispositions": "NOT_COVERED",
+            "terminal_failure_dispositions": "NOT_COVERED",
+            "closed_dispositions": "NOT_COVERED",
+            "blocked_and_conflict_dispositions": "NOT_COVERED",
+            "absence_dispositions": "NOT_COVERED",
+            "authority_directory": "NOT_COVERED",
+            "complete_recovery_set": False,
+            "runtime_activation": False,
+        }
+
+    @property
+    def sha256(self) -> str:
+        return canonical_digest(
+            {
+                "revision": self.revision,
+                "dispositions": [
+                    {
+                        "event_id": item.event_id,
+                        "schedule_id": item.schedule_id,
+                        "version": item.version,
+                        "logical_date": item.logical_date.isoformat(),
+                        "run_id": item.run_id,
+                        "monitoring_ref": item.monitoring_ref,
+                        "main_completion_id": item.main_completion_id,
+                        "decision_ref": item.decision_ref,
+                        "work_event_id": item.work_event_id,
+                        "work_state": item.work_state,
+                        "main_state": item.main_state,
+                        "child_state": item.child_state,
+                    }
+                    for item in self.dispositions
                 ],
             }
         )
@@ -2386,6 +2465,237 @@ def verify_schedule_main_bindings(
     return ScheduleMainBindings(
         revision, tuple(sorted(bindings, key=lambda binding: binding.event_id))
     )
+
+
+_COMPLETED_DISPOSITION_KEYS = frozenset(
+    {"status", "run_id", "outcome", "monitoring_ref", "main_completion_id", "decision_ref"}
+)
+
+
+def verify_schedule_completed_dispositions(
+    connection: Connection,
+    bindings: ScheduleMainBindings,
+    main_history: MonitoringMainHistoryIntegrity,
+) -> ScheduleCompletedDispositions:
+    """Rebind every restored Scheduler COMPLETED disposition to its original publication.
+
+    Only ``DISPOSITION`` rows whose payload status is ``COMPLETED`` are in
+    scope. The exact Scheduler write shape from ``Scheduler._advance`` and
+    ``_publication_refs`` is used: ``run_id``, ``outcome`` (``NO_ACTION``),
+    ``monitoring_ref``, ``main_completion_id`` and ``decision_ref``. Each field
+    is resolved against the original evidence returned by
+    ``verify_schedule_main_bindings`` and ``verify_monitoring_main_history`` for
+    the same read-only snapshot:
+
+    - ``run_id`` is the admitted Main run of the earlier work entry;
+    - ``monitoring_ref`` is that work entry's Trigger;
+    - ``main_completion_id`` is the published Main completion; and
+    - ``decision_ref`` is the published child Decision of ``ScheduledMain.status``.
+
+    A missing, duplicate or differently bound field is rejected. Other
+    disposition statuses, receipts, the Authority directory and a complete
+    RecoverySet remain explicitly unverified. This function starts no
+    transaction, replays no Scheduler step, infers no past absence from current
+    state and fabricates no original.
+    """
+    if type(bindings) is not ScheduleMainBindings:
+        raise TypeError("Exact ScheduleMainBindings required")
+    if type(main_history) is not MonitoringMainHistoryIntegrity:
+        raise TypeError("Exact MonitoringMainHistoryIntegrity required")
+    if bindings.revision != main_history.revision:
+        raise ScheduleCompletedDispositionIntegrityError(
+            "Scheduler dispositions and Main history were not read at one revision"
+        )
+    _require_complete_history_tables(
+        connection,
+        "workflow",
+        ["schedule_events"],
+        error=ScheduleCompletedDispositionIntegrityError,
+    )
+    revision, saved = _read_schedule_definitions(
+        connection,
+        ScheduleCompletedDispositionIntegrityError,
+        "Schedule completed dispositions",
+    )
+    if revision != bindings.revision:
+        raise ScheduleCompletedDispositionIntegrityError(
+            "schedule revision changed during completed disposition verification"
+        )
+    work: dict[tuple[str, int, date], VerifiedScheduleMainBinding] = {}
+    for binding in bindings.bindings:
+        key = (binding.schedule_id, binding.version, binding.logical_date)
+        if key in work:
+            raise ScheduleCompletedDispositionIntegrityError(
+                f"schedule {binding.schedule_id!r} version {binding.version} reuses a work date"
+            )
+        work[key] = binding
+    records: dict[str, VerifiedMonitoringMainRecord] = {}
+    for record in main_history.records:
+        if record.trigger_id in records:
+            raise ScheduleCompletedDispositionIntegrityError(
+                f"Main history repeats Trigger {record.trigger_id!r}"
+            )
+        records[record.trigger_id] = record
+    verified: list[VerifiedScheduleCompletedDisposition] = []
+    completed_days: set[tuple[str, int, date]] = set()
+    for schedule_id in saved:
+        for definition, registered_at in saved[schedule_id]:
+            for row in ScheduleStore.events(connection, definition):
+                try:
+                    event = _normalize_schedule_event(row, definition, registered_at)
+                except ScheduleEventIntegrityError as exc:
+                    raise ScheduleCompletedDispositionIntegrityError(str(exc)) from exc
+                except (KeyError, TypeError) as exc:
+                    raise ScheduleCompletedDispositionIntegrityError(
+                        f"schedule {schedule_id!r} version {definition.version} event is malformed"
+                    ) from exc
+                if event.kind != "DISPOSITION" or event.payload.get("status") != "COMPLETED":
+                    continue
+                day = event.logical_date
+                if day is None:
+                    raise ScheduleCompletedDispositionIntegrityError(
+                        f"schedule event {event.event_id} COMPLETED disposition has no date"
+                    )
+                key = (schedule_id, definition.version, day)
+                if key in completed_days:
+                    raise ScheduleCompletedDispositionIntegrityError(
+                        f"schedule event {event.event_id} repeats a COMPLETED disposition"
+                    )
+                completed_days.add(key)
+                verified.append(_verify_completed_disposition(event, day, work.get(key), records))
+    return ScheduleCompletedDispositions(revision, tuple(verified))
+
+
+def _verify_completed_disposition(
+    event: _ScheduleEventRow,
+    day: date,
+    binding: VerifiedScheduleMainBinding | None,
+    main_records: Mapping[str, VerifiedMonitoringMainRecord],
+) -> VerifiedScheduleCompletedDisposition:
+    payload = event.payload
+    if set(payload) != _COMPLETED_DISPOSITION_KEYS:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} COMPLETED disposition fields differ "
+            "from the Scheduler publication shape"
+        )
+    if payload["outcome"] != "NO_ACTION":
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} COMPLETED disposition is not NO_ACTION"
+        )
+    run_id = _completed_disposition_text(payload["run_id"], "run_id", event.event_id)
+    monitoring_ref = _completed_disposition_ref(
+        payload["monitoring_ref"], "monitoring_ref", event.event_id
+    )
+    completion_id = _completed_disposition_text(
+        payload["main_completion_id"], "main_completion_id", event.event_id
+    )
+    decision_ref = _completed_disposition_ref(
+        payload["decision_ref"], "decision_ref", event.event_id
+    )
+    if decision_ref["version"] != "1":
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} decision_ref has an unknown version"
+        )
+    if binding is None:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} COMPLETED disposition has no verified work entry"
+        )
+    if binding.state not in {"ADMITTED", "CLAIMED"} or binding.run_id is None:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} COMPLETED disposition binds an unsubmitted work entry"
+        )
+    if binding.event_id >= event.event_id:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} COMPLETED disposition has no earlier work entry"
+        )
+    if binding.run_id != run_id:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} run differs from the verified Main admission"
+        )
+    trigger_ref = monitoring_ref["object_id"] + "@" + monitoring_ref["version"]
+    if trigger_ref != binding.trigger_ref:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} monitoring_ref differs from the verified work Trigger"
+        )
+    record = main_records.get(monitoring_ref["object_id"])
+    if record is None:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} COMPLETED disposition has no verified "
+            "Main publication"
+        )
+    main_state = record.state
+    if main_state != "PUBLISHED":
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} does not bind a published Main request"
+        )
+    if record.parent_run_id != run_id:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} binds a different published Main run"
+        )
+    if record.parent_request_id != binding.request_id:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} binds a different published Main request"
+        )
+    if record.parent_completion_id != completion_id:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} main_completion_id differs from the "
+            "published Main completion"
+        )
+    child_state = record.child_state
+    if (
+        child_state != "PUBLISHED"
+        or record.decision_id is None
+        or record.child_publication_id is None
+    ):
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} does not bind a published child Decision"
+        )
+    if decision_ref["object_id"] != record.decision_id:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} decision_ref differs from the "
+            "published child Decision"
+        )
+    return VerifiedScheduleCompletedDisposition(
+        event_id=event.event_id,
+        schedule_id=event.schedule_id,
+        version=event.version,
+        logical_date=day,
+        run_id=run_id,
+        monitoring_ref=trigger_ref,
+        main_completion_id=completion_id,
+        decision_ref=decision_ref["object_id"] + "@" + decision_ref["version"],
+        work_event_id=binding.event_id,
+        work_state=binding.state,
+        main_state=main_state,
+        child_state=child_state,
+    )
+
+
+def _completed_disposition_text(value: object, field: str, event_id: int) -> str:
+    if not isinstance(value, str) or not value:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event_id} {field} is not a non-empty string"
+        )
+    return value
+
+
+def _completed_disposition_ref(value: object, field: str, event_id: int) -> dict[str, str]:
+    if not isinstance(value, Mapping) or set(value) != {"object_id", "version"}:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event_id} {field} is not an exact reference"
+        )
+    object_id = value["object_id"]
+    version = value["version"]
+    if (
+        not isinstance(object_id, str)
+        or not object_id
+        or not isinstance(version, str)
+        or not version
+    ):
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event_id} {field} is not an exact reference"
+        )
+    return {"object_id": object_id, "version": version}
 
 
 def _misrouted_schedule_main_triggers(connection: Connection) -> set[str]:
