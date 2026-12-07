@@ -36,6 +36,7 @@ from trading_system.learning.infrastructure import (
 from trading_system.learning.publication.infrastructure import LearningHistoryReader
 from trading_system.learning.workflow_contracts import DEFINITION as LEARNING_DEFINITION
 from trading_system.learning.workflow_contracts import OPERATION as LEARNING_OPERATION
+from trading_system.monitoring.contracts import MonitoringSpec
 from trading_system.monitoring.infrastructure import MonitoringHistoryReader
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.recovery_contracts import canonical_digest
@@ -114,6 +115,10 @@ class ScheduleDefinitionIntegrityError(ValueError):
 
 class ScheduleEventIntegrityError(ValueError):
     """Restored schedule events do not close over their frozen definitions."""
+
+
+class ScheduleTriggerIntegrityError(ValueError):
+    """Restored schedule work entries do not bind their exact T20 Trigger."""
 
 
 @dataclass(frozen=True)
@@ -490,6 +495,78 @@ class ScheduleEventInventory:
     def empty(self) -> bool:
         """True only when the restored event table genuinely has no rows."""
         return not self.events
+
+
+@dataclass(frozen=True)
+class VerifiedScheduleTrigger:
+    event_id: int
+    kind: str
+    schedule_id: str
+    version: int
+    logical_date: date
+    trigger_ref: str
+    rule_ref: str
+    calendar_ref: str
+    observation_id: str
+    published_at: datetime
+    expires_at: datetime
+    content_sha256: str
+
+
+@dataclass(frozen=True)
+class ScheduleTriggerBindings:
+    revision: str
+    bindings: tuple[VerifiedScheduleTrigger, ...]
+
+    @property
+    def empty(self) -> bool:
+        """True only when the restored schedules claim no T20 Trigger."""
+        return not self.bindings
+
+    @property
+    def coverage(self) -> dict[str, Any]:
+        return {
+            "scope": "SCHEDULE_WORK_ENTRY_TO_T20_TRIGGER",
+            "work_entry_events": ["INTENT", "CLAIM"],
+            "trigger_owner": "monitoring.triggers/observations/rules",
+            "trigger_originals": "EXACT_OWNER_READ_WITH_LOCAL_CAS",
+            "rule_calendar_and_trade_date": "EXACT_FROZEN_DEFINITION",
+            "rule_portfolio_instrument_and_mode": "EXACT_REGISTERED_RULE_CONTENT",
+            "trigger_owner_envelope": "EXACT_MONITORING_TRIGGER_CONTRACT",
+            "schedule_event_inventory": "VERIFY_SEPARATELY",
+            "t02_calendar_content": "NOT_COVERED",
+            "instrument_market_originals": "NOT_COVERED",
+            "portfolio_state_originals": "NOT_COVERED",
+            "main_run_claim_and_intake": "NOT_COVERED",
+            "authority_directory": "NOT_COVERED",
+            "complete_recovery_set": False,
+            "runtime_activation": False,
+        }
+
+    @property
+    def sha256(self) -> str:
+        return canonical_digest(
+            {
+                "revision": self.revision,
+                "bindings": [
+                    {
+                        "event_id": binding.event_id,
+                        "kind": binding.kind,
+                        "schedule_id": binding.schedule_id,
+                        "version": binding.version,
+                        "logical_date": binding.logical_date.isoformat(),
+                        "trigger_ref": binding.trigger_ref,
+                        "rule_ref": binding.rule_ref,
+                        "calendar_ref": binding.calendar_ref,
+                        "observation_id": binding.observation_id,
+                        "published_at": binding.published_at.isoformat(),
+                        "expires_at": binding.expires_at.isoformat(),
+                        "content_sha256": binding.content_sha256,
+                    }
+                    for binding in self.bindings
+                ],
+            }
+        )
 
 
 def verify_learning_inputs(connection: Connection, cas: LocalCAS) -> LearningInputIntegrity:
@@ -1807,6 +1884,254 @@ def verify_schedule_events(connection: Connection) -> ScheduleEventInventory:
             for row in sorted(rows, key=lambda item: item.event_id)
         ),
     )
+
+
+def verify_schedule_triggers(
+    connection: Connection,
+    cas: LocalCAS,
+) -> ScheduleTriggerBindings:
+    """Rebind every restored Scheduler work entry to its exact T20 Trigger.
+
+    Only ``INTENT`` and ``CLAIM`` rows are in scope. Each persisted
+    ``command.trigger_ref`` is read from the schedule event itself, never
+    inferred from the local ``trigger_id`` column, and resolved through the real
+    Monitoring Owner history reader. That read reconstructs the observation and
+    its registered rule, proves the semantic Trigger identity and publication
+    envelope, and returns the calendar reference and trade date. The bindings
+    Scheduler's ``_verify_item`` actually persists are then checked against the
+    frozen definition: exact Trigger reference and version, rule reference,
+    calendar reference, trade date and
+    ``cutoff_at <= observed_at <= published_at <= due_at``. An already matched
+    run may legitimately be claimed after the Trigger expires, so expiry is
+    bound to the rule content and is never compared with the current clock.
+
+    The caller must supply the exact LocalCAS and the same live read-only
+    repeatable-read or serializable PostgreSQL transaction used for the schedule
+    event check. This function starts no transaction and performs no write, tick
+    or business admission. It does not repeat the separate event/sequence
+    inventory. T02 calendar content, PortfolioState origins, Main/T02 run claims,
+    the Authority directory and any complete RecoverySet remain unverified.
+    """
+    if type(cas) is not LocalCAS:
+        raise TypeError("Exact LocalCAS required")
+    try:
+        transaction = learning_owner_transaction_identity(connection)
+        driver = connection.connection.driver_connection
+    except LearningOwnerOriginIntegrityError as exc:
+        raise ScheduleTriggerIntegrityError("Schedule trigger transaction is unavailable") from exc
+    history = _monitoring_history_reader(cas)
+    _require_complete_history_tables(
+        connection,
+        "workflow",
+        ["schedule_definitions", "schedule_events"],
+        error=ScheduleTriggerIntegrityError,
+    )
+    try:
+        _require_monitoring_tables(connection)
+    except MonitoringHistoryIntegrityError as exc:
+        raise ScheduleTriggerIntegrityError(str(exc)) from exc
+    revision, saved = _read_schedule_definitions(
+        connection, ScheduleTriggerIntegrityError, "Schedule triggers"
+    )
+    specs: dict[str, MonitoringSpec] = {}
+    seen_triggers: set[tuple[str, str]] = set()
+    seen_days: set[tuple[str, int, date]] = set()
+    bindings: list[VerifiedScheduleTrigger] = []
+    for schedule_id in saved:
+        for definition, _ in saved[schedule_id]:
+            for row in ScheduleStore.events(connection, definition):
+                if row.get("kind") not in {"INTENT", "CLAIM"}:
+                    continue
+                event_id, kind, day, reference = _schedule_trigger_input(row, definition)
+                trigger_key = (reference["object_id"], reference["version"])
+                if trigger_key in seen_triggers:
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} reuses a T20 Trigger"
+                    )
+                day_key = (definition.schedule_id, definition.version, day)
+                if day_key in seen_days:
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} reuses a logical work date"
+                    )
+                try:
+                    facts = history.read_schedule_evidence(connection, reference)
+                except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} has no exact T20 Trigger"
+                    ) from exc
+                trigger = facts.get("trigger")
+                if not isinstance(trigger, Mapping):
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} Trigger evidence has no publication"
+                    )
+                try:
+                    verified = _verified_monitoring_trigger(trigger)
+                except (TypeError, ValueError) as exc:
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} Trigger envelope is not the Owner contract"
+                    ) from exc
+                if verified.trigger_ref != (reference["object_id"] + "@" + reference["version"]):
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} Trigger reference differs from its publication"
+                    )
+                if trigger.get("rule_ref") != definition.rule_ref.model_dump():
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} Trigger rule differs from its definition"
+                    )
+                calendar = facts.get("calendar_ref")
+                if calendar != definition.calendar_ref.model_dump():
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} Trigger calendar differs from its definition"
+                    )
+                if facts.get("trade_date") != day.isoformat():
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} Trigger trade date differs from its period"
+                    )
+                cutoff = _schedule_trigger_instant(facts.get("cutoff_at"), "cutoff_at")
+                observed_at = _schedule_trigger_instant(facts.get("observed_at"), "observed_at")
+                published = _schedule_trigger_instant(trigger.get("published_at"), "published_at")
+                expires = _schedule_trigger_instant(trigger.get("expires_at"), "expires_at")
+                if not cutoff <= observed_at <= published <= definition.due_at(day):
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} Trigger was not published inside "
+                        "its frozen period"
+                    )
+                spec = specs.get(verified.rule_ref)
+                if spec is None:
+                    try:
+                        registered = history.read_rule(
+                            connection, cast(dict[str, str], trigger["rule_ref"])
+                        )
+                        spec = MonitoringSpec.model_validate_json(encoded(registered))
+                    except (
+                        IntegrityError,
+                        KeyError,
+                        TypeError,
+                        ValueError,
+                        SQLAlchemyError,
+                    ) as exc:
+                        raise ScheduleTriggerIntegrityError(
+                            f"schedule event {event_id} Trigger rule content is unavailable"
+                        ) from exc
+                    specs[verified.rule_ref] = spec
+                if (
+                    spec.portfolio_id,
+                    spec.instrument,
+                    spec.environment,
+                    spec.portfolio_mode,
+                ) != (
+                    definition.portfolio_id,
+                    definition.instrument,
+                    definition.environment,
+                    definition.portfolio_mode,
+                ):
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} Trigger rule portfolio or instrument "
+                        "differs from its definition"
+                    )
+                seen_triggers.add(trigger_key)
+                seen_days.add(day_key)
+                bindings.append(
+                    VerifiedScheduleTrigger(
+                        event_id=event_id,
+                        kind=kind,
+                        schedule_id=definition.schedule_id,
+                        version=definition.version,
+                        logical_date=day,
+                        trigger_ref=verified.trigger_ref,
+                        rule_ref=verified.rule_ref,
+                        calendar_ref=_exact_monitoring_ref(calendar, "calendar"),
+                        observation_id=verified.observation_id,
+                        published_at=published,
+                        expires_at=expires,
+                        content_sha256=verified.content_sha256,
+                    )
+                )
+    try:
+        final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
+    except LearningOwnerOriginIntegrityError as exc:
+        raise ScheduleTriggerIntegrityError("Schedule trigger transaction changed") from exc
+    if final_transaction != transaction:
+        raise ScheduleTriggerIntegrityError("Schedule trigger transaction changed")
+    return ScheduleTriggerBindings(
+        revision, tuple(sorted(bindings, key=lambda binding: binding.event_id))
+    )
+
+
+def _schedule_trigger_input(
+    row: Mapping[str, Any], definition: ScheduleDefinition
+) -> tuple[int, str, date, dict[str, str]]:
+    event_id = _schedule_trigger_positive_int(row.get("event_id"), "event_id")
+    if (row.get("schedule_id"), row.get("version")) != (
+        definition.schedule_id,
+        definition.version,
+    ):
+        raise ScheduleTriggerIntegrityError(
+            f"schedule event {event_id} belongs to a different frozen definition"
+        )
+    kind = _schedule_trigger_text(row.get("kind"), "kind")
+    if kind not in {"INTENT", "CLAIM"}:
+        raise ScheduleTriggerIntegrityError(f"schedule event {event_id} is not a work entry")
+    day = row.get("logical_date")
+    if not isinstance(day, date) or isinstance(day, datetime):
+        raise ScheduleTriggerIntegrityError(f"schedule event {event_id} has no exact logical date")
+    if not definition.first_date <= day <= definition.last_date:
+        raise ScheduleTriggerIntegrityError(
+            f"schedule event {event_id} date {day.isoformat()} is outside its frozen definition"
+        )
+    trigger_id = _schedule_trigger_text(row.get("trigger_id"), "trigger identity")
+    payload = row.get("payload")
+    if not isinstance(payload, Mapping):
+        raise ScheduleTriggerIntegrityError(f"schedule event {event_id} payload is not an object")
+    command = payload.get("command")
+    if not isinstance(command, Mapping):
+        raise ScheduleTriggerIntegrityError(f"schedule event {event_id} has no frozen command")
+    reference = command.get("trigger_ref")
+    if not isinstance(reference, Mapping) or set(reference) != {"object_id", "version"}:
+        raise ScheduleTriggerIntegrityError(
+            f"schedule event {event_id} has no exact Trigger reference"
+        )
+    object_id = reference.get("object_id")
+    version = reference.get("version")
+    if not isinstance(object_id, str) or not object_id:
+        raise ScheduleTriggerIntegrityError(
+            f"schedule event {event_id} Trigger reference has no object ID"
+        )
+    if not isinstance(version, str) or not version:
+        raise ScheduleTriggerIntegrityError(
+            f"schedule event {event_id} Trigger reference has no exact version"
+        )
+    if object_id != trigger_id:
+        raise ScheduleTriggerIntegrityError(
+            f"schedule event {event_id} Trigger column differs from its frozen command"
+        )
+    return event_id, kind, day, {"object_id": object_id, "version": version}
+
+
+def _schedule_trigger_positive_int(value: object, field: str) -> int:
+    if type(value) is not int or value <= 0:
+        raise ScheduleTriggerIntegrityError(f"schedule trigger {field} is not a positive integer")
+    return value
+
+
+def _schedule_trigger_text(value: object, field: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ScheduleTriggerIntegrityError(f"schedule trigger {field} is not a non-empty string")
+    return value
+
+
+def _schedule_trigger_instant(value: object, field: str) -> datetime:
+    if not isinstance(value, str):
+        raise ScheduleTriggerIntegrityError(f"schedule trigger {field} is not an ISO timestamp")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ScheduleTriggerIntegrityError(
+            f"schedule trigger {field} is not an ISO timestamp"
+        ) from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ScheduleTriggerIntegrityError(f"schedule trigger {field} is not a zoned timestamp")
+    return parsed.astimezone(UTC)
 
 
 def _read_schedule_definitions(
