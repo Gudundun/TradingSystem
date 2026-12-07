@@ -1,5 +1,6 @@
 """Offline same-snapshot Scheduler bundle checks for the 0026 restore."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from pathlib import Path
 from types import SimpleNamespace
@@ -17,13 +18,17 @@ from trading_system.platform.maintenance_recovery_checks import (
     SCHEDULE_SNAPSHOT_BUNDLE,
     FrozenScheduleDefinitions,
     FrozenScheduleEvent,
+    MonitoringMainHistoryIntegrity,
     ScheduleCompletedDispositions,
     ScheduleEventInventory,
     ScheduleEventSequence,
+    ScheduleMainBindings,
     ScheduleSnapshotIntegrity,
     ScheduleSnapshotIntegrityError,
     ScheduleTriggerBindings,
     ScheduleTriggerIntegrityError,
+    VerifiedScheduleMainBinding,
+    VerifiedScheduleTrigger,
     verify_schedule_snapshot,
 )
 
@@ -95,7 +100,12 @@ def _triggers(revision: str = SCHEDULE_EVENTS_REVISION) -> ScheduleTriggerBindin
 def _completed(
     revision: str = SCHEDULE_EVENTS_REVISION,
 ) -> ScheduleCompletedDispositions:
-    return ScheduleCompletedDispositions(revision, (), (), ())
+    return ScheduleCompletedDispositions(
+        revision,
+        (),
+        ScheduleMainBindings(revision, ()),
+        MonitoringMainHistoryIntegrity(revision, ()).sha256,
+    )
 
 
 def _call(connection: _FakeConnection, cas: LocalCAS) -> ScheduleSnapshotIntegrity:
@@ -271,6 +281,84 @@ def test_snapshot_rejects_missing_work_entry_binding(
     )
 
     with pytest.raises(ScheduleSnapshotIntegrityError, match="do not cover exactly"):
+        _call(connection, cas)
+
+
+def test_snapshot_binds_main_state_and_checks_cross_segment_identity(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    connection = _FakeConnection()
+    cas = LocalCAS(tmp_path / "cas")
+    event = _work_event()
+    trigger = VerifiedScheduleTrigger(
+        event.event_id,
+        "INTENT",
+        "s",
+        1,
+        DAY,
+        "trigger-1@1",
+        "rule@1",
+        "calendar@1",
+        "obs-1",
+        REGISTERED_AT,
+        REGISTERED_AT,
+        "a" * 64,
+    )
+    pending = VerifiedScheduleMainBinding(
+        event.event_id,
+        "INTENT",
+        "s",
+        1,
+        DAY,
+        "trigger-1@1",
+        "monitoring:trigger-1:MAIN",
+        "UNSUBMITTED",
+        None,
+        None,
+    )
+    completed = replace(
+        _completed(), main_bindings=ScheduleMainBindings(SCHEDULE_EVENTS_REVISION, (pending,))
+    )
+    events = _events(event)
+    triggers = ScheduleTriggerBindings(SCHEDULE_EVENTS_REVISION, (trigger,))
+    monkeypatch.setattr(maintenance_recovery_checks, "verify_schedule_events", lambda c: events)
+    monkeypatch.setattr(
+        maintenance_recovery_checks, "verify_schedule_triggers", lambda c, s: triggers
+    )
+    monkeypatch.setattr(
+        maintenance_recovery_checks,
+        "verify_schedule_completed_dispositions",
+        lambda c, s, *, source_admission_timezone: completed,
+    )
+
+    unsubmitted = _call(connection, cas)
+    admitted = replace(pending, state="ADMITTED", run_id="run-1", request_id="request-1")
+    completed = replace(
+        completed, main_bindings=ScheduleMainBindings(SCHEDULE_EVENTS_REVISION, (admitted,))
+    )
+    admitted_snapshot = _call(connection, cas)
+    assert admitted_snapshot.sha256 != unsubmitted.sha256
+    completed = replace(completed, main_history_sha256="b" * 64)
+    published_snapshot = _call(connection, cas)
+    assert published_snapshot.sha256 != admitted_snapshot.sha256
+
+    triggers = replace(triggers, bindings=(replace(trigger, schedule_id="other"),))
+    with pytest.raises(
+        ScheduleSnapshotIntegrityError, match="trigger bindings do not cover exactly"
+    ):
+        _call(connection, cas)
+    triggers = replace(triggers, bindings=(trigger,))
+
+    events = _events(
+        event, replace(event, event_id=3, kind="DISPOSITION", disposition_status="COMPLETED")
+    )
+    with pytest.raises(ScheduleSnapshotIntegrityError, match="COMPLETED evidence"):
+        _call(connection, cas)
+
+    events = _events(
+        event, replace(event, event_id=4, kind="RECEIPT", matched_publication_origin=2)
+    )
+    with pytest.raises(ScheduleSnapshotIntegrityError, match="receipt evidence"):
         _call(connection, cas)
 
 

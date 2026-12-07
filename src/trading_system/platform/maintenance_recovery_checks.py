@@ -500,6 +500,8 @@ class FrozenScheduleEvent:
     trigger_id: str | None
     recorded_at: datetime
     payload_hash: str
+    disposition_status: str | None = None
+    matched_publication_origin: int | None = None
 
 
 @dataclass(frozen=True)
@@ -703,6 +705,8 @@ class VerifiedScheduleMatchedReceipt:
 class ScheduleCompletedDispositions:
     revision: str
     dispositions: tuple[VerifiedScheduleCompletedDisposition, ...]
+    main_bindings: ScheduleMainBindings
+    main_history_sha256: str
     matched_receipts: tuple[VerifiedScheduleMatchedReceipt, ...] = ()
     terminal_failures: tuple[VerifiedScheduleTerminalFailureDisposition, ...] = ()
 
@@ -743,6 +747,8 @@ class ScheduleCompletedDispositions:
             {
                 "revision": self.revision,
                 "matched_receipts": [asdict(receipt) for receipt in self.matched_receipts],
+                "main_bindings_sha256": self.main_bindings.sha256,
+                "main_history_sha256": self.main_history_sha256,
                 "terminal_failures": [
                     {
                         "event_id": item.event_id,
@@ -2192,6 +2198,14 @@ def verify_schedule_events(connection: Connection) -> ScheduleEventInventory:
                 trigger_id=row.trigger_id,
                 recorded_at=row.recorded_at,
                 payload_hash=canonical_digest(row.payload),
+                disposition_status=row.payload["status"] if row.kind == "DISPOSITION" else None,
+                matched_publication_origin=(
+                    row.payload["original_event_id"]
+                    if row.kind == "RECEIPT"
+                    and row.payload["status"] == "MATCHED"
+                    and any(key in row.payload for key in _MATCHED_RECEIPT_PUBLICATION_KEYS)
+                    else None
+                ),
             )
             for row in sorted(rows, key=lambda item: item.event_id)
         ),
@@ -2725,6 +2739,9 @@ def verify_schedule_snapshot(
     serializable PostgreSQL transaction, the exact LocalCAS, and the source
     admission timezone as independently provable input. The timezone is never
     inferred from the restored target.
+    The caller drains Scheduler activity and holds the established maintenance
+    locks for the duration. PostgreSQL sequence state and LocalCAS bytes are
+    outside the row snapshot.
 
     The three reused segments run in a fixed order:
 
@@ -2798,36 +2815,105 @@ def _require_schedule_snapshot_closure(
     triggers: ScheduleTriggerBindings,
     completed: ScheduleCompletedDispositions,
 ) -> None:
-    if not (events.revision == triggers.revision == completed.revision):
+    if not (
+        events.revision
+        == triggers.revision
+        == completed.revision
+        == completed.main_bindings.revision
+        == SCHEDULE_EVENTS_REVISION
+    ):
         raise ScheduleSnapshotIntegrityError("Scheduler segments were not read at one revision")
-    event_ids = {event.event_id for event in events.events}
-    work_ids = {event.event_id for event in events.events if event.kind in {"INTENT", "CLAIM"}}
-    if {binding.event_id for binding in triggers.bindings} != work_ids:
-        raise ScheduleSnapshotIntegrityError(
-            "Scheduler trigger bindings do not cover exactly the INTENT/CLAIM events"
+    by_id = {event.event_id: event for event in events.events}
+    if len(by_id) != len(events.events):
+        raise ScheduleSnapshotIntegrityError("Scheduler inventory repeats an event ID")
+    work = {
+        (
+            event.event_id,
+            event.schedule_id,
+            event.version,
+            event.logical_date,
+            event.kind,
+            event.trigger_id + "@1",
         )
-    for disposition in completed.dispositions:
-        if disposition.event_id not in event_ids:
-            raise ScheduleSnapshotIntegrityError(
-                f"completed disposition {disposition.event_id} has no schedule event"
+        for event in events.events
+        if event.kind in {"INTENT", "CLAIM"} and event.trigger_id is not None
+    }
+    for segment, bindings in (
+        ("trigger", triggers.bindings),
+        ("Main admission", completed.main_bindings.bindings),
+    ):
+        identities = {
+            (
+                binding.event_id,
+                binding.schedule_id,
+                binding.version,
+                binding.logical_date,
+                binding.kind,
+                binding.trigger_ref,
             )
-        if disposition.work_event_id not in work_ids:
+            for binding in bindings
+        }
+        if identities != work or len(bindings) != len(work):
             raise ScheduleSnapshotIntegrityError(
-                f"completed disposition {disposition.event_id} has no work entry"
+                f"Scheduler {segment} bindings do not cover exactly the INTENT/CLAIM events"
             )
-    for failure in completed.terminal_failures:
-        if failure.event_id not in event_ids:
-            raise ScheduleSnapshotIntegrityError(
-                f"terminal failure {failure.event_id} has no schedule event"
+    work_by_id = {
+        event.event_id: (event.schedule_id, event.version, event.logical_date)
+        for event in events.events
+        if event.kind in {"INTENT", "CLAIM"}
+    }
+    for status, dispositions in (
+        ("COMPLETED", completed.dispositions),
+        ("TERMINAL_FAILURE", completed.terminal_failures),
+    ):
+        expected = {
+            (event.event_id, event.schedule_id, event.version, event.logical_date)
+            for event in events.events
+            if event.kind == "DISPOSITION" and event.disposition_status == status
+        }
+        observed = {
+            (item.event_id, item.schedule_id, item.version, item.logical_date)
+            for item in dispositions
+        }
+        if (
+            observed != expected
+            or len(dispositions) != len(expected)
+            or any(
+                item.work_event_id >= item.event_id
+                or work_by_id.get(item.work_event_id)
+                != (item.schedule_id, item.version, item.logical_date)
+                for item in dispositions
             )
-        if failure.work_event_id not in work_ids:
+        ):
             raise ScheduleSnapshotIntegrityError(
-                f"terminal failure {failure.event_id} has no work entry"
+                f"Scheduler {status} evidence does not cover exactly its disposition events"
             )
-    for receipt in completed.matched_receipts:
-        if receipt.event_id not in event_ids or receipt.original_event_id not in event_ids:
+    expected_receipts = {
+        (event.event_id, event.matched_publication_origin)
+        for event in events.events
+        if event.kind == "RECEIPT" and event.matched_publication_origin is not None
+    }
+    observed_receipts = {
+        (receipt.event_id, receipt.original_event_id) for receipt in completed.matched_receipts
+    }
+    if observed_receipts != expected_receipts or len(completed.matched_receipts) != len(
+        expected_receipts
+    ):
+        raise ScheduleSnapshotIntegrityError(
+            "Scheduler matched receipt evidence does not cover exactly its publication receipts"
+        )
+    for receipt_id, origin_id in observed_receipts:
+        origin = by_id.get(origin_id)
+        receipt_event = by_id[receipt_id]
+        if (
+            origin is None
+            or origin_id >= receipt_id
+            or origin.kind not in {"INTENT", "CLAIM", "DISPOSITION"}
+            or (origin.schedule_id, origin.version, origin.logical_date)
+            != (receipt_event.schedule_id, receipt_event.version, receipt_event.logical_date)
+        ):
             raise ScheduleSnapshotIntegrityError(
-                f"matched receipt {receipt.event_id} does not close over schedule events"
+                f"matched receipt {receipt_id} does not close over its original event"
             )
 
 
@@ -2977,7 +3063,9 @@ def _read_schedule_completed_dispositions(
     return ScheduleCompletedDispositions(
         revision,
         tuple(verified),
-        tuple(receipts),
+        main_bindings=bindings,
+        main_history_sha256=main_history.sha256,
+        matched_receipts=tuple(receipts),
         terminal_failures=tuple(terminal_failures),
     )
 
