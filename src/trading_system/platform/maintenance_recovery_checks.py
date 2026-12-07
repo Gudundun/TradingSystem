@@ -13,7 +13,7 @@ import json
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal, cast
 
 from psycopg.pq import TransactionStatus
@@ -56,6 +56,7 @@ from trading_system.workflow.monitoring.infrastructure import (
 from trading_system.workflow.monitoring.infrastructure import (
     intake as main_intake,
 )
+from trading_system.workflow.scheduler import ScheduleDefinition
 from trading_system.workflow.scheduling.infrastructure import ScheduleStore
 
 LEARNING_REVISION = "0025_learning_review"
@@ -109,6 +110,10 @@ class ScheduleEventSequenceError(ValueError):
 
 class ScheduleDefinitionIntegrityError(ValueError):
     """The restored schedule definitions are not a complete, readable frozen set."""
+
+
+class ScheduleEventIntegrityError(ValueError):
+    """Restored schedule events do not close over their frozen definitions."""
 
 
 @dataclass(frozen=True)
@@ -459,6 +464,32 @@ class FrozenScheduleDefinitions:
     def empty(self) -> bool:
         """True only when the restored definition table genuinely has no rows."""
         return not self.records
+
+
+@dataclass(frozen=True)
+class FrozenScheduleEvent:
+    event_id: int
+    schedule_id: str
+    version: int
+    logical_date: date | None
+    kind: str
+    batch_id: int | None
+    trigger_id: str | None
+    recorded_at: datetime
+    payload_hash: str
+
+
+@dataclass(frozen=True)
+class ScheduleEventInventory:
+    revision: str
+    sequence: ScheduleEventSequence
+    definitions: FrozenScheduleDefinitions
+    events: tuple[FrozenScheduleEvent, ...]
+
+    @property
+    def empty(self) -> bool:
+        """True only when the restored event table genuinely has no rows."""
+        return not self.events
 
 
 def verify_learning_inputs(connection: Connection, cas: LocalCAS) -> LearningInputIntegrity:
@@ -1650,16 +1681,119 @@ def verify_schedule_definitions(connection: Connection) -> FrozenScheduleDefinit
     state, and does not establish P3 acceptance. An empty definition table is
     reported explicitly instead of being treated as verified.
     """
-    _require_read_only_snapshot(
+    revision, saved = _read_schedule_definitions(
         connection, ScheduleDefinitionIntegrityError, "Schedule definitions"
     )
+    records: list[FrozenScheduleDefinition] = []
+    for versions in saved.values():
+        for definition, registered_at in versions:
+            records.append(
+                FrozenScheduleDefinition(
+                    schedule_id=definition.schedule_id,
+                    version=definition.version,
+                    content_hash=definition.content_hash(),
+                    registered_at=registered_at,
+                )
+            )
+    return FrozenScheduleDefinitions(revision, tuple(records))
+
+
+def verify_schedule_events(connection: Connection) -> ScheduleEventInventory:
+    """Rebind every restored schedule event to its frozen definition and batch.
+
+    The caller must hold the same consistent read-only snapshot used by the
+    sequence and definition checks. Events are read through the Scheduler
+    Owner by schedule ID and version, never replayed and never ticked. Legal
+    interruptions remain legal: an open batch, an INTENT without a CLAIM and a
+    WAITING disposition are reported, not repaired. This proves only the
+    Scheduler-owned tables; referenced T20/T02 originals and the remaining
+    Authority require their own checks.
+    """
+    try:
+        sequence = verify_schedule_event_sequence(connection)
+    except ScheduleEventSequenceError as exc:
+        raise ScheduleEventIntegrityError(
+            f"schedule event sequence is not restorable: {exc}"
+        ) from exc
+    revision, saved = _read_schedule_definitions(
+        connection, ScheduleEventIntegrityError, "Schedule events"
+    )
+    if revision != sequence.revision:
+        raise ScheduleEventIntegrityError("schedule event revision changed during verification")
+    defined = {
+        (schedule_id, definition.version)
+        for schedule_id, versions in saved.items()
+        for definition, _ in versions
+    }
+    _require_schedule_event_scopes(connection, defined)
+    definitions = FrozenScheduleDefinitions(
+        revision,
+        tuple(
+            FrozenScheduleDefinition(
+                schedule_id=definition.schedule_id,
+                version=definition.version,
+                content_hash=definition.content_hash(),
+                registered_at=registered_at,
+            )
+            for versions in saved.values()
+            for definition, registered_at in versions
+        ),
+    )
+    rows: list[_ScheduleEventRow] = []
+    for schedule_id in saved:
+        schedule_rows: list[_ScheduleEventRow] = []
+        for definition, registered_at in saved[schedule_id]:
+            try:
+                persisted = ScheduleStore.events(connection, definition)
+                version_rows = [
+                    _normalize_schedule_event(row, definition, registered_at) for row in persisted
+                ]
+            except (KeyError, TypeError) as exc:
+                raise ScheduleEventIntegrityError(
+                    f"schedule {schedule_id!r} version {definition.version} events are malformed"
+                ) from exc
+            _verify_schedule_version_events(version_rows)
+            schedule_rows.extend(version_rows)
+        _verify_schedule_scope_identity(schedule_rows)
+        _verify_schedule_receipts(schedule_rows)
+        _verify_schedule_dispositions(schedule_rows)
+        rows.extend(schedule_rows)
+    _require_schedule_event_count(connection, len(rows))
+    return ScheduleEventInventory(
+        revision,
+        sequence,
+        definitions,
+        tuple(
+            FrozenScheduleEvent(
+                event_id=row.event_id,
+                schedule_id=row.schedule_id,
+                version=row.version,
+                logical_date=row.logical_date,
+                kind=row.kind,
+                batch_id=row.batch_id,
+                trigger_id=row.trigger_id,
+                recorded_at=row.recorded_at,
+                payload_hash=canonical_digest(row.payload),
+            )
+            for row in sorted(rows, key=lambda item: item.event_id)
+        ),
+    )
+
+
+def _read_schedule_definitions(
+    connection: Connection,
+    error: type[ValueError],
+    subject: str,
+) -> tuple[str, dict[str, tuple[tuple[ScheduleDefinition, datetime], ...]]]:
+    """Read and validate every frozen schedule version through the Owner."""
+    _require_read_only_snapshot(connection, error, subject)
     revision = _require_supported_revision(
         connection,
         frozenset({SCHEDULE_EVENTS_REVISION}),
-        ScheduleDefinitionIntegrityError,
-        "Schedule definitions",
+        error,
+        subject,
     )
-    _require_schedule_definitions_table(connection)
+    _require_schedule_definitions_table(connection, error)
     schedule_ids = tuple(
         connection.execute(
             text(
@@ -1670,43 +1804,593 @@ def verify_schedule_definitions(connection: Connection) -> FrozenScheduleDefinit
         ).scalars()
     )
     seen: set[str] = set()
-    records: list[FrozenScheduleDefinition] = []
+    saved: dict[str, tuple[tuple[ScheduleDefinition, datetime], ...]] = {}
     for schedule_id in schedule_ids:
         if not isinstance(schedule_id, str) or not schedule_id:
-            raise ScheduleDefinitionIntegrityError("schedule_id is not a non-empty string")
+            raise error("schedule_id is not a non-empty string")
         if schedule_id in seen:
-            raise ScheduleDefinitionIntegrityError(f"schedule {schedule_id!r} is enumerated twice")
+            raise error(f"schedule {schedule_id!r} is enumerated twice")
         seen.add(schedule_id)
         try:
-            saved = ScheduleStore.definitions(connection, schedule_id)
+            saved_versions = ScheduleStore.definitions(connection, schedule_id)
         except (TypeError, ValueError) as exc:
-            raise ScheduleDefinitionIntegrityError(
+            raise error(
                 f"schedule {schedule_id!r} failed the Scheduler Owner integrity read"
             ) from exc
-        if not saved:
-            raise ScheduleDefinitionIntegrityError(
-                f"schedule {schedule_id!r} was enumerated but has no definition"
-            )
+        if not saved_versions:
+            raise error(f"schedule {schedule_id!r} was enumerated but has no definition")
         versions: set[int] = set()
-        for definition, registered_at in saved:
+        for definition, _ in saved_versions:
             if definition.schedule_id != schedule_id:
-                raise ScheduleDefinitionIntegrityError(
-                    f"schedule {schedule_id!r} returned a different schedule ID"
-                )
+                raise error(f"schedule {schedule_id!r} returned a different schedule ID")
             if definition.version in versions:
-                raise ScheduleDefinitionIntegrityError(
-                    f"schedule {schedule_id!r} version {definition.version} is duplicated"
-                )
+                raise error(f"schedule {schedule_id!r} version {definition.version} is duplicated")
             versions.add(definition.version)
-            records.append(
-                FrozenScheduleDefinition(
-                    schedule_id=definition.schedule_id,
-                    version=definition.version,
-                    content_hash=definition.content_hash(),
-                    registered_at=registered_at,
-                )
+        saved[schedule_id] = tuple(saved_versions)
+    return revision, saved
+
+
+_SCHEDULE_EVENT_KINDS = frozenset(
+    {
+        "TICK",
+        "BATCH_OPEN",
+        "BATCH_DATE",
+        "BATCH_CLOSE",
+        "INTENT",
+        "CLAIM",
+        "RECEIPT",
+        "DISPOSITION",
+    }
+)
+_SCHEDULE_NULL_DATE_KINDS = frozenset({"TICK", "BATCH_OPEN", "BATCH_CLOSE"})
+_SCHEDULE_FINAL_STATUSES = frozenset(
+    {
+        "EXPIRED",
+        "SKIPPED_POLICY",
+        "SKIPPED_SUPERSEDED",
+        "RECONCILED_NO_ADMISSION",
+        "CLOSED",
+        "COMPLETED",
+        "TERMINAL_FAILURE",
+    }
+)
+_SCHEDULE_DISPOSITION_STATUSES = _SCHEDULE_FINAL_STATUSES | {
+    "BLOCKED",
+    "CONFLICT",
+    "WAITING",
+}
+_SCHEDULE_RECEIPT_STATUSES = frozenset({"MATCHED", "ABSENT_AT_CHECK", "CONFLICT"})
+
+
+@dataclass(frozen=True)
+class _ScheduleEventRow:
+    event_id: int
+    schedule_id: str
+    version: int
+    logical_date: date | None
+    kind: str
+    batch_id: int | None
+    trigger_id: str | None
+    recorded_at: datetime
+    payload: dict[str, Any]
+
+
+def _normalize_schedule_event(
+    row: Mapping[str, Any],
+    definition: ScheduleDefinition,
+    registered_at: datetime,
+) -> _ScheduleEventRow:
+    event_id = _schedule_event_positive_int(row["event_id"], "event_id")
+    schedule_id = _schedule_event_text(row["schedule_id"], "schedule_id")
+    if schedule_id != definition.schedule_id:
+        raise ScheduleEventIntegrityError(
+            f"schedule event {event_id} belongs to a different schedule"
+        )
+    version = _schedule_event_positive_int(row["version"], "version")
+    if version != definition.version:
+        raise ScheduleEventIntegrityError(
+            f"schedule event {event_id} belongs to a different version"
+        )
+    kind = _schedule_event_text(row["kind"], "kind")
+    if kind not in _SCHEDULE_EVENT_KINDS:
+        raise ScheduleEventIntegrityError(f"schedule event {event_id} has unknown kind {kind!r}")
+    logical_date = _schedule_event_logical_date(row["logical_date"], kind, definition)
+    batch_id = _schedule_event_optional_positive_int(row["batch_id"], "batch_id")
+    trigger_id = _schedule_event_optional_text(row["trigger_id"], "trigger_id")
+    payload = row["payload"]
+    if not isinstance(payload, dict):
+        raise ScheduleEventIntegrityError(f"schedule event {event_id} payload is not an object")
+    recorded_at = _schedule_event_recorded_at(row["recorded_at"])
+    if recorded_at < registered_at:
+        raise ScheduleEventIntegrityError(
+            f"schedule event {event_id} predates its definition registration"
+        )
+    _verify_schedule_payload(
+        kind,
+        cast(dict[str, Any], payload),
+        logical_date,
+        batch_id,
+        trigger_id,
+        definition,
+        event_id,
+    )
+    return _ScheduleEventRow(
+        event_id,
+        schedule_id,
+        version,
+        logical_date,
+        kind,
+        batch_id,
+        trigger_id,
+        recorded_at,
+        cast(dict[str, Any], payload),
+    )
+
+
+def _verify_schedule_payload(
+    kind: str,
+    payload: dict[str, Any],
+    logical_date: date | None,
+    batch_id: int | None,
+    trigger_id: str | None,
+    definition: ScheduleDefinition,
+    event_id: int,
+) -> None:
+    if kind in {"INTENT", "CLAIM"}:
+        if trigger_id is None:
+            raise ScheduleEventIntegrityError(f"schedule event {event_id} has no trigger identity")
+    elif trigger_id is not None:
+        raise ScheduleEventIntegrityError(
+            f"schedule event {event_id} has an unexpected trigger identity"
+        )
+    if kind in {"BATCH_DATE", "BATCH_CLOSE"}:
+        if batch_id is None:
+            raise ScheduleEventIntegrityError(f"schedule event {event_id} has no batch identity")
+    elif batch_id is not None and kind != "INTENT":
+        raise ScheduleEventIntegrityError(
+            f"schedule event {event_id} has an unexpected batch identity"
+        )
+    if kind == "TICK":
+        _require_schedule_payload_keys(payload, {"tick_at"}, event_id)
+        _schedule_event_instant(payload["tick_at"], "tick_at")
+        return
+    if kind == "BATCH_OPEN":
+        _require_schedule_payload_keys(payload, {"tick_at"}, event_id)
+        _schedule_event_instant(payload["tick_at"], "tick_at")
+        return
+    if kind == "BATCH_DATE":
+        if payload:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event_id} batch date payload is not empty"
             )
-    return FrozenScheduleDefinitions(revision, tuple(records))
+        return
+    if kind == "BATCH_CLOSE":
+        _require_schedule_payload_keys(payload, {"reason"}, event_id)
+        reason = payload["reason"]
+        if not isinstance(reason, str) or reason not in {
+            "SELECTED",
+            "NO_ELIGIBLE_PERIOD",
+        }:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event_id} has an unknown batch close reason"
+            )
+        return
+    if kind in {"INTENT", "CLAIM"}:
+        expected = {"command", "budget", "admit_before"}
+        if kind == "CLAIM":
+            expected.add("run_id")
+        _require_schedule_payload_keys(payload, expected, event_id)
+        command = payload["command"]
+        if not isinstance(command, dict):
+            raise ScheduleEventIntegrityError(f"schedule event {event_id} command is not an object")
+        trigger_ref = command.get("trigger_ref")
+        if not isinstance(trigger_ref, dict):
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event_id} has no exact trigger reference"
+            )
+        object_id = trigger_ref.get("object_id")
+        if not isinstance(object_id, str) or not object_id:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event_id} trigger reference has no object ID"
+            )
+        if object_id != trigger_id:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event_id} trigger column differs from its command"
+            )
+        if not isinstance(payload["budget"], dict):
+            raise ScheduleEventIntegrityError(f"schedule event {event_id} budget is not an object")
+        if logical_date is None:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event_id} work entry has no logical date"
+            )
+        deadline = _schedule_event_instant(payload["admit_before"], "admit_before")
+        due_at = definition.due_at(logical_date)
+        allowed = {
+            due_at + timedelta(seconds=definition.on_time_seconds),
+            due_at + timedelta(seconds=definition.catch_up_seconds),
+        }
+        if deadline not in allowed:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event_id} admission deadline is outside its frozen period"
+            )
+        if kind == "CLAIM":
+            run_id = payload["run_id"]
+            if not isinstance(run_id, str) or not run_id:
+                raise ScheduleEventIntegrityError(f"schedule event {event_id} claim has no run ID")
+        return
+    if kind == "RECEIPT":
+        status = payload.get("status")
+        if not isinstance(status, str) or status not in _SCHEDULE_RECEIPT_STATUSES:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event_id} receipt has an unknown status"
+            )
+        _schedule_event_instant(payload.get("checked_at"), "checked_at")
+        references = [key for key in ("original_event_id", "intent_event_id") if key in payload]
+        if len(references) != 1:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event_id} receipt must reference exactly one origin"
+            )
+        _schedule_event_positive_int(payload[references[0]], references[0])
+        return
+    status = payload.get("status")
+    if not isinstance(status, str) or status not in _SCHEDULE_DISPOSITION_STATUSES:
+        raise ScheduleEventIntegrityError(
+            f"schedule event {event_id} disposition has an unknown status"
+        )
+    if status in {"COMPLETED", "TERMINAL_FAILURE", "WAITING"}:
+        run_id = payload.get("run_id")
+        if not isinstance(run_id, str) or not run_id:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event_id} disposition has no run ID"
+            )
+
+
+def _require_schedule_payload_keys(
+    payload: dict[str, Any], expected: set[str], event_id: int
+) -> None:
+    if set(payload) != expected:
+        raise ScheduleEventIntegrityError(
+            f"schedule event {event_id} payload keys differ from the frozen contract"
+        )
+
+
+def _verify_schedule_version_events(events: list[_ScheduleEventRow]) -> None:
+    previous_id = 0
+    ticks: list[datetime] = []
+    open_batch: int | None = None
+    batch_dates: dict[int, list[_ScheduleEventRow]] = {}
+    batch_intents: dict[int, list[_ScheduleEventRow]] = {}
+    for index, event in enumerate(events):
+        if event.event_id <= previous_id:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event.event_id} is not in strict identity order"
+            )
+        previous_id = event.event_id
+        if event.kind == "TICK":
+            tick_at = _schedule_event_instant(event.payload["tick_at"], "tick_at")
+            if event.recorded_at < tick_at:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} was recorded before its tick"
+                )
+            if ticks and tick_at < ticks[-1]:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} tick moved backwards"
+                )
+            ticks.append(tick_at)
+        elif event.kind == "BATCH_OPEN":
+            tick_at = _schedule_event_instant(event.payload["tick_at"], "tick_at")
+            if event.recorded_at < tick_at:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} batch predates its tick"
+                )
+            if not ticks or tick_at != ticks[-1]:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} batch does not bind the latest tick"
+                )
+            if open_batch is not None:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} opens a second batch"
+                )
+            open_batch = event.event_id
+            batch_dates[open_batch] = []
+            batch_intents[open_batch] = []
+        elif event.kind == "BATCH_DATE":
+            if open_batch is None or event.batch_id != open_batch:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} is outside its open batch"
+                )
+            batch_dates[open_batch].append(event)
+        elif event.kind == "INTENT" and event.batch_id is not None:
+            if open_batch is None or event.batch_id != open_batch:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} claims a closed or foreign batch"
+                )
+            _verify_schedule_batch_intent(events[:index], event, batch_dates[open_batch])
+            batch_intents[open_batch].append(event)
+        elif event.kind == "BATCH_CLOSE":
+            if open_batch is None or event.batch_id != open_batch:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} closes a foreign batch"
+                )
+            _verify_schedule_batch_close(
+                events[:index],
+                event,
+                batch_dates[open_batch],
+                batch_intents[open_batch],
+            )
+            open_batch = None
+
+
+def _verify_schedule_batch_intent(
+    prior: list[_ScheduleEventRow],
+    intent: _ScheduleEventRow,
+    members: list[_ScheduleEventRow],
+) -> None:
+    if not members:
+        raise ScheduleEventIntegrityError(f"schedule event {intent.event_id} has no batch members")
+    member_days = {member.logical_date for member in members}
+    if intent.logical_date not in member_days:
+        raise ScheduleEventIntegrityError(
+            f"schedule event {intent.event_id} is not a member of its batch"
+        )
+    for member in members:
+        if member.logical_date is None or intent.logical_date is None:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {intent.event_id} has an undated batch member"
+            )
+        if member.logical_date <= intent.logical_date:
+            continue
+        disposition = _latest_schedule_disposition(prior, member.logical_date)
+        if disposition is None or disposition.payload["status"] not in _SCHEDULE_FINAL_STATUSES:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {intent.event_id} selects before later members settle"
+            )
+
+
+def _verify_schedule_batch_close(
+    prior: list[_ScheduleEventRow],
+    close: _ScheduleEventRow,
+    members: list[_ScheduleEventRow],
+    intents: list[_ScheduleEventRow],
+) -> None:
+    if not members:
+        raise ScheduleEventIntegrityError(f"schedule event {close.event_id} closes an empty batch")
+    if len(intents) > 1:
+        raise ScheduleEventIntegrityError(
+            f"schedule event {close.event_id} closes a multiply selected batch"
+        )
+    selected = intents[0] if intents else None
+    if (selected is not None) != (close.payload["reason"] == "SELECTED"):
+        raise ScheduleEventIntegrityError(
+            f"schedule event {close.event_id} close reason differs from its selection"
+        )
+    for member in members:
+        if member.logical_date is None:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {close.event_id} has an undated batch member"
+            )
+        if selected is not None and member.logical_date == selected.logical_date:
+            continue
+        disposition = _latest_schedule_disposition(prior, member.logical_date)
+        if disposition is None or disposition.payload["status"] not in _SCHEDULE_FINAL_STATUSES:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {close.event_id} closes before its members settle"
+            )
+
+
+def _latest_schedule_disposition(
+    events: list[_ScheduleEventRow], day: date
+) -> _ScheduleEventRow | None:
+    return next(
+        (
+            event
+            for event in reversed(events)
+            if event.kind == "DISPOSITION" and event.logical_date == day
+        ),
+        None,
+    )
+
+
+def _verify_schedule_scope_identity(events: list[_ScheduleEventRow]) -> None:
+    ordered = sorted(events, key=lambda event: event.event_id)
+    previous_id = 0
+    work_dates: set[date] = set()
+    work_triggers: set[str] = set()
+    batch_dates: set[date] = set()
+    for event in ordered:
+        if event.event_id <= previous_id:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event.event_id} identity is duplicated or out of order"
+            )
+        previous_id = event.event_id
+        if event.kind in {"INTENT", "CLAIM"}:
+            if event.logical_date is None or event.trigger_id is None:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} work entry is incomplete"
+                )
+            if event.logical_date in work_dates:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} reuses a logical work date"
+                )
+            if event.trigger_id in work_triggers:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} reuses a trigger identity"
+                )
+            work_dates.add(event.logical_date)
+            work_triggers.add(event.trigger_id)
+        elif event.kind == "BATCH_DATE":
+            if event.logical_date is None:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} batch member has no date"
+                )
+            if event.logical_date in batch_dates:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} reuses a batch date"
+                )
+            batch_dates.add(event.logical_date)
+
+
+def _verify_schedule_receipts(events: list[_ScheduleEventRow]) -> None:
+    by_id = {event.event_id: event for event in events}
+    for event in events:
+        if event.kind != "RECEIPT":
+            continue
+        payload = event.payload
+        if "original_event_id" in payload:
+            target = by_id.get(payload["original_event_id"])
+            if target is None or target.event_id >= event.event_id:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} receipt origin is not earlier"
+                )
+            if target.schedule_id != event.schedule_id or target.version != event.version:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} receipt crosses a schedule version"
+                )
+            if target.kind not in {"DISPOSITION", "INTENT", "CLAIM"}:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} receipt origin is not a "
+                    "disposition or work entry"
+                )
+        else:
+            target = by_id.get(payload["intent_event_id"])
+            if target is None or target.event_id >= event.event_id:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} receipt intent is not earlier"
+                )
+            if target.schedule_id != event.schedule_id or target.version != event.version:
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} receipt intent crosses a schedule version"
+                )
+            if target.kind != "INTENT":
+                raise ScheduleEventIntegrityError(
+                    f"schedule event {event.event_id} receipt intent is not an INTENT"
+                )
+        if target.logical_date != event.logical_date:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event.event_id} receipt origin has a different date"
+            )
+
+
+def _verify_schedule_dispositions(events: list[_ScheduleEventRow]) -> None:
+    for index, event in enumerate(events):
+        if event.kind != "DISPOSITION":
+            continue
+        if event.payload["status"] not in {"COMPLETED", "TERMINAL_FAILURE", "WAITING"}:
+            continue
+        work = next(
+            (
+                prior
+                for prior in reversed(events[:index])
+                if prior.logical_date == event.logical_date and prior.kind in {"INTENT", "CLAIM"}
+            ),
+            None,
+        )
+        if work is None:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event.event_id} disposition has no earlier work entry"
+            )
+        if work.kind == "CLAIM" and event.payload.get("run_id") != work.payload["run_id"]:
+            raise ScheduleEventIntegrityError(
+                f"schedule event {event.event_id} disposition run differs from its claim"
+            )
+
+
+def _require_schedule_event_scopes(connection: Connection, defined: set[tuple[str, int]]) -> None:
+    rows = (
+        connection.execute(
+            text(
+                """
+                SELECT DISTINCT schedule_id, version
+                FROM workflow.schedule_events
+                ORDER BY schedule_id, version
+                """
+            )
+        )
+        .mappings()
+        .all()
+    )
+    seen: set[tuple[str, int]] = set()
+    for row in rows:
+        schedule_id = _schedule_event_text(row["schedule_id"], "schedule_id")
+        version = _schedule_event_positive_int(row["version"], "version")
+        scope = (schedule_id, version)
+        if scope in seen:
+            raise ScheduleEventIntegrityError(
+                f"schedule {schedule_id!r} version {version} is enumerated twice"
+            )
+        if scope not in defined:
+            raise ScheduleEventIntegrityError(
+                f"schedule {schedule_id!r} version {version} has no frozen definition"
+            )
+        seen.add(scope)
+
+
+def _require_schedule_event_count(connection: Connection, expected: int) -> None:
+    count = connection.scalar(text("SELECT pg_catalog.count(*) FROM workflow.schedule_events"))
+    if type(count) is not int or count < 0:
+        raise ScheduleEventIntegrityError("schedule event row count is unreadable")
+    if count != expected:
+        raise ScheduleEventIntegrityError(
+            f"schedule event inventory {expected} does not cover {count} stored events"
+        )
+
+
+def _schedule_event_positive_int(value: object, field: str) -> int:
+    if type(value) is not int or value <= 0:
+        raise ScheduleEventIntegrityError(f"schedule event {field} is not a positive integer")
+    return value
+
+
+def _schedule_event_optional_positive_int(value: object, field: str) -> int | None:
+    return None if value is None else _schedule_event_positive_int(value, field)
+
+
+def _schedule_event_text(value: object, field: str) -> str:
+    if not isinstance(value, str) or not value:
+        raise ScheduleEventIntegrityError(f"schedule event {field} is not a non-empty string")
+    return value
+
+
+def _schedule_event_optional_text(value: object, field: str) -> str | None:
+    return None if value is None else _schedule_event_text(value, field)
+
+
+def _schedule_event_logical_date(
+    value: object, kind: str, definition: ScheduleDefinition
+) -> date | None:
+    if kind in _SCHEDULE_NULL_DATE_KINDS:
+        if value is not None:
+            raise ScheduleEventIntegrityError(
+                f"schedule event kind {kind} must not have a logical date"
+            )
+        return None
+    if not isinstance(value, date) or isinstance(value, datetime):
+        raise ScheduleEventIntegrityError(f"schedule event kind {kind} has no exact logical date")
+    if not definition.first_date <= value <= definition.last_date:
+        raise ScheduleEventIntegrityError(
+            f"schedule event date {value.isoformat()} is outside its frozen definition"
+        )
+    return value
+
+
+def _schedule_event_recorded_at(value: object) -> datetime:
+    if not isinstance(value, datetime) or value.tzinfo is None or value.utcoffset() is None:
+        raise ScheduleEventIntegrityError("schedule event recorded_at is not a zoned timestamp")
+    return value.astimezone(UTC)
+
+
+def _schedule_event_instant(value: object, field: str) -> datetime:
+    if not isinstance(value, str):
+        raise ScheduleEventIntegrityError(f"schedule event {field} is not an ISO timestamp")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ScheduleEventIntegrityError(
+            f"schedule event {field} is not an ISO timestamp"
+        ) from exc
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ScheduleEventIntegrityError(f"schedule event {field} is not a zoned timestamp")
+    return parsed.astimezone(UTC)
 
 
 def _require_read_only_snapshot(
@@ -2322,7 +3006,10 @@ def _require_schedule_table(connection: Connection) -> None:
         raise ScheduleEventSequenceError("workflow.schedule_events is absent")
 
 
-def _require_schedule_definitions_table(connection: Connection) -> None:
+def _require_schedule_definitions_table(
+    connection: Connection,
+    error: type[ValueError] = ScheduleDefinitionIntegrityError,
+) -> None:
     rows = (
         connection.execute(
             text("""
@@ -2336,15 +3023,11 @@ def _require_schedule_definitions_table(connection: Connection) -> None:
         .all()
     )
     if not rows:
-        raise ScheduleDefinitionIntegrityError("workflow.schedule_definitions is absent")
+        raise error("workflow.schedule_definitions is absent")
     if len(rows) != 1 or rows[0]["relkind"] != "r":
-        raise ScheduleDefinitionIntegrityError(
-            "workflow.schedule_definitions is not an ordinary table"
-        )
+        raise error("workflow.schedule_definitions is not an ordinary table")
     if rows[0]["relrowsecurity"] is not False:
-        raise ScheduleDefinitionIntegrityError(
-            "schedule definitions may be filtered by row security"
-        )
+        raise error("schedule definitions may be filtered by row security")
     timestamp_is_zoned = connection.scalar(
         text("""
             SELECT a.atttypid = 'pg_catalog.timestamptz'::pg_catalog.regtype
@@ -2354,7 +3037,7 @@ def _require_schedule_definitions_table(connection: Connection) -> None:
         """)
     )
     if timestamp_is_zoned is not True:
-        raise ScheduleDefinitionIntegrityError("schedule registration time is not timestamptz")
+        raise error("schedule registration time is not timestamptz")
 
 
 def _require_schedule_identity(connection: Connection) -> None:
