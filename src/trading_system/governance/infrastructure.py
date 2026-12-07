@@ -18,6 +18,7 @@ from sqlalchemy import Connection, Engine, RowMapping, text
 from trading_system.governance.contracts import (
     DEFINITION,
     FAMILY,
+    METHOD,
     ActiveHead,
     PolicyCheckResult,
     ScopeDecision,
@@ -26,6 +27,7 @@ from trading_system.governance.contracts import (
     ScopeParameters,
     exact,
 )
+from trading_system.governance.evaluator import evaluate_scope
 from trading_system.kernel.primitives import Ref, StableId, VersionId
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.secrets import SecretRedactor
@@ -427,13 +429,12 @@ class ScopePolicyHistoryReader(PolicySnapshotReader[ScopeParameters]):
         self,
         cas: LocalCAS,
         environment: str,
-        evaluators: dict[str, ScopeEvaluator],
         redactor: SecretRedactor,
     ) -> None:
         super().__init__(
             cas,
             environment,
-            evaluators,
+            {METHOD: evaluate_scope},
             redactor,
             family=FAMILY,
             parameter_type=ScopeParameters,
@@ -500,24 +501,16 @@ def _scope_policy_content(
     load: Callable[..., tuple[RowMapping, ScopeParameters, ScopeInput]],
     exact_provenance: bool = False,
 ) -> dict[str, Any]:
-    result = (
-        c.execute(
-            text("""SELECT e.* FROM governance.evaluations e
-            JOIN governance.publications p ON p.evaluation_id=e.id
-            WHERE e.id=:id AND (
-                NOT :exact_provenance OR (
-                    p.completion_id=e.completion_id AND p.attempt_id=e.attempt_id
-                    AND EXISTS (
-                        SELECT 1 FROM governance.outbox o
-                        WHERE o.id=p.id AND o.evaluation_id=e.id
-                    )
-                )
-            )"""),
-            {"id": exact(evaluation_id), "exact_provenance": exact_provenance},
-        )
-        .mappings()
-        .one()
-    )
+    query = """SELECT e.* FROM governance.evaluations e
+            JOIN governance.publications p ON p.evaluation_id=e.id WHERE e.id=:id"""
+    if exact_provenance:
+        query += """
+            AND p.completion_id=e.completion_id AND p.attempt_id=e.attempt_id
+            AND EXISTS (
+                SELECT 1 FROM governance.outbox o
+                WHERE o.id=p.id AND o.evaluation_id=e.id
+            )"""
+    result = c.execute(text(query), {"id": exact(evaluation_id)}).mappings().one()
     row, parameters, context = load(
         c,
         {
@@ -528,11 +521,15 @@ def _scope_policy_content(
         historical=historical,
     )
     if exact_provenance:
-        if row["method"] != result["method"]:
+        if row["method"] != METHOD or row["method"] != result["method"]:
             raise IntegrityError("Evaluation method mismatch")
         if reader._activation_time(c, result["snapshot_id"], exact_event=True) is None:
             raise IntegrityError("Policy activation event unavailable")
-    evaluator = cast(ScopeEvaluator, reader.evaluators[str(row["method"])])
+    evaluator = (
+        evaluate_scope
+        if exact_provenance
+        else cast(ScopeEvaluator, reader.evaluators[str(row["method"])])
+    )
     decision = evaluator(parameters, context)
     if decision.model_dump(mode="json") != result["decision"]:
         raise IntegrityError("Policy evaluation mismatch")

@@ -90,7 +90,7 @@ def _connection(
         if "governance.versions" in sql:
             return _Result(version)
         if "governance.evaluations" in sql:
-            if isinstance(parameters, dict) and parameters.get("exact_provenance"):
+            if "FROM governance.outbox o" in sql:
                 assert "p.completion_id=e.completion_id AND p.attempt_id=e.attempt_id" in sql
                 assert "FROM governance.outbox o" in sql
                 if not published:
@@ -299,7 +299,7 @@ def test_scope_history_replays_owner_evaluation_without_a_head_lock() -> None:
         context=context_row,
         activated=NOW,
     )
-    reader = ScopePolicyHistoryReader(cas, "TEST", {SCOPE_METHOD: evaluate_scope}, SecretRedactor())
+    reader = ScopePolicyHistoryReader(cas, "TEST", SecretRedactor())
 
     result = reader.research_policy(transaction, "evaluation", historical=True)
 
@@ -325,9 +325,18 @@ def test_scope_history_replays_owner_evaluation_without_a_head_lock() -> None:
         reader.research_policy(transaction, "evaluation")
 
 
+def test_scope_history_does_not_accept_an_injected_evaluator() -> None:
+    cas, *_ = _scope()
+    assert "evaluators" not in inspect.signature(ScopePolicyHistoryReader).parameters
+    with pytest.raises(TypeError, match="unexpected keyword argument"):
+        cast(Any, ScopePolicyHistoryReader)(
+            cas, "TEST", SecretRedactor(), evaluators={SCOPE_METHOD: lambda *_: None}
+        )
+
+
 def test_scope_history_requires_the_actual_evaluation_context_and_hashes() -> None:
     cas, snapshot, version, evaluation, context_row, _, _, _ = _scope()
-    reader = ScopePolicyHistoryReader(cas, "TEST", {SCOPE_METHOD: evaluate_scope}, SecretRedactor())
+    reader = ScopePolicyHistoryReader(cas, "TEST", SecretRedactor())
 
     missing_evaluation, _ = _connection(
         snapshot=snapshot, version=version, evaluation=None, context=context_row
@@ -380,7 +389,7 @@ def test_scope_history_requires_the_actual_evaluation_context_and_hashes() -> No
 
 def test_scope_history_rejects_missing_outbox_or_mismatched_event_and_method() -> None:
     cas, snapshot, version, evaluation, context_row, _, _, _ = _scope()
-    reader = ScopePolicyHistoryReader(cas, "TEST", {SCOPE_METHOD: evaluate_scope}, SecretRedactor())
+    reader = ScopePolicyHistoryReader(cas, "TEST", SecretRedactor())
     ref = "evaluation"
 
     no_publication, _ = _connection(
@@ -438,6 +447,7 @@ def test_scope_production_history_keeps_the_for_share_gate_and_revocation() -> N
 
     assert production["policy_snapshot_ref"] == {"object_id": "snapshot", "version": "1"}
     assert production["decision"] == evaluation["decision"]
+    assert all("governance.outbox" not in sql for sql in statements)
     head_index = next(
         index
         for index, sql in enumerate(statements)
