@@ -201,6 +201,9 @@ class _History:
         self.command = deepcopy(dict(command))
         self.trigger_ref = deepcopy(dict(trigger_ref))
         self.requested: list[str] = []
+        self.parser = maintenance_recovery_checks._monitoring_main_history_reader(
+            LocalCAS(Path("cas"))
+        )
 
     def read_frozen(self, transaction: object, identity: str) -> dict[str, Any]:
         self.requested.append(identity)
@@ -210,7 +213,7 @@ class _History:
         }
 
     def parse_command(self, inputs: dict[str, Any]) -> MonitoringReevaluation:
-        return MonitoringReevaluation.model_validate_json(encoded(inputs))
+        return self.parser.parse_command(inputs)
 
 
 def _command() -> dict[str, Any]:
@@ -426,6 +429,19 @@ def test_unsubmitted_intent_is_legal_without_a_main_run() -> None:
         statement.lstrip().upper().startswith("SELECT")
         for statement in fixture.connection.statements
     )
+
+
+@pytest.mark.parametrize("missing_decision", [True, False])
+def test_unsubmitted_intent_still_requires_exact_main_command(missing_decision: bool) -> None:
+    fixture = _fixture(kind="INTENT", with_run=False)
+    command = fixture.work_row()["payload"]["command"]
+    if missing_decision:
+        del command["decision"]
+    else:
+        command["decision"]["decision_id"] = "monitoring-decision:another-trigger"
+    with pytest.raises(ScheduleMainBindingIntegrityError, match="not an exact Main command"):
+        _verify(fixture)
+    assert fixture.history.requested == []
 
 
 def test_claim_binds_the_exact_persisted_main_run_and_request() -> None:

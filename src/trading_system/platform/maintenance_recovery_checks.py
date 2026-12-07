@@ -2279,6 +2279,12 @@ def verify_schedule_main_bindings(
                     raise ScheduleMainBindingIntegrityError(
                         f"schedule event {event_id} command is not an object"
                     )
+                try:
+                    admitted_command = history.parse_command(command).model_dump(mode="json")
+                except (TypeError, ValueError) as exc:
+                    raise ScheduleMainBindingIntegrityError(
+                        f"schedule event {event_id} command is not an exact Main command"
+                    ) from exc
                 trigger_id = reference["object_id"]
                 intake_key = main_intake(trigger_id, "MAIN")
                 try:
@@ -2339,6 +2345,7 @@ def verify_schedule_main_bindings(
                     kind=kind,
                     reference=reference,
                     command=command,
+                    admitted_command=admitted_command,
                     budget=asdict(budget),
                     claim_run_id=claim_run_id,
                 )
@@ -2385,6 +2392,7 @@ def _verify_schedule_main_admission(
     kind: str,
     reference: dict[str, str],
     command: dict[str, Any],
+    admitted_command: dict[str, Any],
     budget: dict[str, Any],
     claim_run_id: object,
 ) -> tuple[str, str]:
@@ -2404,13 +2412,7 @@ def _verify_schedule_main_admission(
         raise ScheduleMainBindingIntegrityError(
             f"schedule event {event_id} has no exact frozen Main admission"
         ) from exc
-    try:
-        admitted = history.parse_command(command).model_dump(mode="json")
-    except (TypeError, ValueError) as exc:
-        raise ScheduleMainBindingIntegrityError(
-            f"schedule event {event_id} command is not an exact Main command"
-        ) from exc
-    if not isinstance(frozen, Mapping) or frozen.get("command") != admitted:
+    if not isinstance(frozen, Mapping) or frozen.get("command") != admitted_command:
         raise ScheduleMainBindingIntegrityError(
             f"schedule event {event_id} command differs from the frozen Main admission"
         )
