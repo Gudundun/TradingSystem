@@ -672,14 +672,22 @@ class VerifiedScheduleCompletedDisposition:
 
 
 @dataclass(frozen=True)
+class VerifiedScheduleMatchedReceipt:
+    event_id: int
+    original_event_id: int
+    payload_sha256: str
+
+
+@dataclass(frozen=True)
 class ScheduleCompletedDispositions:
     revision: str
     dispositions: tuple[VerifiedScheduleCompletedDisposition, ...]
+    matched_receipts: tuple[VerifiedScheduleMatchedReceipt, ...] = ()
 
     @property
     def empty(self) -> bool:
-        """True only when the restored Scheduler has no COMPLETED disposition."""
-        return not self.dispositions
+        """True when there are no completed dispositions or verified publication receipts."""
+        return not (self.dispositions or self.matched_receipts)
 
     @property
     def coverage(self) -> dict[str, Any]:
@@ -711,6 +719,7 @@ class ScheduleCompletedDispositions:
         return canonical_digest(
             {
                 "revision": self.revision,
+                "matched_receipts": [asdict(receipt) for receipt in self.matched_receipts],
                 "dispositions": [
                     {
                         "event_id": item.event_id,
@@ -2539,7 +2548,7 @@ def verify_schedule_completed_dispositions(
 
     A missing, duplicate or differently bound field is rejected. A ``MATCHED``
     receipt that carries any of the same optional publication references is
-    bound through the same work entry and Main/Decision originals; parent
+    bound through its exact earlier work or comparison event and Main/Decision originals; parent
     references must appear as a pair and ``decision_ref`` must bind that exact
     parent-child chain. A ``MATCHED`` receipt with no publication references
     remains a legal older shape and is not backfilled from current state. Other
@@ -2561,7 +2570,9 @@ def verify_schedule_completed_dispositions(
         connection, cas, source_admission_timezone=source_admission_timezone
     )
     main_history = verify_monitoring_main_history(connection, cas)
-    completed = _read_schedule_completed_dispositions(connection, bindings, main_history)
+    completed = _read_schedule_completed_dispositions(
+        connection, cas, bindings, main_history, source_admission_timezone
+    )
     try:
         final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
     except LearningOwnerOriginIntegrityError as exc:
@@ -2577,8 +2588,10 @@ def verify_schedule_completed_dispositions(
 
 def _read_schedule_completed_dispositions(
     connection: Connection,
+    cas: LocalCAS,
     bindings: ScheduleMainBindings,
     main_history: MonitoringMainHistoryIntegrity,
+    source_admission_timezone: ZoneInfo | None,
 ) -> ScheduleCompletedDispositions:
     if bindings.revision != main_history.revision:
         raise ScheduleCompletedDispositionIntegrityError(
@@ -2615,10 +2628,11 @@ def _read_schedule_completed_dispositions(
             )
         records[record.trigger_id] = record
     verified: list[VerifiedScheduleCompletedDisposition] = []
-    matched_receipts: list[_ScheduleEventRow] = []
+    receipts: list[VerifiedScheduleMatchedReceipt] = []
     completed_days: set[tuple[str, int, date]] = set()
     for schedule_id in saved:
         for definition, registered_at in saved[schedule_id]:
+            previous: dict[int, _ScheduleEventRow] = {}
             for row in ScheduleStore.events(connection, definition):
                 try:
                     event = _normalize_schedule_event(row, definition, registered_at)
@@ -2629,7 +2643,24 @@ def _read_schedule_completed_dispositions(
                         f"schedule {schedule_id!r} version {definition.version} event is malformed"
                     ) from exc
                 if event.kind == "RECEIPT" and event.payload.get("status") == "MATCHED":
-                    matched_receipts.append(event)
+                    if event.logical_date is None:
+                        raise ScheduleCompletedDispositionIntegrityError(
+                            "MATCHED receipt lacks date"
+                        )
+                    receipt = _verify_schedule_matched_receipt(
+                        connection,
+                        cas,
+                        source_admission_timezone,
+                        event,
+                        previous.get(event.payload["original_event_id"]),
+                        work.get((schedule_id, definition.version, event.logical_date)),
+                        records,
+                    )
+                    if receipt is not None:
+                        receipts.append(receipt)
+                if event.event_id in previous:
+                    raise ScheduleCompletedDispositionIntegrityError("duplicate Scheduler event ID")
+                previous[event.event_id] = event
                 if event.kind != "DISPOSITION" or event.payload.get("status") != "COMPLETED":
                     continue
                 day = event.logical_date
@@ -2644,8 +2675,7 @@ def _read_schedule_completed_dispositions(
                     )
                 completed_days.add(key)
                 verified.append(_verify_completed_disposition(event, day, work.get(key), records))
-    _verify_schedule_matched_receipts(matched_receipts, work, records)
-    return ScheduleCompletedDispositions(revision, tuple(verified))
+    return ScheduleCompletedDispositions(revision, tuple(verified), tuple(receipts))
 
 
 _MATCHED_RECEIPT_PUBLICATION_KEYS = (
@@ -2655,29 +2685,29 @@ _MATCHED_RECEIPT_PUBLICATION_KEYS = (
 )
 
 
-def _verify_schedule_matched_receipts(
-    receipts: list[_ScheduleEventRow],
-    work: Mapping[tuple[str, int, date], VerifiedScheduleMainBinding],
-    main_records: Mapping[str, VerifiedMonitoringMainRecord],
-) -> None:
-    for event in receipts:
-        if event.logical_date is None:
-            raise ScheduleCompletedDispositionIntegrityError(
-                f"schedule event {event.event_id} MATCHED receipt has no date"
-            )
-        key = (event.schedule_id, event.version, event.logical_date)
-        _verify_schedule_matched_receipt(event, work.get(key), main_records)
-
-
 def _verify_schedule_matched_receipt(
+    connection: Connection,
+    cas: LocalCAS,
+    source_admission_timezone: ZoneInfo | None,
     event: _ScheduleEventRow,
+    origin: _ScheduleEventRow | None,
     binding: VerifiedScheduleMainBinding | None,
     main_records: Mapping[str, VerifiedMonitoringMainRecord],
-) -> None:
+) -> VerifiedScheduleMatchedReceipt | None:
     """Bind an optional reconcile publication snapshot without inventing old refs."""
     payload = event.payload
+    if (
+        origin is None
+        or origin.event_id >= event.event_id
+        or origin.logical_date != event.logical_date
+        or origin.kind not in {"INTENT", "CLAIM", "DISPOSITION"}
+        or (origin.kind == "DISPOSITION" and not isinstance(origin.payload.get("comparison"), dict))
+    ):
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} MATCHED receipt lacks its exact earlier origin"
+        )
     if not any(key in payload for key in _MATCHED_RECEIPT_PUBLICATION_KEYS):
-        return
+        return None
     if ("monitoring_ref" in payload) != ("main_completion_id" in payload):
         raise ScheduleCompletedDispositionIntegrityError(
             f"schedule event {event.event_id} MATCHED receipt parent publication "
@@ -2689,29 +2719,41 @@ def _verify_schedule_matched_receipt(
             "parent publication references"
         )
     run_id = _completed_disposition_text(payload["run_id"], "run_id", event.event_id)
-    if "monitoring_ref" not in payload:
-        return
+    if origin.kind == "DISPOSITION":
+        expected_run, request_id, expected_trigger = _verify_matched_comparison(
+            connection,
+            cas,
+            source_admission_timezone,
+            origin,
+        )
+    else:
+        if (
+            binding is None
+            or binding.event_id != origin.event_id
+            or binding.run_id is None
+            or binding.request_id is None
+        ):
+            raise ScheduleCompletedDispositionIntegrityError(
+                f"schedule event {event.event_id} MATCHED receipt has no verified work entry"
+            )
+        expected_run, request_id, expected_trigger = (
+            binding.run_id,
+            binding.request_id,
+            binding.trigger_ref,
+        )
     monitoring_ref = _completed_disposition_ref(
         payload["monitoring_ref"], "monitoring_ref", event.event_id
     )
     completion_id = _completed_disposition_text(
         payload["main_completion_id"], "main_completion_id", event.event_id
     )
-    if binding is None:
-        raise ScheduleCompletedDispositionIntegrityError(
-            f"schedule event {event.event_id} MATCHED receipt has no verified work entry"
-        )
-    if binding.state not in {"ADMITTED", "CLAIMED"} or binding.run_id is None:
-        raise ScheduleCompletedDispositionIntegrityError(
-            f"schedule event {event.event_id} MATCHED receipt binds an unsubmitted work entry"
-        )
-    if binding.run_id != run_id:
+    if expected_run != run_id:
         raise ScheduleCompletedDispositionIntegrityError(
             f"schedule event {event.event_id} MATCHED receipt run differs from the "
             "verified Main admission"
         )
     trigger_ref = monitoring_ref["object_id"] + "@" + monitoring_ref["version"]
-    if trigger_ref != binding.trigger_ref:
+    if trigger_ref != expected_trigger:
         raise ScheduleCompletedDispositionIntegrityError(
             f"schedule event {event.event_id} MATCHED receipt monitoring_ref differs "
             "from the verified work Trigger"
@@ -2730,7 +2772,7 @@ def _verify_schedule_matched_receipt(
         raise ScheduleCompletedDispositionIntegrityError(
             f"schedule event {event.event_id} MATCHED receipt binds a different published Main run"
         )
-    if record.parent_request_id != binding.request_id:
+    if record.parent_request_id != request_id:
         raise ScheduleCompletedDispositionIntegrityError(
             f"schedule event {event.event_id} MATCHED receipt binds a different published "
             "Main request"
@@ -2744,10 +2786,20 @@ def _verify_schedule_matched_receipt(
         raise ScheduleCompletedDispositionIntegrityError(
             f"schedule event {event.event_id} MATCHED receipt lacks confirmed Main T02 completion"
         )
-    if "decision_ref" not in payload:
-        return
+    if "decision_ref" in payload:
+        _verify_matched_child_publication(event, record)
+    return VerifiedScheduleMatchedReceipt(
+        event.event_id,
+        origin.event_id,
+        canonical_digest({"receipt": payload, "origin": origin.payload}),
+    )
+
+
+def _verify_matched_child_publication(
+    event: _ScheduleEventRow, record: VerifiedMonitoringMainRecord
+) -> None:
     decision_ref = _completed_disposition_ref(
-        payload["decision_ref"], "decision_ref", event.event_id
+        event.payload["decision_ref"], "decision_ref", event.event_id
     )
     if decision_ref["version"] != "1":
         raise ScheduleCompletedDispositionIntegrityError(
@@ -2772,6 +2824,59 @@ def _verify_schedule_matched_receipt(
             f"schedule event {event.event_id} MATCHED receipt lacks confirmed Decision "
             "T02 completion"
         )
+
+
+def _verify_matched_comparison(
+    connection: Connection,
+    cas: LocalCAS,
+    source_admission_timezone: ZoneInfo | None,
+    origin: _ScheduleEventRow,
+) -> tuple[str, str, str]:
+    comparison = origin.payload["comparison"]
+    if set(comparison) != {"command", "budget", "trigger_id", "intake", "checked_at"}:
+        raise ScheduleCompletedDispositionIntegrityError("MATCHED comparison fields differ")
+    command = comparison["command"]
+    trigger_id = comparison["trigger_id"]
+    if not isinstance(trigger_id, str) or not trigger_id or not isinstance(command, dict):
+        raise ScheduleCompletedDispositionIntegrityError("MATCHED comparison command is invalid")
+    reference = {"object_id": trigger_id, "version": "1"}
+    key = main_intake(trigger_id, "MAIN")
+    if command.get("trigger_ref") != reference or comparison["intake"] != key:
+        raise ScheduleCompletedDispositionIntegrityError("MATCHED comparison Trigger differs")
+    if source_admission_timezone is None:
+        raise ScheduleCompletedDispositionIntegrityError("MATCHED comparison lacks source timezone")
+    _schedule_event_instant(comparison["checked_at"], "comparison checked_at")
+    history = _monitoring_main_history_reader(cas)
+    try:
+        budget = ExecutionPolicy(**comparison["budget"])
+        admitted = history.parse_command(command).model_dump(mode="json")
+        run = (
+            connection.execute(
+                text("SELECT * FROM workflow.runs WHERE intake_key=:key"), {"key": key}
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if run is None:
+            raise ScheduleCompletedDispositionIntegrityError("MATCHED comparison has no Main run")
+        run_id, request_id = _verify_schedule_main_admission(
+            connection,
+            history,
+            run,
+            event_id=origin.event_id,
+            kind=origin.kind,
+            reference=reference,
+            command=command,
+            admitted_command=admitted,
+            budget=budget,
+            claim_run_id=None,
+            source_admission_timezone=source_admission_timezone,
+        )
+    except (TypeError, ValueError, SQLAlchemyError) as exc:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {origin.event_id} MATCHED comparison does not bind its Main admission"
+        ) from exc
+    return run_id, request_id, trigger_id + "@1"
 
 
 def _verify_completed_disposition(

@@ -12,6 +12,7 @@ import pytest
 from psycopg.pq import TransactionStatus
 from sqlalchemy import Connection
 
+from tests.test_t18p_schedule_main_bindings import _command, _History, _request_row, _run_row
 from trading_system.de.verified_contracts import ExactRef
 from trading_system.platform import maintenance_recovery_checks
 from trading_system.platform.cas import LocalCAS
@@ -65,6 +66,10 @@ class _Mappings:
     def all(self) -> Sequence[Mapping[str, Any]]:
         return self._rows
 
+    def one_or_none(self) -> Mapping[str, Any] | None:
+        assert len(self._rows) <= 1
+        return self._rows[0] if self._rows else None
+
 
 class _Result:
     def __init__(
@@ -102,6 +107,7 @@ class _Connection:
         self.closed = False
         self.invalidated = False
         self.transaction_key = "43:3/27"
+        self.comparison_rows: dict[str, Mapping[str, Any]] = {}
         self.dialect = SimpleNamespace(name="postgresql", driver="psycopg")
         self.connection = SimpleNamespace(
             driver_connection=SimpleNamespace(
@@ -162,6 +168,12 @@ class _Connection:
             assert isinstance(params, dict)
             scope = (str(params["id"]), int(params["version"]))
             return _Result(rows=self.events.get(scope, ()))
+        if "FROM workflow.runs WHERE intake_key=:key" in sql:
+            assert params == {"key": main_intake(TRIGGER_ID, "MAIN")}
+            return _Result(rows=(self.comparison_rows["run"],))
+        if "FROM workflow.requests WHERE run_id=:id" in sql:
+            assert params == {"id": RUN_ID}
+            return _Result(rows=(self.comparison_rows["request"],))
         raise AssertionError(f"unexpected SQL: {sql}")
 
     def scalar(self, statement: object, params: object = None) -> object:
@@ -269,7 +281,7 @@ def _matched_receipt_payload(
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
         "status": "MATCHED",
-        "original_event_id": 3,
+        "original_event_id": 2,
         "run_id": RUN_ID,
         "checked_at": (_definition().due_at(DAY) + timedelta(seconds=15)).isoformat(),
     }
@@ -653,6 +665,57 @@ def test_matched_receipt_publication_refs_bind_exact_parent_child_chain(
         result = _verify(fixture)
         assert result.dispositions == ()
         assert result.coverage["receipts"] == "MATCHED_PUBLICATION_REFS_WHEN_PRESENT"
+        assert bool(result.matched_receipts) is refs
         return
     with pytest.raises(ScheduleCompletedDispositionIntegrityError, match=message):
         _verify(fixture)
+
+
+@pytest.mark.parametrize("origin", [3, 4, 9])
+def test_matched_receipt_rejects_false_original_event(origin: int) -> None:
+    receipt = _receipt_row(_definition(), 4, _matched_receipt_payload(original_event_id=origin))
+    with pytest.raises(ScheduleCompletedDispositionIntegrityError, match="exact earlier origin"):
+        _verify(_fixture(status="WAITING", extra_events=(receipt,)))
+
+
+@pytest.mark.parametrize("alter_budget", [False, True])
+def test_matched_comparison_can_bind_main_without_local_work(alter_budget: bool) -> None:
+    command = _command()
+    definition = _definition()
+    fixture = _fixture(status="SKIPPED_POLICY")
+    fixture.bindings = ScheduleMainBindings(SCHEDULE_EVENTS_REVISION, ())
+    fixture.connection.comparison_rows = {
+        "run": _run_row(command),
+        "request": _request_row(command),
+    }
+    comparison = {
+        "command": command,
+        "budget": asdict(BUDGET),
+        "trigger_id": TRIGGER_ID,
+        "intake": main_intake(TRIGGER_ID, "MAIN"),
+        "checked_at": definition.due_at(DAY).isoformat(),
+    }
+    if alter_budget:
+        comparison["budget"] = {**asdict(BUDGET), "lease_seconds": 11.0}
+    origin = _disposition_row(definition, 3, {"status": "SKIPPED_POLICY", "comparison": comparison})
+    receipt = _receipt_row(definition, 4, _matched_receipt_payload(original_event_id=3))
+    with pytest.MonkeyPatch.context() as patch:
+        history = _History(command, {"object_id": TRIGGER_ID, "version": "1"})
+        patch.setattr(
+            maintenance_recovery_checks, "_monitoring_main_history_reader", lambda cas: history
+        )
+        if alter_budget:
+            fixture.bindings = ScheduleMainBindings(SCHEDULE_EVENTS_REVISION, (_binding(),))
+            fixture.connection.events[("s", 1)] = (_work_row(definition), origin, receipt)
+            with pytest.raises(
+                ScheduleCompletedDispositionIntegrityError, match="comparison does not bind"
+            ):
+                _verify(fixture)
+        else:
+            fixture.connection.events[("s", 1)] = (origin,)
+            without_receipt = _verify(fixture)
+            fixture.connection.events[("s", 1)] = (origin, receipt)
+            checked = _verify(fixture)
+            assert not checked.empty
+            assert checked.matched_receipts[0].original_event_id == 3
+            assert checked.sha256 != without_receipt.sha256
