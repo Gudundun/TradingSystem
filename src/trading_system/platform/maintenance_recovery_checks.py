@@ -2044,6 +2044,12 @@ def verify_schedule_triggers(
                     raise ScheduleTriggerIntegrityError(
                         f"schedule event {event_id} has no preceding tick at or after its due time"
                     )
+                if _schedule_uses_normal_window(kind, definition) and latest_tick >= (
+                    due_at + timedelta(seconds=definition.on_time_seconds)
+                ):
+                    raise ScheduleTriggerIntegrityError(
+                        f"schedule event {event_id} began after its normal admission window"
+                    )
                 trigger_key = (reference["object_id"], reference["version"])
                 if trigger_key in seen_triggers:
                     raise ScheduleTriggerIntegrityError(
@@ -2775,11 +2781,11 @@ def _verify_schedule_payload(
             )
         deadline = _schedule_event_instant(payload["admit_before"], "admit_before")
         due_at = definition.due_at(logical_date)
-        uses_normal_window = kind == "INTENT" and definition.catch_up_policy in {
-            "SKIP",
-            "RECONCILE",
-        }
-        seconds = definition.on_time_seconds if uses_normal_window else definition.catch_up_seconds
+        seconds = (
+            definition.on_time_seconds
+            if _schedule_uses_normal_window(kind, definition)
+            else definition.catch_up_seconds
+        )
         if deadline != due_at + timedelta(seconds=seconds):
             raise ScheduleEventIntegrityError(
                 f"schedule event {event_id} admission deadline is outside its frozen period"
@@ -2837,6 +2843,10 @@ def _verify_schedule_payload(
             raise ScheduleEventIntegrityError(
                 f"schedule event {event_id} disposition has no run ID"
             )
+
+
+def _schedule_uses_normal_window(kind: str, definition: ScheduleDefinition) -> bool:
+    return kind == "INTENT" and definition.catch_up_policy in {"SKIP", "RECONCILE"}
 
 
 def _require_schedule_payload_keys(

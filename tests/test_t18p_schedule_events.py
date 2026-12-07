@@ -750,7 +750,11 @@ def test_work_deadline_is_bound_to_kind_and_frozen_policy(
         payload["admit_before"] = (
             definition.due_at(DAY_1) + timedelta(seconds=definition.on_time_seconds)
         ).isoformat()
-    rows = _claim_rows()[:1] + [
+    tick_at = definition.due_at(DAY_1)
+    rows = [
+        _event(
+            1, definition, "TICK", payload={"tick_at": tick_at.isoformat()}, recorded_at=tick_at
+        ),
         _event(
             2,
             definition,
@@ -759,7 +763,7 @@ def test_work_deadline_is_bound_to_kind_and_frozen_policy(
             trigger_id="trigger-1",
             payload=payload,
             recorded_at=_at(1),
-        )
+        ),
     ]
     connection = FakeConnection(
         definitions={"s": (_definition_row(definition),)}, events={("s", 1): tuple(rows)}

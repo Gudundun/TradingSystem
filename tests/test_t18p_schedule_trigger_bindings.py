@@ -319,12 +319,15 @@ def _event(
 ) -> dict[str, Any]:
     column = semantic if trigger_id is None else trigger_id
     frozen = {"object_id": semantic, "version": "1"} if reference is None else reference
+    window_seconds = (
+        definition.on_time_seconds
+        if kind == "INTENT" and definition.catch_up_policy in {"SKIP", "RECONCILE"}
+        else definition.catch_up_seconds
+    )
     payload: dict[str, Any] = {
         "command": {"trigger_ref": frozen},
         "budget": {},
-        "admit_before": (
-            definition.due_at(day) + timedelta(seconds=definition.catch_up_seconds)
-        ).isoformat(),
+        "admit_before": (definition.due_at(day) + timedelta(seconds=window_seconds)).isoformat(),
     }
     if kind == "CLAIM":
         payload["run_id"] = "run-1"
@@ -668,6 +671,37 @@ def test_intent_cannot_use_a_trigger_already_expired_at_due() -> None:
     fixture = _fixture(expires_at=datetime(2026, 11, 20, 7, 30, tzinfo=UTC))
     with pytest.raises(ScheduleTriggerIntegrityError, match="no eligible Trigger window"):
         _verify(fixture)
+
+
+@pytest.mark.parametrize("policy", ["SKIP", "RECONCILE"])
+@pytest.mark.parametrize(
+    ("kind", "seconds", "valid"),
+    [
+        ("INTENT", 59, True),
+        ("INTENT", 60, False),
+        ("CLAIM", 60, True),
+    ],
+)
+def test_normal_window_boundary_uses_tick_for_new_intents_only(
+    policy: str, kind: str, seconds: int, valid: bool
+) -> None:
+    fixture = _fixture()
+    fixture.use_definition(_definition(fixture.spec, catch_up_policy=policy))
+    fixture.use_events(
+        [
+            _event(
+                fixture.definition,
+                fixture.semantic,
+                kind=kind,
+                recorded_at=fixture.definition.due_at(DAY_2) + timedelta(seconds=seconds),
+            )
+        ]
+    )
+    if valid:
+        assert _verify(fixture).bindings[0].kind == kind
+    else:
+        with pytest.raises(ScheduleTriggerIntegrityError, match="normal admission window"):
+            _verify(fixture)
 
 
 def test_trigger_bindings_reject_an_event_without_a_frozen_scope() -> None:
