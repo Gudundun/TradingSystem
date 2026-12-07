@@ -37,7 +37,6 @@ from trading_system.platform.maintenance_contracts import (
     RuntimeSession,
 )
 from trading_system.platform.maintenance_recovery_checks import (
-    LearningOriginReaders,
     LearningOwnerOriginIntegrity,
     LearningOwnerOriginIntegrityError,
     LearningOwnerTransactionIdentity,
@@ -5175,11 +5174,6 @@ def test_closed_personal_v2_owner_mode_uses_one_reader_and_binds_owner_segment(
     )
     identity_calls: list[tuple[object, object]] = []
     owner_calls: list[tuple[Any, Any, Any, Any]] = []
-    readers = LearningOriginReaders(
-        plans=cast(Any, object()),
-        states=cast(Any, object()),
-        markets=cast(Any, object()),
-    )
 
     @contextmanager
     def owner_reader() -> Iterator[SimpleNamespace]:
@@ -5222,7 +5216,9 @@ def test_closed_personal_v2_owner_mode_uses_one_reader_and_binds_owner_segment(
         events.append("owner")
         assert connection is owner_connection
         assert cas.root == Path(gate.resource.cas.root).resolve()
-        assert origins is readers
+        assert type(origins.plans).__name__ == "PlanHistoryReader"
+        assert origins.plans.cas is cas
+        assert origins.markets.cas is cas
         assert expected_driver is reader
         assert expected_transaction == transaction_identity
         owner_calls.append((connection, cas, origins, expected_driver))
@@ -5264,12 +5260,13 @@ def test_closed_personal_v2_owner_mode_uses_one_reader_and_binds_owner_segment(
             staging_identity,
             closure_mode=CLOSURE_MODE_LEARNING_V2,
             source_owner_reader=owner_reader,
-            source_owner_origins=readers,
         ),
     )
 
     assert len(identity_calls) == 3
-    assert owner_calls == [(owner_connection, owner_calls[0][1], readers, reader)]
+    assert len(owner_calls) == 1
+    assert owner_calls[0][0] is owner_connection
+    assert owner_calls[0][3] is reader
     assert owner_calls[0][1].root == Path(gate.resource.cas.root).resolve()
     assert result.learning_owner_origins is not None
     assert result.closure is not None
@@ -5297,9 +5294,11 @@ def test_closed_personal_v2_owner_mode_uses_one_reader_and_binds_owner_segment(
     assert segment["coverage"]["authority_directory"] == "NOT_COVERED"
     assert segment["coverage"]["completion_marker"] is False
     assert segment["coverage"]["staged_cas"] == "BOUND_EXACT_COPY_INVENTORY"
-    assert segment["coverage"]["owner_ports_source_binding"] == "UNVERIFIED"
+    assert segment["coverage"]["owner_ports_source_binding"] == (
+        "BUILT_IN_READERS_ON_CAPTURE_TRANSACTION"
+    )
     assert document["staged_cas_binding"]["coverage"]["learning_horizon_owner_segment"] == (
-        "PORT_RESULTS_BOUND"
+        "EXACT_OWNER_READS_BOUND"
     )
     assert segment["owner_segment_sha256"] == canonical_digest(
         {key: value for key, value in segment.items() if key != "owner_segment_sha256"}
@@ -5393,11 +5392,6 @@ def test_closed_personal_v2_owner_mode_rejects_a_non_psycopg_driver(
                 staging_identity,
                 closure_mode=CLOSURE_MODE_LEARNING_V2,
                 source_owner_reader=owner_reader,
-                source_owner_origins=LearningOriginReaders(
-                    plans=cast(Any, object()),
-                    states=cast(Any, object()),
-                    markets=cast(Any, object()),
-                ),
             ),
         )
 
@@ -5454,11 +5448,6 @@ def test_closed_personal_v2_owner_mode_rejects_a_second_raw_reader(
                 staging_identity,
                 closure_mode=CLOSURE_MODE_LEARNING_V2,
                 source_owner_reader=owner_reader,
-                source_owner_origins=LearningOriginReaders(
-                    plans=cast(Any, object()),
-                    states=cast(Any, object()),
-                    markets=cast(Any, object()),
-                ),
             ),
         )
 
@@ -5564,11 +5553,6 @@ def test_closed_personal_v2_owner_mode_rejects_staged_inventory_drift(
                 staging_identity,
                 closure_mode=CLOSURE_MODE_LEARNING_V2,
                 source_owner_reader=owner_reader,
-                source_owner_origins=LearningOriginReaders(
-                    plans=cast(Any, object()),
-                    states=cast(Any, object()),
-                    markets=cast(Any, object()),
-                ),
             ),
         )
 
@@ -5603,11 +5587,6 @@ def test_closed_personal_v2_owner_mode_rejects_reader_transaction_drift(
         virtual_transaction=reader.virtual_transaction,
         current_role=_JOINT_READER_ROLE,
         session_role=_JOINT_READER_ROLE,
-    )
-    readers = LearningOriginReaders(
-        plans=cast(Any, object()),
-        states=cast(Any, object()),
-        markets=cast(Any, object()),
     )
 
     @contextmanager
@@ -5666,7 +5645,6 @@ def test_closed_personal_v2_owner_mode_rejects_reader_transaction_drift(
                 staging_identity,
                 closure_mode=CLOSURE_MODE_LEARNING_V2,
                 source_owner_reader=owner_reader,
-                source_owner_origins=readers,
             ),
         )
 
@@ -5755,11 +5733,6 @@ def test_closed_personal_v2_owner_mode_stops_on_owner_failure(
                 staging_identity,
                 closure_mode=CLOSURE_MODE_LEARNING_V2,
                 source_owner_reader=owner_reader,
-                source_owner_origins=LearningOriginReaders(
-                    plans=cast(Any, object()),
-                    states=cast(Any, object()),
-                    markets=cast(Any, object()),
-                ),
             ),
         )
 

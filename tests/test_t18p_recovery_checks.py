@@ -16,7 +16,6 @@ from sqlalchemy.exc import NoResultFound
 from trading_system.de.verified_contracts import ExactRef
 from trading_system.learning.contracts import EvaluationHorizon
 from trading_system.learning.infrastructure import encoded
-from trading_system.pcr.infrastructure import PlanHistoryReader
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_recovery_checks import (
     LEARNING_REVISION,
@@ -42,7 +41,7 @@ from trading_system.platform.maintenance_recovery_checks import (
     verify_schedule_definitions,
     verify_schedule_event_sequence,
 )
-from trading_system.platform.secrets import SecretRedactor
+from trading_system.platform.recovery import _learning_owner_readers
 from trading_system.portfolio.contracts import PortfolioStateRef
 from trading_system.thesis.contracts import AssessmentRef
 from trading_system.workflow.scheduler import ScheduleDefinition, ScheduleRuleRef
@@ -1729,25 +1728,10 @@ def test_owner_origin_rejects_a_missing_plan_through_the_real_pcr_history_reader
     row, result, _ = _register_horizon(
         cas, horizon, declared_at=DECLARED_AT, generated_at=DECLARED_AT, origin=volumes
     )
-    absent = cast(Any, None)
-    plans = PlanHistoryReader(
-        cas,
-        "TEST",
-        absent,
-        absent,
-        absent,
-        absent,
-        SecretRedactor(),
-    )
-    readers = _origin_readers(volumes)
     connection = _origin_connection(row, result)
 
     with pytest.raises(LearningOwnerOriginIntegrityError, match="no exact Owner Plan origin"):
-        _verify_origins(
-            connection,
-            cas,
-            LearningOriginReaders(plans=plans, states=readers.states, markets=readers.markets),
-        )
+        _verify_origins(connection, cas, _learning_owner_readers(cas))
 
     assert "SELECT * FROM pcr.plans WHERE id=:id AND version=:v" in connection.statements
 

@@ -37,6 +37,7 @@ from sqlalchemy import Connection, Engine, create_engine, text
 from sqlalchemy.engine import URL
 from sqlalchemy.pool import NullPool
 
+from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
 from trading_system.platform.maintenance_close import hold_closed_collection_snapshot
 from trading_system.platform.maintenance_contracts import (
@@ -3733,6 +3734,53 @@ def _owner_mode_driver(connection: Connection) -> psycopg.Connection[Any]:
     return driver
 
 
+def _learning_owner_readers(cas: LocalCAS) -> LearningOriginReaders:
+    """Compose the real Owner history readers for the admitted source CAS."""
+    from trading_system.de.market.infrastructure import MarketCapability
+    from trading_system.de.verified.infrastructure import VerifiedCapability
+    from trading_system.decision.infrastructure import DecisionHistoryReader
+    from trading_system.governance.execution.infrastructure import ExecutionPolicyHistoryReader
+    from trading_system.governance.infrastructure import ScopePolicyHistoryReader
+    from trading_system.governance.portfolio.infrastructure import PortfolioPolicyHistoryReader
+    from trading_system.model.infrastructure import GatewayHistoryReader
+    from trading_system.pcr.infrastructure import PlanHistoryReader
+    from trading_system.platform.secrets import SecretRedactor
+    from trading_system.portfolio.infrastructure import PortfolioHistoryReader
+    from trading_system.portfolio.planning.infrastructure import PlanningSnapshotHistoryReader
+    from trading_system.research.infrastructure import ResearchHistoryReader
+    from trading_system.thesis.infrastructure import ThesisHistoryReader
+    from trading_system.thesis.valuation_store.infrastructure import ValuationHistoryReader
+
+    redactor = SecretRedactor()
+    scope = ScopePolicyHistoryReader(cas, "TEST", redactor)
+    research = ResearchHistoryReader(
+        cas,
+        "TEST",
+        VerifiedCapability(cas, "TEST"),
+        scope,
+        GatewayHistoryReader(cas, "TEST", redactor),
+        redactor,
+    )
+    thesis = ThesisHistoryReader(cas, "TEST", research, scope, redactor)
+    decision = DecisionHistoryReader(
+        cas, "TEST", thesis, ValuationHistoryReader(thesis, "FINALIZE"), scope, redactor
+    )
+    states = PortfolioHistoryReader("TEST")
+    markets = MarketCapability(cas, "TEST")
+    plans = PlanHistoryReader(
+        cas,
+        "TEST",
+        decision,
+        markets,
+        states,
+        PortfolioPolicyHistoryReader(cas, "TEST", redactor),
+        redactor,
+        planning=PlanningSnapshotHistoryReader(states, markets),
+        execution_policies=ExecutionPolicyHistoryReader(cas, "TEST", redactor),
+    )
+    return LearningOriginReaders(plans=plans, states=states, markets=markets)
+
+
 def _learning_owner_origin_segment(
     integrity: LearningOwnerOriginIntegrity,
     *,
@@ -3765,8 +3813,7 @@ def _learning_owner_origin_segment(
     coverage.update(
         {
             "horizon_source_cas": "EXACT_INVENTORIED_SOURCE_LOCAL_CAS",
-            "plan_state_market": "PORT_RESULTS_COMPARED",
-            "owner_ports_source_binding": "UNVERIFIED",
+            "owner_ports_source_binding": "BUILT_IN_READERS_ON_CAPTURE_TRANSACTION",
             "sql_closure": "BOUND",
             "staged_cas": "PENDING_COPY_BINDING",
             "authority_directory": "NOT_COVERED",
@@ -3917,7 +3964,7 @@ def _bind_learning_closure_to_staged_cas(
     }
     if learning_owner_origins is not None:
         document["staged_cas_binding"]["coverage"]["learning_horizon_owner_segment"] = (
-            "PORT_RESULTS_BOUND"
+            "EXACT_OWNER_READS_BOUND"
         )
     document["closure_sha256"] = canonical_digest(document)
     return document, sql_sha256
@@ -4016,7 +4063,6 @@ def _capture_closed_personal_source(
     base_environment: Mapping[str, str] | None = None,
     closure_mode: str = CLOSURE_MODE_LEGACY,
     source_owner_reader: Callable[[], AbstractContextManager[Connection]] | None = None,
-    source_owner_origins: LearningOriginReaders | None = None,
 ) -> _ClosedPersonalSourceCapture:
     """Collect one database archive, inventories and CAS below one CLOSED source.
 
@@ -4028,7 +4074,7 @@ def _capture_closed_personal_source(
 
     An explicit Owner mode instead supplies ``source_owner_reader``, yielding
     one already-open SQLAlchemy ``Connection`` in that same active READ ONLY,
-    REPEATABLE READ transaction, plus the original ``LearningOriginReaders``.
+    REPEATABLE READ transaction. The capture composes the Owner readers internally.
     Its exact ``connection.driver_connection`` is the single psycopg connection
     used for the archive, SQL closure and Owner-origin check.  In this mode the
     raw ``source_reader`` must be absent, so no second connection or
@@ -4084,16 +4130,10 @@ def _capture_closed_personal_source(
         raise ContractError("joint collection requires a designated reader role") from None
     if reader_role in (resource.database.app_role, "t18p_session"):
         raise ContractError("joint collection reader must be independent of the CLOSED writers")
-    owner_mode = source_owner_reader is not None or source_owner_origins is not None
+    owner_mode = source_owner_reader is not None
     if owner_mode:
-        if source_owner_reader is None or source_owner_origins is None:
-            raise ContractError(
-                "explicit Owner mode requires both the SQLAlchemy reader and Owner ports"
-            )
         if not callable(source_owner_reader):
             raise ContractError("explicit Owner mode requires a SQLAlchemy reader context")
-        if type(source_owner_origins) is not LearningOriginReaders:
-            raise ContractError("explicit Owner mode requires exact LearningOriginReaders")
         if source_reader is not None:
             raise ContractError("explicit Owner mode must not supply a second raw reader")
         if closure_mode != CLOSURE_MODE_LEARNING_V2:
@@ -4217,7 +4257,6 @@ def _capture_closed_personal_source(
                         resource.cas.file_identity,
                         "maintenance CAS source",
                     )
-                    assert source_owner_origins is not None
                     assert owner_transaction_identity is not None
                     sql_sha256 = sql_closure.get("closure_sha256")
                     if (
@@ -4229,7 +4268,7 @@ def _capture_closed_personal_source(
                         owner_integrity = verify_learning_owner_origins(
                             owner_connection,
                             source_cas,
-                            source_owner_origins,
+                            _learning_owner_readers(source_cas),
                             expected_driver=reader,
                             expected_transaction=owner_transaction_identity,
                         )
