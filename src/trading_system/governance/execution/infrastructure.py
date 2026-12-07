@@ -46,6 +46,15 @@ class ExecutionPolicyHistoryReader(PolicySnapshotReader[ExecutionParameters]):
             self, connection(transaction), ref, historical=True, exact_event=True
         )
 
+    def assert_budget_available(
+        self, transaction: object, ref: dict[str, Any], as_of: datetime
+    ) -> None:
+        activated = self._activation_time(
+            connection(transaction), ref["object_id"], exact_event=True
+        )
+        if activated is None or activated > as_of:
+            raise ValueError("Budget policy not available at planning cutoff")
+
 
 def _execution_policy_content(
     reader: PolicySnapshotReader[ExecutionParameters],

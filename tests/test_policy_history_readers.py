@@ -621,6 +621,18 @@ def test_execution_history_requires_an_activation_event() -> None:
         )
 
 
+def test_execution_history_checks_the_exact_activation_before_the_budget_cutoff() -> None:
+    cas, snapshot, version, _ = _execution()
+    ref = {"object_id": "snapshot", "version": "1"}
+    history = ExecutionPolicyHistoryReader(cas, "TEST", SecretRedactor())
+    transaction, statements = _connection(snapshot=snapshot, version=version, activated=NOW)
+    assert history.read_execution(transaction, ref, historical=True)["policy_snapshot_ref"] == ref
+    history.assert_budget_available(transaction, ref, NOW)
+    with pytest.raises(ValueError, match="Budget policy not available at planning cutoff"):
+        history.assert_budget_available(transaction, ref, NOW.replace(day=5))
+    assert all("FOR SHARE" not in sql and "governance.heads" not in sql for sql in statements)
+
+
 def test_execution_production_read_and_budget_keep_their_rules() -> None:
     cas, snapshot, version, _ = _execution()
     ref = {"object_id": "snapshot", "version": "1"}

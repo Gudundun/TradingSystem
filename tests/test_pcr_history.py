@@ -230,7 +230,7 @@ def test_history_reads_the_exact_plan_row_on_the_supplied_transaction() -> None:
         assert not hasattr(PlanHistoryReader, forbidden)
 
 
-def test_historical_resolve_skips_the_run_fence_and_current_budget(
+def test_historical_resolve_skips_the_run_fence_and_checks_the_budget_cutoff(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     as_of = datetime(2026, 12, 6, tzinfo=UTC)
@@ -241,7 +241,7 @@ def test_historical_resolve_skips_the_run_fence_and_current_budget(
         cast(Any, object()), _replanning_command(as_of), historical=True
     )
 
-    assert calls == ["candidate:True", "policy:True", "planning", "execution:True:False"]
+    assert calls == ["candidate:True", "policy:True", "planning", "execution:True:False", "budget"]
 
 
 def test_production_resolve_keeps_the_fence_and_budget(

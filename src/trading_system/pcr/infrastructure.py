@@ -87,9 +87,7 @@ class PlanHistoryReader:
         admission: bool = False,
         historical: bool = False,
     ) -> dict[str, Any]:
-        live_controls = self._fence_resolution(
-            c, command, historical=historical, admission=admission
-        )
+        self._fence_resolution(c, command, historical=historical, admission=admission)
         candidate = self.candidates.read_candidate(
             c, command.candidate_ref.model_dump(), historical=historical
         )
@@ -144,19 +142,17 @@ class PlanHistoryReader:
                 historical=historical,
                 admission=admission,
             )
-            if live_controls:
-                self.execution_policies.assert_budget_available(
-                    c, command.execution_policy_ref.model_dump(), command.as_of
-                )
+            self.execution_policies.assert_budget_available(
+                c, command.execution_policy_ref.model_dump(), command.as_of
+            )
         construct(command, frozen)
         return frozen
 
     def _fence_resolution(
         self, c: Connection, command: ConstructionCommand, *, historical: bool, admission: bool
-    ) -> bool:
+    ) -> None:
         if not historical or admission:
             raise ValueError("PlanHistoryReader requires exact historical replay")
-        return False
 
     def _load(
         self,
@@ -371,9 +367,8 @@ class PlanStore(PlanHistoryReader):
 
     def _fence_resolution(
         self, c: Connection, command: ConstructionCommand, *, historical: bool, admission: bool
-    ) -> bool:
+    ) -> None:
         self.fence(c, command.state_ref.model_dump())
-        return True
 
     def fence(
         self, transaction: object, ref: dict[str, Any], *, plan_ref: dict[str, Any] | None = None
