@@ -185,6 +185,23 @@ class _Connection:
             assert isinstance(params, dict)
             found = self.runs.get(str(params["key"]))
             return _Result(rows=() if found is None else (found,))
+        if "AS frozen_trigger" in sql:
+            assert params == {"definition": MAIN_DEFINITION}
+            return _Result(
+                rows=tuple(
+                    {
+                        "intake_key": row["intake_key"],
+                        "frozen_trigger": row["specification"]["inputs"]["monitoring_ref"][
+                            "object_id"
+                        ],
+                        "original_trigger": row["specification"]["admission_specification"][
+                            "inputs"
+                        ]["trigger_ref"]["object_id"],
+                    }
+                    for row in self.runs.values()
+                    if row["definition"] == MAIN_DEFINITION
+                )
+            )
         if "FROM workflow.requests WHERE run_id=:id" in sql:
             assert isinstance(params, dict)
             return _Result(
@@ -519,6 +536,31 @@ def test_rejects_a_main_run_with_a_foreign_intake_key() -> None:
     fixture.run["intake_key"] = "monitoring:other-trigger:MAIN"
 
     with pytest.raises(ScheduleMainBindingIntegrityError, match="causal intake key"):
+        _verify(fixture)
+
+
+@pytest.mark.parametrize("with_canonical_run", [False, True])
+def test_rejects_main_run_hidden_under_a_foreign_namespace(with_canonical_run: bool) -> None:
+    fixture = _fixture(with_run=with_canonical_run)
+    foreign_key = "elsewhere:main"
+    fixture.connection.runs[foreign_key] = {
+        **_run_row(fixture.command),
+        "intake_key": foreign_key,
+        "id": "misrouted-main",
+    }
+    with pytest.raises(ScheduleMainBindingIntegrityError, match="causal intake key"):
+        _verify(fixture)
+
+
+@pytest.mark.parametrize("naive", [False, True])
+def test_main_run_deadline_must_match_the_frozen_elapsed_budget(naive: bool) -> None:
+    fixture = _fixture(kind="CLAIM")
+    assert fixture.run is not None
+    original = fixture.run["deadline"]
+    fixture.run["deadline"] = (
+        original.replace(tzinfo=None) if naive else original + timedelta(days=1)
+    )
+    with pytest.raises(ScheduleMainBindingIntegrityError, match="deadline differs"):
         _verify(fixture)
 
 

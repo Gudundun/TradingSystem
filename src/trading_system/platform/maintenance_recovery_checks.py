@@ -2231,6 +2231,7 @@ def verify_schedule_main_bindings(
     except ScheduleEventIntegrityError as exc:
         raise ScheduleMainBindingIntegrityError(str(exc)) from exc
 
+    misrouted = _misrouted_schedule_main_triggers(connection)
     seen_runs: dict[str, int] = {}
     bindings: list[VerifiedScheduleMainBinding] = []
     for schedule_id in saved:
@@ -2286,6 +2287,10 @@ def verify_schedule_main_bindings(
                         f"schedule event {event_id} command is not an exact Main command"
                     ) from exc
                 trigger_id = reference["object_id"]
+                if trigger_id in misrouted:
+                    raise ScheduleMainBindingIntegrityError(
+                        f"schedule event {event_id} Main run has a different causal intake key"
+                    )
                 intake_key = main_intake(trigger_id, "MAIN")
                 try:
                     run = (
@@ -2346,7 +2351,7 @@ def verify_schedule_main_bindings(
                     reference=reference,
                     command=command,
                     admitted_command=admitted_command,
-                    budget=asdict(budget),
+                    budget=budget,
                     claim_run_id=claim_run_id,
                 )
                 if run_id in seen_runs:
@@ -2383,6 +2388,26 @@ def verify_schedule_main_bindings(
     )
 
 
+def _misrouted_schedule_main_triggers(connection: Connection) -> set[str]:
+    rows = connection.execute(
+        text("""
+            SELECT intake_key,
+                   specification #>> '{inputs,monitoring_ref,object_id}' AS frozen_trigger,
+                   specification #>> '{admission_specification,inputs,trigger_ref,object_id}'
+                       AS original_trigger
+              FROM workflow.runs
+             WHERE definition=:definition OR specification ->> 'definition'=:definition
+        """),
+        {"definition": MAIN_DEFINITION},
+    ).mappings()
+    return {
+        trigger_id
+        for row in rows
+        for trigger_id in (row["frozen_trigger"], row["original_trigger"])
+        if trigger_id is not None and row["intake_key"] != main_intake(trigger_id, "MAIN")
+    }
+
+
 def _verify_schedule_main_admission(
     connection: Connection,
     history: MonitoringMainHistoryReader,
@@ -2393,7 +2418,7 @@ def _verify_schedule_main_admission(
     reference: dict[str, str],
     command: dict[str, Any],
     admitted_command: dict[str, Any],
-    budget: dict[str, Any],
+    budget: ExecutionPolicy,
     claim_run_id: object,
 ) -> tuple[str, str]:
     trigger_id = reference["object_id"]
@@ -2421,10 +2446,28 @@ def _verify_schedule_main_admission(
         raise ScheduleMainBindingIntegrityError(
             f"schedule event {event_id} frozen Main Trigger reference differs from its command"
         )
-    expected = _schedule_main_specification(reference, command, budget)
+    expected = _schedule_main_specification(reference, command, asdict(budget))
     if run["specification"] != expected:
         raise ScheduleMainBindingIntegrityError(
             f"schedule event {event_id} Main run specification differs from its frozen admission"
+        )
+    created_at = run["created_at"]
+    deadline = run["deadline"]
+    try:
+        expected_elapsed = timedelta(seconds=budget.elapsed_seconds)
+    except OverflowError as exc:
+        raise ScheduleMainBindingIntegrityError(
+            "Main elapsed budget exceeds timestamp range"
+        ) from exc
+    if (
+        not isinstance(created_at, datetime)
+        or not isinstance(deadline, datetime)
+        or created_at.utcoffset() is None
+        or deadline.utcoffset() is None
+        or deadline.astimezone(UTC) - created_at.astimezone(UTC) != expected_elapsed
+    ):
+        raise ScheduleMainBindingIntegrityError(
+            f"schedule event {event_id} Main run deadline differs from its elapsed budget"
         )
     requests = (
         connection.execute(
