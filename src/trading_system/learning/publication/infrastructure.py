@@ -34,125 +34,17 @@ def business_key(command: OperationCommand) -> str:
     return command.kind + ":" + digest(command.model_dump(mode="json", exclude={"operation_id"}))
 
 
-class LearningStore:
-    environment = "TEST"
-    definition = DEFINITION
+class LearningHistoryReader:
+    """Read published Learning authority in the caller's exact transaction and CAS.
 
-    def __init__(
-        self,
-        engine: Engine,
-        cas: LocalCAS,
-        environment: str,
-        facts: ReviewFacts,
-        redactor: SecretRedactor,
-    ) -> None:
-        if environment != "TEST":
-            raise ValueError("Learning formal operations support SYNTHETIC TEST only")
-        with engine.connect() as c:
-            if tuple(c.execute(text("SELECT current_database(),current_user")).one()) != (
-                "ai_investment_test",
-                "ts_test",
-            ):
-                raise ValueError("Learning database identity mismatch")
-        self.engine, self.cas, self.facts, self.redactor = engine, cas, facts, redactor
+    This reader contains the Learning Owner's original read path. It opens no
+    connection, starts no transaction, writes no row and grants no current
+    eligibility. A recovery caller supplies its own repeatable-read, read-only
+    connection and the exact admitted LocalCAS from the same closed source.
+    """
 
-    def _now(self, c: Connection) -> datetime:
-        return cast(datetime, c.scalar(text("SELECT clock_timestamp()"))).astimezone(UTC)
-
-    def _service(self, now: datetime) -> ReviewArtifacts:
-        return ReviewArtifacts("TEST", self.cas, FixedClock(now), self.facts)
-
-    def _resolve(self, c: Connection, command: OperationCommand, now: datetime) -> dict[str, Any]:
-        service = self._service(now)
-        if command.kind == "DECLARE":
-            assert command.horizon is not None
-            horizon = command.horizon
-            if command.predecessor_ref is not None:
-                previous = self.read_in(c, command.predecessor_ref.model_dump())
-                if (
-                    previous["kind"] != "DECLARE"
-                    or previous["body"]["horizon_key"] != horizon.supersedes_key
-                    or instant(previous["generated_at"]) > now
-                ):
-                    raise ValueError("Horizon revision requires its authoritative predecessor")
-            receipt = service.declaration(c, horizon)
-            key = self.cas.put_bytes(encoded(receipt))
-            return {
-                "declaration": receipt,
-                "horizon_key": key,
-                "production_activation": False,
-                "execution_authority": False,
-            }
-        if command.kind == "REVIEW":
-            assert command.review is not None and command.horizon_ref is not None
-            declared = self.read_in(c, command.horizon_ref.model_dump())
-            if (
-                declared["kind"] != "DECLARE"
-                or declared["body"]["horizon_key"] != command.review.horizon_key
-                or instant(declared["generated_at"]) > now
-            ):
-                raise ValueError("Review requires the exact authoritative horizon, not an artifact")
-            result = service.review_content(c, command.review)
-            if instant(declared["generated_at"]) > instant(result["protocol"]["start_at"]):
-                raise ValueError("Authoritative declaration must precede observation")
-            result["publication_status"] = "AUTHORITATIVE_T02_PUBLICATION"
-            return result
-        assert command.source_review_ref is not None
-        source = self.read_in(c, command.source_review_ref.model_dump())
-        if source["kind"] != "REVIEW" or instant(source["generated_at"]) > now:
-            raise ValueError("ChangeProposal requires an authoritative ReviewCase")
-        return {
-            "contract_version": "learning.change-proposal@1",
-            "source_review_ref": command.source_review_ref.model_dump(),
-            "source_review_hash": digest(source),
-            "finding_index": 0,
-            "kind": command.change_kind,
-            "reason": command.reason,
-            "status": "PROPOSED_UNVALIDATED",
-            "activation_authority": False,
-            "required_next_owner": "Governance",
-        }
-
-    def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
-        c = cast(Connection, transaction)
-        command = parse(inputs)
-        key = business_key(command)
-        # Business identity precedes any source reads. A second intake cannot
-        # silently create a second authority for the same declared review.
-        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,32))"), {"key": key})
-        if (
-            c.scalar(
-                text("SELECT id FROM learning.inputs WHERE id=:id OR business_key=:key"),
-                {"id": command.operation_id, "key": key},
-            )
-            is not None
-        ):
-            raise WorkflowConflict("Learning operation/business identity already admitted")
-        now = self._now(c)
-        body = self._resolve(c, command, now)
-        frozen = {
-            "command": command.model_dump(mode="json"),
-            "body": body,
-            "frozen_at": now.isoformat(),
-        }
-        raw = encoded(frozen)
-        if self.redactor.redact(raw.decode()) != raw.decode():
-            raise ValueError("Sensitive Learning input refused")
-        c.execute(
-            text("""INSERT INTO learning.inputs
-            (id,kind,business_key,command,content_key,content_hash,frozen_at)
-            VALUES (:id,:kind,:business,CAST(:command AS jsonb),:key,:hash,:now)"""),
-            {
-                "id": command.operation_id,
-                "kind": command.kind,
-                "business": key,
-                "command": encoded(command.model_dump(mode="json")).decode(),
-                "key": self.cas.put_bytes(raw),
-                "hash": hashlib.sha256(raw).hexdigest(),
-                "now": now,
-            },
-        )
-        return {"learning_input_ref": {"object_id": command.operation_id, "version": "1"}}
+    def __init__(self, cas: LocalCAS) -> None:
+        self.cas = cas
 
     def _load(
         self, c: Connection, inputs: dict[str, Any]
@@ -254,18 +146,6 @@ class LearningStore:
                 raise IntegrityError("Learning ChangeProposal source mismatch")
         return frozen, declaration_deadline
 
-    def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
-        c = cast(Connection, transaction)
-        frozen, _ = self._load(c, inputs)
-        command = parse(frozen["command"])
-        published = c.scalar(
-            text("SELECT id FROM learning.results WHERE id=:id"), {"id": command.operation_id}
-        )
-        if published is not None:
-            self.read_in(c, {"object_id": published, "version": "1"})
-        elif self._resolve(c, command, instant(frozen["frozen_at"])) != frozen["body"]:
-            raise IntegrityError("Learning exact Owner inputs changed before publication")
-
     def publication(self, transaction: object, completion_id: str) -> str | None:
         c = cast(Connection, transaction)
         result = c.scalar(
@@ -296,69 +176,6 @@ class LearningStore:
             "production_activation": False,
             "execution_authority": False,
         }
-
-    def publish(
-        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
-    ) -> str:
-        c = cast(Connection, transaction)
-        previous = self.publication(c, claim.completion_id)
-        if previous is not None:
-            return previous
-        # Locks precede the business publication timestamp; Runtime independently
-        # fences the lease again after this entire transaction-local method.
-        for table in ("results", "publications", "outbox", "horizons"):
-            c.execute(text(f"LOCK TABLE learning.{table} IN ROW EXCLUSIVE MODE"))
-        frozen, deadline = self._load(c, inputs)
-        command = parse(frozen["command"])
-        generated = self._now(c)
-        if generated < instant(frozen["frozen_at"]):
-            raise ValueError("Publication cannot precede frozen inputs")
-        if deadline is not None and generated > deadline:
-            raise ValueError("Horizon publication after observation start refused")
-        content = self._content(frozen, claim.run_id, claim.request_id, claim.attempt_id, generated)
-        c.execute(
-            text("""INSERT INTO learning.results
-            (id,content,content_hash,request_id,attempt_id,run_id,generated_at)
-            VALUES (:id,CAST(:content AS jsonb),:hash,:request,:attempt,:run,:now)"""),
-            {
-                "id": command.operation_id,
-                "content": encoded(content).decode(),
-                "hash": digest(content),
-                "request": claim.request_id,
-                "attempt": claim.attempt_id,
-                "run": claim.run_id,
-                "now": generated,
-            },
-        )
-        publication = str(uuid4())
-        c.execute(
-            text("""INSERT INTO learning.publications
-            (id,completion_id,result_id,request_id,attempt_id,published_at)
-            VALUES (:id,:completion,:result,:request,:attempt,:now)"""),
-            {
-                "id": publication,
-                "completion": claim.completion_id,
-                "result": command.operation_id,
-                "request": claim.request_id,
-                "attempt": claim.attempt_id,
-                "now": generated,
-            },
-        )
-        c.execute(
-            text("INSERT INTO learning.outbox VALUES (:id,:result)"),
-            {"id": publication, "result": command.operation_id},
-        )
-        if command.horizon is not None:
-            c.execute(
-                text("INSERT INTO learning.horizons VALUES (:id,:v,:declaration,:key)"),
-                {
-                    "id": command.horizon.horizon_id,
-                    "v": command.horizon.version,
-                    "declaration": command.operation_id,
-                    "key": frozen["body"]["horizon_key"],
-                },
-            )
-        return command.operation_id
 
     def read_in(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
         c = cast(Connection, transaction)
@@ -429,6 +246,203 @@ class LearningStore:
             ):
                 raise IntegrityError("Authoritative horizon registry mismatch")
         return expected
+
+
+class LearningStore(LearningHistoryReader):
+    environment = "TEST"
+    definition = DEFINITION
+
+    def __init__(
+        self,
+        engine: Engine,
+        cas: LocalCAS,
+        environment: str,
+        facts: ReviewFacts,
+        redactor: SecretRedactor,
+    ) -> None:
+        if environment != "TEST":
+            raise ValueError("Learning formal operations support SYNTHETIC TEST only")
+        with engine.connect() as c:
+            if tuple(c.execute(text("SELECT current_database(),current_user")).one()) != (
+                "ai_investment_test",
+                "ts_test",
+            ):
+                raise ValueError("Learning database identity mismatch")
+        super().__init__(cas)
+        self.engine, self.facts, self.redactor = engine, facts, redactor
+
+    def _now(self, c: Connection) -> datetime:
+        return cast(datetime, c.scalar(text("SELECT clock_timestamp()"))).astimezone(UTC)
+
+    def _service(self, now: datetime) -> ReviewArtifacts:
+        return ReviewArtifacts("TEST", self.cas, FixedClock(now), self.facts)
+
+    def _resolve(self, c: Connection, command: OperationCommand, now: datetime) -> dict[str, Any]:
+        service = self._service(now)
+        if command.kind == "DECLARE":
+            assert command.horizon is not None
+            horizon = command.horizon
+            if command.predecessor_ref is not None:
+                previous = self.read_in(c, command.predecessor_ref.model_dump())
+                if (
+                    previous["kind"] != "DECLARE"
+                    or previous["body"]["horizon_key"] != horizon.supersedes_key
+                    or instant(previous["generated_at"]) > now
+                ):
+                    raise ValueError("Horizon revision requires its authoritative predecessor")
+            receipt = service.declaration(c, horizon)
+            key = self.cas.put_bytes(encoded(receipt))
+            return {
+                "declaration": receipt,
+                "horizon_key": key,
+                "production_activation": False,
+                "execution_authority": False,
+            }
+        if command.kind == "REVIEW":
+            assert command.review is not None and command.horizon_ref is not None
+            declared = self.read_in(c, command.horizon_ref.model_dump())
+            if (
+                declared["kind"] != "DECLARE"
+                or declared["body"]["horizon_key"] != command.review.horizon_key
+                or instant(declared["generated_at"]) > now
+            ):
+                raise ValueError("Review requires the exact authoritative horizon, not an artifact")
+            result = service.review_content(c, command.review)
+            if instant(declared["generated_at"]) > instant(result["protocol"]["start_at"]):
+                raise ValueError("Authoritative declaration must precede observation")
+            result["publication_status"] = "AUTHORITATIVE_T02_PUBLICATION"
+            return result
+        assert command.source_review_ref is not None
+        source = self.read_in(c, command.source_review_ref.model_dump())
+        if source["kind"] != "REVIEW" or instant(source["generated_at"]) > now:
+            raise ValueError("ChangeProposal requires an authoritative ReviewCase")
+        return {
+            "contract_version": "learning.change-proposal@1",
+            "source_review_ref": command.source_review_ref.model_dump(),
+            "source_review_hash": digest(source),
+            "finding_index": 0,
+            "kind": command.change_kind,
+            "reason": command.reason,
+            "status": "PROPOSED_UNVALIDATED",
+            "activation_authority": False,
+            "required_next_owner": "Governance",
+        }
+
+    def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
+        c = cast(Connection, transaction)
+        command = parse(inputs)
+        key = business_key(command)
+        # Business identity precedes any source reads. A second intake cannot
+        # silently create a second authority for the same declared review.
+        c.execute(text("SELECT pg_advisory_xact_lock(hashtextextended(:key,32))"), {"key": key})
+        if (
+            c.scalar(
+                text("SELECT id FROM learning.inputs WHERE id=:id OR business_key=:key"),
+                {"id": command.operation_id, "key": key},
+            )
+            is not None
+        ):
+            raise WorkflowConflict("Learning operation/business identity already admitted")
+        now = self._now(c)
+        body = self._resolve(c, command, now)
+        frozen = {
+            "command": command.model_dump(mode="json"),
+            "body": body,
+            "frozen_at": now.isoformat(),
+        }
+        raw = encoded(frozen)
+        if self.redactor.redact(raw.decode()) != raw.decode():
+            raise ValueError("Sensitive Learning input refused")
+        c.execute(
+            text("""INSERT INTO learning.inputs
+            (id,kind,business_key,command,content_key,content_hash,frozen_at)
+            VALUES (:id,:kind,:business,CAST(:command AS jsonb),:key,:hash,:now)"""),
+            {
+                "id": command.operation_id,
+                "kind": command.kind,
+                "business": key,
+                "command": encoded(command.model_dump(mode="json")).decode(),
+                "key": self.cas.put_bytes(raw),
+                "hash": hashlib.sha256(raw).hexdigest(),
+                "now": now,
+            },
+        )
+        return {"learning_input_ref": {"object_id": command.operation_id, "version": "1"}}
+
+    def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
+        c = cast(Connection, transaction)
+        frozen, _ = self._load(c, inputs)
+        command = parse(frozen["command"])
+        published = c.scalar(
+            text("SELECT id FROM learning.results WHERE id=:id"), {"id": command.operation_id}
+        )
+        if published is not None:
+            self.read_in(c, {"object_id": published, "version": "1"})
+        elif self._resolve(c, command, instant(frozen["frozen_at"])) != frozen["body"]:
+            raise IntegrityError("Learning exact Owner inputs changed before publication")
+
+    def publish(
+        self, transaction: object, inputs: dict[str, Any], claim: Claim, now: datetime
+    ) -> str:
+        c = cast(Connection, transaction)
+        previous = self.publication(c, claim.completion_id)
+        if previous is not None:
+            return previous
+        # Locks precede the business publication timestamp; Runtime independently
+        # fences the lease again after this entire transaction-local method.
+        for table in ("results", "publications", "outbox", "horizons"):
+            c.execute(text(f"LOCK TABLE learning.{table} IN ROW EXCLUSIVE MODE"))
+        frozen, deadline = self._load(c, inputs)
+        command = parse(frozen["command"])
+        generated = self._now(c)
+        if generated < instant(frozen["frozen_at"]):
+            raise ValueError("Publication cannot precede frozen inputs")
+        if deadline is not None and generated > deadline:
+            raise ValueError("Horizon publication after observation start refused")
+        content = self._content(frozen, claim.run_id, claim.request_id, claim.attempt_id, generated)
+        c.execute(
+            text("""INSERT INTO learning.results
+            (id,content,content_hash,request_id,attempt_id,run_id,generated_at)
+            VALUES (:id,CAST(:content AS jsonb),:hash,:request,:attempt,:run,:now)"""),
+            {
+                "id": command.operation_id,
+                "content": encoded(content).decode(),
+                "hash": digest(content),
+                "request": claim.request_id,
+                "attempt": claim.attempt_id,
+                "run": claim.run_id,
+                "now": generated,
+            },
+        )
+        publication = str(uuid4())
+        c.execute(
+            text("""INSERT INTO learning.publications
+            (id,completion_id,result_id,request_id,attempt_id,published_at)
+            VALUES (:id,:completion,:result,:request,:attempt,:now)"""),
+            {
+                "id": publication,
+                "completion": claim.completion_id,
+                "result": command.operation_id,
+                "request": claim.request_id,
+                "attempt": claim.attempt_id,
+                "now": generated,
+            },
+        )
+        c.execute(
+            text("INSERT INTO learning.outbox VALUES (:id,:result)"),
+            {"id": publication, "result": command.operation_id},
+        )
+        if command.horizon is not None:
+            c.execute(
+                text("INSERT INTO learning.horizons VALUES (:id,:v,:declaration,:key)"),
+                {
+                    "id": command.horizon.horizon_id,
+                    "v": command.horizon.version,
+                    "declaration": command.operation_id,
+                    "key": frozen["body"]["horizon_key"],
+                },
+            )
+        return command.operation_id
 
     def result(self, ref: dict[str, Any]) -> dict[str, Any]:
         with self.engine.begin() as c:

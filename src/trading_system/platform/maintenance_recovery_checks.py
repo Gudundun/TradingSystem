@@ -33,6 +33,7 @@ from trading_system.learning.infrastructure import (
     decode_horizon_bytes,
     encoded,
 )
+from trading_system.learning.publication.infrastructure import LearningHistoryReader
 from trading_system.monitoring.infrastructure import MonitoringHistoryReader
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.recovery_contracts import canonical_digest
@@ -88,6 +89,10 @@ class LearningOwnerOriginIntegrityError(ValueError):
     """A frozen Learning horizon does not bind exact Plan/State/Market Owner origins."""
 
 
+class LearningPublicationIntegrityError(ValueError):
+    """Published Learning history does not close over its frozen inputs and T02 records."""
+
+
 class MonitoringHistoryIntegrityError(ValueError):
     """The restored Monitoring history does not close over its exact origins."""
 
@@ -140,6 +145,66 @@ class LearningHorizonIntegrity:
     def empty(self) -> bool:
         """True only when the restored horizon registry genuinely has no rows."""
         return not self.horizons
+
+
+@dataclass(frozen=True)
+class PublishedLearningResult:
+    result_id: str
+    kind: str
+    frozen_at: datetime
+    generated_at: datetime
+    request_id: str
+    attempt_id: str
+    run_id: str
+    content_sha256: str
+
+
+@dataclass(frozen=True)
+class LearningPublicationIntegrity:
+    revision: str
+    published: tuple[PublishedLearningResult, ...]
+    unpublished: tuple[str, ...]
+
+    @property
+    def empty(self) -> bool:
+        """True only when the restored Learning tables contain no inputs or results."""
+        return not (self.published or self.unpublished)
+
+    @property
+    def coverage(self) -> dict[str, Any]:
+        return {
+            "scope": "PUBLISHED_LEARNING_HISTORY",
+            "frozen_inputs": "EXACT_CAS_BYTES",
+            "horizon_registry": "REUSED_HORIZON_CHECK",
+            "published_results": "EXACT_OWNER_HISTORY_READ",
+            "unpublished_inputs": "FROZEN_BYTES_ONLY",
+            "t02_publication_outbox": "EXACT_OWNER_READ",
+            "authority_directory": "NOT_COVERED",
+            "complete_recovery_set": False,
+            "runtime_activation": False,
+        }
+
+    @property
+    def sha256(self) -> str:
+        return canonical_digest(
+            {
+                "revision": self.revision,
+                "published": [
+                    {
+                        "result_id": result.result_id,
+                        "kind": result.kind,
+                        "frozen_at": result.frozen_at.isoformat(),
+                        "generated_at": result.generated_at.isoformat(),
+                        "request_id": result.request_id,
+                        "attempt_id": result.attempt_id,
+                        "run_id": result.run_id,
+                        "content_sha256": result.content_sha256,
+                    }
+                    for result in self.published
+                ],
+                "unpublished": list(self.unpublished),
+            }
+        )
 
 
 @dataclass(frozen=True)
@@ -417,6 +482,138 @@ def verify_learning_inputs(connection: Connection, cas: LocalCAS) -> LearningInp
         else:
             failures.append(failure)
     return LearningInputIntegrity(revision, tuple(verified), tuple(failures))
+
+
+def verify_learning_publications(
+    connection: Connection, cas: LocalCAS
+) -> LearningPublicationIntegrity:
+    """Rebind every published Learning result to its exact frozen history.
+
+    The caller supplies one read-only repeatable-read snapshot and the exact
+    LocalCAS from the same recovery set. Frozen inputs are first checked at the
+    byte/hash level, then the registered horizon closure is reused. Every
+    ``learning.results`` row is read through the Learning Owner's original
+    ``LearningHistoryReader.read_in`` path, which checks the frozen input, the
+    exact T02 request/run/attempt chain, publication, outbox and horizon
+    registry. Frozen inputs without a published result are reported separately
+    and are never given publication authority or written back.
+
+    This bounded segment does not claim the complete Authority directory, a
+    RecoverySet, runtime activation or P3 completion.
+    """
+    if type(cas) is not LocalCAS:
+        raise TypeError("Exact LocalCAS required")
+    try:
+        transaction = learning_owner_transaction_identity(connection)
+        driver = connection.connection.driver_connection
+    except LearningOwnerOriginIntegrityError as exc:
+        raise LearningPublicationIntegrityError(
+            "Learning publication transaction is unavailable"
+        ) from exc
+    revision = _require_supported_revision(
+        connection,
+        _LEARNING_INPUT_REVISIONS,
+        LearningPublicationIntegrityError,
+        "Learning publication history",
+    )
+    _require_learning_publication_relations(connection)
+    inputs = verify_learning_inputs(connection, cas)
+    if inputs.failures:
+        detail = ", ".join(f"{failure.input_id}:{failure.reason}" for failure in inputs.failures)
+        raise LearningPublicationIntegrityError(f"Frozen Learning inputs failed: {detail}")
+    verify_learning_horizons(connection, cas)
+    reader = LearningHistoryReader(cas)
+    published: list[PublishedLearningResult] = []
+    result_ids = tuple(
+        str(identity)
+        for identity in connection.execute(
+            text("SELECT id FROM learning.results ORDER BY id")
+        ).scalars()
+    )
+    for result_id in result_ids:
+        try:
+            content = reader.read_in(connection, {"object_id": result_id, "version": "1"})
+        except (KeyError, TypeError, ValueError, OSError, SQLAlchemyError) as exc:
+            raise LearningPublicationIntegrityError(
+                f"published Learning result {result_id!r} does not close over "
+                "its frozen publication history"
+            ) from exc
+        kind = content.get("kind")
+        frozen_text = content.get("frozen_at")
+        generated_text = content.get("generated_at")
+        request_id = content.get("request_id")
+        attempt_id = content.get("attempt_id")
+        run_id = content.get("workflow_run_id")
+        if (
+            not isinstance(kind, str)
+            or not kind
+            or not isinstance(frozen_text, str)
+            or not frozen_text
+            or not isinstance(generated_text, str)
+            or not generated_text
+            or not isinstance(request_id, str)
+            or not request_id
+            or not isinstance(attempt_id, str)
+            or not attempt_id
+            or not isinstance(run_id, str)
+            or not run_id
+        ):
+            raise LearningPublicationIntegrityError(
+                f"published Learning result {result_id!r} has no closed Owner identity"
+            )
+        try:
+            frozen_at = instant(frozen_text)
+            generated_at = instant(generated_text)
+        except (TypeError, ValueError) as exc:
+            raise LearningPublicationIntegrityError(
+                f"published Learning result {result_id!r} has no Owner timestamps"
+            ) from exc
+        if generated_at < frozen_at:
+            raise LearningPublicationIntegrityError(
+                f"published Learning result {result_id!r} precedes its frozen input"
+            )
+        published.append(
+            PublishedLearningResult(
+                result_id=result_id,
+                kind=kind,
+                frozen_at=frozen_at,
+                generated_at=generated_at,
+                request_id=request_id,
+                attempt_id=attempt_id,
+                run_id=run_id,
+                content_sha256=canonical_digest(content),
+            )
+        )
+    _require_no_orphan_learning_publications(connection)
+    try:
+        final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
+    except LearningOwnerOriginIntegrityError as exc:
+        raise LearningPublicationIntegrityError("Learning publication transaction changed") from exc
+    if final_transaction != transaction:
+        raise LearningPublicationIntegrityError("Learning publication transaction changed")
+    result_set = set(result_ids)
+    unpublished = tuple(identity for identity in inputs.verified if identity not in result_set)
+    return LearningPublicationIntegrity(revision, tuple(published), unpublished)
+
+
+def _require_no_orphan_learning_publications(connection: Connection) -> None:
+    orphaned = connection.scalar(
+        text("""
+            SELECT EXISTS (
+                SELECT 1 FROM ONLY learning.publications p
+                LEFT JOIN ONLY learning.results r ON r.id=p.result_id
+                WHERE r.id IS NULL
+                UNION ALL
+                SELECT 1 FROM ONLY learning.outbox o
+                LEFT JOIN ONLY learning.publications p ON p.id=o.id
+                WHERE p.id IS NULL OR o.result_id IS DISTINCT FROM p.result_id
+            )
+        """)
+    )
+    if orphaned is not False:
+        raise LearningPublicationIntegrityError(
+            "Learning history has an orphan publication or outbox"
+        )
 
 
 def verify_learning_horizons(connection: Connection, cas: LocalCAS) -> LearningHorizonIntegrity:
@@ -1500,6 +1697,41 @@ def _require_inputs_schema(connection: Connection) -> None:
     present = connection.scalar(text("SELECT to_regclass('learning.inputs') IS NOT NULL"))
     if present is not True:
         raise LearningInputIntegrityError("learning.inputs schema is absent")
+
+
+def _require_learning_publication_relations(connection: Connection) -> None:
+    rows = (
+        connection.execute(
+            text(
+                """
+                SELECT c.relname AS relation, c.relkind, c.relrowsecurity,
+                       c.relforcerowsecurity,
+                       EXISTS (SELECT 1 FROM pg_catalog.pg_inherits AS child
+                               WHERE child.inhparent = c.oid) AS has_children
+                FROM pg_catalog.pg_class AS c
+                JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+                WHERE n.nspname = 'learning'
+                  AND c.relname IN ('inputs','results','publications','outbox','horizons')
+                ORDER BY c.relname
+                """
+            )
+        )
+        .mappings()
+        .all()
+    )
+    relations = {str(row["relation"]): row for row in rows}
+    for name in ("inputs", "results", "publications", "outbox", "horizons"):
+        row = relations.get(name)
+        if row is None:
+            raise LearningPublicationIntegrityError(f"learning.{name} is absent")
+        if row["relkind"] != "r":
+            raise LearningPublicationIntegrityError(f"learning.{name} is not an ordinary table")
+        if row["has_children"] is not False:
+            raise LearningPublicationIntegrityError(f"learning.{name} has inheritance children")
+        if row["relrowsecurity"] is not False or row["relforcerowsecurity"] is not False:
+            raise LearningPublicationIntegrityError(
+                f"learning.{name} may be filtered by row security"
+            )
 
 
 def _require_horizon_relations(connection: Connection) -> None:
