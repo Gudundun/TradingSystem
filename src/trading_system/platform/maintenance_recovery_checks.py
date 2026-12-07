@@ -14,7 +14,7 @@ import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Literal, cast
 
 from psycopg.pq import TransactionStatus
 from pydantic import BaseModel
@@ -23,6 +23,8 @@ from sqlalchemy.engine import RowMapping
 from sqlalchemy.exc import SQLAlchemyError
 
 from trading_system.de.verified_contracts import ExactRef
+from trading_system.decision.contracts import DEFINITION as DECISION_DEFINITION
+from trading_system.decision.infrastructure import DecisionHistoryReader
 from trading_system.learning.application import instant
 from trading_system.learning.contracts import EvaluationHorizon
 from trading_system.learning.infrastructure import (
@@ -36,6 +38,21 @@ from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.recovery_contracts import canonical_digest
 from trading_system.portfolio.contracts import PortfolioStateRef
 from trading_system.thesis.contracts import AssessmentRef
+from trading_system.workflow.monitoring.infrastructure import (
+    CHILD_OPERATION as MAIN_CHILD_OPERATION,
+)
+from trading_system.workflow.monitoring.infrastructure import (
+    DEFINITION as MAIN_DEFINITION,
+)
+from trading_system.workflow.monitoring.infrastructure import (
+    OPERATION as MAIN_OPERATION,
+)
+from trading_system.workflow.monitoring.infrastructure import (
+    MonitoringMainHistoryReader,
+)
+from trading_system.workflow.monitoring.infrastructure import (
+    intake as main_intake,
+)
 from trading_system.workflow.scheduling.infrastructure import ScheduleStore
 
 LEARNING_REVISION = "0025_learning_review"
@@ -73,6 +90,10 @@ class LearningOwnerOriginIntegrityError(ValueError):
 
 class MonitoringHistoryIntegrityError(ValueError):
     """The restored Monitoring history does not close over its exact origins."""
+
+
+class MonitoringMainHistoryIntegrityError(ValueError):
+    """The restored Main causal history does not close over its exact origins."""
 
 
 class ScheduleEventSequenceError(ValueError):
@@ -261,6 +282,80 @@ class MonitoringHistoryIntegrity:
                         "content_sha256": trigger.content_sha256,
                     }
                     for trigger in self.triggers
+                ],
+            }
+        )
+
+
+MonitoringMainState = Literal["UNCONSUMED", "FROZEN", "PUBLISHED"]
+MonitoringChildState = Literal["NOT_RECORDED", "FROZEN", "PUBLISHED"]
+
+
+@dataclass(frozen=True)
+class VerifiedMonitoringMainRecord:
+    trigger_id: str
+    decision_id: str | None
+    state: MonitoringMainState
+    parent_run_id: str | None
+    parent_request_id: str | None
+    parent_attempt_id: str | None
+    parent_completion_id: str | None
+    child_state: MonitoringChildState | None
+    child_run_id: str | None
+    child_publication_id: str | None
+
+
+@dataclass(frozen=True)
+class MonitoringMainHistoryIntegrity:
+    revision: str
+    records: tuple[VerifiedMonitoringMainRecord, ...]
+
+    @property
+    def empty(self) -> bool:
+        """True only when the three restored Main tables contain no rows."""
+        return not any(record.state != "UNCONSUMED" for record in self.records)
+
+    @property
+    def coverage(self) -> dict[str, Any]:
+        return {
+            "scope": "MONITORING_MAIN_HISTORY_OWNER_ORIGINS",
+            "main_tables": [
+                "workflow.monitoring_inputs",
+                "workflow.monitoring_requests",
+                "workflow.monitoring_outbox",
+            ],
+            "trigger_source": "REUSED_MONITORING_HISTORY_READER",
+            "reevaluation_subject": "EXACT_DECISION_OWNER_HISTORY",
+            "parent_request_run_attempt_completion": "EXACT_CAUSAL_CHECK",
+            "main_outbox_ownership": "EXACT_CAUSAL_CHECK",
+            "frozen_and_published_states": "EXPLICIT",
+            "recorded_child_route": "EXACT_T02_CHILD_ADMISSION_CHECK",
+            "published_child_publication_and_outbox": "EXACT_DECISION_HISTORY_AND_OUTBOX",
+            "unpublished_child_snapshot_bytes": "EXACT_DECISION_HISTORY",
+            "authority_directory": "NOT_COVERED",
+            "complete_recovery_set": False,
+            "runtime_activation": False,
+        }
+
+    @property
+    def sha256(self) -> str:
+        return canonical_digest(
+            {
+                "revision": self.revision,
+                "records": [
+                    {
+                        "trigger_id": record.trigger_id,
+                        "decision_id": record.decision_id,
+                        "state": record.state,
+                        "parent_run_id": record.parent_run_id,
+                        "parent_request_id": record.parent_request_id,
+                        "parent_attempt_id": record.parent_attempt_id,
+                        "parent_completion_id": record.parent_completion_id,
+                        "child_state": record.child_state,
+                        "child_run_id": record.child_run_id,
+                        "child_publication_id": record.child_publication_id,
+                    }
+                    for record in self.records
                 ],
             }
         )
@@ -547,6 +642,619 @@ def verify_monitoring_history(
     if final_transaction != transaction:
         raise MonitoringHistoryIntegrityError("Monitoring history transaction changed")
     return MonitoringHistoryIntegrity(revision, tuple(rules), tuple(observations), tuple(triggers))
+
+
+def _monitoring_main_history_reader(cas: LocalCAS) -> MonitoringMainHistoryReader:
+    from trading_system.de.verified.infrastructure import VerifiedCapability
+    from trading_system.governance.infrastructure import ScopePolicyHistoryReader
+    from trading_system.model.infrastructure import GatewayHistoryReader
+    from trading_system.platform.secrets import SecretRedactor
+    from trading_system.research.infrastructure import ResearchHistoryReader
+    from trading_system.thesis.infrastructure import ThesisHistoryReader
+    from trading_system.thesis.valuation_store.infrastructure import ValuationHistoryReader
+
+    redactor = SecretRedactor()
+    scope = ScopePolicyHistoryReader(cas, "TEST", redactor)
+    research = ResearchHistoryReader(
+        cas,
+        "TEST",
+        VerifiedCapability(cas, "TEST"),
+        scope,
+        GatewayHistoryReader(cas, "TEST", redactor),
+        redactor,
+    )
+    thesis = ThesisHistoryReader(cas, "TEST", research, scope, redactor)
+    decisions = DecisionHistoryReader(
+        cas,
+        "TEST",
+        thesis,
+        ValuationHistoryReader(thesis, "FINALIZE"),
+        scope,
+        redactor,
+    )
+    return MonitoringMainHistoryReader(_monitoring_history_reader(cas), decisions, redactor)
+
+
+@dataclass(frozen=True)
+class _MainChild:
+    state: MonitoringChildState
+    run_id: str | None
+    publication_id: str | None
+
+
+def verify_monitoring_main_history(
+    connection: Connection,
+    cas: LocalCAS,
+) -> MonitoringMainHistoryIntegrity:
+    """Rebind the restored Main inputs, requests and outbox to their exact causes.
+
+    The caller supplies the exact CAS and one read-only repeatable-read
+    PostgreSQL transaction. Every Trigger is classified as unconsumed, frozen
+    intent only, or actually published. A frozen input must close over its
+    original run and request without an outbox row; a published input must also
+    close over the exact request, run, attempt, completion and outbox identity.
+    A recorded child Decision run is checked against its exact T02 admission;
+    a published child additionally reuses the Decision Owner history and its
+    outbox. Legitimate unconsumed Triggers and unpublished in-flight Main
+    children are retained as states, never repaired, synthesized or replayed.
+
+    This bounded slice covers only the three ``workflow.monitoring_*`` tables
+    and the causal chain they reference. The complete Authority directory, a
+    RecoverySet, P3 completion and runtime activation remain explicitly
+    unverified. The original Decision reader verifies unpublished input bytes
+    and their exact binding to the admitted Main route.
+    """
+    if type(cas) is not LocalCAS:
+        raise TypeError("Exact LocalCAS required")
+    try:
+        transaction = learning_owner_transaction_identity(connection)
+        driver = connection.connection.driver_connection
+    except LearningOwnerOriginIntegrityError as exc:
+        raise MonitoringMainHistoryIntegrityError(
+            "Main Monitoring history transaction is unavailable"
+        ) from exc
+    history = _monitoring_main_history_reader(cas)
+    revision = _require_supported_revision(
+        connection,
+        _MONITORING_REVISIONS,
+        MonitoringMainHistoryIntegrityError,
+        "Main Monitoring history",
+    )
+    _require_monitoring_main_tables(connection)
+
+    trigger_ids = tuple(
+        str(value)
+        for value in connection.execute(
+            text("SELECT id FROM monitoring.triggers ORDER BY id")
+        ).scalars()
+    )
+    input_ids = {
+        str(value)
+        for value in connection.execute(
+            text("SELECT id FROM workflow.monitoring_inputs ORDER BY id")
+        ).scalars()
+    }
+    request_ids = {
+        str(value)
+        for value in connection.execute(
+            text("SELECT id FROM workflow.monitoring_requests ORDER BY id")
+        ).scalars()
+    }
+    outbox: dict[str, str] = {}
+    for row in (
+        connection.execute(
+            text("SELECT id, trigger_id FROM workflow.monitoring_outbox ORDER BY id")
+        )
+        .mappings()
+        .all()
+    ):
+        trigger_id = str(row["trigger_id"])
+        if trigger_id in outbox:
+            raise MonitoringMainHistoryIntegrityError(
+                "Main outbox binds one Trigger more than once"
+            )
+        outbox[trigger_id] = str(row["id"])
+    trigger_set = set(trigger_ids)
+    if not input_ids <= trigger_set:
+        raise MonitoringMainHistoryIntegrityError(
+            "Main input does not bind a restored MonitoringTrigger"
+        )
+    if not request_ids <= input_ids:
+        raise MonitoringMainHistoryIntegrityError(
+            "Main request does not bind a restored Main input"
+        )
+    if not set(outbox) <= request_ids:
+        raise MonitoringMainHistoryIntegrityError(
+            "Main outbox does not bind a restored Main request"
+        )
+
+    records: list[VerifiedMonitoringMainRecord] = []
+    published_ids: set[str] = set()
+    for trigger_id in trigger_ids:
+        parent_run = (
+            connection.execute(
+                text("SELECT * FROM workflow.runs WHERE intake_key=:key"),
+                {"key": main_intake(trigger_id, "MAIN")},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if trigger_id not in input_ids:
+            if parent_run is not None:
+                raise MonitoringMainHistoryIntegrityError(
+                    f"Main run for unconsumed Trigger {trigger_id!r} has no frozen input"
+                )
+            if trigger_id in request_ids or trigger_id in outbox:
+                raise MonitoringMainHistoryIntegrityError(
+                    f"unconsumed Trigger {trigger_id!r} has a Main publication without input"
+                )
+            records.append(
+                VerifiedMonitoringMainRecord(
+                    trigger_id=trigger_id,
+                    decision_id=None,
+                    state="UNCONSUMED",
+                    parent_run_id=None,
+                    parent_request_id=None,
+                    parent_attempt_id=None,
+                    parent_completion_id=None,
+                    child_state=None,
+                    child_run_id=None,
+                    child_publication_id=None,
+                )
+            )
+            continue
+
+        try:
+            frozen = history.read_frozen(connection, trigger_id)
+        except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+            raise MonitoringMainHistoryIntegrityError(
+                f"restored Main input {trigger_id!r} has no exact frozen cause"
+            ) from exc
+        decision_id = _main_decision_id(frozen)
+        try:
+            run = _verify_main_run(parent_run, frozen, history, trigger_id)
+        except MonitoringMainHistoryIntegrityError:
+            raise
+        except (KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+            raise MonitoringMainHistoryIntegrityError(
+                f"Main input {trigger_id!r} has no exact parent run"
+            ) from exc
+        if trigger_id not in request_ids:
+            if trigger_id in outbox:
+                raise MonitoringMainHistoryIntegrityError(
+                    f"frozen Main input {trigger_id!r} has an outbox row without a request"
+                )
+            try:
+                request_id = _verify_main_request(
+                    connection, run, frozen, history, trigger_id, published=False
+                )
+            except MonitoringMainHistoryIntegrityError:
+                raise
+            except (KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+                raise MonitoringMainHistoryIntegrityError(
+                    f"frozen Main request for {trigger_id!r} is not exact"
+                ) from exc
+            records.append(
+                VerifiedMonitoringMainRecord(
+                    trigger_id=trigger_id,
+                    decision_id=decision_id,
+                    state="FROZEN",
+                    parent_run_id=str(run["id"]),
+                    parent_request_id=request_id,
+                    parent_attempt_id=None,
+                    parent_completion_id=None,
+                    child_state="NOT_RECORDED",
+                    child_run_id=None,
+                    child_publication_id=None,
+                )
+            )
+            continue
+
+        try:
+            record = history.read_in(connection, trigger_id)
+        except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+            raise MonitoringMainHistoryIntegrityError(
+                f"restored Main request {trigger_id!r} has no exact causal chain"
+            ) from exc
+        if str(record["workflow_run_id"]) != str(run["id"]):
+            raise MonitoringMainHistoryIntegrityError(
+                f"published Main request {trigger_id!r} binds a different run"
+            )
+        try:
+            _verify_main_request(connection, run, frozen, history, trigger_id, published=True)
+        except MonitoringMainHistoryIntegrityError:
+            raise
+        except (KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+            raise MonitoringMainHistoryIntegrityError(
+                f"published Main request for {trigger_id!r} is not exact"
+            ) from exc
+        if outbox.get(trigger_id) != str(record["completion_id"]):
+            raise MonitoringMainHistoryIntegrityError(
+                f"published Main request {trigger_id!r} binds a different outbox row"
+            )
+        try:
+            child = _verify_main_child(connection, history, trigger_id, record)
+        except MonitoringMainHistoryIntegrityError:
+            raise
+        except (KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+            raise MonitoringMainHistoryIntegrityError(
+                f"child Decision history for {trigger_id!r} is not exact"
+            ) from exc
+        published_ids.add(trigger_id)
+        records.append(
+            VerifiedMonitoringMainRecord(
+                trigger_id=trigger_id,
+                decision_id=decision_id,
+                state="PUBLISHED",
+                parent_run_id=str(record["workflow_run_id"]),
+                parent_request_id=str(record["request_id"]),
+                parent_attempt_id=str(record["attempt_id"]),
+                parent_completion_id=str(record["completion_id"]),
+                child_state=child.state,
+                child_run_id=child.run_id,
+                child_publication_id=child.publication_id,
+            )
+        )
+
+    _verify_no_orphan_main_runs(connection, input_ids, published_ids)
+    try:
+        final_transaction = learning_owner_transaction_identity(connection, expected_driver=driver)
+    except LearningOwnerOriginIntegrityError as exc:
+        raise MonitoringMainHistoryIntegrityError(
+            "Main Monitoring history transaction changed"
+        ) from exc
+    if final_transaction != transaction:
+        raise MonitoringMainHistoryIntegrityError("Main Monitoring history transaction changed")
+    return MonitoringMainHistoryIntegrity(revision, tuple(records))
+
+
+def _main_mapping(value: object, label: str) -> Mapping[str, Any]:
+    if not isinstance(value, Mapping):
+        raise MonitoringMainHistoryIntegrityError(f"{label} is not a JSON object")
+    return value
+
+
+def _main_decision_id(frozen: Mapping[str, Any]) -> str:
+    command = _main_mapping(frozen.get("command"), "frozen Main command")
+    decision = _main_mapping(command.get("decision"), "frozen Main Decision")
+    decision_id = decision.get("decision_id")
+    if not isinstance(decision_id, str) or not decision_id:
+        raise MonitoringMainHistoryIntegrityError("frozen Main Decision has no exact decision_id")
+    return decision_id
+
+
+def _verify_main_run(
+    run: RowMapping | None,
+    frozen: Mapping[str, Any],
+    history: MonitoringMainHistoryReader,
+    trigger_id: str,
+) -> RowMapping:
+    if run is None:
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main input {trigger_id!r} has no exact parent run"
+        )
+    if run["definition"] != MAIN_DEFINITION:
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main run for {trigger_id!r} has a different definition"
+        )
+    specification = _main_mapping(run["specification"], "Main run specification")
+    admission = _main_mapping(
+        specification.get("admission_specification"),
+        "Main run admission specification",
+    )
+    expected_ref = {"object_id": trigger_id, "version": "1"}
+    if (
+        specification.get("environment") != "TEST"
+        or specification.get("definition") != MAIN_DEFINITION
+        or specification.get("inputs") != {"monitoring_ref": expected_ref}
+        or admission.get("definition") != MAIN_DEFINITION
+    ):
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main run for {trigger_id!r} does not bind the frozen input route"
+        )
+    try:
+        admitted = history.parse_command(
+            dict(_main_mapping(admission.get("inputs"), "Main admitted command"))
+        ).model_dump(mode="json")
+    except (TypeError, ValueError) as exc:
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main run for {trigger_id!r} has no exact admitted command"
+        ) from exc
+    if admitted != frozen["command"]:
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main run for {trigger_id!r} differs from its frozen input"
+        )
+    return run
+
+
+def _verify_main_request(
+    connection: Connection,
+    run: RowMapping,
+    frozen: Mapping[str, Any],
+    history: MonitoringMainHistoryReader,
+    trigger_id: str,
+    *,
+    published: bool,
+) -> str:
+    rows = (
+        connection.execute(
+            text("SELECT * FROM workflow.requests WHERE run_id=:id"),
+            {"id": str(run["id"])},
+        )
+        .mappings()
+        .all()
+    )
+    if len(rows) != 1:
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main run for {trigger_id!r} does not have exactly one request"
+        )
+    request = rows[0]
+    if request["run_id"] != run["id"] or request["operation"] != MAIN_OPERATION:
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main request for {trigger_id!r} has a different run or operation"
+        )
+    specification = _main_mapping(request["specification"], "Main request specification")
+    if specification != run["specification"]:
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main request for {trigger_id!r} differs from its admitted run"
+        )
+    if specification.get("definition") != MAIN_DEFINITION:
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main request for {trigger_id!r} has a different definition"
+        )
+    admission = _main_mapping(
+        specification.get("admission_specification"),
+        "Main request admission specification",
+    )
+    try:
+        admitted = history.parse_command(
+            dict(_main_mapping(admission.get("inputs"), "Main admitted command"))
+        ).model_dump(mode="json")
+    except (TypeError, ValueError) as exc:
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main request for {trigger_id!r} has no exact admitted command"
+        ) from exc
+    if admitted != frozen["command"]:
+        raise MonitoringMainHistoryIntegrityError(
+            f"Main request for {trigger_id!r} differs from its frozen input"
+        )
+    if not published:
+        claimed = connection.scalar(
+            text(
+                """SELECT EXISTS (SELECT 1 FROM workflow.monitoring_outbox
+        WHERE id=:id)"""
+            ),
+            {"id": str(request["completion_id"])},
+        )
+        if claimed is not False:
+            raise MonitoringMainHistoryIntegrityError(
+                f"frozen Main request for {trigger_id!r} already has an outbox row"
+            )
+    return str(request["id"])
+
+
+def _verify_main_child(
+    connection: Connection,
+    history: MonitoringMainHistoryReader,
+    trigger_id: str,
+    record: Mapping[str, Any],
+) -> _MainChild:
+    decision_id = _main_decision_id(record)
+    child_run = (
+        connection.execute(
+            text("SELECT * FROM workflow.runs WHERE intake_key=:key"),
+            {"key": main_intake(trigger_id, "DECISION")},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if child_run is None:
+        published = connection.scalar(
+            text("SELECT EXISTS (SELECT 1 FROM decision.results WHERE id=:id)"),
+            {"id": decision_id},
+        )
+        if published is not False:
+            raise MonitoringMainHistoryIntegrityError(
+                f"published child Decision {decision_id!r} has no recorded T02 run"
+            )
+        return _MainChild("NOT_RECORDED", None, None)
+
+    try:
+        expected = history.child_inputs(connection, trigger_id)
+    except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision run for {trigger_id!r} has no exact Main route"
+        ) from exc
+    if child_run["definition"] != DECISION_DEFINITION:
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision run for {trigger_id!r} has a different definition"
+        )
+    run_specification = _main_mapping(
+        child_run["specification"], "child Decision run specification"
+    )
+    run_admission = _main_mapping(
+        run_specification.get("admission_specification"),
+        "child Decision run admission specification",
+    )
+    if (
+        run_specification.get("environment") != "TEST"
+        or run_specification.get("definition") != DECISION_DEFINITION
+        or run_admission.get("inputs") != expected
+    ):
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision run for {trigger_id!r} does not bind the Main route"
+        )
+    requests = (
+        connection.execute(
+            text("SELECT * FROM workflow.requests WHERE run_id=:id"),
+            {"id": str(child_run["id"])},
+        )
+        .mappings()
+        .all()
+    )
+    if len(requests) != 1:
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision run for {trigger_id!r} does not have exactly one request"
+        )
+    request = requests[0]
+    if request["run_id"] != child_run["id"] or request["operation"] != MAIN_CHILD_OPERATION:
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision request for {trigger_id!r} has a different run or operation"
+        )
+    request_specification = _main_mapping(
+        request["specification"], "child Decision request specification"
+    )
+    if request_specification != run_specification:
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision request for {trigger_id!r} differs from its admitted run"
+        )
+    if request_specification.get("definition") != DECISION_DEFINITION:
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision request for {trigger_id!r} has a different definition"
+        )
+    request_admission = _main_mapping(
+        request_specification.get("admission_specification"),
+        "child Decision request admission specification",
+    )
+    if request_admission.get("inputs") != expected:
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision request for {trigger_id!r} differs from the Main route"
+        )
+    inputs = _main_mapping(request_specification.get("inputs"), "child Decision inputs")
+    snapshot_ref = _main_mapping(
+        inputs.get("input_snapshot_ref"), "child Decision snapshot reference"
+    )
+    snapshot_id = snapshot_ref.get("object_id")
+    if (
+        set(snapshot_ref) != {"object_id", "version"}
+        or not isinstance(snapshot_id, str)
+        or not snapshot_id
+        or snapshot_ref["version"] != "1"
+    ):
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision request for {trigger_id!r} has no exact snapshot reference"
+        )
+
+    result = (
+        connection.execute(text("SELECT * FROM decision.results WHERE id=:id"), {"id": decision_id})
+        .mappings()
+        .one_or_none()
+    )
+    if result is None:
+        snapshot = (
+            connection.execute(
+                text("SELECT * FROM decision.snapshots WHERE decision_id=:id"),
+                {"id": decision_id},
+            )
+            .mappings()
+            .one_or_none()
+        )
+        if snapshot is None or str(snapshot["id"]) != snapshot_id:
+            raise MonitoringMainHistoryIntegrityError(
+                f"child Decision run for {trigger_id!r} has no exact frozen snapshot"
+            )
+        try:
+            decisions = cast(DecisionHistoryReader, history.decisions)
+            frozen = decisions.read_frozen_input(connection, dict(snapshot_ref))
+            if frozen["command"] != expected["decision"]:
+                raise IntegrityError("Frozen Decision command differs from the Main route")
+        except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError, OSError) as exc:
+            raise MonitoringMainHistoryIntegrityError(
+                f"child Decision run for {trigger_id!r} has no exact frozen snapshot bytes"
+            ) from exc
+        for table in ("decision.publications", "decision.outbox"):
+            exists = connection.scalar(
+                text(f"SELECT EXISTS (SELECT 1 FROM {table} WHERE decision_id=:id)"),
+                {"id": decision_id},
+            )
+            if exists is not False:
+                raise MonitoringMainHistoryIntegrityError(
+                    f"unpublished child Decision {decision_id!r} has a {table} row"
+                )
+        return _MainChild("FROZEN", str(child_run["id"]), None)
+
+    try:
+        published = history.decision_in(connection, trigger_id)
+    except (IntegrityError, KeyError, TypeError, ValueError, SQLAlchemyError) as exc:
+        raise MonitoringMainHistoryIntegrityError(
+            f"child Decision {decision_id!r} does not belong to its T02 run"
+        ) from exc
+    if str(published["workflow_run_id"]) != str(child_run["id"]) or str(
+        published["request_id"]
+    ) != str(request["id"]):
+        raise MonitoringMainHistoryIntegrityError(
+            f"published child Decision {decision_id!r} binds a different run or request"
+        )
+    publication = (
+        connection.execute(
+            text("SELECT * FROM decision.publications WHERE decision_id=:id"),
+            {"id": decision_id},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    outbox = (
+        connection.execute(
+            text("SELECT * FROM decision.outbox WHERE decision_id=:id"),
+            {"id": decision_id},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if publication is None or outbox is None or str(outbox["id"]) != str(publication["id"]):
+        raise MonitoringMainHistoryIntegrityError(
+            f"published child Decision {decision_id!r} has no exact outbox ownership"
+        )
+    if str(publication["attempt_id"]) != str(published["attempt_id"]):
+        raise MonitoringMainHistoryIntegrityError(
+            f"published child Decision {decision_id!r} binds a different attempt"
+        )
+    attempt = (
+        connection.execute(
+            text("SELECT * FROM workflow.attempts WHERE id=:id"),
+            {"id": str(published["attempt_id"])},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if attempt is None or str(attempt["request_id"]) != str(request["id"]):
+        raise MonitoringMainHistoryIntegrityError(
+            f"published child Decision {decision_id!r} has no exact attempt ownership"
+        )
+    return _MainChild("PUBLISHED", str(child_run["id"]), str(publication["id"]))
+
+
+def _verify_no_orphan_main_runs(
+    connection: Connection,
+    input_ids: set[str],
+    published_ids: set[str],
+) -> None:
+    rows = (
+        connection.execute(
+            text(
+                """SELECT id, intake_key FROM workflow.runs
+        WHERE intake_key LIKE 'monitoring:%' ORDER BY id"""
+            )
+        )
+        .mappings()
+        .all()
+    )
+    for row in rows:
+        key = str(row["intake_key"])
+        body = key.removeprefix("monitoring:")
+        identity, separator, stage = body.rpartition(":")
+        if not separator or not identity or stage not in {"MAIN", "DECISION"}:
+            raise MonitoringMainHistoryIntegrityError(
+                f"Monitoring run {row['id']!r} has no exact causal intake key"
+            )
+        if stage == "MAIN" and identity not in input_ids:
+            raise MonitoringMainHistoryIntegrityError(
+                f"Main run for unconsumed Trigger {identity!r} has no frozen input"
+            )
+        if stage == "DECISION" and identity not in published_ids:
+            raise MonitoringMainHistoryIntegrityError(
+                f"child Decision run for unpublished Trigger {identity!r} has no Main cause"
+            )
 
 
 def learning_owner_transaction_identity(
@@ -1155,6 +1863,36 @@ def _require_monitoring_tables(connection: Connection) -> None:
         )
         if ordinary is not True:
             raise MonitoringHistoryIntegrityError(
+                f"{table} must be an ordinary table without row security or inheritance children"
+            )
+
+
+def _require_monitoring_main_tables(connection: Connection) -> None:
+    for table in (
+        "monitoring.triggers",
+        "workflow.monitoring_inputs",
+        "workflow.monitoring_requests",
+        "workflow.monitoring_outbox",
+        "workflow.runs",
+        "workflow.requests",
+        "workflow.attempts",
+        "decision.snapshots",
+        "decision.results",
+        "decision.publications",
+        "decision.outbox",
+    ):
+        ordinary = connection.scalar(
+            text("""
+                SELECT c.relkind = 'r' AND NOT c.relrowsecurity AND NOT c.relforcerowsecurity
+                    AND NOT EXISTS (
+                        SELECT 1 FROM pg_catalog.pg_inherits AS child WHERE child.inhparent=c.oid
+                    )
+                FROM pg_catalog.pg_class AS c WHERE c.oid=pg_catalog.to_regclass(:relation)
+            """),
+            {"relation": table},
+        )
+        if ordinary is not True:
+            raise MonitoringMainHistoryIntegrityError(
                 f"{table} must be an ordinary table without row security or inheritance children"
             )
 

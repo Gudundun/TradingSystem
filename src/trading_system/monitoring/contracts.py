@@ -12,8 +12,11 @@ from trading_system.de.application import ExactRef
 from trading_system.portfolio.contracts import PortfolioStateRef
 
 
-class TriggerReader(Protocol):
+class TriggerHistoryReader(Protocol):
     def read_in(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
+
+
+class TriggerReader(TriggerHistoryReader, Protocol):
     def eligible(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
 
 

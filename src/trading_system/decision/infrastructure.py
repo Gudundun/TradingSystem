@@ -125,6 +125,13 @@ class DecisionHistoryReader:
             raise IntegrityError("Decision actual input mismatch")
         return ref.object_id, frozen
 
+    def read_frozen_input(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        """Recheck a frozen Decision input before it has a published result."""
+        _, frozen = self._load(
+            cast(Connection, transaction), {"input_snapshot_ref": ref}, historical=True
+        )
+        return frozen
+
     def _content(
         self,
         frozen: dict[str, Any],
