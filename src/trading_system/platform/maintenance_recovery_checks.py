@@ -128,7 +128,7 @@ class ScheduleMainBindingIntegrityError(ValueError):
 
 
 class ScheduleCompletedDispositionIntegrityError(ValueError):
-    """A restored COMPLETED disposition does not bind its exact Main publication."""
+    """A restored Scheduler disposition does not bind its exact T02 history."""
 
 
 @dataclass(frozen=True)
@@ -671,6 +671,23 @@ class VerifiedScheduleCompletedDisposition:
     child_state: MonitoringChildState
 
 
+ScheduleFailureStage = Literal["MAIN", "DECISION"]
+
+
+@dataclass(frozen=True)
+class VerifiedScheduleTerminalFailureDisposition:
+    event_id: int
+    schedule_id: str
+    version: int
+    logical_date: date
+    run_id: str
+    failed_run: str
+    reason: str
+    failed_stage: ScheduleFailureStage
+    work_event_id: int
+    work_state: ScheduleMainState
+
+
 @dataclass(frozen=True)
 class VerifiedScheduleMatchedReceipt:
     event_id: int
@@ -683,11 +700,12 @@ class ScheduleCompletedDispositions:
     revision: str
     dispositions: tuple[VerifiedScheduleCompletedDisposition, ...]
     matched_receipts: tuple[VerifiedScheduleMatchedReceipt, ...] = ()
+    terminal_failures: tuple[VerifiedScheduleTerminalFailureDisposition, ...] = ()
 
     @property
     def empty(self) -> bool:
-        """True when there are no completed dispositions or verified publication receipts."""
-        return not (self.dispositions or self.matched_receipts)
+        """True when there are no verified final dispositions or receipts."""
+        return not (self.dispositions or self.matched_receipts or self.terminal_failures)
 
     @property
     def coverage(self) -> dict[str, Any]:
@@ -705,7 +723,8 @@ class ScheduleCompletedDispositions:
             "matched_receipts_without_publication_refs": "LEGAL_OLD_STATE",
             "non_matched_receipts": "NOT_COVERED",
             "waiting_dispositions": "NOT_COVERED",
-            "terminal_failure_dispositions": "NOT_COVERED",
+            "terminal_failure_dispositions": "EXACT_FAILED_T02_RUN_WITH_EMPTY_RESULTS",
+            "terminal_failure_reason": "PARENT_TRANSITION_OR_WORKFLOW_FAILURE_FALLBACK",
             "closed_dispositions": "NOT_COVERED",
             "blocked_and_conflict_dispositions": "NOT_COVERED",
             "absence_dispositions": "NOT_COVERED",
@@ -720,6 +739,21 @@ class ScheduleCompletedDispositions:
             {
                 "revision": self.revision,
                 "matched_receipts": [asdict(receipt) for receipt in self.matched_receipts],
+                "terminal_failures": [
+                    {
+                        "event_id": item.event_id,
+                        "schedule_id": item.schedule_id,
+                        "version": item.version,
+                        "logical_date": item.logical_date.isoformat(),
+                        "run_id": item.run_id,
+                        "failed_run": item.failed_run,
+                        "reason": item.reason,
+                        "failed_stage": item.failed_stage,
+                        "work_event_id": item.work_event_id,
+                        "work_state": item.work_state,
+                    }
+                    for item in self.terminal_failures
+                ],
                 "dispositions": [
                     {
                         "event_id": item.event_id,
@@ -2523,6 +2557,10 @@ def verify_schedule_main_bindings(
 _COMPLETED_DISPOSITION_KEYS = frozenset(
     {"status", "run_id", "outcome", "monitoring_ref", "main_completion_id", "decision_ref"}
 )
+_TERMINAL_FAILURE_DISPOSITION_KEYS = frozenset({"status", "run_id", "failed_run", "reason"})
+_MONITORING_TRIGGER_EXPIRED = "MONITORING_TRIGGER_EXPIRED"
+_WORKFLOW_TERMINAL_FAILURE = "WORKFLOW_TERMINAL_FAILURE"
+_TERMINAL_FAILURE_REASONS = frozenset({_MONITORING_TRIGGER_EXPIRED, _WORKFLOW_TERMINAL_FAILURE})
 
 
 def verify_schedule_completed_dispositions(
@@ -2531,20 +2569,28 @@ def verify_schedule_completed_dispositions(
     *,
     source_admission_timezone: ZoneInfo | None = None,
 ) -> ScheduleCompletedDispositions:
-    """Rebind every restored Scheduler COMPLETED disposition to its original publication.
+    """Rebind restored Scheduler COMPLETED and TERMINAL_FAILURE dispositions.
 
-    Only ``DISPOSITION`` rows whose payload status is ``COMPLETED`` are in
-    scope. The exact Scheduler write shape from ``Scheduler._advance`` and
-    ``_publication_refs`` is used: ``run_id``, ``outcome`` (``NO_ACTION``),
-    ``monitoring_ref``, ``main_completion_id`` and ``decision_ref``. Each field
-    is resolved against the original evidence returned by
-    ``verify_schedule_main_bindings`` and ``verify_monitoring_main_history`` for
-    the same read-only snapshot:
+    ``COMPLETED`` rows are rebound through the exact Scheduler write shape from
+    ``Scheduler._advance`` and ``_publication_refs``: ``run_id``, ``outcome``
+    (``NO_ACTION``), ``monitoring_ref``, ``main_completion_id`` and
+    ``decision_ref``. Each field is resolved against the original evidence
+    returned by ``verify_schedule_main_bindings`` and
+    ``verify_monitoring_main_history`` for the same read-only snapshot:
 
     - ``run_id`` is the admitted Main run of the earlier work entry;
     - ``monitoring_ref`` is that work entry's Trigger;
     - ``main_completion_id`` is the published Main completion; and
     - ``decision_ref`` is the published child Decision of ``ScheduledMain.status``.
+
+    A ``TERMINAL_FAILURE`` row is rebound to the exact parent Main run selected
+    by ``Scheduler._advance`` or, when the parent is not terminal, the recorded
+    child Decision run. Its ``run_id`` must be the earlier work entry's admitted
+    Main run, ``failed_run`` must be that selected T02 run, every request on the
+    failed run must have an empty ``result_ref``, and the reason must be the
+    production ``MONITORING_TRIGGER_EXPIRED`` transition reason for a Main
+    parent or the literal ``WORKFLOW_TERMINAL_FAILURE`` fallback. A child's
+    transition reason is not promoted by ``WorkflowRuntime.status``.
 
     A missing, duplicate or differently bound field is rejected. A ``MATCHED``
     receipt that carries any of the same optional publication references is
@@ -2552,10 +2598,10 @@ def verify_schedule_completed_dispositions(
     references must appear as a pair and ``decision_ref`` must bind that exact
     parent-child chain. A ``MATCHED`` receipt with no publication references
     remains a legal older shape and is not backfilled from current state. Other
-    receipt statuses, other disposition statuses, the Authority directory and a
-    complete RecoverySet remain explicitly unverified. This function starts no
-    transaction, replays no Scheduler step, infers no past absence from current
-    state and fabricates no original.
+    receipt statuses, WAITING, absence and other disposition statuses, the
+    Authority directory and a complete RecoverySet remain explicitly
+    unverified. This function starts no transaction, replays no Scheduler step,
+    infers no past absence from current state and fabricates no original.
     """
     if type(cas) is not LocalCAS:
         raise TypeError("Exact LocalCAS required")
@@ -2628,8 +2674,10 @@ def _read_schedule_completed_dispositions(
             )
         records[record.trigger_id] = record
     verified: list[VerifiedScheduleCompletedDisposition] = []
+    terminal_failures: list[VerifiedScheduleTerminalFailureDisposition] = []
     receipts: list[VerifiedScheduleMatchedReceipt] = []
     completed_days: set[tuple[str, int, date]] = set()
+    terminal_failure_days: set[tuple[str, int, date]] = set()
     for schedule_id in saved:
         for definition, registered_at in saved[schedule_id]:
             previous: dict[int, _ScheduleEventRow] = {}
@@ -2661,21 +2709,44 @@ def _read_schedule_completed_dispositions(
                 if event.event_id in previous:
                     raise ScheduleCompletedDispositionIntegrityError("duplicate Scheduler event ID")
                 previous[event.event_id] = event
-                if event.kind != "DISPOSITION" or event.payload.get("status") != "COMPLETED":
+                if event.kind != "DISPOSITION":
+                    continue
+                status = event.payload.get("status")
+                if status not in {"COMPLETED", "TERMINAL_FAILURE"}:
                     continue
                 day = event.logical_date
                 if day is None:
                     raise ScheduleCompletedDispositionIntegrityError(
-                        f"schedule event {event.event_id} COMPLETED disposition has no date"
+                        f"schedule event {event.event_id} {status} disposition has no date"
                     )
                 key = (schedule_id, definition.version, day)
-                if key in completed_days:
-                    raise ScheduleCompletedDispositionIntegrityError(
-                        f"schedule event {event.event_id} repeats a COMPLETED disposition"
+                if status == "COMPLETED":
+                    if key in completed_days:
+                        raise ScheduleCompletedDispositionIntegrityError(
+                            f"schedule event {event.event_id} repeats a COMPLETED disposition"
+                        )
+                    completed_days.add(key)
+                    verified.append(
+                        _verify_completed_disposition(event, day, work.get(key), records)
                     )
-                completed_days.add(key)
-                verified.append(_verify_completed_disposition(event, day, work.get(key), records))
-    return ScheduleCompletedDispositions(revision, tuple(verified), tuple(receipts))
+                else:
+                    if key in terminal_failure_days:
+                        raise ScheduleCompletedDispositionIntegrityError(
+                            f"schedule event {event.event_id} repeats a TERMINAL_FAILURE "
+                            "disposition"
+                        )
+                    terminal_failure_days.add(key)
+                    terminal_failures.append(
+                        _verify_terminal_failure_disposition(
+                            connection, event, day, work.get(key), records
+                        )
+                    )
+    return ScheduleCompletedDispositions(
+        revision,
+        tuple(verified),
+        tuple(receipts),
+        terminal_failures=tuple(terminal_failures),
+    )
 
 
 _MATCHED_RECEIPT_PUBLICATION_KEYS = (
@@ -2986,6 +3057,198 @@ def _verify_completed_disposition(
         main_state=main_state,
         child_state=child_state,
     )
+
+
+def _verify_terminal_failure_disposition(
+    connection: Connection,
+    event: _ScheduleEventRow,
+    day: date,
+    binding: VerifiedScheduleMainBinding | None,
+    main_records: Mapping[str, VerifiedMonitoringMainRecord],
+) -> VerifiedScheduleTerminalFailureDisposition:
+    payload = event.payload
+    if set(payload) != _TERMINAL_FAILURE_DISPOSITION_KEYS:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} TERMINAL_FAILURE disposition fields differ "
+            "from the Scheduler failure shape"
+        )
+    run_id = _completed_disposition_text(payload["run_id"], "run_id", event.event_id)
+    failed_run = _completed_disposition_text(payload["failed_run"], "failed_run", event.event_id)
+    reason = _completed_disposition_text(payload["reason"], "reason", event.event_id)
+    if reason not in _TERMINAL_FAILURE_REASONS:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} TERMINAL_FAILURE reason is not produced "
+            "by the Scheduler"
+        )
+    if (
+        binding is None
+        or binding.state not in {"ADMITTED", "CLAIMED"}
+        or binding.run_id is None
+        or binding.request_id is None
+    ):
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} TERMINAL_FAILURE disposition has no "
+            "submitted work entry"
+        )
+    if binding.event_id >= event.event_id:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} TERMINAL_FAILURE disposition has no "
+            "earlier work entry"
+        )
+    if binding.run_id != run_id:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} run differs from the verified Main admission"
+        )
+    trigger_id = _schedule_binding_trigger_id(binding, event.event_id)
+    record = main_records.get(trigger_id)
+    if record is None:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} TERMINAL_FAILURE disposition has no "
+            "verified Main history"
+        )
+    if record.parent_run_id != run_id:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} binds a different Main run"
+        )
+    if record.parent_request_id != binding.request_id:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} binds a different Main request"
+        )
+
+    parent_state = _read_schedule_terminal_run_state(
+        connection, run_id, MAIN_DEFINITION, event.event_id
+    )
+    if parent_state == "TERMINAL_FAILURE":
+        if record.state != "FROZEN":
+            raise ScheduleCompletedDispositionIntegrityError(
+                f"schedule event {event.event_id} parent failure does not bind a frozen "
+                "Main admission"
+            )
+        failed_stage: ScheduleFailureStage = "MAIN"
+        selected_run = run_id
+        transition_reason = _schedule_terminal_transition_reason(connection, run_id)
+        expected_reason = (
+            _MONITORING_TRIGGER_EXPIRED
+            if transition_reason == _MONITORING_TRIGGER_EXPIRED
+            else _WORKFLOW_TERMINAL_FAILURE
+        )
+    else:
+        if record.state != "PUBLISHED":
+            raise ScheduleCompletedDispositionIntegrityError(
+                f"schedule event {event.event_id} child failure has no published Main request"
+            )
+        if record.child_run_id is None:
+            raise ScheduleCompletedDispositionIntegrityError(
+                f"schedule event {event.event_id} has no recorded child Decision run"
+            )
+        child_state = _read_schedule_terminal_run_state(
+            connection, record.child_run_id, DECISION_DEFINITION, event.event_id
+        )
+        if child_state != "TERMINAL_FAILURE":
+            raise ScheduleCompletedDispositionIntegrityError(
+                f"schedule event {event.event_id} has no terminal parent or child T02 run"
+            )
+        if record.child_state != "FROZEN":
+            raise ScheduleCompletedDispositionIntegrityError(
+                f"schedule event {event.event_id} child failure does not bind an "
+                "unpublished Decision"
+            )
+        failed_stage = "DECISION"
+        selected_run = record.child_run_id
+        # WorkflowRuntime.status only exposes terminal_reason for the Main parent.
+        expected_reason = _WORKFLOW_TERMINAL_FAILURE
+
+    if failed_run != selected_run:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} failed_run differs from the selected T02 run"
+        )
+    if reason != expected_reason:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event.event_id} reason differs from the production failed-run source"
+        )
+    _verify_schedule_terminal_run_requests(connection, selected_run, event.event_id)
+    return VerifiedScheduleTerminalFailureDisposition(
+        event_id=event.event_id,
+        schedule_id=event.schedule_id,
+        version=event.version,
+        logical_date=day,
+        run_id=run_id,
+        failed_run=selected_run,
+        reason=reason,
+        failed_stage=failed_stage,
+        work_event_id=binding.event_id,
+        work_state=binding.state,
+    )
+
+
+def _schedule_binding_trigger_id(binding: VerifiedScheduleMainBinding, event_id: int) -> str:
+    trigger_id, separator, version = binding.trigger_ref.rpartition("@")
+    if not separator or not trigger_id or not version:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event_id} work entry has no exact Trigger reference"
+        )
+    return trigger_id
+
+
+def _read_schedule_terminal_run_state(
+    connection: Connection,
+    run_id: str,
+    expected_definition: str,
+    event_id: int,
+) -> str:
+    row = (
+        connection.execute(
+            text("SELECT definition, state FROM workflow.runs WHERE id=:id"),
+            {"id": run_id},
+        )
+        .mappings()
+        .one_or_none()
+    )
+    if row is None:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event_id} failed run is not a restored T02 run"
+        )
+    if row["definition"] != expected_definition:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event_id} failed run has a different definition"
+        )
+    state = _completed_disposition_text(row["state"], "failed run state", event_id)
+    return state
+
+
+def _schedule_terminal_transition_reason(connection: Connection, run_id: str) -> object:
+    return connection.scalar(
+        text(
+            """SELECT reason FROM workflow.transitions
+            WHERE entity_id=:id AND state='TERMINAL_FAILURE'
+            ORDER BY sequence DESC LIMIT 1"""
+        ),
+        {"id": run_id},
+    )
+
+
+def _verify_schedule_terminal_run_requests(
+    connection: Connection, run_id: str, event_id: int
+) -> None:
+    requests = (
+        connection.execute(
+            text(
+                """SELECT result_ref FROM workflow.requests
+                WHERE run_id=:id ORDER BY step"""
+            ),
+            {"id": run_id},
+        )
+        .mappings()
+        .all()
+    )
+    if not requests:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event_id} failed run has no requests"
+        )
+    if any(request["result_ref"] is not None for request in requests):
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event_id} failed run has a canonical result reference"
+        )
 
 
 def _completed_disposition_text(value: object, field: str, event_id: int) -> str:

@@ -14,6 +14,7 @@ from sqlalchemy import Connection
 
 from tests.test_t18p_schedule_main_bindings import _command, _History, _request_row, _run_row
 from trading_system.de.verified_contracts import ExactRef
+from trading_system.decision.contracts import DEFINITION as DECISION_DEFINITION
 from trading_system.platform import maintenance_recovery_checks
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_recovery_checks import (
@@ -27,6 +28,7 @@ from trading_system.platform.maintenance_recovery_checks import (
     verify_schedule_completed_dispositions,
 )
 from trading_system.workflow.contracts import ExecutionPolicy
+from trading_system.workflow.monitoring.infrastructure import DEFINITION as MAIN_DEFINITION
 from trading_system.workflow.monitoring.infrastructure import intake as main_intake
 from trading_system.workflow.scheduler import ScheduleDefinition, ScheduleRuleRef
 
@@ -108,6 +110,9 @@ class _Connection:
         self.invalidated = False
         self.transaction_key = "43:3/27"
         self.comparison_rows: dict[str, Mapping[str, Any]] = {}
+        self.workflow_runs: dict[str, Mapping[str, Any]] = {}
+        self.workflow_requests: dict[str, Sequence[Mapping[str, Any]]] = {}
+        self.workflow_transitions: dict[str, Sequence[str]] = {}
         self.dialect = SimpleNamespace(name="postgresql", driver="psycopg")
         self.connection = SimpleNamespace(
             driver_connection=SimpleNamespace(
@@ -171,9 +176,20 @@ class _Connection:
         if "FROM workflow.runs WHERE intake_key=:key" in sql:
             assert params == {"key": main_intake(TRIGGER_ID, "MAIN")}
             return _Result(rows=(self.comparison_rows["run"],))
-        if "FROM workflow.requests WHERE run_id=:id" in sql:
-            assert params == {"id": RUN_ID}
-            return _Result(rows=(self.comparison_rows["request"],))
+        if "SELECT definition, state FROM workflow.runs WHERE id=:id" in sql:
+            assert isinstance(params, dict)
+            row = self.workflow_runs.get(str(params["id"]))
+            return _Result(rows=() if row is None else (row,))
+        if "FROM workflow.requests" in sql:
+            assert isinstance(params, dict)
+            run_id = str(params["id"])
+            if run_id == RUN_ID and "request" in self.comparison_rows:
+                return _Result(rows=(self.comparison_rows["request"],))
+            return _Result(rows=self.workflow_requests.get(run_id, ()))
+        if "FROM workflow.transitions" in sql:
+            assert isinstance(params, dict)
+            reasons = self.workflow_transitions.get(str(params["id"]), ())
+            return _Result(scalar_value=reasons[-1] if reasons else None)
         raise AssertionError(f"unexpected SQL: {sql}")
 
     def scalar(self, statement: object, params: object = None) -> object:
@@ -309,6 +325,15 @@ def _completed_payload() -> dict[str, Any]:
     }
 
 
+def _terminal_failure_payload(failed_run: str, reason: str) -> dict[str, Any]:
+    return {
+        "status": "TERMINAL_FAILURE",
+        "run_id": RUN_ID,
+        "failed_run": failed_run,
+        "reason": reason,
+    }
+
+
 def _binding(**overrides: Any) -> VerifiedScheduleMainBinding:
     values: dict[str, Any] = {
         "event_id": 2,
@@ -437,7 +462,10 @@ def test_completed_disposition_rebinds_published_main_publication() -> None:
     assert result.coverage["matched_receipts_without_publication_refs"] == "LEGAL_OLD_STATE"
     assert result.coverage["non_matched_receipts"] == "NOT_COVERED"
     assert result.coverage["waiting_dispositions"] == "NOT_COVERED"
-    assert result.coverage["terminal_failure_dispositions"] == "NOT_COVERED"
+    assert (
+        result.coverage["terminal_failure_dispositions"]
+        == "EXACT_FAILED_T02_RUN_WITH_EMPTY_RESULTS"
+    )
     assert result.coverage["absence_dispositions"] == "NOT_COVERED"
     assert len(result.sha256) == 64
     assert all(
@@ -563,6 +591,159 @@ def test_non_completed_disposition_is_explicitly_out_of_scope() -> None:
     assert result.empty is True
     assert result.coverage["disposition_status"] == "COMPLETED"
     assert result.coverage["waiting_dispositions"] == "NOT_COVERED"
+
+
+@pytest.mark.parametrize(
+    ("failed_stage", "transition_reason", "reason"),
+    [
+        pytest.param(
+            "MAIN",
+            "MONITORING_TRIGGER_EXPIRED",
+            "MONITORING_TRIGGER_EXPIRED",
+            id="parent-expiry",
+        ),
+        pytest.param(
+            "MAIN",
+            "COMPLETION_CONTRACT",
+            "WORKFLOW_TERMINAL_FAILURE",
+            id="parent-generic",
+        ),
+        pytest.param(
+            "DECISION",
+            "MONITORING_TRIGGER_EXPIRED",
+            "WORKFLOW_TERMINAL_FAILURE",
+            id="child-does-not-promote-expiry",
+        ),
+    ],
+)
+def test_terminal_failure_disposition_binds_selected_t02_run(
+    failed_stage: str, transition_reason: str, reason: str
+) -> None:
+    if failed_stage == "MAIN":
+        failed_run = RUN_ID
+        record = _record(
+            state="FROZEN",
+            parent_attempt_id=None,
+            parent_completion_id=None,
+            child_state="NOT_RECORDED",
+            child_run_id=None,
+            child_publication_id=None,
+            parent_confirmed=False,
+            child_confirmed=False,
+        )
+        fixture = _fixture(
+            status="TERMINAL_FAILURE",
+            payload=_terminal_failure_payload(failed_run, reason),
+            record=record,
+        )
+        fixture.connection.workflow_runs[RUN_ID] = {
+            "id": RUN_ID,
+            "definition": MAIN_DEFINITION,
+            "state": "TERMINAL_FAILURE",
+        }
+        fixture.connection.workflow_requests[RUN_ID] = ({"result_ref": None},)
+        fixture.connection.workflow_transitions[RUN_ID] = (transition_reason,)
+    else:
+        failed_run = CHILD_RUN_ID
+        record = _record(
+            child_state="FROZEN",
+            child_run_id=CHILD_RUN_ID,
+            child_publication_id=None,
+            child_confirmed=False,
+        )
+        fixture = _fixture(
+            status="TERMINAL_FAILURE",
+            payload=_terminal_failure_payload(failed_run, reason),
+            record=record,
+        )
+        fixture.connection.workflow_runs[RUN_ID] = {
+            "id": RUN_ID,
+            "definition": MAIN_DEFINITION,
+            "state": "SUCCEEDED",
+        }
+        fixture.connection.workflow_runs[CHILD_RUN_ID] = {
+            "id": CHILD_RUN_ID,
+            "definition": DECISION_DEFINITION,
+            "state": "TERMINAL_FAILURE",
+        }
+        fixture.connection.workflow_requests[CHILD_RUN_ID] = ({"result_ref": None},)
+        fixture.connection.workflow_transitions[CHILD_RUN_ID] = (transition_reason,)
+
+    result = _verify(fixture)
+
+    [failure] = result.terminal_failures
+    assert failure.event_id == 3
+    assert failure.logical_date == DAY
+    assert failure.run_id == RUN_ID
+    assert failure.failed_run == failed_run
+    assert failure.reason == reason
+    assert failure.failed_stage == failed_stage
+    assert failure.work_event_id == 2
+    assert failure.work_state == "ADMITTED"
+    assert result.empty is False
+    assert all(
+        statement.lstrip().upper().startswith("SELECT")
+        for statement in fixture.connection.statements
+    )
+
+
+def test_terminal_failure_disposition_requires_production_reason_source() -> None:
+    record = _record(
+        state="FROZEN",
+        parent_attempt_id=None,
+        parent_completion_id=None,
+        child_state="NOT_RECORDED",
+        child_run_id=None,
+        child_publication_id=None,
+        parent_confirmed=False,
+        child_confirmed=False,
+    )
+    fixture = _fixture(
+        status="TERMINAL_FAILURE",
+        payload=_terminal_failure_payload(RUN_ID, "WORKFLOW_TERMINAL_FAILURE"),
+        record=record,
+    )
+    fixture.connection.workflow_runs[RUN_ID] = {
+        "id": RUN_ID,
+        "definition": MAIN_DEFINITION,
+        "state": "TERMINAL_FAILURE",
+    }
+    fixture.connection.workflow_requests[RUN_ID] = ({"result_ref": None},)
+    fixture.connection.workflow_transitions[RUN_ID] = ("MONITORING_TRIGGER_EXPIRED",)
+
+    with pytest.raises(
+        ScheduleCompletedDispositionIntegrityError, match="production failed-run source"
+    ):
+        _verify(fixture)
+
+
+def test_terminal_failure_disposition_rejects_failed_run_result() -> None:
+    record = _record(
+        state="FROZEN",
+        parent_attempt_id=None,
+        parent_completion_id=None,
+        child_state="NOT_RECORDED",
+        child_run_id=None,
+        child_publication_id=None,
+        parent_confirmed=False,
+        child_confirmed=False,
+    )
+    fixture = _fixture(
+        status="TERMINAL_FAILURE",
+        payload=_terminal_failure_payload(RUN_ID, "WORKFLOW_TERMINAL_FAILURE"),
+        record=record,
+    )
+    fixture.connection.workflow_runs[RUN_ID] = {
+        "id": RUN_ID,
+        "definition": MAIN_DEFINITION,
+        "state": "TERMINAL_FAILURE",
+    }
+    fixture.connection.workflow_requests[RUN_ID] = ({"result_ref": COMPLETION_ID},)
+
+    with pytest.raises(
+        ScheduleCompletedDispositionIntegrityError, match="canonical result reference"
+    ):
+        _verify(fixture)
 
 
 @pytest.mark.parametrize(
