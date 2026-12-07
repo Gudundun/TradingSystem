@@ -103,6 +103,7 @@ class FakeConnection:
         self.sequence = _default_sequence(max_event_id) if sequence is None else dict(sequence)
         self.event_count = len(all_events) if event_count is None else event_count
         self.statements: list[str] = []
+        self.events_rls = False
 
     def in_transaction(self) -> bool:
         return self.active
@@ -114,6 +115,23 @@ class FakeConnection:
             return _Result(scalar_value="on" if self.read_only else "off")
         if "transaction_isolation" in sql:
             return _Result(scalar_value=self.isolation)
+        if "c.relname = ANY(:names)" in sql:
+            assert params == {
+                "schema": "workflow",
+                "names": ["schedule_definitions", "schedule_events"],
+            }
+            return _Result(
+                rows=tuple(
+                    {
+                        "relation": name,
+                        "relkind": "r",
+                        "relrowsecurity": name == "schedule_events" and self.events_rls,
+                        "relforcerowsecurity": False,
+                        "has_children": False,
+                    }
+                    for name in params["names"]
+                )
+            )
         if "FROM public.alembic_version" in sql:
             return _Result(scalar_values=self.revisions)
         if "to_regclass('workflow.schedule_events')" in sql:
@@ -339,8 +357,9 @@ def _baseline() -> list[dict[str, Any]]:
             "RECEIPT",
             day=DAY_1,
             payload={
-                "original_event_id": 8,
+                "original_event_id": 6,
                 "status": "MATCHED",
+                "run_id": "run-1",
                 "checked_at": _at(9).isoformat(),
             },
             recorded_at=_at(9),
@@ -575,13 +594,89 @@ def test_rejects_a_receipt_bound_to_a_non_work_event() -> None:
 
 
 def test_rejects_a_receipt_bound_to_a_different_date() -> None:
+    rows = _payload(_baseline(), 5, comparison={})
     with pytest.raises(ScheduleEventIntegrityError, match="different date"):
-        _verify(_fake(_payload(_baseline(), 10, original_event_id=5)))
+        _verify(_fake(_payload(rows, 10, original_event_id=5)))
 
 
 def test_rejects_a_receipt_with_two_origins() -> None:
     with pytest.raises(ScheduleEventIntegrityError, match="exactly one origin"):
         _verify(_fake(_payload(_baseline(), 10, intent_event_id=6)))
+
+
+def test_conflict_receipt_uses_the_production_shape_without_checked_at() -> None:
+    rows = _replace(_baseline(), 10, payload={"status": "CONFLICT", "original_event_id": 6})
+    assert _verify(_fake(rows)).events[-1].kind == "RECEIPT"
+
+
+def test_rejects_matched_receipt_without_a_run() -> None:
+    rows = _replace(
+        _baseline(),
+        10,
+        payload={"status": "MATCHED", "original_event_id": 6, "checked_at": _at(9).isoformat()},
+    )
+    with pytest.raises(ScheduleEventIntegrityError, match="receipt run_id"):
+        _verify(_fake(rows))
+
+
+def test_rejects_events_hidden_by_row_security() -> None:
+    connection = _fake(_baseline())
+    connection.events_rls = True
+    with pytest.raises(ScheduleEventIntegrityError, match="schedule_events.*row security"):
+        _verify(connection)
+
+
+def test_rejects_an_open_batch_with_no_members() -> None:
+    with pytest.raises(ScheduleEventIntegrityError, match="empty batch"):
+        _verify(_fake(_baseline()[:2]))
+
+
+def test_rejects_a_batch_for_run_all() -> None:
+    definition = _definition().model_copy(update={"catch_up_policy": "RUN_ALL"})
+    connection = FakeConnection(
+        definitions={"s": (_definition_row(definition),)},
+        events={("s", 1): tuple(_baseline()[:4])},
+    )
+    with pytest.raises(ScheduleEventIntegrityError, match="outside RUN_LATEST"):
+        _verify(connection)
+
+
+@pytest.mark.parametrize("duplicate_id", [True, False])
+def test_rejects_duplicate_global_event_or_trigger_identity(duplicate_id: bool) -> None:
+    first = _definition()
+    second = first.model_copy(update={"schedule_id": "s2"})
+    source = _claim_rows()[:2]
+    other = [
+        {**row, "schedule_id": "s2", "event_id": row["event_id"] + (0 if duplicate_id else 2)}
+        for row in source
+    ]
+    connection = FakeConnection(
+        definitions={"s": (_definition_row(first),), "s2": (_definition_row(second),)},
+        events={("s", 1): tuple(source), ("s2", 1): tuple(other)},
+    )
+    with pytest.raises(ScheduleEventIntegrityError, match="duplicated|reuses a trigger identity"):
+        _verify(connection)
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [("EXPIRED", "absence despite"), ("WAITING", "changes a final disposition")],
+)
+def test_rejects_dispositions_the_scheduler_cannot_append(status: str, error: str) -> None:
+    index = 7 if status == "EXPIRED" else 10
+    rows = _baseline()[: index - 1]
+    rows.append(
+        _event(
+            index,
+            _definition(),
+            "DISPOSITION",
+            day=DAY_1,
+            payload={"status": status, "run_id": "run-1"},
+            recorded_at=_at(20),
+        )
+    )
+    with pytest.raises(ScheduleEventIntegrityError, match=error):
+        _verify(_fake(rows))
 
 
 def test_rejects_a_completed_disposition_without_work() -> None:
