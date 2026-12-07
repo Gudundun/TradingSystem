@@ -637,30 +637,49 @@ def _verify_learning_request_results(
     outstanding = {publication.request_id: publication for publication in published}
     rows = connection.execute(
         text("""
-            SELECT q.id, q.operation, q.specification, q.state, q.result_ref,
-                   a.id AS attempt_id, a.state AS attempt_state
-              FROM ONLY workflow.requests q
+            SELECT r.id AS run_id, r.definition AS run_definition,
+                   r.specification AS run_specification, r.state AS run_state,
+                   q.id, q.step, q.operation, q.specification, q.state, q.result_ref, q.attempts,
+                   a.id AS attempt_id, a.state AS attempt_state, a.ordinal AS attempt_ordinal,
+                   EXISTS (
+                       SELECT 1 FROM ONLY workflow.attempts later
+                        WHERE later.request_id=q.id AND later.ordinal>a.ordinal
+                   ) AS has_later_attempt
+              FROM ONLY workflow.runs r
+              LEFT JOIN ONLY workflow.requests q ON q.run_id=r.id
               LEFT JOIN ONLY learning.publications p ON p.request_id=q.id
               LEFT JOIN ONLY workflow.attempts a ON a.id=p.attempt_id AND a.request_id=q.id
-             WHERE q.operation=:operation OR q.specification ->> 'definition'=:definition
-             ORDER BY q.id
+             WHERE r.definition=:definition OR r.specification ->> 'definition'=:definition
+                OR q.operation=:operation OR q.specification ->> 'definition'=:definition
+             ORDER BY r.id, q.step
         """),
         {"operation": LEARNING_OPERATION, "definition": LEARNING_DEFINITION},
     ).mappings()
+    seen_runs: set[str] = set()
     for request in rows:
+        run_id = request["run_id"]
+        if request["id"] is None or request["step"] != 0 or run_id in seen_runs:
+            raise LearningPublicationIntegrityError("Learning run must have exactly one request")
+        seen_runs.add(run_id)
         specification = request["specification"]
         inputs = specification.get("inputs") if isinstance(specification, Mapping) else None
         ref = inputs.get("learning_input_ref") if isinstance(inputs, Mapping) else None
         input_id = ref.get("object_id") if isinstance(ref, Mapping) else None
         if (
-            request["operation"] != LEARNING_OPERATION
+            request["run_definition"] != LEARNING_DEFINITION
+            or request["run_specification"] != specification
+            or request["operation"] != LEARNING_OPERATION
             or not isinstance(specification, Mapping)
             or specification.get("definition") != LEARNING_DEFINITION
+            or specification.get("operation") != LEARNING_OPERATION
+            or specification.get("environment") != "TEST"
             or not isinstance(input_id, str)
             or input_id not in frozen_ids
             or inputs != {"learning_input_ref": {"object_id": input_id, "version": "1"}}
         ):
             raise LearningPublicationIntegrityError("Learning request lacks an exact frozen input")
+        if (request["run_state"] == "SUCCEEDED") != (request["state"] == "SUCCEEDED"):
+            raise LearningPublicationIntegrityError("Learning run and request completion differ")
         publication = outstanding.pop(request["id"], None)
         _verify_t02_result(
             request,
@@ -669,9 +688,13 @@ def _verify_learning_request_results(
             error=LearningPublicationIntegrityError,
         )
         if publication is not None and (
-            publication.result_id != input_id
+            publication.run_id != run_id
+            or publication.result_id != input_id
+            or request["run_state"] != request["state"]
             or request["attempt_id"] != publication.attempt_id
             or request["attempt_state"] != request["state"]
+            or request["attempt_ordinal"] != request["attempts"]
+            or request["has_later_attempt"] is not False
         ):
             raise LearningPublicationIntegrityError(
                 "Learning request, attempt and publication differ"

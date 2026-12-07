@@ -288,9 +288,11 @@ class _PublicationConnection(FakeConnection):
             assert "FROM ONLY learning.outbox o" in sql
             missing_results = any(key not in self.result_rows for key in self.publication_rows)
             return _Result(scalar_value=missing_results or self.orphan_outbox)
-        if "FROM ONLY workflow.requests q" in sql:
+        if "FROM ONLY workflow.runs r" in sql:
             self.statements.append(sql)
             assert params == {"operation": OPERATION, "definition": DEFINITION}
+            assert "LEFT JOIN ONLY workflow.requests q" in sql
+            assert "later.ordinal>a.ordinal" in sql
             return _Result(rows=self.request_rows)
         if "FROM learning.publications p" in sql:
             self.statements.append(sql)
@@ -313,13 +315,21 @@ def _verify(connection: _PublicationConnection, cas: LocalCAS) -> LearningPublic
 
 def _request(publication: Mapping[str, Any], **changes: Any) -> dict[str, Any]:
     return {
+        "run_id": publication["request_run"],
+        "run_definition": DEFINITION,
+        "run_specification": publication["specification"],
+        "run_state": changes.get("state", "SUCCEEDED"),
         "id": publication["request_id"],
+        "step": 0,
         "operation": OPERATION,
         "specification": publication["specification"],
         "state": "SUCCEEDED",
         "result_ref": publication["outbox_result"],
         "attempt_id": publication["attempt_id"],
         "attempt_state": "SUCCEEDED",
+        "attempt_ordinal": 1,
+        "attempts": 1,
+        "has_later_attempt": False,
         **changes,
     }
 
@@ -333,6 +343,9 @@ def _request(publication: Mapping[str, Any], **changes: Any) -> dict[str, Any]:
         ({"result_ref": "other-result"}, "no matching publication"),
         ({"attempt_state": "FAILED"}, "attempt and publication differ"),
         ({"attempt_id": "other-attempt"}, "attempt and publication differ"),
+        ({"attempts": 2}, "attempt and publication differ"),
+        ({"has_later_attempt": True}, "attempt and publication differ"),
+        ({"run_state": "FAILED"}, "run and request completion differ"),
     ],
 )
 def test_learning_publication_requires_exact_t02_state(
@@ -365,6 +378,29 @@ def test_learning_succeeded_request_cannot_be_reported_as_only_frozen(tmp_path: 
         request_rows=(_request(publication, attempt_state=None, attempt_id=None),),
     )
     with pytest.raises(LearningPublicationIntegrityError, match="no matching publication"):
+        _verify(connection, cas)
+
+
+@pytest.mark.parametrize("defect", ["missing_request", "wrong_tags", "duplicate_request"])
+def test_learning_run_cannot_disappear_from_the_reverse_check(tmp_path: Path, defect: str) -> None:
+    cas = _cas(tmp_path)
+    frozen, _, publication, _ = _published_declaration(cas, _horizon())
+    request = _request(publication, state="READY", result_ref=None, run_state="PENDING")
+    rows = [request]
+    if defect == "missing_request":
+        request.update(id=None, step=None, operation=None, specification=None, state=None)
+    elif defect == "wrong_tags":
+        request.update(operation="other.operation", specification={"definition": "other@1"})
+    else:
+        rows.append({**request, "id": "second-request", "step": 1})
+    connection = _PublicationConnection(
+        input_rows=(frozen,),
+        result_rows=(),
+        publication_rows=(),
+        horizon_rows=(),
+        request_rows=rows,
+    )
+    with pytest.raises(LearningPublicationIntegrityError, match="Learning (request|run)"):
         _verify(connection, cas)
 
 
