@@ -2646,7 +2646,7 @@ def _read_schedule_completed_dispositions(
     _require_complete_history_tables(
         connection,
         "workflow",
-        ["schedule_definitions", "schedule_events"],
+        ["schedule_definitions", "schedule_events", "transitions"],
         error=ScheduleCompletedDispositionIntegrityError,
     )
     revision, saved = _read_schedule_definitions(
@@ -2676,8 +2676,7 @@ def _read_schedule_completed_dispositions(
     verified: list[VerifiedScheduleCompletedDisposition] = []
     terminal_failures: list[VerifiedScheduleTerminalFailureDisposition] = []
     receipts: list[VerifiedScheduleMatchedReceipt] = []
-    completed_days: set[tuple[str, int, date]] = set()
-    terminal_failure_days: set[tuple[str, int, date]] = set()
+    final_days: set[tuple[str, int, date]] = set()
     for schedule_id in saved:
         for definition, registered_at in saved[schedule_id]:
             previous: dict[int, _ScheduleEventRow] = {}
@@ -2721,22 +2720,16 @@ def _read_schedule_completed_dispositions(
                         f"schedule event {event.event_id} {status} disposition has no date"
                     )
                 key = (schedule_id, definition.version, day)
+                if key in final_days:
+                    raise ScheduleCompletedDispositionIntegrityError(
+                        f"schedule event {event.event_id} repeats a {status} disposition"
+                    )
+                final_days.add(key)
                 if status == "COMPLETED":
-                    if key in completed_days:
-                        raise ScheduleCompletedDispositionIntegrityError(
-                            f"schedule event {event.event_id} repeats a COMPLETED disposition"
-                        )
-                    completed_days.add(key)
                     verified.append(
                         _verify_completed_disposition(event, day, work.get(key), records)
                     )
                 else:
-                    if key in terminal_failure_days:
-                        raise ScheduleCompletedDispositionIntegrityError(
-                            f"schedule event {event.event_id} repeats a TERMINAL_FAILURE "
-                            "disposition"
-                        )
-                    terminal_failure_days.add(key)
                     terminal_failures.append(
                         _verify_terminal_failure_disposition(
                             connection, event, day, work.get(key), records
@@ -3145,16 +3138,20 @@ def _verify_terminal_failure_disposition(
             )
         failed_stage: ScheduleFailureStage = "MAIN"
         selected_run = run_id
-        transition_reason = _schedule_terminal_transition_reason(connection, run_id)
+        transition_reason = _schedule_terminal_transition_reason(connection, run_id, event.event_id)
         expected_reason = (
             _MONITORING_TRIGGER_EXPIRED
             if transition_reason == _MONITORING_TRIGGER_EXPIRED
             else _WORKFLOW_TERMINAL_FAILURE
         )
     else:
-        if record.state != "PUBLISHED":
+        if (
+            record.state != "PUBLISHED"
+            or not record.parent_confirmed
+            or parent_state != "SUCCEEDED"
+        ):
             raise ScheduleCompletedDispositionIntegrityError(
-                f"schedule event {event.event_id} child failure has no published Main request"
+                f"schedule event {event.event_id} child failure has no confirmed Main request"
             )
         if record.child_run_id is None:
             raise ScheduleCompletedDispositionIntegrityError(
@@ -3174,6 +3171,7 @@ def _verify_terminal_failure_disposition(
             )
         failed_stage = "DECISION"
         selected_run = record.child_run_id
+        _schedule_terminal_transition_reason(connection, selected_run, event.event_id)
         # WorkflowRuntime.status only exposes terminal_reason for the Main parent.
         expected_reason = _WORKFLOW_TERMINAL_FAILURE
 
@@ -3235,8 +3233,8 @@ def _read_schedule_terminal_run_state(
     return state
 
 
-def _schedule_terminal_transition_reason(connection: Connection, run_id: str) -> object:
-    return connection.scalar(
+def _schedule_terminal_transition_reason(connection: Connection, run_id: str, event_id: int) -> str:
+    reason = connection.scalar(
         text(
             """SELECT reason FROM workflow.transitions
             WHERE entity_id=:id AND state='TERMINAL_FAILURE'
@@ -3244,6 +3242,11 @@ def _schedule_terminal_transition_reason(connection: Connection, run_id: str) ->
         ),
         {"id": run_id},
     )
+    if not isinstance(reason, str) or not reason:
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event_id} failed run has no terminal transition"
+        )
+    return reason
 
 
 def _verify_schedule_terminal_run_requests(
@@ -3252,7 +3255,7 @@ def _verify_schedule_terminal_run_requests(
     requests = (
         connection.execute(
             text(
-                """SELECT result_ref FROM workflow.requests
+                """SELECT state, result_ref FROM workflow.requests
                 WHERE run_id=:id ORDER BY step"""
             ),
             {"id": run_id},
@@ -3260,13 +3263,17 @@ def _verify_schedule_terminal_run_requests(
         .mappings()
         .all()
     )
-    if not requests:
+    if len(requests) != 1:
         raise ScheduleCompletedDispositionIntegrityError(
-            f"schedule event {event_id} failed run has no requests"
+            f"schedule event {event_id} failed run has no unique request"
         )
-    if any(request["result_ref"] is not None for request in requests):
+    if requests[0]["result_ref"] is not None:
         raise ScheduleCompletedDispositionIntegrityError(
             f"schedule event {event_id} failed run has a canonical result reference"
+        )
+    if requests[0]["state"] != "TERMINAL_FAILURE":
+        raise ScheduleCompletedDispositionIntegrityError(
+            f"schedule event {event_id} failed run lacks a terminal request"
         )
 
 

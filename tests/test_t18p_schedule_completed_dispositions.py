@@ -113,6 +113,7 @@ class _Connection:
         self.workflow_runs: dict[str, Mapping[str, Any]] = {}
         self.workflow_requests: dict[str, Sequence[Mapping[str, Any]]] = {}
         self.workflow_transitions: dict[str, Sequence[str]] = {}
+        self.transitions_rls = False
         self.dialect = SimpleNamespace(name="postgresql", driver="psycopg")
         self.connection = SimpleNamespace(
             driver_connection=SimpleNamespace(
@@ -145,7 +146,7 @@ class _Connection:
                     {
                         "relation": name,
                         "relkind": "r",
-                        "relrowsecurity": False,
+                        "relrowsecurity": name == "transitions" and self.transitions_rls,
                         "relforcerowsecurity": False,
                         "has_children": False,
                     }
@@ -616,8 +617,11 @@ def test_non_completed_disposition_is_explicitly_out_of_scope() -> None:
         ),
     ],
 )
+@pytest.mark.parametrize(
+    "defect", [None, "nonterminal", "duplicate-requests", "missing-transition", "filtered"]
+)
 def test_terminal_failure_disposition_binds_selected_t02_run(
-    failed_stage: str, transition_reason: str, reason: str
+    failed_stage: str, transition_reason: str, reason: str, defect: str | None
 ) -> None:
     if failed_stage == "MAIN":
         failed_run = RUN_ID
@@ -641,7 +645,9 @@ def test_terminal_failure_disposition_binds_selected_t02_run(
             "definition": MAIN_DEFINITION,
             "state": "TERMINAL_FAILURE",
         }
-        fixture.connection.workflow_requests[RUN_ID] = ({"result_ref": None},)
+        fixture.connection.workflow_requests[RUN_ID] = (
+            {"state": "TERMINAL_FAILURE", "result_ref": None},
+        )
         fixture.connection.workflow_transitions[RUN_ID] = (transition_reason,)
     else:
         failed_run = CHILD_RUN_ID
@@ -666,9 +672,30 @@ def test_terminal_failure_disposition_binds_selected_t02_run(
             "definition": DECISION_DEFINITION,
             "state": "TERMINAL_FAILURE",
         }
-        fixture.connection.workflow_requests[CHILD_RUN_ID] = ({"result_ref": None},)
+        fixture.connection.workflow_requests[CHILD_RUN_ID] = (
+            {"state": "TERMINAL_FAILURE", "result_ref": None},
+        )
         fixture.connection.workflow_transitions[CHILD_RUN_ID] = (transition_reason,)
 
+    if defect is not None:
+        if defect == "nonterminal":
+            fixture.connection.workflow_requests[failed_run] = (
+                {"state": "READY", "result_ref": None},
+            )
+            error = "lacks a terminal request"
+        elif defect == "duplicate-requests":
+            request = fixture.connection.workflow_requests[failed_run][0]
+            fixture.connection.workflow_requests[failed_run] = (request, request)
+            error = "no unique request"
+        elif defect == "missing-transition":
+            del fixture.connection.workflow_transitions[failed_run]
+            error = "no terminal transition"
+        else:
+            fixture.connection.transitions_rls = True
+            error = "transitions may be filtered"
+        with pytest.raises(ScheduleCompletedDispositionIntegrityError, match=error):
+            _verify(fixture)
+        return
     result = _verify(fixture)
 
     [failure] = result.terminal_failures
@@ -708,12 +735,29 @@ def test_terminal_failure_disposition_requires_production_reason_source() -> Non
         "definition": MAIN_DEFINITION,
         "state": "TERMINAL_FAILURE",
     }
-    fixture.connection.workflow_requests[RUN_ID] = ({"result_ref": None},)
+    fixture.connection.workflow_requests[RUN_ID] = (
+        {"state": "TERMINAL_FAILURE", "result_ref": None},
+    )
     fixture.connection.workflow_transitions[RUN_ID] = ("MONITORING_TRIGGER_EXPIRED",)
 
     with pytest.raises(
         ScheduleCompletedDispositionIntegrityError, match="production failed-run source"
     ):
+        _verify(fixture)
+
+
+def test_child_terminal_failure_requires_a_confirmed_main_parent() -> None:
+    fixture = _fixture(
+        status="TERMINAL_FAILURE",
+        payload=_terminal_failure_payload(CHILD_RUN_ID, "WORKFLOW_TERMINAL_FAILURE"),
+        record=_record(parent_confirmed=False, child_state="FROZEN", child_confirmed=False),
+    )
+    fixture.connection.workflow_runs[RUN_ID] = {
+        "id": RUN_ID,
+        "definition": MAIN_DEFINITION,
+        "state": "RUNNING",
+    }
+    with pytest.raises(ScheduleCompletedDispositionIntegrityError, match="no confirmed Main"):
         _verify(fixture)
 
 
@@ -738,7 +782,10 @@ def test_terminal_failure_disposition_rejects_failed_run_result() -> None:
         "definition": MAIN_DEFINITION,
         "state": "TERMINAL_FAILURE",
     }
-    fixture.connection.workflow_requests[RUN_ID] = ({"result_ref": COMPLETION_ID},)
+    fixture.connection.workflow_requests[RUN_ID] = (
+        {"state": "TERMINAL_FAILURE", "result_ref": COMPLETION_ID},
+    )
+    fixture.connection.workflow_transitions[RUN_ID] = ("COMPLETION_CONTRACT",)
 
     with pytest.raises(
         ScheduleCompletedDispositionIntegrityError, match="canonical result reference"
