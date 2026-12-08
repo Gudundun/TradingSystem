@@ -400,6 +400,17 @@ def test_table_inventory_does_not_treat_schema_underscore_as_wildcard() -> None:
     assert recovery_module._table_list(Catalog()) == [("pgXtemp_alpha", "extra_table")]
 
 
+def test_source_allowlist_rejects_unknown_schema_resembling_system_schema() -> None:
+    class Catalog:
+        def execute(self, statement: str) -> _FakeRows:
+            assert "starts_with(nspname::text, 'pg_temp')" in statement
+            assert "LIKE" not in statement
+            return _FakeRows([("pgXtemp_alpha",)])
+
+    with pytest.raises(ContractError, match="unknown user schema"):
+        recovery_module._check_known_schemas(Catalog(), t18p_tls_overlay=True)
+
+
 def test_stable_content_rejects_platform_business_table_change(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

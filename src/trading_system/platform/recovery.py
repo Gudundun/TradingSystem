@@ -2158,7 +2158,8 @@ def _user_schemas(connection: Any) -> list[str]:
         """
         SELECT nspname FROM pg_namespace
         WHERE nspname NOT IN ('pg_catalog','information_schema')
-          AND nspname NOT LIKE 'pg_toast%' AND nspname NOT LIKE 'pg_temp%'
+          AND NOT pg_catalog.starts_with(nspname::text, 'pg_toast')
+          AND NOT pg_catalog.starts_with(nspname::text, 'pg_temp')
         ORDER BY nspname
         """
     ).fetchall()
