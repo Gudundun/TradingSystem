@@ -9,16 +9,17 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 from uuid import uuid4
 
 import pytest
+from sqlalchemy import Connection
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import test_t18p_owner_closure_readback as _readback  # type: ignore[import-not-found]
 
-from trading_system.platform import recovery as recovery_module
+import trading_system.platform.recovery as recovery_module
 from trading_system.platform import recovery_contracts as contracts_module
 from trading_system.platform.maintenance_contracts import (
     CASIdentity,
@@ -240,6 +241,7 @@ class _FakeDriver:
     def __init__(self, revision: str = _REVISION_0025) -> None:
         self.revision = revision
         self.commands: list[str] = []
+        self.unsupported_objects = False
 
     def execute(self, statement: Any) -> _FakeRows:
         command = str(statement)
@@ -248,6 +250,8 @@ class _FakeDriver:
             return _FakeRows([_EXPECTED_SETTINGS])
         if "alembic_version" in command:
             return _FakeRows([(self.revision,)])
+        if "relation.relrowsecurity" in command:
+            return _FakeRows([(self.unsupported_objects,)])
         return _FakeRows([])
 
 
@@ -298,7 +302,7 @@ def _compare(
     target: ResourceIdentity,
 ) -> Any:
     return recovery_module._compare_personal_stable_content_on_target(
-        object(),
+        cast(Connection, object()),
         set_path=set_path,
         expected_manifest_sha256=manifest.manifest_sha256,
         source_resource=manifest.source.resource,
@@ -318,10 +322,6 @@ def test_stable_content_accepts_t02_and_platform_business_tables(
         "count": 1,
         "sha256": _digest("target maintenance gate"),
     }
-    target_tables["platform.maintenance_events"] = {
-        "count": 9,
-        "sha256": _digest("target maintenance events"),
-    }
     driver, target = _install_target_fakes(
         monkeypatch,
         target_tables=target_tables,
@@ -333,11 +333,9 @@ def test_stable_content_accepts_t02_and_platform_business_tables(
     assert "workflow.attempts" in comparison.compared_tables
     assert "platform.t02_publications" in comparison.compared_tables
     assert "platform.fill_delivery_acks" in comparison.compared_tables
-    assert comparison.not_compared_tables == (
-        "platform.maintenance_events",
-        "platform.maintenance_gate",
-    )
-    assert comparison.compared_table_count == len(source_tables) - 2
+    assert "platform.maintenance_events" in comparison.compared_tables
+    assert comparison.not_compared_tables == ("platform.maintenance_gate",)
+    assert comparison.compared_table_count == len(source_tables) - 1
     assert comparison.coverage.scope == "STABLE_TABLE_CONTENT_ONLY"
     assert comparison.coverage.structure == "NOT_COVERED"
     assert comparison.coverage.permissions == "NOT_COVERED"
@@ -363,6 +361,43 @@ def test_stable_content_rejects_t02_change_with_same_count(
 
     with pytest.raises(IntegrityFailure, match="workflow.runs"):
         _compare(set_path, manifest, target)
+
+
+@pytest.mark.parametrize("extra_events", [0, 1])
+def test_stable_content_rejects_changed_or_unmapped_maintenance_history(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, extra_events: int
+) -> None:
+    set_path, manifest, source_tables = _build_set(tmp_path)
+    target_tables = {name: dict(entry) for name, entry in source_tables.items()}
+    events = target_tables["platform.maintenance_events"]
+    events["count"] += extra_events
+    events["sha256"] = _digest("different maintenance history")
+    _, target = _install_target_fakes(monkeypatch, target_tables=target_tables)
+
+    with pytest.raises(IntegrityFailure, match=r"platform\.maintenance_events"):
+        _compare(set_path, manifest, target)
+
+
+def test_stable_content_rejects_unsupported_target_relation_before_comparison(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_path, manifest, source_tables = _build_set(tmp_path)
+    driver, target = _install_target_fakes(monkeypatch, target_tables=source_tables)
+    driver.unsupported_objects = True
+
+    with pytest.raises(ContractError, match="personal target contains unsupported data relations"):
+        _compare(set_path, manifest, target)
+
+
+def test_table_inventory_does_not_treat_schema_underscore_as_wildcard() -> None:
+    class Catalog:
+        def execute(self, statement: str) -> _FakeRows:
+            assert "starts_with(n.nspname::text, 'pg_temp')" in statement
+            assert "starts_with(n.nspname::text, 'pg_toast')" in statement
+            assert "LIKE" not in statement
+            return _FakeRows([("pgXtemp_alpha", "extra_table")])
+
+    assert recovery_module._table_list(Catalog()) == [("pgXtemp_alpha", "extra_table")]
 
 
 def test_stable_content_rejects_platform_business_table_change(
@@ -406,7 +441,7 @@ def test_stable_content_rejects_unproven_maintenance_exception(
     _install_target_fakes(monkeypatch, target_tables=target_tables)
     target = _target_resource()
 
-    with pytest.raises(IntegrityFailure, match="maintenance re-bind exception"):
+    with pytest.raises(IntegrityFailure, match="missing required maintenance inventory"):
         _compare(set_path, manifest, target)
 
 
@@ -565,9 +600,9 @@ def test_closed_verifier_rejects_non_closed_snapshot_before_reader() -> None:
     entered: list[bool] = []
 
     @contextmanager
-    def reader() -> Iterator[object]:
+    def reader() -> Iterator[Connection]:
         entered.append(True)
-        yield object()
+        yield cast(Connection, object())
 
     with pytest.raises(ContractError, match="CLOSED"):
         recovery_module._verify_closed_personal_stable_content_target(
@@ -618,9 +653,9 @@ def test_closed_verifier_uses_one_target_reader(
         yield object()
 
     @contextmanager
-    def reader() -> Iterator[object]:
+    def reader() -> Iterator[Connection]:
         entered.append(True)
-        yield object()
+        yield cast(Connection, object())
 
     def compare(connection: Any, **kwargs: Any) -> object:
         calls.append(kwargs)

@@ -2603,7 +2603,8 @@ def _table_list(connection: Any) -> list[tuple[str, str]]:
         FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE c.relkind IN ('r','p')
           AND n.nspname NOT IN ('pg_catalog','information_schema')
-          AND n.nspname NOT LIKE 'pg_toast%' AND n.nspname NOT LIKE 'pg_temp%'
+          AND NOT pg_catalog.starts_with(n.nspname::text, 'pg_toast')
+          AND NOT pg_catalog.starts_with(n.nspname::text, 'pg_temp')
         ORDER BY n.nspname, c.relname
         """
     ).fetchall()
@@ -2665,6 +2666,20 @@ class PersonalSourceDocuments:
     permissions: dict[str, Any]
 
 
+_PERSONAL_OUTPUT_CONTEXT = (
+    ("SET LOCAL search_path = pg_catalog, pg_temp", "pg_catalog, pg_temp"),
+    ("SET LOCAL row_security = off", "off"),
+)
+_PERSONAL_OUTPUT_FORMAT = (
+    ("SET LOCAL TIME ZONE 'UTC'", "UTC"),
+    ("SET LOCAL DateStyle = 'ISO, YMD'", "ISO, YMD"),
+    ("SET LOCAL IntervalStyle = 'postgres'", "postgres"),
+    ("SET LOCAL extra_float_digits = 3", "3"),
+    ("SET LOCAL bytea_output = 'hex'", "hex"),
+    ("SET LOCAL client_encoding = 'UTF8'", "UTF8"),
+)
+
+
 def _personal_source_transaction(connection: psycopg.Connection[Any]) -> tuple[str, str]:
     row = connection.execute(
         "SELECT pg_catalog.current_setting('transaction_read_only'), "
@@ -2719,14 +2734,16 @@ def _verify_personal_source_revision(
         raise EnvironmentError("personal source revision differs from the designated revision")
 
 
-def _require_supported_personal_source_objects(connection: psycopg.Connection[Any]) -> None:
+def _require_supported_personal_data_objects(
+    connection: psycopg.Connection[Any], *, location: Literal["source", "target"]
+) -> None:
     row = connection.execute("""
         SELECT EXISTS (
             SELECT 1 FROM pg_catalog.pg_class AS relation
             JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
             WHERE namespace.nspname NOT IN ('pg_catalog', 'information_schema')
-              AND namespace.nspname NOT LIKE 'pg_toast%'
-              AND namespace.nspname NOT LIKE 'pg_temp%'
+              AND NOT pg_catalog.starts_with(namespace.nspname::text, 'pg_toast')
+              AND NOT pg_catalog.starts_with(namespace.nspname::text, 'pg_temp')
               AND (relation.relkind IN ('m', 'f')
                    OR relation.relrowsecurity OR relation.relforcerowsecurity
                    OR EXISTS (SELECT 1 FROM pg_catalog.pg_policy
@@ -2736,7 +2753,9 @@ def _require_supported_personal_source_objects(connection: psycopg.Connection[An
         )
     """).fetchone()
     if row is None or row[0] is not False:
-        raise ContractError("personal source contains unsupported data relations or permissions")
+        raise ContractError(
+            f"personal {location} contains unsupported data relations or permissions"
+        )
 
 
 def collect_personal_source_documents(
@@ -2785,18 +2804,14 @@ def collect_personal_source_documents(
     _verify_personal_source_identity(connection, expected_role, expected_database_oid)
 
     # The shared inventory SQL assumes built-in catalog names and functions.
-    connection.execute("SET LOCAL search_path = pg_catalog, pg_temp")
-    connection.execute("SET LOCAL row_security = off")
+    for command, _ in _PERSONAL_OUTPUT_CONTEXT:
+        connection.execute(command)
     if _personal_row_security(connection) != "off":
         raise IntegrityFailure("personal source row_security=off is not effective")
     _verify_personal_source_revision(connection, expected_revision)
-    _require_supported_personal_source_objects(connection)
-    connection.execute("SET LOCAL TIME ZONE 'UTC'")
-    connection.execute("SET LOCAL DateStyle = 'ISO, YMD'")
-    connection.execute("SET LOCAL IntervalStyle = 'postgres'")
-    connection.execute("SET LOCAL extra_float_digits = 3")
-    connection.execute("SET LOCAL bytea_output = 'hex'")
-    connection.execute("SET LOCAL client_encoding = 'UTF8'")
+    _require_supported_personal_data_objects(connection, location="source")
+    for command, _ in _PERSONAL_OUTPUT_FORMAT:
+        connection.execute(command)
     try:
         schema = schema_inventory(connection, t18p_tls_overlay=True)
         content = content_inventory(connection)
@@ -6881,26 +6896,12 @@ def _compare_personal_owner_closure_on_target(
     )
 
 
-_PERSONAL_TARGET_REBIND_MAINTENANCE_TABLES = frozenset(
-    {"platform.maintenance_gate", "platform.maintenance_events"}
-)
-# Exact maintenance tables the v2 contract permits a restored target to re-bind.
-# `t18.personal-maintenance@2` section 8 and the implementation support
-# directory require a new-generation CLOSED state on the restored target. The
-# gate row and the events appended for that close therefore cannot match the
-# source rows. Only these exact names are excluded from stable content
-# comparison; every other table, including other `platform` business tables, is
-# compared. A missing exception table is an unproven exception and fails.
-
-_PERSONAL_SOURCE_OUTPUT_SETTINGS = (
-    ("search_path", "pg_catalog, pg_temp"),
-    ("row_security", "off"),
-    ("TimeZone", "UTC"),
-    ("DateStyle", "ISO, YMD"),
-    ("IntervalStyle", "postgres"),
-    ("extra_float_digits", "3"),
-    ("bytea_output", "hex"),
-    ("client_encoding", "UTF8"),
+# The active gate is re-bound to the restored resource. Original event rows
+# remain required. An appended event or other history mapping needs a separate
+# proof before it can be accepted instead of exact table equality.
+_PERSONAL_TARGET_REBOUND_GATE: Literal["platform.maintenance_gate"] = "platform.maintenance_gate"
+_PERSONAL_REQUIRED_MAINTENANCE_TABLES = frozenset(
+    {_PERSONAL_TARGET_REBOUND_GATE, "platform.maintenance_events"}
 )
 
 
@@ -7089,14 +7090,8 @@ def _verify_personal_target_revision(connection: Any, expected_revision: str) ->
 
 def _apply_personal_source_output_settings(connection: Any) -> None:
     """Apply the exact JSON output settings used to write source `content.json`."""
-    connection.execute("SET LOCAL search_path = pg_catalog, pg_temp")
-    connection.execute("SET LOCAL row_security = off")
-    connection.execute("SET LOCAL TIME ZONE 'UTC'")
-    connection.execute("SET LOCAL DateStyle = 'ISO, YMD'")
-    connection.execute("SET LOCAL IntervalStyle = 'postgres'")
-    connection.execute("SET LOCAL extra_float_digits = 3")
-    connection.execute("SET LOCAL bytea_output = 'hex'")
-    connection.execute("SET LOCAL client_encoding = 'UTF8'")
+    for command, _ in (*_PERSONAL_OUTPUT_CONTEXT, *_PERSONAL_OUTPUT_FORMAT):
+        connection.execute(command)
 
 
 def _verify_personal_source_output_settings(connection: Any) -> None:
@@ -7106,10 +7101,10 @@ def _verify_personal_source_output_settings(connection: Any) -> None:
         "current_setting('IntervalStyle'), current_setting('extra_float_digits'), "
         "current_setting('bytea_output'), current_setting('client_encoding')"
     ).fetchone()
-    if row is None or len(row) != len(_PERSONAL_SOURCE_OUTPUT_SETTINGS):
+    expected = tuple(value for _, value in (*_PERSONAL_OUTPUT_CONTEXT, *_PERSONAL_OUTPUT_FORMAT))
+    if row is None or len(row) != len(expected):
         raise IntegrityFailure("personal target JSON output settings are unavailable")
     observed = tuple(str(value) for value in row)
-    expected = tuple(value for _, value in _PERSONAL_SOURCE_OUTPUT_SETTINGS)
     if observed != expected:
         raise IntegrityFailure("personal target JSON output settings differ from the source")
 
@@ -7141,12 +7136,10 @@ def _compare_personal_stable_content_on_target(
     runs, so timestamps, floats, bytea and identifier output remain byte
     comparable.
 
-    Every regular/partitioned table is compared by the existing full-row
-    ``table_content`` digest and count, including all `platform` business
-    tables. Only the two exact v2 maintenance tables that the contract permits
-    a restored target to re-bind are marked not compared. A missing exception
-    table, a different table set, a different count or a different full-row
-    digest raises ``IntegrityFailure``.
+    The comparison includes regular/partitioned business tables and all
+    maintenance events. Only the active gate row is re-bound; both maintenance
+    tables must exist. An appended event requires a separate retained-history
+    mapping, so until then a different table set, count or digest is rejected.
 
     This function opens no connection, begins or commits no transaction, writes
     no file, manifest, completion marker or authorization, and makes no
@@ -7202,23 +7195,29 @@ def _compare_personal_stable_content_on_target(
     if _personal_row_security(driver) != "off":
         raise IntegrityFailure("personal target row_security=off is not effective")
     _verify_personal_target_revision(driver, expected_revision)
+    _require_supported_personal_data_objects(driver, location="target")
 
     target_tables = _validate_personal_content_tables(
         content_inventory(driver), "personal target content"
     )
-    for name in sorted(_PERSONAL_TARGET_REBIND_MAINTENANCE_TABLES):
+    for name in sorted(_PERSONAL_REQUIRED_MAINTENANCE_TABLES):
         if name not in expectation.tables or name not in target_tables:
             raise IntegrityFailure(
-                "personal target cannot prove the maintenance re-bind exception "
+                "personal target is missing required maintenance inventory "
                 f"for {name}: source_present={name in expectation.tables} "
                 f"target_present={name in target_tables}"
             )
 
-    rebound = _PERSONAL_TARGET_REBIND_MAINTENANCE_TABLES
     source_compared = {
-        name: entry for name, entry in expectation.tables.items() if name not in rebound
+        name: entry
+        for name, entry in expectation.tables.items()
+        if name != _PERSONAL_TARGET_REBOUND_GATE
     }
-    target_compared = {name: entry for name, entry in target_tables.items() if name not in rebound}
+    target_compared = {
+        name: entry
+        for name, entry in target_tables.items()
+        if name != _PERSONAL_TARGET_REBOUND_GATE
+    }
     missing = sorted(set(source_compared) - set(target_compared))
     extra = sorted(set(target_compared) - set(source_compared))
     if missing or extra:
@@ -7246,6 +7245,8 @@ def _compare_personal_stable_content_on_target(
     )
     if final_identity != identity:
         raise IntegrityFailure("personal target identity changed during content comparison")
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during final recheck")
 
     comparison = PersonalStableContentComparison(
         comparison_version=PERSONAL_STABLE_CONTENT_COMPARISON_VERSION,
@@ -7258,7 +7259,7 @@ def _compare_personal_stable_content_on_target(
         target_cluster_system_identifier=identity["system_identifier"],
         compared_table_count=len(compared_names),
         compared_tables=compared_names,
-        not_compared_tables=tuple(sorted(rebound)),
+        not_compared_tables=(_PERSONAL_TARGET_REBOUND_GATE,),
         compared_content_sha256=compared_content_sha256,
         coverage=PersonalStableContentCoverage(
             scope="STABLE_TABLE_CONTENT_ONLY",

@@ -788,8 +788,8 @@ class PersonalStableContentComparison(FrozenModel):
 
     ``compared_tables`` names every business table whose complete
     ``content_inventory`` entry (row count plus the full-row byte digest)
-    matched. ``not_compared_tables`` is restricted to the exact maintenance
-    tables that the v2 contract permits a restored target to re-bind. This is
+    matched. ``not_compared_tables`` contains the active gate that the restored
+    target re-binds to its own resource. This is
     not a structural, permission, sequence, Owner rebuild, Authority or P3
     result.
     """
@@ -804,7 +804,7 @@ class PersonalStableContentComparison(FrozenModel):
     target_cluster_system_identifier: str
     compared_table_count: int = Field(ge=0)
     compared_tables: tuple[str, ...]
-    not_compared_tables: tuple[str, ...]
+    not_compared_tables: tuple[Literal["platform.maintenance_gate"]]
     compared_content_sha256: Hash
     coverage: PersonalStableContentCoverage
     comparison_sha256: Hash
@@ -817,8 +817,6 @@ class PersonalStableContentComparison(FrozenModel):
             raise ValueError("compared table count does not match the table names")
         if len(set(self.compared_tables)) != len(self.compared_tables):
             raise ValueError("compared table names are not unique")
-        if len(set(self.not_compared_tables)) != len(self.not_compared_tables):
-            raise ValueError("not-compared table names are not unique")
         if set(self.compared_tables) & set(self.not_compared_tables):
             raise ValueError("a table cannot be both compared and not compared")
         for name in (*self.compared_tables, *self.not_compared_tables):
