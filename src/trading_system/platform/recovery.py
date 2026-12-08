@@ -107,6 +107,7 @@ from trading_system.platform.recovery_contracts import (
     PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION,
     PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
     PERSONAL_STABLE_CONTENT_COMPARISON_VERSION,
+    PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION,
     PERSONAL_TARGET_CAS_ROOT,
     PERSONAL_TARGET_PGDATA,
     PERSONAL_TARGET_PORT,
@@ -138,6 +139,8 @@ from trading_system.platform.recovery_contracts import (
     PersonalRecoveryManifest,
     PersonalStableContentComparison,
     PersonalStableContentCoverage,
+    PersonalStructureSequenceComparison,
+    PersonalStructureSequenceCoverage,
     PersonalTargetCreationIntent,
     RecoveryError,
     SessionFailure,
@@ -7554,6 +7557,458 @@ def _verify_closed_personal_stable_content_target(
     with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
         with target_reader() as connection:
             comparison = _compare_personal_stable_content_on_target(
+                connection,
+                set_path=set_path,
+                expected_manifest_sha256=expected_manifest_sha256,
+                source_resource=source_resource,
+                expected_revision=expected_revision,
+                target_resource=expected.resource,
+                expected_target_role=expected_target_role,
+                expected_target_database_oid=expected.resource.database.oid,
+            )
+    return comparison
+
+
+_PERSONAL_STRUCTURE_SECTIONS: dict[str, tuple[str, ...]] = {
+    "schemas": ("schema", "owner", "acl"),
+    "relations": ("schema", "name", "kind", "owner", "acl", "persistence"),
+    "columns": (
+        "schema",
+        "relation",
+        "ordinal",
+        "name",
+        "data_type",
+        "not_null",
+        "default_expression",
+        "identity",
+        "generated",
+        "collation",
+    ),
+    "constraints": (
+        "schema",
+        "relation",
+        "name",
+        "kind",
+        "definition",
+        "deferrable",
+        "deferred",
+        "validated",
+    ),
+    "indexes": ("schema", "relation", "name", "definition", "is_unique", "is_primary", "is_valid"),
+    "triggers": ("schema", "relation", "name", "definition", "enabled"),
+    "routines": (
+        "schema",
+        "name",
+        "arguments",
+        "definition",
+        "language",
+        "security_definer",
+        "owner",
+        "acl",
+    ),
+    "views": ("schema", "name", "definition"),
+    "types": (
+        "schema",
+        "name",
+        "kind",
+        "category",
+        "relation_schema",
+        "relation_name",
+        "relation_kind",
+        "owner",
+        "acl",
+    ),
+}
+_PERSONAL_STRUCTURE_EXTENSION_KEYS = ("name", "version", "owner", "schema")
+_PERSONAL_STRUCTURE_IDENTITIES: dict[str, tuple[str, ...]] = {
+    "schemas": ("schema",),
+    "relations": ("schema", "name"),
+    "columns": ("schema", "relation", "ordinal"),
+    "constraints": ("schema", "relation", "name"),
+    "indexes": ("schema", "relation", "name"),
+    "triggers": ("schema", "relation", "name"),
+    "routines": ("schema", "name", "arguments"),
+    "views": ("schema", "name"),
+    "types": ("schema", "name"),
+    "extensions": ("name",),
+}
+
+
+def _validate_personal_structure_document(
+    value: Any, label: str
+) -> dict[str, list[dict[str, Any]]]:
+    """Require every real `schema_inventory` section and entry shape.
+
+    A canonical document that silently drops a section, a constraint, an index
+    or a trigger definition is rejected before it can become a comparison
+    target. Per-section identity keys must also be unique.
+    """
+    if not isinstance(value, Mapping):
+        raise IntegrityFailure(f"{label} must be a JSON object")
+    sections = set(value)
+    expected_sections = set(_PERSONAL_STRUCTURE_SECTIONS)
+    if sections != expected_sections and sections != expected_sections | {"extensions"}:
+        missing = sorted(expected_sections - sections)
+        extra = sorted(sections - expected_sections - {"extensions"})
+        raise IntegrityFailure(
+            f"{label} sections are incomplete or unknown (missing={missing}, extra={extra})"
+        )
+    normalized: dict[str, list[dict[str, Any]]] = {}
+    for section in sorted(sections):
+        entries = value[section]
+        if not isinstance(entries, list):
+            raise IntegrityFailure(f"{label} {section} section is not a list")
+        required = (
+            _PERSONAL_STRUCTURE_EXTENSION_KEYS
+            if section == "extensions"
+            else _PERSONAL_STRUCTURE_SECTIONS[section]
+        )
+        identity = _PERSONAL_STRUCTURE_IDENTITIES[section]
+        seen: set[tuple[Any, ...]] = set()
+        section_entries: list[dict[str, Any]] = []
+        for entry in entries:
+            if not isinstance(entry, Mapping) or set(entry) != set(required):
+                raise IntegrityFailure(f"{label} {section} entry shape is invalid")
+            entry_document = {name: entry[name] for name in required}
+            key = tuple(entry_document[name] for name in identity)
+            if key in seen:
+                raise IntegrityFailure(f"{label} {section} contains a duplicate identity")
+            seen.add(key)
+            section_entries.append(entry_document)
+        normalized[section] = section_entries
+    return normalized
+
+
+def _validate_personal_sequence_document(value: Any, label: str) -> dict[str, dict[str, Any]]:
+    """Require the exact `sequence_inventory` shape with typed state values."""
+    if not isinstance(value, Mapping):
+        raise IntegrityFailure(f"{label} must be a JSON object")
+    sequences: dict[str, dict[str, Any]] = {}
+    for name, entry in value.items():
+        if not isinstance(name, str) or "." not in name:
+            raise IntegrityFailure(f"{label} contains an invalid sequence name")
+        if not isinstance(entry, Mapping) or set(entry) != {"last_value", "is_called"}:
+            raise IntegrityFailure(f"{label} sequence {name} has an invalid shape")
+        last_value = entry["last_value"]
+        is_called = entry["is_called"]
+        if type(last_value) is not int or type(is_called) is not bool:
+            raise IntegrityFailure(f"{label} sequence {name} has invalid state values")
+        sequences[name] = {"last_value": last_value, "is_called": is_called}
+    return sequences
+
+
+@dataclass(frozen=True)
+class _PersonalStructureSequenceExpectation:
+    """One bounded read of the fixed source `schema.json` and `sequences.json`."""
+
+    manifest_sha256: str
+    structure_sha256: str
+    sequences_sha256: str
+    revision: Literal["0025_learning_review", "0026_scheduler"]
+    structure: dict[str, list[dict[str, Any]]]
+    sequences: dict[str, dict[str, Any]]
+
+
+def _read_personal_structure_sequences(
+    set_path: str | Path,
+    *,
+    expected_manifest_sha256: str,
+    expected_resource: ResourceIdentity,
+    expected_revision: str,
+) -> _PersonalStructureSequenceExpectation:
+    """Read one pinned source structure/sequence pair, one bounded read each.
+
+    The manifest digest must match the caller's independent pin, and its source
+    resource and revision must match the request. `schema.json` and
+    `sequences.json` are each opened exactly once; the same bytes produce the
+    file digest and the parsed document. Section coverage, entry shapes and
+    per-section identity uniqueness are checked before comparison.
+    """
+    if re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None:
+        raise ContractError("expected manifest digest is invalid")
+    if not isinstance(expected_resource, ResourceIdentity):
+        raise ContractError("a pinned source resource identity is required")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    candidate = Path(set_path)
+    if not candidate.is_absolute():
+        raise PathError("personal structure/sequence set path must be absolute")
+    root = ensure_no_symlink(candidate, "personal structure/sequence set")
+    if not root.is_dir():
+        raise PathError("personal structure/sequence set must be a directory")
+
+    _, manifest_raw = _read_bounded_personal_set_member(root, "manifest.json", "personal manifest")
+    try:
+        manifest = PersonalRecoveryManifest.model_validate_json(manifest_raw)
+    except ValidationError as exc:
+        raise ContractError("personal manifest does not match the pinned set contract") from exc
+    if manifest.manifest_sha256 != document_digest(manifest, exclude="manifest_sha256"):
+        raise IntegrityFailure("personal manifest digest mismatch")
+    if manifest.manifest_sha256 != expected_manifest_sha256:
+        raise IntegrityFailure("personal manifest digest does not match the independent pin")
+    if manifest.source.resource != expected_resource:
+        raise IntegrityFailure("personal manifest source resource mismatch")
+    if manifest.source.revision != expected_revision:
+        raise IntegrityFailure("personal manifest source revision mismatch")
+    canonical_manifest = canonical_bytes(manifest.model_dump(mode="json"))
+    if manifest_raw not in (canonical_manifest, canonical_manifest + b"\n"):
+        raise IntegrityFailure("personal manifest is not canonical")
+
+    _, structure_raw = _read_bounded_personal_set_member(root, "schema.json", "personal structure")
+    if hashlib.sha256(structure_raw).hexdigest() != manifest.structure_sha256:
+        raise IntegrityFailure("personal structure file digest does not match the manifest")
+    structure_document = _parse_personal_set_document(structure_raw, "personal structure")
+    structure = _validate_personal_structure_document(structure_document, "personal structure")
+
+    _, sequences_raw = _read_bounded_personal_set_member(
+        root, "sequences.json", "personal sequences"
+    )
+    if hashlib.sha256(sequences_raw).hexdigest() != manifest.sequences_sha256:
+        raise IntegrityFailure("personal sequences file digest does not match the manifest")
+    sequences_document = _parse_personal_set_document(sequences_raw, "personal sequences")
+    sequences = _validate_personal_sequence_document(sequences_document, "personal sequences")
+
+    return _PersonalStructureSequenceExpectation(
+        manifest_sha256=manifest.manifest_sha256,
+        structure_sha256=manifest.structure_sha256,
+        sequences_sha256=manifest.sequences_sha256,
+        revision=manifest.source.revision,
+        structure=structure,
+        sequences=sequences,
+    )
+
+
+def _personal_structure_difference(
+    source: Mapping[str, list[dict[str, Any]]],
+    target: Mapping[str, list[dict[str, Any]]],
+) -> str | None:
+    """Describe the first structure section that is not exactly equal."""
+    source_sections = set(source)
+    target_sections = set(target)
+    if source_sections != target_sections:
+        return (
+            "sections "
+            f"missing={sorted(source_sections - target_sections)} "
+            f"extra={sorted(target_sections - source_sections)}"
+        )
+    for section in sorted(source_sections):
+        identity = _PERSONAL_STRUCTURE_IDENTITIES[section]
+        source_entries = source[section]
+        target_entries = target[section]
+        source_by_key = {tuple(entry[name] for name in identity): entry for entry in source_entries}
+        target_by_key = {tuple(entry[name] for name in identity): entry for entry in target_entries}
+        missing = sorted(source_by_key.keys() - target_by_key.keys(), key=repr)
+        extra = sorted(target_by_key.keys() - source_by_key.keys(), key=repr)
+        changed = sorted(
+            (
+                key
+                for key in source_by_key.keys() & target_by_key.keys()
+                if source_by_key[key] != target_by_key[key]
+            ),
+            key=repr,
+        )
+        if missing or extra or changed or source_entries != target_entries:
+            detail = f"{section} missing={missing} extra={extra} changed={changed}"
+            if not missing and not extra and not changed:
+                detail += " order differs"
+            return detail
+    return None
+
+
+def _personal_sequence_difference(
+    source: Mapping[str, Mapping[str, Any]],
+    target: Mapping[str, Mapping[str, Any]],
+) -> str | None:
+    """Require every sequence name and ``last_value``/``is_called`` to match."""
+    missing = sorted(set(source) - set(target))
+    extra = sorted(set(target) - set(source))
+    changed = sorted(name for name in set(source) & set(target) if source[name] != target[name])
+    if not missing and not extra and not changed:
+        return None
+    detail = f"sequence inventory differs (missing={missing}, extra={extra}, changed={changed})"
+    if missing or extra:
+        detail += (
+            "; every sequence must match exactly and a new-generation sequence"
+            " requires an independent mapping proof"
+        )
+    return detail
+
+
+def _compare_personal_structure_sequences_on_target(
+    connection: Connection,
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    target_resource: ResourceIdentity,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+) -> PersonalStructureSequenceComparison:
+    """Exact-compare target structure and sequence state with a pinned source.
+
+    This private entry derives its comparison target by calling
+    ``_read_personal_structure_sequences`` with the caller's independently
+    pinned source set, manifest digest, source resource and revision. It
+    accepts no caller-constructed structure or sequence document.
+
+    The enclosing CLOSED verification holds the target coordination barriers
+    and drains; this function supplies one open SQLAlchemy ``Connection`` whose
+    exact psycopg driver is in the same active REPEATABLE READ, READ ONLY
+    transaction. The target is identified by its actual role, database oid,
+    cluster system identifier and PGDATA. The same source JSON output settings
+    are applied and verified before the inventories run.
+
+    ``schema_inventory(..., t18p_tls_overlay=True)`` and ``sequence_inventory``
+    are compared exactly, including constraints, indexes, triggers, routines,
+    views, definitions and every sequence's ``last_value``/``is_called``.
+    ``nextval`` is never called, so next allocation is not claimed. A target
+    sequence added for an unimplemented generation is rejected; it requires a
+    separate mapping proof and is never ignored as a platform exception.
+    Embedded ``acl`` fields are compared only as part of the pinned structure
+    inventory; this is not an independent ``permissions.json`` acceptance and
+    makes no generation, gate-rebind or history decision.
+
+    This function opens no connection, begins or commits no transaction, writes
+    no file, manifest, completion marker or authorization, and makes no
+    permission, Owner rebuild, Authority or P3 claim.
+    """
+    if not isinstance(source_resource, ResourceIdentity):
+        raise ContractError("a pinned source resource identity is required")
+    if not isinstance(target_resource, ResourceIdentity):
+        raise ContractError("an admitted target resource identity is required")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    if not isinstance(expected_target_role, str) or not expected_target_role.strip():
+        raise ContractError("a caller-designated target reader role is required")
+    if expected_target_role == target_resource.database.app_role:
+        raise ContractError("the target reader identity cannot be the application role")
+    if (
+        isinstance(expected_target_database_oid, bool)
+        or not isinstance(expected_target_database_oid, int)
+        or expected_target_database_oid <= 0
+        or expected_target_database_oid != target_resource.database.oid
+    ):
+        raise ContractError("the target database oid must match the admitted resource")
+
+    expectation = _read_personal_structure_sequences(
+        set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        expected_resource=source_resource,
+        expected_revision=expected_revision,
+    )
+    if expectation.revision != expected_revision:
+        raise IntegrityFailure("source structure/sequence revision differs from the request")
+    if expectation.manifest_sha256 != expected_manifest_sha256:
+        raise IntegrityFailure("source structure/sequence manifest differs from the request")
+
+    validate_personal_target_separation(source_resource, target_resource)
+
+    driver = _owner_mode_driver(connection)
+    read_only, isolation = _personal_target_transaction(driver)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only target transaction is required")
+    owner_transaction = _owner_capture_transaction_identity(connection, driver)
+    identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during target identity")
+
+    _apply_personal_source_output_settings(driver)
+    _verify_personal_source_output_settings(driver)
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("personal target row_security=off is not effective")
+    _verify_personal_target_revision(driver, expected_revision)
+    _require_supported_personal_data_objects(driver, location="target")
+
+    target_structure = _validate_personal_structure_document(
+        schema_inventory(driver, t18p_tls_overlay=True), "personal target structure"
+    )
+    target_sequences = _validate_personal_sequence_document(
+        sequence_inventory(driver), "personal target sequences"
+    )
+    structure_difference = _personal_structure_difference(expectation.structure, target_structure)
+    if structure_difference is not None:
+        raise IntegrityFailure(f"personal target structure differs: {structure_difference}")
+    sequence_difference = _personal_sequence_difference(expectation.sequences, target_sequences)
+    if sequence_difference is not None:
+        raise IntegrityFailure(f"personal target {sequence_difference}")
+
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("personal target row_security changed during comparison")
+    _verify_personal_source_output_settings(driver)
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during comparison")
+    final_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if final_identity != identity:
+        raise IntegrityFailure("personal target identity changed during comparison")
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during final recheck")
+
+    comparison = PersonalStructureSequenceComparison(
+        comparison_version=PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION,
+        schema_revision=expectation.revision,
+        source_manifest_sha256=expectation.manifest_sha256,
+        structure_file_sha256=expectation.structure_sha256,
+        sequences_file_sha256=expectation.sequences_sha256,
+        source_resource_incarnation=source_resource.incarnation,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=identity["database_oid"],
+        target_cluster_system_identifier=identity["system_identifier"],
+        structure_sha256=canonical_digest(target_structure),
+        sequence_sha256=canonical_digest(target_sequences),
+        structure_relation_count=len(target_structure["relations"]),
+        structure_constraint_count=len(target_structure["constraints"]),
+        structure_index_count=len(target_structure["indexes"]),
+        structure_trigger_count=len(target_structure["triggers"]),
+        sequence_count=len(target_sequences),
+        sequence_names=tuple(sorted(target_sequences)),
+        coverage=PersonalStructureSequenceCoverage(
+            scope="STRUCTURE_AND_SEQUENCE_EXACT",
+            structure="EXACT_FULL_INVENTORY",
+            sequences="EXACT_LAST_VALUE_AND_IS_CALLED",
+            next_allocation="NOT_VERIFIED_NO_NEXTVAL",
+            permissions="NOT_COVERED",
+            owner_rebuild="NOT_COVERED",
+            authority="NOT_COVERED",
+            complete_recovery_set=False,
+        ),
+        comparison_sha256="0" * 64,
+    )
+    return comparison.model_copy(
+        update={"comparison_sha256": document_digest(comparison, exclude="comparison_sha256")}
+    )
+
+
+def _verify_closed_personal_structure_sequences_target(
+    operator_engine: Engine,
+    files: MaintenanceFiles,
+    lock_digest: str,
+    expected: GateSnapshot,
+    target_reader: Callable[[], AbstractContextManager[Connection]],
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    expected_target_role: str,
+) -> PersonalStructureSequenceComparison:
+    """Compare structure and sequences only inside a restored target's CLOSED boundary."""
+    if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
+        raise ContractError("structure/sequence comparison requires an admitted CLOSED snapshot")
+    validate_personal_target_separation(source_resource, expected.resource)
+    with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
+        with target_reader() as connection:
+            comparison = _compare_personal_structure_sequences_on_target(
                 connection,
                 set_path=set_path,
                 expected_manifest_sha256=expected_manifest_sha256,

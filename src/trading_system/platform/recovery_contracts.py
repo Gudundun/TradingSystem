@@ -53,6 +53,9 @@ PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION: Literal["t18p.owner-closure-compariso
 PERSONAL_STABLE_CONTENT_COMPARISON_VERSION: Literal["t18p.stable-content-comparison@1"] = (
     "t18p.stable-content-comparison@1"
 )
+PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION: Literal["t18p.structure-sequence-comparison@1"] = (
+    "t18p.structure-sequence-comparison@1"
+)
 PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION: Literal["t18p.maintenance-history-readback@1"] = (
     "t18p.maintenance-history-readback@1"
 )
@@ -825,6 +828,71 @@ class PersonalStableContentComparison(FrozenModel):
         for name in (*self.compared_tables, *self.not_compared_tables):
             if not isinstance(name, str) or "." not in name:
                 raise ValueError("stable content table names must be schema-qualified")
+        return self
+
+
+class PersonalStructureSequenceCoverage(FrozenModel):
+    """Explicit limits of the exact structure and sequence comparison.
+
+    The slice compares the complete source ``schema_inventory`` document,
+    including constraints, indexes, triggers, routines, views and definitions,
+    and every sequence's ``last_value`` and ``is_called``. It does not call
+    ``nextval``, prove that the next allocation succeeds, compare permissions,
+    rebuild Owner state, or claim Authority/P3.
+    """
+
+    scope: Literal["STRUCTURE_AND_SEQUENCE_EXACT"]
+    structure: Literal["EXACT_FULL_INVENTORY"]
+    sequences: Literal["EXACT_LAST_VALUE_AND_IS_CALLED"]
+    next_allocation: Literal["NOT_VERIFIED_NO_NEXTVAL"]
+    permissions: Literal["NOT_COVERED"]
+    owner_rebuild: Literal["NOT_COVERED"]
+    authority: Literal["NOT_COVERED"]
+    complete_recovery_set: Literal[False]
+
+
+class PersonalStructureSequenceComparison(FrozenModel):
+    """Target structure and sequences already matched to one pinned source set.
+
+    ``structure_sha256`` and ``sequence_sha256`` are digests of the complete
+    target inventories, not of the source members. Every sequence must match
+    exactly, including a platform sequence added for an unimplemented
+    generation; such a target requires a separate mapping proof and is not
+    ignored here. A successful comparison is not a permission, Owner rebuild,
+    next-allocation, Authority or P3 result.
+    """
+
+    comparison_version: Literal["t18p.structure-sequence-comparison@1"]
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    source_manifest_sha256: Hash
+    structure_file_sha256: Hash
+    sequences_file_sha256: Hash
+    source_resource_incarnation: Nonce
+    target_resource_incarnation: Nonce
+    target_database_oid: int = Field(gt=0)
+    target_cluster_system_identifier: str
+    structure_sha256: Hash
+    sequence_sha256: Hash
+    structure_relation_count: int = Field(ge=0)
+    structure_constraint_count: int = Field(ge=0)
+    structure_index_count: int = Field(ge=0)
+    structure_trigger_count: int = Field(ge=0)
+    sequence_count: int = Field(ge=0)
+    sequence_names: tuple[str, ...]
+    coverage: PersonalStructureSequenceCoverage
+    comparison_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_structure_sequence(self) -> Self:
+        if re.fullmatch(r"[0-9]+", self.target_cluster_system_identifier) is None:
+            raise ValueError("target cluster system identifier is invalid")
+        if self.sequence_count != len(self.sequence_names):
+            raise ValueError("sequence count does not match the sequence names")
+        if len(set(self.sequence_names)) != len(self.sequence_names):
+            raise ValueError("sequence names are not unique")
+        for name in self.sequence_names:
+            if not isinstance(name, str) or "." not in name:
+                raise ValueError("sequence names must be schema-qualified")
         return self
 
 
@@ -1898,6 +1966,7 @@ __all__ = [
     "PERSONAL_RECOVERY_PROFILE",
     "PERSONAL_RECOVERY_SET_VERSION",
     "PERSONAL_STABLE_CONTENT_COMPARISON_VERSION",
+    "PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION",
     "PERSONAL_TARGET_CAS_ROOT",
     "PERSONAL_TARGET_CREATION_RECEIPT_VERSION",
     "PERSONAL_TARGET_INTENT_VERSION",
@@ -1913,6 +1982,8 @@ __all__ = [
     "PersonalRecoverySource",
     "PersonalStableContentComparison",
     "PersonalStableContentCoverage",
+    "PersonalStructureSequenceComparison",
+    "PersonalStructureSequenceCoverage",
     "PersonalTargetCreationReceipt",
     "PersonalTargetCreationIntent",
     "PersonalTargetPlan",
