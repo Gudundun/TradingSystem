@@ -5136,9 +5136,7 @@ def _owner_evidence_setup(
             raise value
         return value
 
-    def verify_scheduler(
-        connection: Any, cas: Any, *, source_admission_timezone: Any
-    ) -> Any:
+    def verify_scheduler(connection: Any, cas: Any, *, source_admission_timezone: Any) -> Any:
         events.append("scheduler_snapshot")
         assert connection is owner_connection
         assert cas.root == Path(gate.resource.cas.root).resolve()
@@ -6096,6 +6094,54 @@ def test_closed_personal_v2_owner_mode_stops_on_owner_failure(
     assert not (staging / "closure.json").exists()
 
 
+@pytest.mark.parametrize(
+    ("name", "changes", "message"),
+    [
+        ("monitoring_history", {"counts": {}}, "counts are malformed"),
+        (
+            "monitoring_history",
+            {"counts": {"rules": 99, "observations": 0, "triggers": 0}},
+            "record count differs",
+        ),
+        (
+            "monitoring_main_history",
+            {"counts": {"records": 1, "unconsumed": 0, "frozen": 0, "published": 0}},
+            "do not partition",
+        ),
+        ("learning_publications", {"verifier": "verify_other"}, "verifier or result type"),
+        ("learning_publications", {"integrity_type": "other.Result"}, "verifier or result type"),
+    ],
+)
+def test_owner_segment_binding_refuses_inconsistent_identity_or_counts(
+    name: str, changes: dict[str, Any], message: str
+) -> None:
+    revision = "0025_learning_review"
+    sql_sha = "a" * 64
+    inventory_sha = "b" * 64
+    integrity = {
+        "monitoring_history": _owner_evidence_monitoring(),
+        "monitoring_main_history": _owner_evidence_main(),
+        "learning_publications": _owner_evidence_publications(),
+    }[name]
+    captured = recovery_module._owner_evidence_segment(
+        name,
+        integrity,
+        verifier=f"verify_{name}",
+        expected_revision=revision,
+        sql_closure_sha256=sql_sha,
+        source_cas_inventory_sha256=inventory_sha,
+    )
+    with pytest.raises(IntegrityFailure, match=message):
+        recovery_module._bind_owner_evidence_segment_to_staged_cas(
+            {**captured, **changes},
+            expected_name=name,
+            expected_revision=revision,
+            sql_closure_sha256=sql_sha,
+            source_cas_inventory_sha256=inventory_sha,
+            staged_cas_inventory_sha256=inventory_sha,
+        )
+
+
 def test_closed_personal_v2_owner_mode_runs_t20_t22_segments_on_one_reader(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -6183,6 +6229,9 @@ def test_closed_personal_v2_owner_mode_runs_t20_t22_segments_on_one_reader(
     assert publications["counts"] == {"published": 1, "unpublished": 1}
     assert publications["recorded_count"] == 2
     assert publications["segment_sha256"] == harness.values["learning_publications"].sha256
+    assert publications["coverage"]["t02_transient_state_comparison"] == (
+        "REQUIRES_DATABASE_CONTENT_INVENTORY"
+    )
     for segment in (monitoring, main, publications):
         assert segment["sql_closure_sha256"] == harness.sql_closure["closure_sha256"]
         assert segment["source_cas_inventory_sha256"] == result.cas.inventory_sha256
@@ -6286,15 +6335,9 @@ def test_closed_personal_v2_owner_0026_binds_scheduler_and_reuses_main_history(
         scheduler=scheduler,
         reuse_main=True,
         responses={
-            "monitoring_history": _owner_evidence_monitoring(
-                revision="0026_scheduler"
-            ),
-            "monitoring_main_history": _owner_evidence_main(
-                revision="0026_scheduler"
-            ),
-            "learning_publications": _owner_evidence_publications(
-                revision="0026_scheduler"
-            ),
+            "monitoring_history": _owner_evidence_monitoring(revision="0026_scheduler"),
+            "monitoring_main_history": _owner_evidence_main(revision="0026_scheduler"),
+            "learning_publications": _owner_evidence_publications(revision="0026_scheduler"),
         },
     )
 
@@ -6358,10 +6401,7 @@ def test_closed_personal_v2_owner_0026_binds_scheduler_and_reuses_main_history(
     assert scheduler_segment["coverage"]["complete_recovery_set"] is False
     assert scheduler_segment["coverage"]["runtime_activation"] is False
     assert scheduler_segment["coverage"]["authority_directory"] == "NOT_COVERED"
-    assert (
-        scheduler_segment["coverage"]["source_admission_timezone"]
-        == "EXPLICIT_CALLER_EVIDENCE"
-    )
+    assert scheduler_segment["coverage"]["source_admission_timezone"] == "EXPLICIT_CALLER_EVIDENCE"
     assert segments["monitoring_main_history"]["segment_sha256"] == main_history.sha256
     for segment in segments.values():
         assert segment["sql_closure_sha256"] == harness.sql_closure["closure_sha256"]
@@ -6386,13 +6426,15 @@ def test_closed_personal_v2_owner_0026_binds_scheduler_and_reuses_main_history(
     assert not (harness.staging / "completion.json").exists()
 
 
-def test_closed_personal_v2_owner_0026_rejects_inconsistent_scheduler_main_history(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+@pytest.mark.parametrize("wrong_timezone", [False, True])
+def test_closed_personal_v2_owner_0026_rejects_inconsistent_scheduler_evidence(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, wrong_timezone: bool
 ) -> None:
     main_history = MonitoringMainHistoryIntegrity("0026_scheduler", ())
     scheduler = _scheduler_evidence(
+        timezone="UTC" if wrong_timezone else "Asia/Shanghai",
         main_history=main_history,
-        main_history_sha256="b" * 64,
+        main_history_sha256=main_history.sha256 if wrong_timezone else "b" * 64,
     )
     harness = _owner_evidence_setup(
         tmp_path,
@@ -6402,16 +6444,17 @@ def test_closed_personal_v2_owner_0026_rejects_inconsistent_scheduler_main_histo
         scheduler=scheduler,
         reuse_main=True,
         responses={
-            "monitoring_history": _owner_evidence_monitoring(
-                revision="0026_scheduler"
-            ),
-            "learning_publications": _owner_evidence_publications(
-                revision="0026_scheduler"
-            ),
+            "monitoring_history": _owner_evidence_monitoring(revision="0026_scheduler"),
+            "learning_publications": _owner_evidence_publications(revision="0026_scheduler"),
         },
     )
 
-    with pytest.raises(IntegrityFailure, match="Main history evidence is inconsistent"):
+    message = (
+        "source admission timezone is inconsistent"
+        if wrong_timezone
+        else "Main history evidence is inconsistent"
+    )
+    with pytest.raises(IntegrityFailure, match=message):
         harness.run()
 
     assert harness.events[-1] == "hold-close"
@@ -6433,12 +6476,8 @@ def test_closed_personal_v2_owner_0026_stops_on_scheduler_failure(
         scheduler=scheduler_error,
         reuse_main=True,
         responses={
-            "monitoring_history": _owner_evidence_monitoring(
-                revision="0026_scheduler"
-            ),
-            "learning_publications": _owner_evidence_publications(
-                revision="0026_scheduler"
-            ),
+            "monitoring_history": _owner_evidence_monitoring(revision="0026_scheduler"),
+            "learning_publications": _owner_evidence_publications(revision="0026_scheduler"),
         },
     )
 
@@ -6452,38 +6491,17 @@ def test_closed_personal_v2_owner_0026_stops_on_scheduler_failure(
     assert not (harness.staging / "closure.json").exists()
 
 
-def test_owner_scheduler_segment_rejects_injected_p3_coverage() -> None:
-    class _InjectedScheduler:
-        bundle_version = SCHEDULE_SNAPSHOT_BUNDLE
-        revision = "0026_scheduler"
-        source_admission_timezone = "Asia/Shanghai"
-        sha256 = "a" * 64
-        events = SimpleNamespace(
-            definitions=SimpleNamespace(records=()),
-            events=(),
-        )
-        triggers = SimpleNamespace(bindings=())
-        completed_dispositions = SimpleNamespace(
-            dispositions=(),
-            terminal_failures=(),
-            matched_receipts=(),
-        )
-
-        @property
-        def coverage(self) -> dict[str, Any]:
-            return {
-                "complete_recovery_set": False,
-                "runtime_activation": False,
-                "authority_directory": "NOT_COVERED",
-                "source_admission_timezone": "EXPLICIT_CALLER_EVIDENCE",
-                "p3_orchestration": "RUN",
-                "staging_manifest_or_completion_written": False,
-            }
+def test_owner_scheduler_segment_rejects_injected_p3_coverage(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    scheduler = _scheduler_evidence()
+    coverage = {**scheduler.coverage, "p3_orchestration": "RUN"}
+    monkeypatch.setattr(ScheduleSnapshotIntegrity, "coverage", property(lambda self: coverage))
 
     with pytest.raises(IntegrityFailure, match="P3 orchestration"):
         recovery_module._owner_evidence_segment(
             "scheduler_snapshot",
-            _InjectedScheduler(),
+            scheduler,
             verifier="verify_schedule_snapshot",
             expected_revision="0026_scheduler",
             sql_closure_sha256="b" * 64,

@@ -58,8 +58,11 @@ from trading_system.platform.maintenance_recovery_checks import (
     LearningOwnerOriginIntegrity,
     LearningOwnerOriginIntegrityError,
     LearningOwnerTransactionIdentity,
+    LearningPublicationIntegrity,
     LearningPublicationIntegrityError,
+    MonitoringHistoryIntegrity,
     MonitoringHistoryIntegrityError,
+    MonitoringMainHistoryIntegrity,
     MonitoringMainHistoryIntegrityError,
     ScheduleSnapshotIntegrity,
     ScheduleSnapshotIntegrityError,
@@ -3853,10 +3856,31 @@ _OWNER_EVIDENCE_SEGMENT_BASE_ORDER = (
     "monitoring_main_history",
     "learning_publications",
 )
-_OWNER_EVIDENCE_SEGMENT_ORDER = _OWNER_EVIDENCE_SEGMENT_BASE_ORDER + (
-    _SCHEDULER_EVIDENCE_SEGMENT,
-)
+_OWNER_EVIDENCE_SEGMENT_ORDER = _OWNER_EVIDENCE_SEGMENT_BASE_ORDER + (_SCHEDULER_EVIDENCE_SEGMENT,)
 _OWNER_EVIDENCE_SEGMENT_VERSION = "t18p.owner-evidence-segment@1"
+_OWNER_EVIDENCE_RESULT_TYPES = {
+    "monitoring_history": MonitoringHistoryIntegrity,
+    "monitoring_main_history": MonitoringMainHistoryIntegrity,
+    "learning_publications": LearningPublicationIntegrity,
+    _SCHEDULER_EVIDENCE_SEGMENT: ScheduleSnapshotIntegrity,
+}
+_OWNER_EVIDENCE_COUNT_KEYS = {
+    "monitoring_history": {"rules", "observations", "triggers"},
+    "monitoring_main_history": {"records", "unconsumed", "frozen", "published"},
+    "learning_publications": {"published", "unpublished"},
+    _SCHEDULER_EVIDENCE_SEGMENT: {
+        "definitions",
+        "events",
+        "trigger_bindings",
+        "completed_dispositions",
+        "terminal_failures",
+        "matched_receipts",
+    },
+}
+
+
+def _owner_evidence_verifier(name: str) -> str:
+    return "verify_schedule_snapshot" if name == _SCHEDULER_EVIDENCE_SEGMENT else f"verify_{name}"
 
 
 def _owner_evidence_segment_names(revision: str) -> tuple[str, ...]:
@@ -3914,8 +3938,11 @@ def _owner_evidence_segment(
     source_cas_inventory_sha256: str,
 ) -> dict[str, Any]:
     """Build one bounded T20/T22/0026 evidence segment before CAS copy binding."""
-    if name not in _OWNER_EVIDENCE_SEGMENT_ORDER:
+    expected_type = _OWNER_EVIDENCE_RESULT_TYPES.get(name)
+    if expected_type is None:
         raise ContractError(f"unknown Owner evidence segment: {name!r}")
+    if type(integrity) is not expected_type or verifier != _owner_evidence_verifier(name):
+        raise IntegrityFailure(f"{name} verifier or result type is invalid")
     revision = getattr(integrity, "revision", None)
     if revision != expected_revision:
         raise IntegrityFailure(f"{name} revision differs from the source")
@@ -3956,6 +3983,8 @@ def _owner_evidence_segment(
             "completion_marker": False,
         }
     )
+    if name == "learning_publications":
+        coverage_document["t02_transient_state_comparison"] = "REQUIRES_DATABASE_CONTENT_INVENTORY"
     document: dict[str, Any] = {
         "segment_version": _OWNER_EVIDENCE_SEGMENT_VERSION,
         "segment_type": name,
@@ -4001,10 +4030,15 @@ def _bind_owner_evidence_segment_to_staged_cas(
         raise IntegrityFailure(f"{expected_name} segment version is unknown")
     if document.get("segment_type") != expected_name:
         raise IntegrityFailure(f"{expected_name} segment type is inconsistent")
-    for field in ("verifier", "integrity_type"):
-        value = document.get(field)
-        if not isinstance(value, str) or not value:
-            raise IntegrityFailure(f"{expected_name} segment {field} is unavailable")
+    expected_type = _OWNER_EVIDENCE_RESULT_TYPES.get(expected_name)
+    if expected_type is None:
+        raise IntegrityFailure(f"{expected_name} segment type is unknown")
+    if (
+        document.get("verifier") != _owner_evidence_verifier(expected_name)
+        or document.get("integrity_type")
+        != f"{expected_type.__module__}.{expected_type.__qualname__}"
+    ):
+        raise IntegrityFailure(f"{expected_name} segment verifier or result type is invalid")
     if document.get("schema_revision") != expected_revision:
         raise IntegrityFailure(f"{expected_name} segment revision differs from the source")
     if document.get("sql_closure_sha256") != sql_closure_sha256:
@@ -4012,9 +4046,10 @@ def _bind_owner_evidence_segment_to_staged_cas(
     if document.get("source_cas_inventory_sha256") != source_cas_inventory_sha256:
         raise IntegrityFailure(f"{expected_name} segment does not bind the source CAS")
     counts = document.get("counts")
-    if not isinstance(counts, Mapping) or any(
-        isinstance(value, bool) or not isinstance(value, int) or value < 0
-        for value in counts.values()
+    if (
+        not isinstance(counts, Mapping)
+        or counts.keys() != _OWNER_EVIDENCE_COUNT_KEYS[expected_name]
+        or any(type(value) is not int or value < 0 for value in counts.values())
     ):
         raise IntegrityFailure(f"{expected_name} segment counts are malformed")
     recorded_count = document.get("recorded_count")
@@ -4024,6 +4059,16 @@ def _bind_owner_evidence_segment_to_staged_cas(
         or recorded_count < 0
     ):
         raise IntegrityFailure(f"{expected_name} segment record count is malformed")
+    if expected_name == "monitoring_main_history":
+        expected_count = counts["frozen"] + counts["published"]
+        if counts["records"] != counts["unconsumed"] + expected_count:
+            raise IntegrityFailure(
+                "monitoring_main_history segment counts do not partition records"
+            )
+    else:
+        expected_count = sum(counts.values())
+    if recorded_count != expected_count:
+        raise IntegrityFailure(f"{expected_name} segment record count differs from its counts")
     if document.get("empty") is not (recorded_count == 0):
         raise IntegrityFailure(f"{expected_name} segment empty flag is inconsistent")
     segment_sha256 = document.get("segment_sha256")
@@ -4036,6 +4081,8 @@ def _bind_owner_evidence_segment_to_staged_cas(
         or coverage.get("runtime_activation") is not False
         or coverage.get("authority_directory") != "NOT_COVERED"
         or coverage.get("completion_marker") is not False
+        or coverage.get("sql_closure") != "BOUND"
+        or coverage.get("staged_cas") != "PENDING_COPY_BINDING"
     ):
         raise IntegrityFailure(f"{expected_name} segment coverage is not bounded")
     if expected_name == _SCHEDULER_EVIDENCE_SEGMENT:
@@ -4047,9 +4094,7 @@ def _bind_owner_evidence_segment_to_staged_cas(
         try:
             ZoneInfo(timezone_key)
         except (ValueError, ZoneInfoNotFoundError) as exc:
-            raise IntegrityFailure(
-                f"{expected_name} source admission timezone is invalid"
-            ) from exc
+            raise IntegrityFailure(f"{expected_name} source admission timezone is invalid") from exc
         if coverage.get("p3_orchestration") != "NOT_RUN":
             raise IntegrityFailure(f"{expected_name} coverage claims P3 orchestration")
         if coverage.get("staging_manifest_or_completion_written") is not False:
@@ -4118,6 +4163,8 @@ def _run_owner_evidence_segments(
             )
         except ScheduleSnapshotIntegrityError as exc:
             raise IntegrityFailure(f"Scheduler snapshot segment failed: {exc}") from exc
+        if scheduler.source_admission_timezone != source_admission_timezone.key:
+            raise IntegrityFailure("Scheduler snapshot source admission timezone is inconsistent")
         main = scheduler.completed_dispositions.main_history
         if main is None:
             raise IntegrityFailure("Scheduler snapshot did not retain its verified Main history")
