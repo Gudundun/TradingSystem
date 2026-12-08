@@ -103,6 +103,7 @@ from trading_system.platform.recovery_contracts import (
     MAX_ROUND_BYTES,
     NESTED_CAS_KEYS,
     PERSONAL_COORDINATION_MEMBER,
+    PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION,
     PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
     PERSONAL_TARGET_CAS_ROOT,
     PERSONAL_TARGET_PGDATA,
@@ -127,6 +128,7 @@ from trading_system.platform.recovery_contracts import (
     IsolationFailure,
     PathError,
     PersonalCoordinationEvidence,
+    PersonalOwnerClosureComparison,
     PersonalOwnerClosureExpectation,
     PersonalOwnerEvidenceExpectation,
     PersonalRecoveryManifest,
@@ -6566,6 +6568,269 @@ def read_personal_owner_closure(
     )
     return expectation.model_copy(
         update={"expectation_sha256": document_digest(expectation, exclude="expectation_sha256")}
+    )
+
+
+def _compare_personal_owner_closure_on_target(
+    connection: Connection,
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    target_resource: ResourceIdentity,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+    expected_source_timezone: str | ZoneInfo | None = None,
+) -> PersonalOwnerClosureComparison:
+    """Recompute bounded Owner evidence on one admitted target and compare it.
+
+    This private entry derives its comparison target by calling
+    ``read_personal_owner_closure`` with the caller's independently pinned
+    source set, manifest digest, source resource, revision and explicit 0026
+    source timezone.  It accepts no caller-constructed expectation.
+
+    The caller must already admit the dedicated 63372 target ``ResourceIdentity``
+    and supply one open SQLAlchemy ``Connection`` whose exact psycopg driver is
+    in the same active REPEATABLE READ, READ ONLY transaction.  The target is
+    identified by its actual role, database oid, cluster system identifier and
+    PGDATA through the restored-target identity path, not by the empty-target
+    admission function.  The target CAS root must match its admitted physical
+    identity; its inventory is read from disk and bound to the target SQL
+    closure.
+
+    ``reference_closure(..., closure_mode=learning-v2)``, the existing
+    same-transaction Learning Owner origin read, ``_run_owner_evidence_segments``
+    and the existing evidence rebinding primitives all run on that one target
+    snapshot.  Each target SQL, CAS and Owner digest is compared with the source
+    expectation.  The source CAS physical file identity is never compared with
+    the target file identity; only the content inventories must agree.
+
+    This function opens no connection, begins or commits no transaction, writes
+    no file, manifest, completion marker or authorization, and makes no
+    Authority/P3 claim.  A mismatch raises ``IntegrityFailure``.
+    """
+    if not isinstance(source_resource, ResourceIdentity):
+        raise ContractError("a pinned source resource identity is required")
+    if not isinstance(target_resource, ResourceIdentity):
+        raise ContractError("an admitted target resource identity is required")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    if not isinstance(expected_target_role, str) or not expected_target_role.strip():
+        raise ContractError("a caller-designated target reader role is required")
+    if expected_target_role == target_resource.database.app_role:
+        raise ContractError("the target reader identity cannot be the application role")
+    if (
+        isinstance(expected_target_database_oid, bool)
+        or not isinstance(expected_target_database_oid, int)
+        or expected_target_database_oid <= 0
+        or expected_target_database_oid != target_resource.database.oid
+    ):
+        raise ContractError("the target database oid must match the admitted resource")
+
+    expectation = read_personal_owner_closure(
+        set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        expected_resource=source_resource,
+        expected_revision=expected_revision,
+        expected_source_timezone=expected_source_timezone,
+    )
+    if expectation.schema_revision != expected_revision:
+        raise IntegrityFailure("source Owner expectation revision differs from the request")
+    if expectation.source_manifest_sha256 != expected_manifest_sha256:
+        raise IntegrityFailure("source Owner expectation manifest differs from the request")
+    timezone_key = _owner_closure_expected_timezone(expected_source_timezone, expected_revision)
+    source_admission_zone = ZoneInfo(timezone_key) if timezone_key is not None else None
+
+    validate_personal_target_separation(source_resource, target_resource)
+
+    driver = _owner_mode_driver(connection)
+    read_only, isolation = _personal_target_transaction(driver)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only target transaction is required")
+    owner_transaction = _owner_capture_transaction_identity(connection, driver)
+    transaction_identity = (
+        owner_transaction.backend_pid,
+        owner_transaction.virtual_transaction,
+        owner_transaction.current_role,
+        owner_transaction.session_role,
+    )
+    identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during target identity")
+
+    try:
+        target_cas = verify_maintenance_cas(target_resource.cas)
+    except ValueError as exc:
+        raise IntegrityFailure(
+            "personal target CAS identity differs from the admitted resource"
+        ) from exc
+    _verify_directory_identity(
+        target_cas.root, target_resource.cas.file_identity, "personal target CAS"
+    )
+    objects, total_bytes = _cas_inventory(target_cas.root, strict=True)
+    inventory_sha256 = _cas_inventory_digest(objects)
+    _verify_directory_identity(
+        target_cas.root, target_resource.cas.file_identity, "personal target CAS"
+    )
+    target_cas = LocalCAS(
+        target_cas.root,
+        read_sizes={item.key: item.size for item in objects},
+    )
+    if len(objects) != expectation.object_count:
+        raise IntegrityFailure(
+            "personal target CAS object count differs from the source expectation"
+        )
+    if inventory_sha256 != expectation.staged_cas_inventory_sha256:
+        raise IntegrityFailure(
+            "personal target CAS inventory digest differs from the source expectation"
+        )
+
+    target_sql = reference_closure(
+        driver,
+        {item.key: item for item in objects},
+        closure_mode=CLOSURE_MODE_LEARNING_V2,
+    )
+    target_sql_sha256 = target_sql.get("closure_sha256")
+    if (
+        not isinstance(target_sql_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", target_sql_sha256) is None
+    ):
+        raise IntegrityFailure("personal target SQL closure digest is invalid")
+    if target_sql.get("closure_mode") != CLOSURE_MODE_LEARNING_V2:
+        raise IntegrityFailure("personal target SQL closure mode is not the Learning v2 mode")
+    if target_sql.get("schema_revision") != expected_revision:
+        raise IntegrityFailure("personal target SQL closure revision differs from the source")
+    if target_sql.get("object_count") != len(objects):
+        raise IntegrityFailure("personal target SQL closure object count differs from its CAS")
+    if target_sql.get("referenced_count") != expectation.referenced_count:
+        raise IntegrityFailure(
+            "personal target SQL closure referenced count differs from the source expectation"
+        )
+    if target_sql.get("unreferenced_count") != expectation.unreferenced_count:
+        raise IntegrityFailure(
+            "personal target SQL closure unreferenced count differs from the source expectation"
+        )
+    if target_sql_sha256 != expectation.sql_closure_sha256:
+        raise IntegrityFailure(
+            "personal target SQL closure digest differs from the source expectation"
+        )
+
+    try:
+        origins = verify_learning_owner_origins(
+            connection,
+            target_cas,
+            _learning_owner_readers(target_cas),
+            expected_driver=driver,
+            expected_transaction=owner_transaction,
+        )
+    except (LearningHorizonIntegrityError, LearningOwnerOriginIntegrityError) as exc:
+        raise IntegrityFailure(f"target Learning Owner origin segment failed: {exc}") from exc
+    origin_segment = _learning_owner_origin_segment(
+        origins,
+        expected_revision=expected_revision,
+        sql_closure_sha256=target_sql_sha256,
+        source_cas_inventory_sha256=inventory_sha256,
+    )
+    origin_bound = _bind_learning_owner_origins_to_staged_cas(
+        origin_segment,
+        expected_revision=expected_revision,
+        sql_closure_sha256=target_sql_sha256,
+        source_cas_inventory_sha256=inventory_sha256,
+        staged_cas_inventory_sha256=inventory_sha256,
+    )
+    if origin_bound["owner_segment_sha256"] != expectation.learning_owner_origins_sha256:
+        raise IntegrityFailure(
+            "personal target Learning Owner origin digest differs from the source expectation"
+        )
+
+    segments = _run_owner_evidence_segments(
+        connection,
+        driver,
+        target_cas,
+        cas_identity=target_resource.cas,
+        transaction_identity=transaction_identity,
+        owner_transaction_identity=owner_transaction,
+        expected_revision=expected_revision,
+        sql_closure_sha256=target_sql_sha256,
+        source_cas_inventory_sha256=inventory_sha256,
+        source_admission_timezone=source_admission_zone,
+    )
+    segment_names = _owner_evidence_segment_names(expected_revision)
+    if set(segments) != set(segment_names):
+        raise IntegrityFailure("personal target Owner evidence segment set differs from the source")
+
+    target_segments: dict[str, PersonalOwnerEvidenceExpectation] = {}
+    for name in segment_names:
+        rebound = _bind_owner_evidence_segment_to_staged_cas(
+            segments[name],
+            expected_name=name,
+            expected_revision=expected_revision,
+            sql_closure_sha256=target_sql_sha256,
+            source_cas_inventory_sha256=inventory_sha256,
+            staged_cas_inventory_sha256=inventory_sha256,
+        )
+        target_segment = _owner_closure_segment_expectation(
+            name,
+            rebound,
+            revision=expected_revision,
+            sql_closure_sha256=target_sql_sha256,
+            source_cas_inventory_sha256=inventory_sha256,
+            staged_cas_inventory_sha256=inventory_sha256,
+            expected_source_timezone=timezone_key,
+        )
+        if target_segment != expectation.owner_evidence_segments[name]:
+            raise IntegrityFailure(
+                f"personal target {name} evidence differs from the source expectation"
+            )
+        target_segments[name] = target_segment
+
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during Owner recomputation")
+    final_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if final_identity != identity:
+        raise IntegrityFailure("personal target identity changed during Owner recomputation")
+    _verify_directory_identity(
+        target_cas.root, target_resource.cas.file_identity, "personal target CAS"
+    )
+    final_objects, final_total = _cas_inventory(target_cas.root, strict=True)
+    if (
+        final_objects != objects
+        or final_total != total_bytes
+        or _cas_inventory_digest(final_objects) != inventory_sha256
+    ):
+        raise IntegrityFailure("personal target CAS changed during Owner recomputation")
+
+    comparison = PersonalOwnerClosureComparison(
+        comparison_version=PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION,
+        schema_revision=expected_revision,
+        source_manifest_sha256=expectation.source_manifest_sha256,
+        expectation_sha256=expectation.expectation_sha256,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=identity["database_oid"],
+        target_cluster_system_identifier=identity["system_identifier"],
+        target_cas_file_identity=target_resource.cas.file_identity,
+        target_cas_object_count=len(objects),
+        target_cas_total_bytes=total_bytes,
+        target_cas_inventory_sha256=inventory_sha256,
+        target_sql_closure_sha256=target_sql_sha256,
+        learning_owner_origins_sha256=origin_bound["owner_segment_sha256"],
+        owner_evidence_segments=target_segments,
+        matched_segment_names=segment_names,
+        comparison_sha256="0" * 64,
+    )
+    return comparison.model_copy(
+        update={"comparison_sha256": document_digest(comparison, exclude="comparison_sha256")}
     )
 
 

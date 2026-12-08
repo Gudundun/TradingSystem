@@ -47,6 +47,9 @@ PERSONAL_COORDINATION_MEMBER = "coordination.json"
 PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION: Literal["t18p.owner-closure-expectation@1"] = (
     "t18p.owner-closure-expectation@1"
 )
+PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION: Literal["t18p.owner-closure-comparison@1"] = (
+    "t18p.owner-closure-comparison@1"
+)
 _PERSONAL_SOURCE_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-source")
 PERSONAL_TARGET_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-target")
 PERSONAL_TARGET_PGDATA = PERSONAL_TARGET_ROOT / "cluster"
@@ -709,6 +712,49 @@ class PersonalOwnerClosureExpectation(FrozenModel):
             raise ValueError("Owner closure reference counts do not partition objects")
         if self.source_cas_inventory_sha256 != self.staged_cas_inventory_sha256:
             raise ValueError("Owner closure source and staged CAS inventories differ")
+        for name, segment in self.owner_evidence_segments.items():
+            if segment.segment_type != name:
+                raise ValueError("Owner evidence segment key and type differ")
+            if segment.schema_revision != self.schema_revision:
+                raise ValueError("Owner evidence segment revision differs")
+        return self
+
+
+class PersonalOwnerClosureComparison(FrozenModel):
+    """Target-side Owner recomputation already matched to a pinned source expectation.
+
+    The value records only target-observed SQL, CAS and Owner digests that were
+    recomputed on one admitted read-only target snapshot and then compared
+    segment by segment with ``read_personal_owner_closure``.  It is not restore
+    authorization, an Authority result, a completion marker or a P3 claim, and
+    it never treats the source CAS physical identity as a target identity.
+    """
+
+    comparison_version: Literal["t18p.owner-closure-comparison@1"]
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    source_manifest_sha256: Hash
+    expectation_sha256: Hash
+    target_resource_incarnation: Nonce
+    target_database_oid: int = Field(gt=0)
+    target_cluster_system_identifier: str
+    target_cas_file_identity: Identifier
+    target_cas_object_count: int = Field(ge=0)
+    target_cas_total_bytes: int = Field(ge=0)
+    target_cas_inventory_sha256: Hash
+    target_sql_closure_sha256: Hash
+    learning_owner_origins_sha256: Hash
+    owner_evidence_segments: dict[str, PersonalOwnerEvidenceExpectation]
+    matched_segment_names: tuple[str, ...]
+    comparison_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_target_comparison(self) -> Self:
+        if re.fullmatch(r"[0-9]+", self.target_cluster_system_identifier) is None:
+            raise ValueError("target cluster system identifier is invalid")
+        if set(self.matched_segment_names) != set(self.owner_evidence_segments):
+            raise ValueError("matched Owner segment names differ from the recomputed segments")
+        if len(self.matched_segment_names) != len(self.owner_evidence_segments):
+            raise ValueError("matched Owner segment names are not unique")
         for name, segment in self.owner_evidence_segments.items():
             if segment.segment_type != name:
                 raise ValueError("Owner evidence segment key and type differ")
@@ -1704,6 +1750,7 @@ __all__ = [
     "PathError",
     "PERSONAL_COORDINATION_MEMBER",
     "PERSONAL_COORDINATION_VERSION",
+    "PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION",
     "PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION",
     "PERSONAL_RECOVERY_PROFILE",
     "PERSONAL_RECOVERY_SET_VERSION",
@@ -1715,6 +1762,7 @@ __all__ = [
     "PERSONAL_TARGET_PORT",
     "PERSONAL_TARGET_ROOT",
     "PersonalCoordinationEvidence",
+    "PersonalOwnerClosureComparison",
     "PersonalOwnerClosureExpectation",
     "PersonalOwnerEvidenceExpectation",
     "PersonalRecoveryManifest",
