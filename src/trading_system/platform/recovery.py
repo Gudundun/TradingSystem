@@ -103,6 +103,7 @@ from trading_system.platform.recovery_contracts import (
     MAX_ROUND_BYTES,
     NESTED_CAS_KEYS,
     PERSONAL_COORDINATION_MEMBER,
+    PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION,
     PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION,
     PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
     PERSONAL_STABLE_CONTENT_COMPARISON_VERSION,
@@ -129,6 +130,8 @@ from trading_system.platform.recovery_contracts import (
     IsolationFailure,
     PathError,
     PersonalCoordinationEvidence,
+    PersonalMaintenanceHistoryCoverage,
+    PersonalMaintenanceHistoryReadback,
     PersonalOwnerClosureComparison,
     PersonalOwnerClosureExpectation,
     PersonalOwnerEvidenceExpectation,
@@ -6901,8 +6904,9 @@ def _compare_personal_owner_closure_on_target(
 # remain required. An appended event or other history mapping needs a separate
 # proof before it can be accepted instead of exact table equality.
 _PERSONAL_TARGET_REBOUND_GATE: Literal["platform.maintenance_gate"] = "platform.maintenance_gate"
+_PERSONAL_MAINTENANCE_EVENTS: Literal["platform.maintenance_events"] = "platform.maintenance_events"
 _PERSONAL_REQUIRED_MAINTENANCE_TABLES = frozenset(
-    {_PERSONAL_TARGET_REBOUND_GATE, "platform.maintenance_events"}
+    {_PERSONAL_TARGET_REBOUND_GATE, _PERSONAL_MAINTENANCE_EVENTS}
 )
 
 
@@ -7108,6 +7112,243 @@ def _verify_personal_source_output_settings(connection: Any) -> None:
     observed = tuple(str(value) for value in row)
     if observed != expected:
         raise IntegrityFailure("personal target JSON output settings differ from the source")
+
+
+@dataclass(frozen=True)
+class _MaintenanceEventBinding:
+    event_seq: int
+    resource_incarnation: str
+    gate_contract: str
+    prev_event_hash: str | None
+    event_hash: str
+
+
+def _maintenance_event_bindings(connection: Any) -> tuple[_MaintenanceEventBinding, ...]:
+    rows = connection.execute(
+        """
+        SELECT event_seq, resource_incarnation::text, gate_contract,
+               prev_event_hash, event_hash
+          FROM platform.maintenance_events
+         ORDER BY event_seq
+        """
+    ).fetchall()
+    bindings: list[_MaintenanceEventBinding] = []
+    previous_seq = 0
+    previous_hash: str | None = None
+    for index, row in enumerate(rows):
+        values = tuple(row)
+        if len(values) != 5:
+            raise IntegrityFailure("maintenance event binding shape is invalid")
+        event_seq, incarnation, gate_contract, prev_hash, event_hash = values
+        if (
+            type(event_seq) is not int
+            or event_seq <= previous_seq
+            or not isinstance(incarnation, str)
+            or not incarnation
+            or gate_contract != "t18.personal-maintenance@2"
+            or not isinstance(event_hash, str)
+            or re.fullmatch(r"[0-9a-f]{64}", event_hash) is None
+        ):
+            raise IntegrityFailure("maintenance event sequence binding is invalid")
+        if index == 0:
+            if prev_hash is not None:
+                raise IntegrityFailure("first maintenance event has a predecessor")
+        elif (
+            not isinstance(prev_hash, str)
+            or re.fullmatch(r"[0-9a-f]{64}", prev_hash) is None
+            or prev_hash != previous_hash
+        ):
+            raise IntegrityFailure("maintenance event hash chain is not continuous")
+        bindings.append(
+            _MaintenanceEventBinding(
+                event_seq=event_seq,
+                resource_incarnation=incarnation,
+                gate_contract=gate_contract,
+                prev_event_hash=prev_hash,
+                event_hash=event_hash,
+            )
+        )
+        previous_seq = event_seq
+        previous_hash = event_hash
+    return tuple(bindings)
+
+
+def _maintenance_events_prefix_digest(connection: Any, count: int) -> str:
+    """Hash the first ``count`` events exactly as source ``table_content`` did."""
+    if type(count) is not int or count <= 0:
+        raise ContractError("maintenance history prefix count must be positive")
+    digest = hashlib.sha256()
+    digest.update(f"{count}\n".encode())
+    query = sql.SQL(
+        "COPY (SELECT pg_catalog.row_to_json(t)::text "
+        "FROM (SELECT * FROM platform.maintenance_events "
+        "ORDER BY event_seq LIMIT {}) AS t "
+        'ORDER BY (pg_catalog.row_to_json(t)::text) COLLATE "C") TO STDOUT'
+    ).format(sql.Literal(count))
+    with connection.cursor().copy(query) as copy:
+        for chunk in copy:
+            digest.update(bytes(chunk))
+    return digest.hexdigest()
+
+
+def _read_personal_maintenance_history_on_target(
+    connection: Connection,
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    target_resource: ResourceIdentity,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+) -> PersonalMaintenanceHistoryReadback:
+    """Read the original maintenance-event prefix without accepting a new generation.
+
+    The independent source pin is the fixed ``content.json`` member. Its
+    ``platform.maintenance_events`` count and full-row digest are compared with
+    the target's first count rows in event_seq order. The source event rows
+    must retain their original event_seq values and source resource
+    incarnation. Any appended rows are checked separately for a later
+    event_seq, target resource incarnation and a hash chain that continues
+    from the original tail.
+
+    The appended rows' state machine, the target gate, other tables, sequences,
+    Owner rebuild, Authority and a complete RecoverySet are not verified. This
+    function therefore returns bounded evidence, not a full history or
+    RecoverySet PASS.
+
+    The enclosing CLOSED verification supplies one open SQLAlchemy
+    ``Connection`` whose exact psycopg driver is in a REPEATABLE READ, READ ONLY
+    transaction. This function opens no connection, writes no file or database
+    row, and does not call ``_read_history``.
+    """
+    if not isinstance(source_resource, ResourceIdentity):
+        raise ContractError("a pinned source resource identity is required")
+    if not isinstance(target_resource, ResourceIdentity):
+        raise ContractError("an admitted target resource identity is required")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    if not isinstance(expected_target_role, str) or not expected_target_role.strip():
+        raise ContractError("a caller-designated target reader role is required")
+    if expected_target_role == target_resource.database.app_role:
+        raise ContractError("the target reader identity cannot be the application role")
+    if (
+        isinstance(expected_target_database_oid, bool)
+        or not isinstance(expected_target_database_oid, int)
+        or expected_target_database_oid <= 0
+        or expected_target_database_oid != target_resource.database.oid
+    ):
+        raise ContractError("the target database oid must match the admitted resource")
+
+    expectation = _read_personal_stable_content(
+        set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        expected_resource=source_resource,
+        expected_revision=expected_revision,
+    )
+    source_history = expectation.tables.get(_PERSONAL_MAINTENANCE_EVENTS)
+    if source_history is None:
+        raise IntegrityFailure("source content has no maintenance event inventory")
+    source_count = source_history["count"]
+    if type(source_count) is not int or source_count <= 0:
+        raise IntegrityFailure("source maintenance event history is empty")
+
+    validate_personal_target_separation(source_resource, target_resource)
+    driver = _owner_mode_driver(connection)
+    read_only, isolation = _personal_target_transaction(driver)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only target transaction is required")
+    owner_transaction = _owner_capture_transaction_identity(connection, driver)
+    identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during target identity")
+
+    _apply_personal_source_output_settings(driver)
+    _verify_personal_source_output_settings(driver)
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("personal target row_security=off is not effective")
+    _verify_personal_target_revision(driver, expected_revision)
+    _require_supported_personal_data_objects(driver, location="target")
+
+    bindings = _maintenance_event_bindings(driver)
+    if len(bindings) < source_count:
+        raise IntegrityFailure("target maintenance history has fewer events than the pinned source")
+    original = bindings[:source_count]
+    appended = bindings[source_count:]
+    if {event.resource_incarnation for event in original} != {source_resource.incarnation}:
+        raise IntegrityFailure(
+            "original maintenance events are not bound to the source resource incarnation"
+        )
+    if appended and {event.resource_incarnation for event in appended} != {
+        target_resource.incarnation
+    }:
+        raise IntegrityFailure(
+            "appended maintenance events are not bound to the target resource incarnation"
+        )
+    if appended and appended[0].event_seq <= original[-1].event_seq:
+        raise IntegrityFailure(
+            "appended maintenance events collide with or precede the original sequence"
+        )
+
+    observed_original_sha256 = _maintenance_events_prefix_digest(driver, source_count)
+    if observed_original_sha256 != source_history["sha256"]:
+        raise IntegrityFailure(
+            "target original maintenance event prefix differs from the pinned source"
+        )
+
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("personal target row_security changed during history readback")
+    _verify_personal_source_output_settings(driver)
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during history readback")
+    final_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if final_identity != identity:
+        raise IntegrityFailure("personal target identity changed during history readback")
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during final recheck")
+
+    readback = PersonalMaintenanceHistoryReadback(
+        readback_version=PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION,
+        source_manifest_sha256=expectation.manifest_sha256,
+        content_file_sha256=expectation.content_sha256,
+        source_resource_incarnation=source_resource.incarnation,
+        target_resource_incarnation=target_resource.incarnation,
+        source_event_count=source_count,
+        target_event_count=len(bindings),
+        appended_event_count=len(appended),
+        original_first_event_seq=original[0].event_seq,
+        original_last_event_seq=original[-1].event_seq,
+        appended_first_event_seq=appended[0].event_seq if appended else None,
+        appended_last_event_seq=appended[-1].event_seq if appended else None,
+        source_events_sha256=source_history["sha256"],
+        observed_original_sha256=observed_original_sha256,
+        coverage=PersonalMaintenanceHistoryCoverage(
+            original_rows="EXACT_COUNT_AND_FULL_ROW_SHA256",
+            original_event_sequence="EXACT_ORDERED_PREFIX",
+            appended_sequence="COLLISION_AND_ORDER_CHECKED",
+            appended_resource_incarnation="TARGET_ONLY",
+            appended_hash_chain="LINKED_TO_ORIGINAL_TAIL",
+            appended_state_machine="NOT_VERIFIED",
+            target_gate="NOT_COVERED",
+            other_tables="NOT_COVERED",
+            sequences="NOT_VERIFIED",
+            complete_recovery_set=False,
+        ),
+        readback_sha256="0" * 64,
+    )
+    return readback.model_copy(
+        update={"readback_sha256": document_digest(readback, exclude="readback_sha256")}
+    )
 
 
 def _compare_personal_stable_content_on_target(

@@ -53,6 +53,9 @@ PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION: Literal["t18p.owner-closure-compariso
 PERSONAL_STABLE_CONTENT_COMPARISON_VERSION: Literal["t18p.stable-content-comparison@1"] = (
     "t18p.stable-content-comparison@1"
 )
+PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION: Literal["t18p.maintenance-history-readback@1"] = (
+    "t18p.maintenance-history-readback@1"
+)
 _PERSONAL_SOURCE_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-source")
 PERSONAL_TARGET_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-target")
 PERSONAL_TARGET_PGDATA = PERSONAL_TARGET_ROOT / "cluster"
@@ -822,6 +825,79 @@ class PersonalStableContentComparison(FrozenModel):
         for name in (*self.compared_tables, *self.not_compared_tables):
             if not isinstance(name, str) or "." not in name:
                 raise ValueError("stable content table names must be schema-qualified")
+        return self
+
+
+class PersonalMaintenanceHistoryCoverage(FrozenModel):
+    """Explicit limits of the retained maintenance-history readback.
+
+    The readback proves the original event rows and their event_seq values are
+    an exact prefix of the target table. It checks that appended rows do not
+    collide or move before that prefix, that they carry the target resource
+    incarnation and that their hash chain continues from the original tail.
+    It does not validate the appended rows' state-machine transitions, the
+    active gate, other tables, sequences or a complete RecoverySet.
+    """
+
+    original_rows: Literal["EXACT_COUNT_AND_FULL_ROW_SHA256"]
+    original_event_sequence: Literal["EXACT_ORDERED_PREFIX"]
+    appended_sequence: Literal["COLLISION_AND_ORDER_CHECKED"]
+    appended_resource_incarnation: Literal["TARGET_ONLY"]
+    appended_hash_chain: Literal["LINKED_TO_ORIGINAL_TAIL"]
+    appended_state_machine: Literal["NOT_VERIFIED"]
+    target_gate: Literal["NOT_COVERED"]
+    other_tables: Literal["NOT_COVERED"]
+    sequences: Literal["NOT_VERIFIED"]
+    complete_recovery_set: Literal[False]
+
+
+class PersonalMaintenanceHistoryReadback(FrozenModel):
+    """Read-only evidence for the original maintenance event prefix.
+
+    This is deliberately narrower than a new-generation history PASS. It
+    proves the pinned source `content.json` count/full-row digest still matches
+    the target's first ``source_event_count`` events in event_seq order, and
+    reports any appended events separately as unverified state-machine history.
+    """
+
+    readback_version: Literal["t18p.maintenance-history-readback@1"]
+    source_manifest_sha256: Hash
+    content_file_sha256: Hash
+    source_resource_incarnation: Nonce
+    target_resource_incarnation: Nonce
+    source_event_count: int = Field(gt=0)
+    target_event_count: int = Field(ge=1)
+    appended_event_count: int = Field(ge=0)
+    original_first_event_seq: int = Field(gt=0)
+    original_last_event_seq: int = Field(gt=0)
+    appended_first_event_seq: int | None = None
+    appended_last_event_seq: int | None = None
+    source_events_sha256: Hash
+    observed_original_sha256: Hash
+    coverage: PersonalMaintenanceHistoryCoverage
+    readback_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_maintenance_history(self) -> Self:
+        if self.target_event_count != self.source_event_count + self.appended_event_count:
+            raise ValueError("maintenance history event counts are inconsistent")
+        if self.original_first_event_seq > self.original_last_event_seq:
+            raise ValueError("original maintenance event sequence range is inverted")
+        if self.observed_original_sha256 != self.source_events_sha256:
+            raise ValueError("observed original maintenance history digest differs")
+        if self.appended_event_count == 0:
+            if (
+                self.appended_first_event_seq is not None
+                or self.appended_last_event_seq is not None
+            ):
+                raise ValueError("empty appended history has a sequence range")
+        else:
+            if self.appended_first_event_seq is None or self.appended_last_event_seq is None:
+                raise ValueError("appended history is missing its sequence range")
+            if self.appended_first_event_seq <= self.original_last_event_seq:
+                raise ValueError("appended history does not follow the original sequence")
+            if self.appended_last_event_seq < self.appended_first_event_seq:
+                raise ValueError("appended maintenance event sequence range is inverted")
         return self
 
 
