@@ -2672,10 +2672,10 @@ def _personal_source_transaction(connection: psycopg.Connection[Any]) -> tuple[s
     return str(row[0]), str(row[1])
 
 
-def _personal_source_row_security(connection: psycopg.Connection[Any]) -> str:
+def _personal_row_security(connection: psycopg.Connection[Any]) -> str:
     row = connection.execute("SELECT pg_catalog.current_setting('row_security')").fetchone()
     if row is None or len(row) != 1:
-        raise IntegrityFailure("personal source row_security setting is unavailable")
+        raise IntegrityFailure("personal recovery row_security setting is unavailable")
     return str(row[0])
 
 
@@ -2784,7 +2784,7 @@ def collect_personal_source_documents(
     # The shared inventory SQL assumes built-in catalog names and functions.
     connection.execute("SET LOCAL search_path = pg_catalog, pg_temp")
     connection.execute("SET LOCAL row_security = off")
-    if _personal_source_row_security(connection) != "off":
+    if _personal_row_security(connection) != "off":
         raise IntegrityFailure("personal source row_security=off is not effective")
     _verify_personal_source_revision(connection, expected_revision)
     _require_supported_personal_source_objects(connection)
@@ -2801,7 +2801,7 @@ def collect_personal_source_documents(
         permissions = permission_inventory(connection, normalize_legacy_database_acl=False)
     except psycopg.Error as exc:
         raise IntegrityFailure("personal source inventory is incomplete") from exc
-    if _personal_source_row_security(connection) != "off":
+    if _personal_row_security(connection) != "off":
         raise IntegrityFailure("personal source row_security changed during collection")
     return PersonalSourceDocuments(
         schema=schema,
@@ -6571,6 +6571,38 @@ def read_personal_owner_closure(
     )
 
 
+def _verify_closed_personal_owner_target(
+    operator_engine: Engine,
+    files: MaintenanceFiles,
+    lock_digest: str,
+    expected: GateSnapshot,
+    target_reader: Callable[[], AbstractContextManager[Connection]],
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    expected_target_role: str,
+    expected_source_timezone: str | ZoneInfo | None = None,
+) -> PersonalOwnerClosureComparison:
+    """Compare a restored target only inside its CLOSED and drained boundary."""
+    validate_personal_target_separation(source_resource, expected.resource)
+    with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
+        with target_reader() as connection:
+            comparison = _compare_personal_owner_closure_on_target(
+                connection,
+                set_path=set_path,
+                expected_manifest_sha256=expected_manifest_sha256,
+                source_resource=source_resource,
+                expected_revision=expected_revision,
+                target_resource=expected.resource,
+                expected_target_role=expected_target_role,
+                expected_target_database_oid=expected.resource.database.oid,
+                expected_source_timezone=expected_source_timezone,
+            )
+    return comparison
+
+
 def _compare_personal_owner_closure_on_target(
     connection: Connection,
     *,
@@ -6590,8 +6622,10 @@ def _compare_personal_owner_closure_on_target(
     source set, manifest digest, source resource, revision and explicit 0026
     source timezone.  It accepts no caller-constructed expectation.
 
-    The caller must already admit the dedicated 63372 target ``ResourceIdentity``
-    and supply one open SQLAlchemy ``Connection`` whose exact psycopg driver is
+    The enclosing CLOSED verification holds the target coordination barriers and
+    checks drain before opening and after closing the reader. This is required
+    because CAS and sequence state are outside the database row snapshot. It
+    supplies one open SQLAlchemy ``Connection`` whose exact psycopg driver is
     in the same active REPEATABLE READ, READ ONLY transaction.  The target is
     identified by its actual role, database oid, cluster system identifier and
     PGDATA through the restored-target identity path, not by the empty-target
@@ -6663,10 +6697,13 @@ def _compare_personal_owner_closure_on_target(
     )
     if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
         raise IntegrityFailure("personal target transaction changed during target identity")
+    driver.execute("SET LOCAL row_security = off")
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("personal target row_security=off is not effective")
 
     try:
         target_cas = verify_maintenance_cas(target_resource.cas)
-    except ValueError as exc:
+    except (OSError, ValueError) as exc:
         raise IntegrityFailure(
             "personal target CAS identity differs from the admitted resource"
         ) from exc
@@ -6804,12 +6841,19 @@ def _compare_personal_owner_closure_on_target(
         target_cas.root, target_resource.cas.file_identity, "personal target CAS"
     )
     final_objects, final_total = _cas_inventory(target_cas.root, strict=True)
+    _verify_directory_identity(
+        target_cas.root, target_resource.cas.file_identity, "personal target CAS"
+    )
     if (
         final_objects != objects
         or final_total != total_bytes
         or _cas_inventory_digest(final_objects) != inventory_sha256
     ):
         raise IntegrityFailure("personal target CAS changed during Owner recomputation")
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("personal target row_security changed during Owner recomputation")
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during final recheck")
 
     comparison = PersonalOwnerClosureComparison(
         comparison_version=PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION,

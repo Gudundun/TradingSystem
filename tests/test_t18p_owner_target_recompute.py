@@ -4,9 +4,13 @@ from __future__ import annotations
 
 import hashlib
 import inspect
+import shutil
 import sys
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path, PureWindowsPath
+from types import SimpleNamespace
 from typing import Any
 
 import pytest
@@ -137,7 +141,9 @@ class _TargetFakes:
         timezone: str = "Asia/Shanghai",
     ) -> None:
         self.connection: Any = object()
-        self.driver: Any = object()
+        self.driver: Any = SimpleNamespace(execute=self._execute)
+        self.commands: list[str] = []
+        self.row_security = "off"
         self.sql_closure = sql_closure
         self.owner_transaction = LearningOwnerTransactionIdentity(
             backend_pid=43,
@@ -222,6 +228,13 @@ class _TargetFakes:
             "verify_schedule_snapshot",
             lambda connection, cas, *, source_admission_timezone: self.scheduler,
         )
+
+    def _execute(self, command: str) -> Any:
+        self.commands.append(command)
+        if command == "SET LOCAL row_security = off":
+            return None
+        assert command == "SELECT pg_catalog.current_setting('row_security')"
+        return SimpleNamespace(fetchone=lambda: (self.row_security,))
 
     def _owner_transaction_identity(
         self, connection: Any, driver: Any
@@ -659,3 +672,125 @@ def test_target_recompute_rejects_source_target_reuse(
             target_resource=reused,
         )
     assert fakes.identity_calls == 0
+
+
+def test_target_recompute_rejects_filtered_rows_before_sql(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_set, manifest = _build_set(tmp_path / "source", _REVISION_0025)
+    target = _prepare_target(tmp_path, monkeypatch, source_set)
+    fakes = _install_fakes(
+        monkeypatch,
+        revision=_REVISION_0025,
+        sql_closure=_source_sql_closure(_document(source_set)),
+    )
+    fakes.row_security = "on"
+
+    with pytest.raises(IntegrityFailure, match="row_security=off is not effective"):
+        _call_target(
+            fakes,
+            source_set=source_set,
+            manifest_sha256=manifest.manifest_sha256,
+            source_resource=manifest.source.resource,
+            target_resource=target,
+        )
+    assert fakes.commands[0] == "SET LOCAL row_security = off"
+    assert not fakes.reference_calls
+
+
+def test_target_recompute_rejects_same_content_root_replaced_at_final_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source_set, manifest = _build_set(tmp_path / "source", _REVISION_0025)
+    target = _prepare_target(tmp_path, monkeypatch, source_set)
+    fakes = _install_fakes(
+        monkeypatch,
+        revision=_REVISION_0025,
+        sql_closure=_source_sql_closure(_document(source_set)),
+    )
+    root = Path(target.cas.root).resolve()
+    inventory = recovery_module._cas_inventory
+    scans = 0
+
+    def replace_at_exit(path: Path, *args: Any, **kwargs: Any) -> Any:
+        nonlocal scans
+        if path == root:
+            scans += 1
+            if scans == 2:
+                original = root.with_name("original-objects")
+                root.rename(original)
+                shutil.copytree(original, root)
+        return inventory(path, *args, **kwargs)
+
+    monkeypatch.setattr(recovery_module, "_cas_inventory", replace_at_exit)
+
+    with pytest.raises(IntegrityFailure, match="personal target CAS.*identity"):
+        _call_target(
+            fakes,
+            source_set=source_set,
+            manifest_sha256=manifest.manifest_sha256,
+            source_resource=manifest.source.resource,
+            target_resource=target,
+        )
+    assert scans == 2
+
+
+@pytest.mark.parametrize("drain_failed", [False, True])
+def test_target_closed_wrapper_returns_only_after_reader_closes_and_drain_rechecks(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, drain_failed: bool
+) -> None:
+    source_set, manifest = _build_set(tmp_path / "source", _REVISION_0025)
+    target = _prepare_target(tmp_path, monkeypatch, source_set)
+    gate: Any = SimpleNamespace(resource=target, state="CLOSED")
+    reader: Any = object()
+    engine: Any = object()
+    files: Any = object()
+    comparison = object()
+    events: list[str] = []
+
+    @contextmanager
+    def hold(*args: Any) -> Iterator[None]:
+        assert args == (engine, files, "a" * 64, gate)
+        events.append("locked")
+        yield
+        events.append("drain recheck")
+        if drain_failed:
+            raise ValueError("target is not drained")
+
+    @contextmanager
+    def open_reader() -> Iterator[Any]:
+        events.append("reader opened")
+        try:
+            yield reader
+        finally:
+            events.append("reader closed")
+
+    def compare(connection: Any, **kwargs: Any) -> object:
+        assert connection is reader
+        assert kwargs["target_resource"] is target
+        assert kwargs["expected_target_database_oid"] == target.database.oid
+        events.append("compare")
+        return comparison
+
+    monkeypatch.setattr(recovery_module, "hold_closed_collection_snapshot", hold)
+    monkeypatch.setattr(recovery_module, "_compare_personal_owner_closure_on_target", compare)
+    kwargs = {
+        "set_path": source_set,
+        "expected_manifest_sha256": manifest.manifest_sha256,
+        "source_resource": manifest.source.resource,
+        "expected_revision": _REVISION_0025,
+        "expected_target_role": _TARGET_ROLE,
+    }
+    if drain_failed:
+        with pytest.raises(ValueError, match="target is not drained"):
+            recovery_module._verify_closed_personal_owner_target(
+                engine, files, "a" * 64, gate, open_reader, **kwargs
+            )
+    else:
+        assert (
+            recovery_module._verify_closed_personal_owner_target(
+                engine, files, "a" * 64, gate, open_reader, **kwargs
+            )
+            is comparison
+        )
+    assert events == ["locked", "reader opened", "compare", "reader closed", "drain recheck"]
