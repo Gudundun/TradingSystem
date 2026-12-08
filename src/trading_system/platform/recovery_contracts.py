@@ -834,7 +834,7 @@ class PersonalMaintenanceHistoryCoverage(FrozenModel):
     The readback proves the original event rows and their event_seq values are
     an exact prefix of the target table. It checks that appended rows do not
     collide or move before that prefix, that they carry the target resource
-    incarnation and that their hash chain continues from the original tail.
+    incarnation and that their recomputed hash chain continues from the original tail.
     It does not validate the appended rows' state-machine transitions, the
     active gate, other tables, sequences or a complete RecoverySet.
     """
@@ -843,7 +843,7 @@ class PersonalMaintenanceHistoryCoverage(FrozenModel):
     original_event_sequence: Literal["EXACT_ORDERED_PREFIX"]
     appended_sequence: Literal["COLLISION_AND_ORDER_CHECKED"]
     appended_resource_incarnation: Literal["TARGET_ONLY"]
-    appended_hash_chain: Literal["LINKED_TO_ORIGINAL_TAIL"]
+    appended_hash_chain: Literal["ROW_DIGESTS_LINKED_TO_ORIGINAL_TAIL"]
     appended_state_machine: Literal["NOT_VERIFIED"]
     target_gate: Literal["NOT_COVERED"]
     other_tables: Literal["NOT_COVERED"]
@@ -872,6 +872,8 @@ class PersonalMaintenanceHistoryReadback(FrozenModel):
     original_last_event_seq: int = Field(gt=0)
     appended_first_event_seq: int | None = None
     appended_last_event_seq: int | None = None
+    original_tail_event_hash: Hash
+    appended_tail_event_hash: Hash | None = None
     source_events_sha256: Hash
     observed_original_sha256: Hash
     coverage: PersonalMaintenanceHistoryCoverage
@@ -889,8 +891,9 @@ class PersonalMaintenanceHistoryReadback(FrozenModel):
             if (
                 self.appended_first_event_seq is not None
                 or self.appended_last_event_seq is not None
+                or self.appended_tail_event_hash is not None
             ):
-                raise ValueError("empty appended history has a sequence range")
+                raise ValueError("empty appended history has a sequence range or tail hash")
         else:
             if self.appended_first_event_seq is None or self.appended_last_event_seq is None:
                 raise ValueError("appended history is missing its sequence range")
@@ -898,6 +901,8 @@ class PersonalMaintenanceHistoryReadback(FrozenModel):
                 raise ValueError("appended history does not follow the original sequence")
             if self.appended_last_event_seq < self.appended_first_event_seq:
                 raise ValueError("appended maintenance event sequence range is inverted")
+            if self.appended_tail_event_hash is None:
+                raise ValueError("appended history is missing its tail hash")
         return self
 
 

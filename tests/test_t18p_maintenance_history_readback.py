@@ -78,6 +78,7 @@ class _Driver:
         self.bindings = bindings
         self.chunks = chunks
         self.commands: list[str] = []
+        self.permanent_events_table = True
 
     def execute(self, statement: Any) -> Any:
         command = str(statement)
@@ -88,7 +89,11 @@ class _Driver:
             return _stable._FakeRows([(_REVISION,)])
         if "relation.relrowsecurity" in command:
             return _stable._FakeRows([(False,)])
+        if "relation.relpersistence" in command:
+            return _stable._FakeRows([(self.permanent_events_table,)])
         if "maintenance_events" in command:
+            assert "FROM ONLY platform.maintenance_events" in command
+            assert "(pg_catalog.to_jsonb(e) - 'event_hash')::text" in command
             return _stable._FakeRows(self.bindings)
         return _stable._FakeRows([])
 
@@ -157,14 +162,15 @@ def _bindings(
     appended_prev_hash: str | None = None,
 ) -> list[tuple[Any, ...]]:
     return [
-        (1, source_incarnation, _CONTRACT, None, "a" * 64),
-        (2, source_incarnation, _CONTRACT, "a" * 64, "b" * 64),
+        (1, source_incarnation, _CONTRACT, None, "a" * 64, True),
+        (2, source_incarnation, _CONTRACT, "a" * 64, "b" * 64, True),
         (
             4,
             target_incarnation if appended_resource is None else appended_resource,
             _CONTRACT,
             "b" * 64 if appended_prev_hash is None else appended_prev_hash,
             "c" * 64,
+            True,
         ),
     ]
 
@@ -190,6 +196,8 @@ def test_readback_verifies_original_prefix_and_reports_appended_rows(
     assert evidence.original_first_event_seq == 1
     assert evidence.original_last_event_seq == 2
     assert evidence.appended_first_event_seq == 4
+    assert evidence.original_tail_event_hash == "b" * 64
+    assert evidence.appended_tail_event_hash == "c" * 64
     assert evidence.observed_original_sha256 == evidence.source_events_sha256
     assert evidence.coverage.original_rows == "EXACT_COUNT_AND_FULL_ROW_SHA256"
     assert evidence.coverage.appended_state_machine == "NOT_VERIFIED"
@@ -197,6 +205,40 @@ def test_readback_verifies_original_prefix_and_reports_appended_rows(
     assert evidence.coverage.other_tables == "NOT_COVERED"
     assert evidence.coverage.complete_recovery_set is False
     assert len(evidence.readback_sha256) == 64
+
+
+def test_readback_rejects_appended_row_with_forged_digest_despite_valid_pointer(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chunks = [b'{"event_seq":1}\n', b'{"event_seq":2}\n']
+    set_path, manifest = _build_set(tmp_path, chunks)
+    target = _stable._target_resource()
+    bindings = _bindings(manifest.source.resource.incarnation, target.incarnation)
+    bindings[-1] = (*bindings[-1][:-1], False)
+    driver = _Driver(bindings, chunks)
+    _install_target(monkeypatch, driver=driver, target=target)
+
+    with pytest.raises(IntegrityFailure, match="row hash does not match its content"):
+        _read(set_path, manifest, target)
+
+
+def test_readback_rejects_an_event_view_before_reading_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    chunks = [b'{"event_seq":1}\n', b'{"event_seq":2}\n']
+    set_path, manifest = _build_set(tmp_path, chunks)
+    target = _stable._target_resource()
+    driver = _Driver(_bindings(manifest.source.resource.incarnation, target.incarnation), chunks)
+    driver.permanent_events_table = False
+    _install_target(monkeypatch, driver=driver, target=target)
+
+    with pytest.raises(IntegrityFailure, match="must be a standalone permanent table"):
+        _read(set_path, manifest, target)
+    assert not any(
+        "FROM ONLY platform.maintenance_events" in command for command in driver.commands
+    )
 
 
 def test_readback_rejects_changed_original_row(
@@ -267,7 +309,7 @@ def test_readback_rejects_short_or_out_of_order_target_history(
     target = _stable._target_resource()
 
     short_driver = _Driver(
-        [(1, manifest.source.resource.incarnation, _CONTRACT, None, "a" * 64)],
+        [(1, manifest.source.resource.incarnation, _CONTRACT, None, "a" * 64, True)],
         chunks,
     )
     _install_target(monkeypatch, driver=short_driver, target=target)
@@ -276,9 +318,9 @@ def test_readback_rejects_short_or_out_of_order_target_history(
 
     duplicate_driver = _Driver(
         [
-            (1, manifest.source.resource.incarnation, _CONTRACT, None, "a" * 64),
-            (2, manifest.source.resource.incarnation, _CONTRACT, "a" * 64, "b" * 64),
-            (2, target.incarnation, _CONTRACT, "b" * 64, "c" * 64),
+            (1, manifest.source.resource.incarnation, _CONTRACT, None, "a" * 64, True),
+            (2, manifest.source.resource.incarnation, _CONTRACT, "a" * 64, "b" * 64, True),
+            (2, target.incarnation, _CONTRACT, "b" * 64, "c" * 64, True),
         ],
         chunks,
     )

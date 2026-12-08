@@ -7124,12 +7124,28 @@ class _MaintenanceEventBinding:
 
 
 def _maintenance_event_bindings(connection: Any) -> tuple[_MaintenanceEventBinding, ...]:
+    table = connection.execute("""
+        SELECT relation.relkind = 'r' AND relation.relpersistence = 'p'
+               AND NOT relation.relispartition
+               AND NOT EXISTS (
+                   SELECT 1 FROM pg_catalog.pg_inherits AS inheritance
+                   WHERE relation.oid IN (inheritance.inhrelid, inheritance.inhparent)
+               )
+          FROM pg_catalog.pg_class AS relation
+          JOIN pg_catalog.pg_namespace AS namespace ON namespace.oid = relation.relnamespace
+         WHERE namespace.nspname = 'platform' AND relation.relname = 'maintenance_events'
+        """).fetchone()
+    if table is None or len(table) != 1 or table[0] is not True:
+        raise IntegrityFailure("maintenance events must be a standalone permanent table")
     rows = connection.execute(
         """
-        SELECT event_seq, resource_incarnation::text, gate_contract,
-               prev_event_hash, event_hash
-          FROM platform.maintenance_events
-         ORDER BY event_seq
+        SELECT e.event_seq, e.resource_incarnation::text, e.gate_contract,
+               e.prev_event_hash, e.event_hash,
+               e.event_hash = pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(
+                   (pg_catalog.to_jsonb(e) - 'event_hash')::text, 'UTF8'
+               )), 'hex')
+          FROM ONLY platform.maintenance_events AS e
+         ORDER BY e.event_seq
         """
     ).fetchall()
     bindings: list[_MaintenanceEventBinding] = []
@@ -7137,9 +7153,9 @@ def _maintenance_event_bindings(connection: Any) -> tuple[_MaintenanceEventBindi
     previous_hash: str | None = None
     for index, row in enumerate(rows):
         values = tuple(row)
-        if len(values) != 5:
+        if len(values) != 6:
             raise IntegrityFailure("maintenance event binding shape is invalid")
-        event_seq, incarnation, gate_contract, prev_hash, event_hash = values
+        event_seq, incarnation, gate_contract, prev_hash, event_hash, verified_hash = values
         if (
             type(event_seq) is not int
             or event_seq <= previous_seq
@@ -7150,6 +7166,8 @@ def _maintenance_event_bindings(connection: Any) -> tuple[_MaintenanceEventBindi
             or re.fullmatch(r"[0-9a-f]{64}", event_hash) is None
         ):
             raise IntegrityFailure("maintenance event sequence binding is invalid")
+        if verified_hash is not True:
+            raise IntegrityFailure("maintenance event row hash does not match its content")
         if index == 0:
             if prev_hash is not None:
                 raise IntegrityFailure("first maintenance event has a predecessor")
@@ -7181,7 +7199,7 @@ def _maintenance_events_prefix_digest(connection: Any, count: int) -> str:
     digest.update(f"{count}\n".encode())
     query = sql.SQL(
         "COPY (SELECT pg_catalog.row_to_json(t)::text "
-        "FROM (SELECT * FROM platform.maintenance_events "
+        "FROM (SELECT * FROM ONLY platform.maintenance_events "
         "ORDER BY event_seq LIMIT {}) AS t "
         'ORDER BY (pg_catalog.row_to_json(t)::text) COLLATE "C") TO STDOUT'
     ).format(sql.Literal(count))
@@ -7209,8 +7227,8 @@ def _read_personal_maintenance_history_on_target(
     the target's first count rows in event_seq order. The source event rows
     must retain their original event_seq values and source resource
     incarnation. Any appended rows are checked separately for a later
-    event_seq, target resource incarnation and a hash chain that continues
-    from the original tail.
+    event_seq, target resource incarnation and recomputed row hashes whose
+    predecessor links continue from the original tail.
 
     The appended rows' state machine, the target gate, other tables, sequences,
     Owner rebuild, Authority and a complete RecoverySet are not verified. This
@@ -7290,11 +7308,6 @@ def _read_personal_maintenance_history_on_target(
         raise IntegrityFailure(
             "appended maintenance events are not bound to the target resource incarnation"
         )
-    if appended and appended[0].event_seq <= original[-1].event_seq:
-        raise IntegrityFailure(
-            "appended maintenance events collide with or precede the original sequence"
-        )
-
     observed_original_sha256 = _maintenance_events_prefix_digest(driver, source_count)
     if observed_original_sha256 != source_history["sha256"]:
         raise IntegrityFailure(
@@ -7330,6 +7343,8 @@ def _read_personal_maintenance_history_on_target(
         original_last_event_seq=original[-1].event_seq,
         appended_first_event_seq=appended[0].event_seq if appended else None,
         appended_last_event_seq=appended[-1].event_seq if appended else None,
+        original_tail_event_hash=original[-1].event_hash,
+        appended_tail_event_hash=appended[-1].event_hash if appended else None,
         source_events_sha256=source_history["sha256"],
         observed_original_sha256=observed_original_sha256,
         coverage=PersonalMaintenanceHistoryCoverage(
@@ -7337,7 +7352,7 @@ def _read_personal_maintenance_history_on_target(
             original_event_sequence="EXACT_ORDERED_PREFIX",
             appended_sequence="COLLISION_AND_ORDER_CHECKED",
             appended_resource_incarnation="TARGET_ONLY",
-            appended_hash_chain="LINKED_TO_ORIGINAL_TAIL",
+            appended_hash_chain="ROW_DIGESTS_LINKED_TO_ORIGINAL_TAIL",
             appended_state_machine="NOT_VERIFIED",
             target_gate="NOT_COVERED",
             other_tables="NOT_COVERED",
