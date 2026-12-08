@@ -5985,6 +5985,23 @@ def read_personal_recovery_set(
     ``sequences_sha256`` (sequences.json), and ``closure_sha256``
     (closure.json); each expected value is the member's raw file SHA-256.
     """
+    return _read_personal_recovery_set(
+        set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        expected_resource=expected_resource,
+        expected_revision=expected_revision,
+        verify_closure_file=True,
+    )
+
+
+def _read_personal_recovery_set(
+    set_path: str | Path,
+    *,
+    expected_manifest_sha256: str,
+    expected_resource: ResourceIdentity,
+    expected_revision: str,
+    verify_closure_file: bool,
+) -> PersonalRecoveryReadback:
     if re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None:
         raise ContractError("expected manifest digest is invalid")
     if not isinstance(expected_resource, ResourceIdentity) or not expected_revision:
@@ -6033,7 +6050,9 @@ def read_personal_recovery_set(
     artifact_paths: dict[str, Path] = {}
     for name, field in _PERSONAL_SET_ARTIFACTS:
         path = _personal_member_file(root, name)
-        if file_sha256(path) != getattr(manifest, field):
+        if (name != "closure.json" or verify_closure_file) and (
+            file_sha256(path) != getattr(manifest, field)
+        ):
             raise IntegrityFailure(f"personal RecoverySet {name} digest mismatch")
         artifact_paths[name] = path
 
@@ -6083,11 +6102,11 @@ _OWNER_CLOSURE_REQUIRED_KEYS = frozenset(
         "coverage",
         "sql_closure_sha256",
         "owner_evidence_segments",
+        "learning_owner_origins",
         "staged_cas_binding",
         "closure_sha256",
     }
 )
-_OWNER_CLOSURE_OPTIONAL_KEYS = frozenset({"learning_owner_origins"})
 _OWNER_CLOSURE_SEGMENT_KEYS = frozenset(
     {
         "segment_version",
@@ -6191,17 +6210,13 @@ def _owner_closure_origins(
     sql_closure_sha256: str,
     source_cas_inventory_sha256: str,
     revision: str,
-) -> str | None:
-    """Check the optional learning-origins segment and return its derived digest.
+) -> str:
+    """Check the learning-origins segment and return its derived digest.
 
     The existing post-copy binding primitive is rerun without its own derived
     field, and the complete result must equal the stored segment.
     """
     origins_document = document.get("learning_owner_origins")
-    if origins_document is None:
-        if "learning_owner_origins" in document:
-            raise IntegrityFailure("Learning Owner origin segment is not the bounded profile")
-        return None
     if (
         not isinstance(origins_document, Mapping)
         or set(origins_document) != _OWNER_CLOSURE_ORIGIN_KEYS
@@ -6210,11 +6225,14 @@ def _owner_closure_origins(
     rows = origins_document["origins"]
     if not isinstance(rows, list) or any(not isinstance(row, Mapping) for row in rows):
         raise IntegrityFailure("Learning Owner origin segment rows are malformed")
+    object_keys = {item.key for item in manifest.cas.objects}
     for row in rows:
         if set(row) != {"horizon_key", "plan_ref", "state_ref", "market_ref"}:
             raise IntegrityFailure("Learning Owner origin segment rows are malformed")
         if any(not isinstance(value, str) or not value for value in row.values()):
             raise IntegrityFailure("Learning Owner origin segment rows are malformed")
+        if row["horizon_key"] not in object_keys:
+            raise IntegrityFailure("Learning Owner horizon is outside the manifest CAS inventory")
     candidate = dict(origins_document)
     candidate.pop("owner_segment_sha256")
     rebound = _bind_learning_owner_origins_to_staged_cas(
@@ -6321,11 +6339,14 @@ def _owner_closure_expected_timezone(value: str | ZoneInfo | None, revision: str
 
 
 def read_personal_owner_closure(
-    readback: PersonalRecoveryReadback,
+    set_path: str | Path,
     *,
+    expected_manifest_sha256: str,
+    expected_resource: ResourceIdentity,
+    expected_revision: str,
     expected_source_timezone: str | ZoneInfo | None = None,
 ) -> PersonalOwnerClosureExpectation:
-    """Read the bounded Owner digests from one already-verified RecoverySet.
+    """Read bounded Owner digests from an independently pinned RecoverySet.
 
     The function performs exactly one bounded read of the fixed ``closure.json``
     member and compares those same bytes with ``manifest.closure_sha256``.
@@ -6341,12 +6362,17 @@ def read_personal_owner_closure(
     was held, that a completion marker or approval exists, that restore or
     Owner verification passed, or any Authority/P3 status.
     """
+    readback = _read_personal_recovery_set(
+        set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        expected_resource=expected_resource,
+        expected_revision=expected_revision,
+        verify_closure_file=False,
+    )
     manifest = readback.manifest
     revision = manifest.source.revision
     timezone_key = _owner_closure_expected_timezone(expected_source_timezone, revision)
-    closure_path = readback.artifact_paths.get("closure.json")
-    if closure_path is None or closure_path.parent != readback.set_path:
-        raise IntegrityFailure("personal closure member is not bound to the set")
+    closure_path = _personal_member_file(readback.set_path, "closure.json")
     try:
         with closure_path.open("rb") as stream:
             raw = stream.read(MAX_DOCUMENT_BYTES + 1)
@@ -6360,10 +6386,7 @@ def read_personal_owner_closure(
     canonical = canonical_bytes(document)
     if raw not in (canonical, canonical + b"\n"):
         raise IntegrityFailure("personal closure is not canonical")
-    if (
-        not _OWNER_CLOSURE_REQUIRED_KEYS.issubset(document)
-        or set(document) - _OWNER_CLOSURE_REQUIRED_KEYS - _OWNER_CLOSURE_OPTIONAL_KEYS
-    ):
+    if set(document) != _OWNER_CLOSURE_REQUIRED_KEYS:
         raise IntegrityFailure("personal closure member set is not the bounded Owner profile")
     closure_document_sha256 = _owner_closure_hash(
         document["closure_sha256"], "personal closure digest is invalid"
@@ -6380,6 +6403,19 @@ def read_personal_owner_closure(
     sql_closure_sha256 = _owner_closure_hash(
         document["sql_closure_sha256"], "personal closure SQL digest is invalid"
     )
+    sql_closure = {
+        key: value
+        for key, value in without_closure_digest.items()
+        if key
+        not in {
+            "sql_closure_sha256",
+            "staged_cas_binding",
+            "owner_evidence_segments",
+            "learning_owner_origins",
+        }
+    }
+    if canonical_digest(sql_closure) != sql_closure_sha256:
+        raise IntegrityFailure("personal closure SQL digest does not match the SQL evidence")
     coverage = document["coverage"]
     if (
         not isinstance(coverage, Mapping)
@@ -6491,10 +6527,7 @@ def read_personal_owner_closure(
         source_cas_inventory_sha256=source_inventory,
         revision=revision,
     )
-    if origins_sha256 is None:
-        if "learning_horizon_owner_segment" in binding_coverage:
-            raise IntegrityFailure("Owner closure claims a missing origin segment")
-    elif binding_coverage.get("learning_horizon_owner_segment") != "EXACT_OWNER_READS_BOUND":
+    if binding_coverage.get("learning_horizon_owner_segment") != "EXACT_OWNER_READS_BOUND":
         raise IntegrityFailure("Owner closure origin coverage is not bounded")
 
     segment_names = _owner_evidence_segment_names(revision)
@@ -6518,6 +6551,7 @@ def read_personal_owner_closure(
     expectation = PersonalOwnerClosureExpectation(
         expectation_version=PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
         schema_revision=revision,
+        source_manifest_sha256=manifest.manifest_sha256,
         closure_file_sha256=manifest.closure_sha256,
         closure_document_sha256=closure_document_sha256,
         sql_closure_sha256=sql_closure_sha256,

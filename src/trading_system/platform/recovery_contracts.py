@@ -690,6 +690,7 @@ class PersonalOwnerClosureExpectation(FrozenModel):
 
     expectation_version: Literal["t18p.owner-closure-expectation@1"]
     schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    source_manifest_sha256: Hash
     closure_file_sha256: Hash
     closure_document_sha256: Hash
     sql_closure_sha256: Hash
@@ -699,7 +700,7 @@ class PersonalOwnerClosureExpectation(FrozenModel):
     referenced_count: int = Field(ge=0)
     unreferenced_count: int = Field(ge=0)
     owner_evidence_segments: dict[str, PersonalOwnerEvidenceExpectation]
-    learning_owner_origins_sha256: Hash | None = None
+    learning_owner_origins_sha256: Hash
     expectation_sha256: Hash
 
     @model_validator(mode="after")

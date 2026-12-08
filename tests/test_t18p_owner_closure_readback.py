@@ -361,6 +361,21 @@ def _read_set(set_path: Path, manifest: PersonalRecoveryManifest) -> Any:
     )
 
 
+def _read_closure(
+    set_path: Path,
+    manifest: PersonalRecoveryManifest,
+    *,
+    expected_source_timezone: str | None = None,
+) -> Any:
+    return read_personal_owner_closure(
+        set_path,
+        expected_manifest_sha256=manifest.manifest_sha256,
+        expected_resource=manifest.source.resource,
+        expected_revision=manifest.source.revision,
+        expected_source_timezone=expected_source_timezone,
+    )
+
+
 def _reseal_closure(
     set_path: Path, manifest: PersonalRecoveryManifest, document: dict[str, Any]
 ) -> tuple[PersonalRecoveryManifest, dict[str, Any]]:
@@ -397,10 +412,11 @@ def test_owner_closure_readback_0025_returns_typed_digests(tmp_path: Path) -> No
     readback = _read_set(set_path, manifest)
     document = _document(set_path)
 
-    expectation = read_personal_owner_closure(readback)
+    expectation = _read_closure(set_path, manifest)
 
     assert readback.coordination_evidence.state == "CLOSED"
     assert expectation.schema_revision == _REVISION_0025
+    assert expectation.source_manifest_sha256 == manifest.manifest_sha256
     assert expectation.closure_file_sha256 == manifest.closure_sha256
     assert expectation.closure_document_sha256 == document["closure_sha256"]
     assert expectation.sql_closure_sha256 == document["sql_closure_sha256"]
@@ -430,9 +446,7 @@ def test_owner_closure_readback_0025_returns_typed_digests(tmp_path: Path) -> No
 
 def test_owner_closure_readback_0026_matches_independent_timezone(tmp_path: Path) -> None:
     set_path, manifest = _build_set(tmp_path, _REVISION_0026, timezone="Asia/Shanghai")
-    readback = _read_set(set_path, manifest)
-
-    expectation = read_personal_owner_closure(readback, expected_source_timezone="Asia/Shanghai")
+    expectation = _read_closure(set_path, manifest, expected_source_timezone="Asia/Shanghai")
 
     assert expectation.schema_revision == _REVISION_0026
     assert tuple(expectation.owner_evidence_segments) == (
@@ -445,9 +459,9 @@ def test_owner_closure_readback_0026_matches_independent_timezone(tmp_path: Path
     assert scheduler.source_admission_timezone == "Asia/Shanghai"
     assert scheduler.verifier == "verify_schedule_snapshot"
     with pytest.raises(ContractError, match="requires the expected source admission timezone"):
-        read_personal_owner_closure(readback)
+        _read_closure(set_path, manifest)
     with pytest.raises(IntegrityFailure, match="differs from the independent expectation"):
-        read_personal_owner_closure(readback, expected_source_timezone="UTC")
+        _read_closure(set_path, manifest, expected_source_timezone="UTC")
 
 
 def test_owner_closure_readback_binds_the_same_single_raw_read(tmp_path: Path) -> None:
@@ -457,7 +471,7 @@ def test_owner_closure_readback_binds_the_same_single_raw_read(tmp_path: Path) -
     path.write_bytes(path.read_bytes().replace(b'"0025_learning_review"', b'"0026_scheduler"', 1))
 
     with pytest.raises(IntegrityFailure, match="does not match the manifest"):
-        read_personal_owner_closure(readback)
+        _read_closure(set_path, manifest)
 
 
 def test_owner_closure_readback_rejects_noncanonical_and_legacy_shapes(
@@ -481,7 +495,7 @@ def test_owner_closure_readback_rejects_noncanonical_and_legacy_shapes(
     )
 
     with pytest.raises(IntegrityFailure, match="not canonical"):
-        read_personal_owner_closure(_read_set(set_path, manifest))
+        _read_closure(set_path, manifest)
 
     legacy_set, legacy_manifest = _build_set(tmp_path / "legacy", _REVISION_0025)
     (legacy_set / "closure.json").write_bytes(b'{"synthetic":"closure"}')
@@ -501,7 +515,7 @@ def test_owner_closure_readback_rejects_noncanonical_and_legacy_shapes(
 
     assert _read_set(legacy_set, legacy_manifest).manifest == legacy_manifest
     with pytest.raises(IntegrityFailure, match="bounded Owner profile"):
-        read_personal_owner_closure(_read_set(legacy_set, legacy_manifest))
+        _read_closure(legacy_set, legacy_manifest)
 
 
 def test_owner_closure_readback_rejects_wrong_segment_set_or_derived_digest(
@@ -512,16 +526,14 @@ def test_owner_closure_readback_rejects_wrong_segment_set_or_derived_digest(
     document["owner_evidence_segments"].pop("scheduler_snapshot")
     manifest, document = _reseal_closure(set_path, manifest, document)
     with pytest.raises(IntegrityFailure, match="segment set does not match"):
-        read_personal_owner_closure(
-            _read_set(set_path, manifest), expected_source_timezone="Asia/Shanghai"
-        )
+        _read_closure(set_path, manifest, expected_source_timezone="Asia/Shanghai")
 
     set_path, manifest = _build_set(tmp_path / "derived", _REVISION_0025)
     document = _document(set_path)
     document["owner_evidence_segments"]["monitoring_history"]["coverage"]["tampered"] = "x"
     manifest, _ = _reseal_closure(set_path, manifest, document)
     with pytest.raises(IntegrityFailure, match="does not bind the staged CAS"):
-        read_personal_owner_closure(_read_set(set_path, manifest))
+        _read_closure(set_path, manifest)
 
 
 def test_owner_closure_readback_rejects_staged_inventory_or_sql_binding(
@@ -532,14 +544,23 @@ def test_owner_closure_readback_rejects_staged_inventory_or_sql_binding(
     document["staged_cas_binding"]["staged"]["inventory_sha256"] = "0" * 64
     manifest, _ = _reseal_closure(set_path, manifest, document)
     with pytest.raises(IntegrityFailure, match="staged CAS inventory"):
-        read_personal_owner_closure(_read_set(set_path, manifest))
+        _read_closure(set_path, manifest)
 
     set_path, manifest = _build_set(tmp_path / "sql", _REVISION_0025)
     document = _document(set_path)
-    document["sql_closure_sha256"] = "0" * 64
+    wrong_digest = "0" * 64
+    document["sql_closure_sha256"] = wrong_digest
+    for segment in document["owner_evidence_segments"].values():
+        segment["sql_closure_sha256"] = wrong_digest
+        del segment["evidence_segment_sha256"]
+        segment["evidence_segment_sha256"] = canonical_digest(segment)
+    origins = document["learning_owner_origins"]
+    origins["sql_closure_sha256"] = wrong_digest
+    del origins["owner_segment_sha256"]
+    origins["owner_segment_sha256"] = canonical_digest(origins)
     manifest, _ = _reseal_closure(set_path, manifest, document)
-    with pytest.raises(IntegrityFailure, match="does not bind the SQL closure"):
-        read_personal_owner_closure(_read_set(set_path, manifest))
+    with pytest.raises(IntegrityFailure, match="SQL digest does not match the SQL evidence"):
+        _read_closure(set_path, manifest)
 
 
 def test_owner_closure_readback_rejects_unbounded_coverage_without_echoing_values(
@@ -555,14 +576,55 @@ def test_owner_closure_readback_rejects_unbounded_coverage_without_echoing_value
     manifest, _ = _reseal_closure(set_path, manifest, document)
 
     with pytest.raises(IntegrityFailure) as caught:
-        read_personal_owner_closure(_read_set(set_path, manifest))
+        _read_closure(set_path, manifest)
     assert sentinel not in str(caught.value)
     assert "secret" not in str(caught.value)
 
 
 def test_owner_closure_readback_requires_timezone_only_for_0026(tmp_path: Path) -> None:
     set_path, manifest = _build_set(tmp_path, _REVISION_0025)
-    readback = _read_set(set_path, manifest)
-
     with pytest.raises(ContractError, match="applies only to 0026"):
-        read_personal_owner_closure(readback, expected_source_timezone="UTC")
+        _read_closure(set_path, manifest, expected_source_timezone="UTC")
+
+
+@pytest.mark.parametrize("revision", [_REVISION_0025, _REVISION_0026])
+def test_owner_closure_requires_the_horizon_origin_segment(tmp_path: Path, revision: str) -> None:
+    timezone = "Asia/Shanghai" if revision == _REVISION_0026 else None
+    set_path, manifest = _build_set(tmp_path, revision)
+    document = _document(set_path)
+    del document["learning_owner_origins"]
+    del document["staged_cas_binding"]["coverage"]["learning_horizon_owner_segment"]
+    manifest, _ = _reseal_closure(set_path, manifest, document)
+    with pytest.raises(IntegrityFailure, match="bounded Owner profile"):
+        _read_closure(set_path, manifest, expected_source_timezone=timezone)
+
+
+def test_owner_closure_requires_the_independent_manifest_pin(tmp_path: Path) -> None:
+    set_path, manifest = _build_set(tmp_path, _REVISION_0025)
+    with pytest.raises(IntegrityFailure, match="manifest digest does not match"):
+        read_personal_owner_closure(
+            set_path,
+            expected_manifest_sha256="0" * 64,
+            expected_resource=manifest.source.resource,
+            expected_revision=_REVISION_0025,
+        )
+
+
+def test_owner_closure_reads_its_fixed_member_once(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_path, manifest = _build_set(tmp_path, _REVISION_0025)
+    closure_path = set_path.resolve() / "closure.json"
+    original_open = Path.open
+    opened: list[Path] = []
+
+    def track_open(path: Path, *args: Any, **kwargs: Any) -> Any:
+        if path.name == "closure.json":
+            opened.append(path)
+        return original_open(path, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", track_open)
+
+    _read_closure(set_path, manifest)
+
+    assert opened == [closure_path]
