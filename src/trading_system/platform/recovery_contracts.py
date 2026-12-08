@@ -50,6 +50,9 @@ PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION: Literal["t18p.owner-closure-expectat
 PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION: Literal["t18p.owner-closure-comparison@1"] = (
     "t18p.owner-closure-comparison@1"
 )
+PERSONAL_STABLE_CONTENT_COMPARISON_VERSION: Literal["t18p.stable-content-comparison@1"] = (
+    "t18p.stable-content-comparison@1"
+)
 _PERSONAL_SOURCE_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-source")
 PERSONAL_TARGET_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-target")
 PERSONAL_TARGET_PGDATA = PERSONAL_TARGET_ROOT / "cluster"
@@ -760,6 +763,67 @@ class PersonalOwnerClosureComparison(FrozenModel):
                 raise ValueError("Owner evidence segment key and type differ")
             if segment.schema_revision != self.schema_revision:
                 raise ValueError("Owner evidence segment revision differs")
+        return self
+
+
+class PersonalStableContentCoverage(FrozenModel):
+    """Explicit limits of the stable table-content comparison.
+
+    The slice compares complete table row serializations only. Structure,
+    permissions, sequences, Owner rebuild, Authority and P3 remain separate
+    checks and are not implied by a successful comparison.
+    """
+
+    scope: Literal["STABLE_TABLE_CONTENT_ONLY"]
+    structure: Literal["NOT_COVERED"]
+    permissions: Literal["NOT_COVERED"]
+    sequences: Literal["NOT_COVERED"]
+    owner_rebuild: Literal["NOT_COVERED"]
+    authority: Literal["NOT_COVERED"]
+    complete_recovery_set: Literal[False]
+
+
+class PersonalStableContentComparison(FrozenModel):
+    """Target stable table content already matched to one pinned source set.
+
+    ``compared_tables`` names every business table whose complete
+    ``content_inventory`` entry (row count plus the full-row byte digest)
+    matched. ``not_compared_tables`` is restricted to the exact maintenance
+    tables that the v2 contract permits a restored target to re-bind. This is
+    not a structural, permission, sequence, Owner rebuild, Authority or P3
+    result.
+    """
+
+    comparison_version: Literal["t18p.stable-content-comparison@1"]
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    source_manifest_sha256: Hash
+    content_file_sha256: Hash
+    source_resource_incarnation: Nonce
+    target_resource_incarnation: Nonce
+    target_database_oid: int = Field(gt=0)
+    target_cluster_system_identifier: str
+    compared_table_count: int = Field(ge=0)
+    compared_tables: tuple[str, ...]
+    not_compared_tables: tuple[str, ...]
+    compared_content_sha256: Hash
+    coverage: PersonalStableContentCoverage
+    comparison_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_stable_content(self) -> Self:
+        if re.fullmatch(r"[0-9]+", self.target_cluster_system_identifier) is None:
+            raise ValueError("target cluster system identifier is invalid")
+        if self.compared_table_count != len(self.compared_tables):
+            raise ValueError("compared table count does not match the table names")
+        if len(set(self.compared_tables)) != len(self.compared_tables):
+            raise ValueError("compared table names are not unique")
+        if len(set(self.not_compared_tables)) != len(self.not_compared_tables):
+            raise ValueError("not-compared table names are not unique")
+        if set(self.compared_tables) & set(self.not_compared_tables):
+            raise ValueError("a table cannot be both compared and not compared")
+        for name in (*self.compared_tables, *self.not_compared_tables):
+            if not isinstance(name, str) or "." not in name:
+                raise ValueError("stable content table names must be schema-qualified")
         return self
 
 
@@ -1754,6 +1818,7 @@ __all__ = [
     "PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION",
     "PERSONAL_RECOVERY_PROFILE",
     "PERSONAL_RECOVERY_SET_VERSION",
+    "PERSONAL_STABLE_CONTENT_COMPARISON_VERSION",
     "PERSONAL_TARGET_CAS_ROOT",
     "PERSONAL_TARGET_CREATION_RECEIPT_VERSION",
     "PERSONAL_TARGET_INTENT_VERSION",
@@ -1767,6 +1832,8 @@ __all__ = [
     "PersonalOwnerEvidenceExpectation",
     "PersonalRecoveryManifest",
     "PersonalRecoverySource",
+    "PersonalStableContentComparison",
+    "PersonalStableContentCoverage",
     "PersonalTargetCreationReceipt",
     "PersonalTargetCreationIntent",
     "PersonalTargetPlan",

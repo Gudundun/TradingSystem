@@ -105,6 +105,7 @@ from trading_system.platform.recovery_contracts import (
     PERSONAL_COORDINATION_MEMBER,
     PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION,
     PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
+    PERSONAL_STABLE_CONTENT_COMPARISON_VERSION,
     PERSONAL_TARGET_CAS_ROOT,
     PERSONAL_TARGET_PGDATA,
     PERSONAL_TARGET_PORT,
@@ -132,6 +133,8 @@ from trading_system.platform.recovery_contracts import (
     PersonalOwnerClosureExpectation,
     PersonalOwnerEvidenceExpectation,
     PersonalRecoveryManifest,
+    PersonalStableContentComparison,
+    PersonalStableContentCoverage,
     PersonalTargetCreationIntent,
     RecoveryError,
     SessionFailure,
@@ -6876,6 +6879,433 @@ def _compare_personal_owner_closure_on_target(
     return comparison.model_copy(
         update={"comparison_sha256": document_digest(comparison, exclude="comparison_sha256")}
     )
+
+
+_PERSONAL_TARGET_REBIND_MAINTENANCE_TABLES = frozenset(
+    {"platform.maintenance_gate", "platform.maintenance_events"}
+)
+# Exact maintenance tables the v2 contract permits a restored target to re-bind.
+# `t18.personal-maintenance@2` section 8 and the implementation support
+# directory require a new-generation CLOSED state on the restored target. The
+# gate row and the events appended for that close therefore cannot match the
+# source rows. Only these exact names are excluded from stable content
+# comparison; every other table, including other `platform` business tables, is
+# compared. A missing exception table is an unproven exception and fails.
+
+_PERSONAL_SOURCE_OUTPUT_SETTINGS = (
+    ("search_path", "pg_catalog, pg_temp"),
+    ("row_security", "off"),
+    ("TimeZone", "UTC"),
+    ("DateStyle", "ISO, YMD"),
+    ("IntervalStyle", "postgres"),
+    ("extra_float_digits", "3"),
+    ("bytea_output", "hex"),
+    ("client_encoding", "UTF8"),
+)
+
+
+@dataclass(frozen=True)
+class _PersonalStableContentExpectation:
+    """One bounded read of the fixed source `content.json` member."""
+
+    manifest_sha256: str
+    content_sha256: str
+    revision: Literal["0025_learning_review", "0026_scheduler"]
+    tables: dict[str, dict[str, Any]]
+
+
+def _read_bounded_personal_set_member(root: Path, name: str, label: str) -> tuple[Path, bytes]:
+    path = _personal_member_file(root, name)
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_DOCUMENT_BYTES + 1)
+    except OSError as exc:
+        raise IntegrityFailure(f"{label} cannot be read") from exc
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        raise ContractError(f"{label} is too large")
+    return path, raw
+
+
+def _reject_personal_json_constant(value: str) -> Any:
+    raise ValueError(f"non-finite JSON constant is not allowed: {value}")
+
+
+def _parse_personal_set_document(raw: bytes, label: str) -> Any:
+    def unique_pairs(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        document: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in document:
+                raise ValueError(f"duplicate JSON member: {key}")
+            document[key] = value
+        return document
+
+    try:
+        value = json.loads(
+            raw,
+            object_pairs_hook=unique_pairs,
+            parse_constant=_reject_personal_json_constant,
+        )
+    except (UnicodeDecodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ContractError(f"{label} is not valid UTF-8 JSON") from exc
+    try:
+        canonical = canonical_bytes(value)
+    except (TypeError, ValueError) as exc:
+        raise ContractError(f"{label} contains non-canonical JSON values") from exc
+    if raw not in (canonical, canonical + b"\n"):
+        raise IntegrityFailure(f"{label} is not canonical")
+    return value
+
+
+def _validate_personal_content_tables(value: Any, label: str) -> dict[str, dict[str, Any]]:
+    if not isinstance(value, Mapping):
+        raise IntegrityFailure(f"{label} must be a JSON object")
+    tables: dict[str, dict[str, Any]] = {}
+    for name, entry in value.items():
+        if not isinstance(name, str) or not name or "." not in name:
+            raise IntegrityFailure(f"{label} contains an invalid table name")
+        if not isinstance(entry, Mapping) or set(entry) != {"count", "sha256"}:
+            raise IntegrityFailure(f"{label} table {name} has an invalid shape")
+        count = entry["count"]
+        digest = entry["sha256"]
+        if type(count) is not int or count < 0:
+            raise IntegrityFailure(f"{label} table {name} has an invalid row count")
+        if not isinstance(digest, str) or re.fullmatch(r"[0-9a-f]{64}", digest) is None:
+            raise IntegrityFailure(f"{label} table {name} has an invalid digest")
+        tables[name] = {"count": count, "sha256": digest}
+    return tables
+
+
+def _personal_structure_tables(value: Any, label: str) -> frozenset[str]:
+    if not isinstance(value, Mapping):
+        raise IntegrityFailure(f"{label} must be a JSON object")
+    relations = value.get("relations")
+    if not isinstance(relations, list):
+        raise IntegrityFailure(f"{label} has no relation inventory")
+    tables: set[str] = set()
+    for relation in relations:
+        if not isinstance(relation, Mapping):
+            raise IntegrityFailure(f"{label} relation inventory is malformed")
+        schema = relation.get("schema")
+        name = relation.get("name")
+        kind = relation.get("kind")
+        if (
+            not isinstance(schema, str)
+            or not schema
+            or not isinstance(name, str)
+            or not name
+            or not isinstance(kind, str)
+        ):
+            raise IntegrityFailure(f"{label} relation inventory is malformed")
+        if kind not in {"r", "p"}:
+            continue
+        key = f"{schema}.{name}"
+        if key in tables:
+            raise IntegrityFailure(f"{label} relation inventory contains duplicate {key}")
+        tables.add(key)
+    return frozenset(tables)
+
+
+def _read_personal_stable_content(
+    set_path: str | Path,
+    *,
+    expected_manifest_sha256: str,
+    expected_resource: ResourceIdentity,
+    expected_revision: str,
+) -> _PersonalStableContentExpectation:
+    """Read one pinned source `content.json` and prove its table coverage.
+
+    The manifest, structure and content members are read from the same fixed
+    set directory. The manifest digest must match the caller's independent pin
+    and its source resource/revision must match the requested source. The
+    content file is opened exactly once; the same bytes produce its SHA-256 and
+    its parsed document. Its table set must equal the regular/partitioned
+    relation set in the pinned `schema.json`, so a self-consistent document
+    that silently drops a table is rejected.
+    """
+    if re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None:
+        raise ContractError("expected manifest digest is invalid")
+    if not isinstance(expected_resource, ResourceIdentity):
+        raise ContractError("a pinned source resource identity is required")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    candidate = Path(set_path)
+    if not candidate.is_absolute():
+        raise PathError("personal stable content set path must be absolute")
+    root = ensure_no_symlink(candidate, "personal stable content set")
+    if not root.is_dir():
+        raise PathError("personal stable content set must be a directory")
+
+    _, manifest_raw = _read_bounded_personal_set_member(root, "manifest.json", "personal manifest")
+    try:
+        manifest = PersonalRecoveryManifest.model_validate_json(manifest_raw)
+    except ValidationError as exc:
+        raise ContractError("personal manifest does not match the pinned set contract") from exc
+    if manifest.manifest_sha256 != document_digest(manifest, exclude="manifest_sha256"):
+        raise IntegrityFailure("personal manifest digest mismatch")
+    if manifest.manifest_sha256 != expected_manifest_sha256:
+        raise IntegrityFailure("personal manifest digest does not match the independent pin")
+    if manifest.source.resource != expected_resource:
+        raise IntegrityFailure("personal manifest source resource mismatch")
+    if manifest.source.revision != expected_revision:
+        raise IntegrityFailure("personal manifest source revision mismatch")
+    canonical_manifest = canonical_bytes(manifest.model_dump(mode="json"))
+    if manifest_raw not in (canonical_manifest, canonical_manifest + b"\n"):
+        raise IntegrityFailure("personal manifest is not canonical")
+
+    _, schema_raw = _read_bounded_personal_set_member(root, "schema.json", "personal structure")
+    if hashlib.sha256(schema_raw).hexdigest() != manifest.structure_sha256:
+        raise IntegrityFailure("personal structure digest does not match the manifest")
+    schema_document = _parse_personal_set_document(schema_raw, "personal structure")
+    source_tables = _personal_structure_tables(schema_document, "personal structure")
+
+    _, content_raw = _read_bounded_personal_set_member(root, "content.json", "personal content")
+    if hashlib.sha256(content_raw).hexdigest() != manifest.content_sha256:
+        raise IntegrityFailure("personal content file digest does not match the manifest")
+    content_document = _parse_personal_set_document(content_raw, "personal content")
+    tables = _validate_personal_content_tables(content_document, "personal content")
+    if set(tables) != source_tables:
+        missing = sorted(source_tables - set(tables))
+        extra = sorted(set(tables) - source_tables)
+        raise IntegrityFailure(
+            "personal content table coverage differs from the pinned structure "
+            f"(missing={missing}, extra={extra})"
+        )
+    return _PersonalStableContentExpectation(
+        manifest_sha256=manifest.manifest_sha256,
+        content_sha256=manifest.content_sha256,
+        revision=manifest.source.revision,
+        tables=tables,
+    )
+
+
+def _verify_personal_target_revision(connection: Any, expected_revision: str) -> None:
+    rows = connection.execute("SELECT version_num FROM public.alembic_version").fetchall()
+    if len(rows) != 1 or len(rows[0]) != 1:
+        raise EnvironmentError("personal target requires exactly one alembic revision")
+    observed = rows[0][0]
+    if not isinstance(observed, str) or observed != expected_revision:
+        raise EnvironmentError("personal target revision differs from the designated revision")
+
+
+def _apply_personal_source_output_settings(connection: Any) -> None:
+    """Apply the exact JSON output settings used to write source `content.json`."""
+    connection.execute("SET LOCAL search_path = pg_catalog, pg_temp")
+    connection.execute("SET LOCAL row_security = off")
+    connection.execute("SET LOCAL TIME ZONE 'UTC'")
+    connection.execute("SET LOCAL DateStyle = 'ISO, YMD'")
+    connection.execute("SET LOCAL IntervalStyle = 'postgres'")
+    connection.execute("SET LOCAL extra_float_digits = 3")
+    connection.execute("SET LOCAL bytea_output = 'hex'")
+    connection.execute("SET LOCAL client_encoding = 'UTF8'")
+
+
+def _verify_personal_source_output_settings(connection: Any) -> None:
+    row = connection.execute(
+        "SELECT current_setting('search_path'), current_setting('row_security'), "
+        "current_setting('TimeZone'), current_setting('DateStyle'), "
+        "current_setting('IntervalStyle'), current_setting('extra_float_digits'), "
+        "current_setting('bytea_output'), current_setting('client_encoding')"
+    ).fetchone()
+    if row is None or len(row) != len(_PERSONAL_SOURCE_OUTPUT_SETTINGS):
+        raise IntegrityFailure("personal target JSON output settings are unavailable")
+    observed = tuple(str(value) for value in row)
+    expected = tuple(value for _, value in _PERSONAL_SOURCE_OUTPUT_SETTINGS)
+    if observed != expected:
+        raise IntegrityFailure("personal target JSON output settings differ from the source")
+
+
+def _compare_personal_stable_content_on_target(
+    connection: Connection,
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    target_resource: ResourceIdentity,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+) -> PersonalStableContentComparison:
+    """Compare complete target table rows with one pinned source `content.json`.
+
+    This private entry derives its comparison target by calling
+    ``_read_personal_stable_content`` with the caller's independently pinned
+    source set, manifest digest, source resource and revision. It accepts no
+    caller-constructed content document.
+
+    The enclosing CLOSED verification must hold the target coordination
+    barriers and drain; this function supplies one open SQLAlchemy
+    ``Connection`` whose exact psycopg driver is in the same active REPEATABLE
+    READ, READ ONLY transaction. The target is identified by its actual role,
+    database oid, cluster system identifier and PGDATA. The same source JSON
+    output settings are applied and verified before ``content_inventory``
+    runs, so timestamps, floats, bytea and identifier output remain byte
+    comparable.
+
+    Every regular/partitioned table is compared by the existing full-row
+    ``table_content`` digest and count, including all `platform` business
+    tables. Only the two exact v2 maintenance tables that the contract permits
+    a restored target to re-bind are marked not compared. A missing exception
+    table, a different table set, a different count or a different full-row
+    digest raises ``IntegrityFailure``.
+
+    This function opens no connection, begins or commits no transaction, writes
+    no file, manifest, completion marker or authorization, and makes no
+    structure, permission, sequence, Owner rebuild, Authority or P3 claim.
+    """
+    if not isinstance(source_resource, ResourceIdentity):
+        raise ContractError("a pinned source resource identity is required")
+    if not isinstance(target_resource, ResourceIdentity):
+        raise ContractError("an admitted target resource identity is required")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    if not isinstance(expected_target_role, str) or not expected_target_role.strip():
+        raise ContractError("a caller-designated target reader role is required")
+    if expected_target_role == target_resource.database.app_role:
+        raise ContractError("the target reader identity cannot be the application role")
+    if (
+        isinstance(expected_target_database_oid, bool)
+        or not isinstance(expected_target_database_oid, int)
+        or expected_target_database_oid <= 0
+        or expected_target_database_oid != target_resource.database.oid
+    ):
+        raise ContractError("the target database oid must match the admitted resource")
+
+    expectation = _read_personal_stable_content(
+        set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        expected_resource=source_resource,
+        expected_revision=expected_revision,
+    )
+    if expectation.revision != expected_revision:
+        raise IntegrityFailure("source content revision differs from the request")
+    if expectation.manifest_sha256 != expected_manifest_sha256:
+        raise IntegrityFailure("source content manifest differs from the request")
+
+    validate_personal_target_separation(source_resource, target_resource)
+
+    driver = _owner_mode_driver(connection)
+    read_only, isolation = _personal_target_transaction(driver)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only target transaction is required")
+    owner_transaction = _owner_capture_transaction_identity(connection, driver)
+    identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during target identity")
+
+    _apply_personal_source_output_settings(driver)
+    _verify_personal_source_output_settings(driver)
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("personal target row_security=off is not effective")
+    _verify_personal_target_revision(driver, expected_revision)
+
+    target_tables = _validate_personal_content_tables(
+        content_inventory(driver), "personal target content"
+    )
+    for name in sorted(_PERSONAL_TARGET_REBIND_MAINTENANCE_TABLES):
+        if name not in expectation.tables or name not in target_tables:
+            raise IntegrityFailure(
+                "personal target cannot prove the maintenance re-bind exception "
+                f"for {name}: source_present={name in expectation.tables} "
+                f"target_present={name in target_tables}"
+            )
+
+    rebound = _PERSONAL_TARGET_REBIND_MAINTENANCE_TABLES
+    source_compared = {
+        name: entry for name, entry in expectation.tables.items() if name not in rebound
+    }
+    target_compared = {name: entry for name, entry in target_tables.items() if name not in rebound}
+    missing = sorted(set(source_compared) - set(target_compared))
+    extra = sorted(set(target_compared) - set(source_compared))
+    if missing or extra:
+        raise IntegrityFailure(
+            f"personal target stable content table set differs (missing={missing}, extra={extra})"
+        )
+    for name in sorted(source_compared):
+        if source_compared[name] != target_compared[name]:
+            raise IntegrityFailure(f"personal target stable table content differs: {name}")
+
+    compared_names = tuple(sorted(source_compared))
+    compared_content_sha256 = canonical_digest(
+        {name: source_compared[name] for name in compared_names}
+    )
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("personal target row_security changed during content comparison")
+    _verify_personal_source_output_settings(driver)
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during content comparison")
+    final_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if final_identity != identity:
+        raise IntegrityFailure("personal target identity changed during content comparison")
+
+    comparison = PersonalStableContentComparison(
+        comparison_version=PERSONAL_STABLE_CONTENT_COMPARISON_VERSION,
+        schema_revision=expectation.revision,
+        source_manifest_sha256=expectation.manifest_sha256,
+        content_file_sha256=expectation.content_sha256,
+        source_resource_incarnation=source_resource.incarnation,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=identity["database_oid"],
+        target_cluster_system_identifier=identity["system_identifier"],
+        compared_table_count=len(compared_names),
+        compared_tables=compared_names,
+        not_compared_tables=tuple(sorted(rebound)),
+        compared_content_sha256=compared_content_sha256,
+        coverage=PersonalStableContentCoverage(
+            scope="STABLE_TABLE_CONTENT_ONLY",
+            structure="NOT_COVERED",
+            permissions="NOT_COVERED",
+            sequences="NOT_COVERED",
+            owner_rebuild="NOT_COVERED",
+            authority="NOT_COVERED",
+            complete_recovery_set=False,
+        ),
+        comparison_sha256="0" * 64,
+    )
+    return comparison.model_copy(
+        update={"comparison_sha256": document_digest(comparison, exclude="comparison_sha256")}
+    )
+
+
+def _verify_closed_personal_stable_content_target(
+    operator_engine: Engine,
+    files: MaintenanceFiles,
+    lock_digest: str,
+    expected: GateSnapshot,
+    target_reader: Callable[[], AbstractContextManager[Connection]],
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    expected_target_role: str,
+) -> PersonalStableContentComparison:
+    """Compare stable table content only inside a restored target's CLOSED boundary."""
+    if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
+        raise ContractError("stable content comparison requires an admitted CLOSED snapshot")
+    validate_personal_target_separation(source_resource, expected.resource)
+    with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
+        with target_reader() as connection:
+            comparison = _compare_personal_stable_content_on_target(
+                connection,
+                set_path=set_path,
+                expected_manifest_sha256=expected_manifest_sha256,
+                source_resource=source_resource,
+                expected_revision=expected_revision,
+                target_resource=expected.resource,
+                expected_target_role=expected_target_role,
+                expected_target_database_oid=expected.resource.database.oid,
+            )
+    return comparison
 
 
 def _verify_set_members(set_path: Path, manifest: Any) -> None:
