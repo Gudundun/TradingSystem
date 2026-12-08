@@ -29,6 +29,7 @@ from datetime import UTC, datetime
 from pathlib import Path, PureWindowsPath
 from typing import Any, BinaryIO, Literal, cast
 from uuid import uuid4
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import psycopg
 from psycopg import sql
@@ -50,6 +51,7 @@ from trading_system.platform.maintenance_contracts import (
 from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.maintenance_observer import _read_history
 from trading_system.platform.maintenance_recovery_checks import (
+    SCHEDULE_SNAPSHOT_BUNDLE,
     LearningHorizonIntegrityError,
     LearningInputIntegrityError,
     LearningOriginReaders,
@@ -59,11 +61,14 @@ from trading_system.platform.maintenance_recovery_checks import (
     LearningPublicationIntegrityError,
     MonitoringHistoryIntegrityError,
     MonitoringMainHistoryIntegrityError,
+    ScheduleSnapshotIntegrity,
+    ScheduleSnapshotIntegrityError,
     learning_owner_transaction_identity,
     verify_learning_owner_origins,
     verify_learning_publications,
     verify_monitoring_history,
     verify_monitoring_main_history,
+    verify_schedule_snapshot,
 )
 from trading_system.platform.maintenance_release_transport import (
     GATE_OWNER,
@@ -3841,12 +3846,24 @@ def _learning_owner_origin_segment(
     }
 
 
-_OWNER_EVIDENCE_SEGMENT_ORDER = (
+_SCHEDULER_REVISION = "0026_scheduler"
+_SCHEDULER_EVIDENCE_SEGMENT = "scheduler_snapshot"
+_OWNER_EVIDENCE_SEGMENT_BASE_ORDER = (
     "monitoring_history",
     "monitoring_main_history",
     "learning_publications",
 )
+_OWNER_EVIDENCE_SEGMENT_ORDER = _OWNER_EVIDENCE_SEGMENT_BASE_ORDER + (
+    _SCHEDULER_EVIDENCE_SEGMENT,
+)
 _OWNER_EVIDENCE_SEGMENT_VERSION = "t18p.owner-evidence-segment@1"
+
+
+def _owner_evidence_segment_names(revision: str) -> tuple[str, ...]:
+    """Return the registered Owner evidence segments for one schema revision."""
+    if revision == _SCHEDULER_REVISION:
+        return _OWNER_EVIDENCE_SEGMENT_ORDER
+    return _OWNER_EVIDENCE_SEGMENT_BASE_ORDER
 
 
 def _owner_evidence_counts(name: str, integrity: Any) -> tuple[dict[str, int], int]:
@@ -3873,6 +3890,17 @@ def _owner_evidence_counts(name: str, integrity: Any) -> tuple[dict[str, int], i
             "unpublished": len(integrity.unpublished),
         }
         return counts, sum(counts.values())
+    if name == _SCHEDULER_EVIDENCE_SEGMENT:
+        completed = integrity.completed_dispositions
+        counts = {
+            "definitions": len(integrity.events.definitions.records),
+            "events": len(integrity.events.events),
+            "trigger_bindings": len(integrity.triggers.bindings),
+            "completed_dispositions": len(completed.dispositions),
+            "terminal_failures": len(completed.terminal_failures),
+            "matched_receipts": len(completed.matched_receipts),
+        }
+        return counts, sum(counts.values())
     raise ContractError(f"unknown Owner evidence segment: {name!r}")
 
 
@@ -3885,16 +3913,20 @@ def _owner_evidence_segment(
     sql_closure_sha256: str,
     source_cas_inventory_sha256: str,
 ) -> dict[str, Any]:
-    """Build one bounded T20/T22 evidence segment before CAS copy binding."""
+    """Build one bounded T20/T22/0026 evidence segment before CAS copy binding."""
     if name not in _OWNER_EVIDENCE_SEGMENT_ORDER:
         raise ContractError(f"unknown Owner evidence segment: {name!r}")
     revision = getattr(integrity, "revision", None)
     if revision != expected_revision:
         raise IntegrityFailure(f"{name} revision differs from the source")
-    empty = getattr(integrity, "empty", None)
-    if type(empty) is not bool:
-        raise IntegrityFailure(f"{name} empty flag is not explicit")
     counts, recorded_count = _owner_evidence_counts(name, integrity)
+    empty: Any
+    if name == _SCHEDULER_EVIDENCE_SEGMENT:
+        empty = recorded_count == 0
+    else:
+        empty = getattr(integrity, "empty", None)
+        if type(empty) is not bool:
+            raise IntegrityFailure(f"{name} empty flag is not explicit")
     if empty is not (recorded_count == 0):
         raise IntegrityFailure(f"{name} empty flag is inconsistent with its records")
     segment_sha256 = getattr(integrity, "sha256", None)
@@ -3910,6 +3942,13 @@ def _owner_evidence_segment(
         or coverage_document.get("authority_directory") != "NOT_COVERED"
     ):
         raise IntegrityFailure(f"{name} coverage exceeds its bounded scope")
+    if name == _SCHEDULER_EVIDENCE_SEGMENT:
+        if coverage_document.get("p3_orchestration") != "NOT_RUN":
+            raise IntegrityFailure(f"{name} coverage claims P3 orchestration")
+        if coverage_document.get("staging_manifest_or_completion_written") is not False:
+            raise IntegrityFailure(f"{name} coverage claims a staging marker")
+        if coverage_document.get("source_admission_timezone") != "EXPLICIT_CALLER_EVIDENCE":
+            raise IntegrityFailure(f"{name} coverage does not preserve explicit timezone evidence")
     coverage_document.update(
         {
             "sql_closure": "BOUND",
@@ -3917,7 +3956,7 @@ def _owner_evidence_segment(
             "completion_marker": False,
         }
     )
-    return {
+    document: dict[str, Any] = {
         "segment_version": _OWNER_EVIDENCE_SEGMENT_VERSION,
         "segment_type": name,
         "verifier": verifier,
@@ -3931,6 +3970,20 @@ def _owner_evidence_segment(
         "source_cas_inventory_sha256": source_cas_inventory_sha256,
         "coverage": coverage_document,
     }
+    if name == _SCHEDULER_EVIDENCE_SEGMENT:
+        bundle_version = getattr(integrity, "bundle_version", None)
+        if bundle_version != SCHEDULE_SNAPSHOT_BUNDLE:
+            raise IntegrityFailure(f"{name} bundle version is unknown")
+        timezone_key = getattr(integrity, "source_admission_timezone", None)
+        if not isinstance(timezone_key, str) or not timezone_key:
+            raise IntegrityFailure(f"{name} source admission timezone is unavailable")
+        try:
+            ZoneInfo(timezone_key)
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise IntegrityFailure(f"{name} source admission timezone is invalid") from exc
+        document["bundle_version"] = bundle_version
+        document["source_admission_timezone"] = timezone_key
+    return document
 
 
 def _bind_owner_evidence_segment_to_staged_cas(
@@ -3942,7 +3995,7 @@ def _bind_owner_evidence_segment_to_staged_cas(
     source_cas_inventory_sha256: str,
     staged_cas_inventory_sha256: str,
 ) -> dict[str, Any]:
-    """Bind one T20/T22 evidence segment to the exact copied CAS inventory."""
+    """Bind one T20/T22/0026 evidence segment to the exact copied CAS inventory."""
     document = dict(segment)
     if document.get("segment_version") != _OWNER_EVIDENCE_SEGMENT_VERSION:
         raise IntegrityFailure(f"{expected_name} segment version is unknown")
@@ -3985,6 +4038,26 @@ def _bind_owner_evidence_segment_to_staged_cas(
         or coverage.get("completion_marker") is not False
     ):
         raise IntegrityFailure(f"{expected_name} segment coverage is not bounded")
+    if expected_name == _SCHEDULER_EVIDENCE_SEGMENT:
+        if document.get("bundle_version") != SCHEDULE_SNAPSHOT_BUNDLE:
+            raise IntegrityFailure(f"{expected_name} bundle version is unknown")
+        timezone_key = document.get("source_admission_timezone")
+        if not isinstance(timezone_key, str) or not timezone_key:
+            raise IntegrityFailure(f"{expected_name} source admission timezone is unavailable")
+        try:
+            ZoneInfo(timezone_key)
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise IntegrityFailure(
+                f"{expected_name} source admission timezone is invalid"
+            ) from exc
+        if coverage.get("p3_orchestration") != "NOT_RUN":
+            raise IntegrityFailure(f"{expected_name} coverage claims P3 orchestration")
+        if coverage.get("staging_manifest_or_completion_written") is not False:
+            raise IntegrityFailure(f"{expected_name} coverage claims a staging marker")
+        if coverage.get("source_admission_timezone") != "EXPLICIT_CALLER_EVIDENCE":
+            raise IntegrityFailure(
+                f"{expected_name} coverage does not preserve explicit timezone evidence"
+            )
     document["staged_cas_inventory_sha256"] = staged_cas_inventory_sha256
     document["coverage"] = {
         **dict(coverage),
@@ -4005,13 +4078,22 @@ def _run_owner_evidence_segments(
     expected_revision: str,
     sql_closure_sha256: str,
     source_cas_inventory_sha256: str,
+    source_admission_timezone: ZoneInfo | None = None,
 ) -> dict[str, dict[str, Any]]:
-    """Run the T20/T22 Owner checks on the capture driver and one exact CAS.
+    """Run the T20/T22/0026 Owner checks on the capture driver and one exact CAS.
 
     The caller has already bound ``connection`` to the raw archive driver and
     opened no second transaction.  The pre/post checks reuse the existing
     Owner and raw transaction identity checks, and every verifier reads the
     same ``LocalCAS`` that the post-copy binding must match byte for byte.
+
+    For ``0026_scheduler`` the audited ``verify_schedule_snapshot`` segment is
+    added on that same reader and source ``LocalCAS``. Its completed-disposition
+    check has already read the exact Main history on this snapshot, so that
+    verified object is reused for the ``monitoring_main_history`` segment
+    instead of scanning Main a second time. ``0025_learning_review`` keeps the
+    previous three segments and still performs its own Main history read. The
+    caller must supply the explicit source admission timezone for 0026.
     """
     if _owner_capture_transaction_identity(connection, driver) != owner_transaction_identity:
         raise IntegrityFailure("Learning Owner reader transaction changed before T20/T22 segments")
@@ -4022,10 +4104,33 @@ def _run_owner_evidence_segments(
         monitoring = verify_monitoring_history(connection, cas)
     except MonitoringHistoryIntegrityError as exc:
         raise IntegrityFailure(f"Monitoring history segment failed: {exc}") from exc
-    try:
-        main = verify_monitoring_main_history(connection, cas)
-    except MonitoringMainHistoryIntegrityError as exc:
-        raise IntegrityFailure(f"Monitoring Main segment failed: {exc}") from exc
+    scheduler: ScheduleSnapshotIntegrity | None = None
+    if expected_revision == _SCHEDULER_REVISION:
+        if source_admission_timezone is None:
+            raise IntegrityFailure(
+                "Scheduler snapshot requires the explicit source admission timezone"
+            )
+        try:
+            scheduler = verify_schedule_snapshot(
+                connection,
+                cas,
+                source_admission_timezone=source_admission_timezone,
+            )
+        except ScheduleSnapshotIntegrityError as exc:
+            raise IntegrityFailure(f"Scheduler snapshot segment failed: {exc}") from exc
+        main = scheduler.completed_dispositions.main_history
+        if main is None:
+            raise IntegrityFailure("Scheduler snapshot did not retain its verified Main history")
+        if (
+            main.revision != expected_revision
+            or main.sha256 != scheduler.completed_dispositions.main_history_sha256
+        ):
+            raise IntegrityFailure("Scheduler snapshot Main history evidence is inconsistent")
+    else:
+        try:
+            main = verify_monitoring_main_history(connection, cas)
+        except MonitoringMainHistoryIntegrityError as exc:
+            raise IntegrityFailure(f"Monitoring Main segment failed: {exc}") from exc
     try:
         publications = verify_learning_publications(connection, cas)
     except (
@@ -4039,7 +4144,7 @@ def _run_owner_evidence_segments(
     if _capture_transaction_identity(driver) != transaction_identity:
         raise IntegrityFailure("personal source transaction changed during T20/T22 segments")
     _verify_directory_identity(cas.root, cas_identity.file_identity, "maintenance CAS source")
-    return {
+    segments: dict[str, dict[str, Any]] = {
         "monitoring_history": _owner_evidence_segment(
             "monitoring_history",
             monitoring,
@@ -4065,6 +4170,16 @@ def _run_owner_evidence_segments(
             source_cas_inventory_sha256=source_cas_inventory_sha256,
         ),
     }
+    if scheduler is not None:
+        segments[_SCHEDULER_EVIDENCE_SEGMENT] = _owner_evidence_segment(
+            _SCHEDULER_EVIDENCE_SEGMENT,
+            scheduler,
+            verifier="verify_schedule_snapshot",
+            expected_revision=expected_revision,
+            sql_closure_sha256=sql_closure_sha256,
+            source_cas_inventory_sha256=source_cas_inventory_sha256,
+        )
+    return segments
 
 
 def _bind_learning_owner_origins_to_staged_cas(
@@ -4172,8 +4287,9 @@ def _bind_learning_closure_to_staged_cas(
             staged_cas_inventory_sha256=staged.inventory_sha256,
         )
     if owner_evidence_segments is not None:
-        if set(owner_evidence_segments) != set(_OWNER_EVIDENCE_SEGMENT_ORDER):
-            raise IntegrityFailure("Owner evidence segment set is not the registered T20/T22 set")
+        expected_segments = _owner_evidence_segment_names(expected_revision)
+        if set(owner_evidence_segments) != set(expected_segments):
+            raise IntegrityFailure("Owner evidence segment set is not the registered set")
         document["owner_evidence_segments"] = {
             name: _bind_owner_evidence_segment_to_staged_cas(
                 owner_evidence_segments[name],
@@ -4183,7 +4299,7 @@ def _bind_learning_closure_to_staged_cas(
                 source_cas_inventory_sha256=source_inventory_sha256,
                 staged_cas_inventory_sha256=staged.inventory_sha256,
             )
-            for name in _OWNER_EVIDENCE_SEGMENT_ORDER
+            for name in expected_segments
         }
     document["staged_cas_binding"] = {
         "binding_version": "t18p.staged-cas-closure@1",
@@ -4316,6 +4432,7 @@ def _capture_closed_personal_source(
     base_environment: Mapping[str, str] | None = None,
     closure_mode: str = CLOSURE_MODE_LEGACY,
     source_owner_reader: Callable[[], AbstractContextManager[Connection]] | None = None,
+    source_admission_timezone: str | None = None,
 ) -> _ClosedPersonalSourceCapture:
     """Collect one database archive, inventories and CAS below one CLOSED source.
 
@@ -4362,6 +4479,19 @@ def _capture_closed_personal_source(
     inventory digest.  These segments cover only the registered T20/T22 Owner
     history; they do not claim the complete Authority directory, a
     RecoverySet, runtime activation or completion.
+
+    For the ``0026_scheduler`` revision, the same explicit Owner mode also runs
+    the audited ``verify_schedule_snapshot`` segment on that connection,
+    driver, transaction and exact source ``LocalCAS``, and binds its real
+    digest, counts and coverage into the same ``closure.json``.  The caller
+    must also supply the independently established source admission timezone
+    as a valid IANA key; a missing or invalid key is rejected before the CLOSED
+    lock and before any pg_dump.  The Scheduler segment retains that timezone
+    and its explicit P3 ``NOT_RUN`` coverage.  Its completed-disposition check
+    already read the exact Main history on this snapshot, so that verified
+    object is reused for the ``monitoring_main_history`` segment instead of a
+    second Main scan.  ``0025_learning_review`` and the legacy raw/default mode
+    add no timezone requirement and keep their previous evidence unchanged.
 
     The reader is closed before the exact CAS copy is taken while the original
     maintenance locks remain held.  The admitted staging root must retain one
@@ -4420,6 +4550,22 @@ def _capture_closed_personal_source(
         raise ContractError("joint CAS byte limit is invalid")
     if closure_mode not in (CLOSURE_MODE_LEGACY, CLOSURE_MODE_LEARNING_V2):
         raise ContractError(f"unknown closure mode: {closure_mode!r}")
+    source_admission_zone: ZoneInfo | None = None
+    if owner_mode and expected_revision == _SCHEDULER_REVISION:
+        if not isinstance(source_admission_timezone, str) or not source_admission_timezone.strip():
+            raise ContractError(
+                "0026 Owner capture requires the explicit source admission timezone"
+            )
+        try:
+            source_admission_zone = ZoneInfo(source_admission_timezone)
+        except (ValueError, ZoneInfoNotFoundError) as exc:
+            raise ContractError(
+                "0026 Owner capture requires a valid IANA source admission timezone"
+            ) from exc
+    elif source_admission_timezone is not None:
+        raise ContractError(
+            "source admission timezone is only applicable to the 0026 Owner capture"
+        )
 
     staging_path = _verify_joint_staging(staging, staging_file_identity)
     _reject_existing_personal_targets(staging_path)
@@ -4576,6 +4722,7 @@ def _capture_closed_personal_source(
                         expected_revision=expected_revision,
                         sql_closure_sha256=sql_sha256,
                         source_cas_inventory_sha256=source_inventory,
+                        source_admission_timezone=source_admission_zone,
                     )
                 closure_observation = (
                     source_identity,

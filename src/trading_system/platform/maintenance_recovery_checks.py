@@ -709,6 +709,7 @@ class ScheduleCompletedDispositions:
     main_history_sha256: str
     matched_receipts: tuple[VerifiedScheduleMatchedReceipt, ...] = ()
     terminal_failures: tuple[VerifiedScheduleTerminalFailureDisposition, ...] = ()
+    main_history: MonitoringMainHistoryIntegrity | None = None
 
     @property
     def empty(self) -> bool:
@@ -2697,6 +2698,10 @@ def verify_schedule_completed_dispositions(
     Authority directory and a complete RecoverySet remain explicitly
     unverified. This function starts no transaction, replays no Scheduler step,
     infers no past absence from current state and fabricates no original.
+
+    The returned segment retains the exact verified Main history object used
+    by its internal ``verify_monitoring_main_history`` read so a caller can
+    reuse that same snapshot evidence instead of scanning Main again.
     """
     if type(cas) is not LocalCAS:
         raise TypeError("Exact LocalCAS required")
@@ -3067,6 +3072,7 @@ def _read_schedule_completed_dispositions(
         main_history_sha256=main_history.sha256,
         matched_receipts=tuple(receipts),
         terminal_failures=tuple(terminal_failures),
+        main_history=main_history,
     )
 
 
