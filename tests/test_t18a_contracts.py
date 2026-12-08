@@ -9,7 +9,7 @@ import re
 import subprocess
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Mapping
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path, PureWindowsPath
@@ -40,7 +40,16 @@ from trading_system.platform.maintenance_recovery_checks import (
     LearningOwnerOriginIntegrity,
     LearningOwnerOriginIntegrityError,
     LearningOwnerTransactionIdentity,
+    LearningPublicationIntegrity,
+    LearningPublicationIntegrityError,
+    MonitoringHistoryIntegrity,
+    MonitoringHistoryIntegrityError,
+    MonitoringMainHistoryIntegrity,
+    MonitoringMainHistoryIntegrityError,
+    PublishedLearningResult,
     VerifiedLearningOrigin,
+    VerifiedMonitoringMainRecord,
+    VerifiedMonitoringTrigger,
 )
 from trading_system.platform.recovery import (
     MaintenanceCASCollection,
@@ -4900,6 +4909,236 @@ def _joint_sql_closure(objects: tuple[CASObject, ...]) -> dict[str, Any]:
     return document
 
 
+def _owner_evidence_monitoring(
+    *, revision: str = "0025_learning_review", empty: bool = True
+) -> MonitoringHistoryIntegrity:
+    if empty:
+        return MonitoringHistoryIntegrity(revision, (), (), ())
+    rule_ref = f"producer:rule@1#{'b' * 64}"
+    return MonitoringHistoryIntegrity(
+        revision,
+        (rule_ref,),
+        ("observation-1",),
+        (
+            VerifiedMonitoringTrigger(
+                trigger_ref="trigger-1@1",
+                observation_id="observation-1",
+                rule_ref=rule_ref,
+                previous_market_ref=None,
+                current_market_ref="market-1@1",
+                state_ref="state-1@0",
+                content_sha256="c" * 64,
+            ),
+        ),
+    )
+
+
+def _unconsumed_main_record() -> VerifiedMonitoringMainRecord:
+    return VerifiedMonitoringMainRecord(
+        trigger_id="trigger-1",
+        decision_id=None,
+        state="UNCONSUMED",
+        parent_run_id=None,
+        parent_request_id=None,
+        parent_attempt_id=None,
+        parent_completion_id=None,
+        child_state=None,
+        child_run_id=None,
+        child_publication_id=None,
+    )
+
+
+def _frozen_main_record() -> VerifiedMonitoringMainRecord:
+    return VerifiedMonitoringMainRecord(
+        trigger_id="trigger-2",
+        decision_id="decision-1@1",
+        state="FROZEN",
+        parent_run_id="run-1",
+        parent_request_id="request-1",
+        parent_attempt_id=None,
+        parent_completion_id=None,
+        child_state="NOT_RECORDED",
+        child_run_id=None,
+        child_publication_id=None,
+    )
+
+
+def _owner_evidence_main(
+    *,
+    revision: str = "0025_learning_review",
+    records: tuple[VerifiedMonitoringMainRecord, ...] = (),
+) -> MonitoringMainHistoryIntegrity:
+    return MonitoringMainHistoryIntegrity(revision, records)
+
+
+def _owner_evidence_publications(
+    *,
+    revision: str = "0025_learning_review",
+    published: tuple[PublishedLearningResult, ...] = (),
+    unpublished: tuple[str, ...] = (),
+) -> LearningPublicationIntegrity:
+    return LearningPublicationIntegrity(revision, published, unpublished)
+
+
+def _owner_evidence_setup(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    exit_error: BaseException | None = None,
+    responses: Mapping[str, Any] | None = None,
+) -> SimpleNamespace:
+    """Patch one explicit Owner-mode capture for T20/T22 segment tests."""
+    from trading_system.platform import recovery as recovery_module
+
+    gate = _joint_gate(tmp_path)
+    staging, staging_identity = _joint_staging(tmp_path)
+    source = _joint_cas_object(Path(gate.resource.cas.root), b"owner-evidence-object")
+    sql_closure = _joint_sql_closure((source,))
+    events: list[str] = []
+    _patch_joint_hold(monkeypatch, events, exit_error=exit_error)
+    reader = _PersonalSourceConnection(
+        current_user=_JOINT_READER_ROLE,
+        database_oid=gate.resource.database.oid,
+        cluster_data_directory=gate.resource.cluster.data_directory,
+        events=events,
+    )
+    owner_connection = SimpleNamespace(
+        connection=SimpleNamespace(driver_connection=reader),
+        closed=False,
+    )
+    transaction_identity = LearningOwnerTransactionIdentity(
+        backend_pid=43,
+        virtual_transaction=reader.virtual_transaction,
+        current_role=_JOINT_READER_ROLE,
+        session_role=_JOINT_READER_ROLE,
+    )
+    values: dict[str, Any] = {
+        "monitoring_history": _owner_evidence_monitoring(),
+        "monitoring_main_history": _owner_evidence_main(),
+        "learning_publications": _owner_evidence_publications(),
+    }
+    if responses is not None:
+        values.update(responses)
+    calls: dict[str, list[tuple[Any, Any]]] = {
+        "monitoring_history": [],
+        "monitoring_main_history": [],
+        "learning_publications": [],
+    }
+
+    @contextmanager
+    def owner_reader() -> Iterator[SimpleNamespace]:
+        events.append("owner-reader-open")
+        try:
+            yield owner_connection
+        finally:
+            owner_connection.closed = True
+            reader.closed = True
+            events.append("owner-reader-close")
+
+    def capture_database(connection: Any, **kwargs: Any) -> _PersonalSourceCapture:
+        events.append("database")
+        assert connection is reader
+        return _joint_database()
+
+    def capture_closure(connection: Any, inventory: Any, **kwargs: Any) -> dict[str, Any]:
+        events.append("closure")
+        assert connection is reader
+        return sql_closure
+
+    def transaction_identity_query(
+        connection: Any, *, expected_driver: object
+    ) -> LearningOwnerTransactionIdentity:
+        assert connection is owner_connection
+        assert expected_driver is reader
+        return transaction_identity
+
+    def verify_origins(*args: Any, **kwargs: Any) -> LearningOwnerOriginIntegrity:
+        events.append("owner")
+        return LearningOwnerOriginIntegrity("0025_learning_review", ())
+
+    def verify_monitoring(connection: Any, cas: Any) -> Any:
+        events.append("monitoring_history")
+        assert connection is owner_connection
+        calls["monitoring_history"].append((connection, cas))
+        value = values["monitoring_history"]
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    def verify_main(connection: Any, cas: Any) -> Any:
+        events.append("monitoring_main_history")
+        assert connection is owner_connection
+        calls["monitoring_main_history"].append((connection, cas))
+        value = values["monitoring_main_history"]
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    def verify_publications(connection: Any, cas: Any) -> Any:
+        events.append("learning_publications")
+        assert connection is owner_connection
+        calls["learning_publications"].append((connection, cas))
+        value = values["learning_publications"]
+        if isinstance(value, BaseException):
+            raise value
+        return value
+
+    original_cas = recovery_module.collect_locked_maintenance_cas
+
+    def capture_cas(identity: CASIdentity, set_path: str | Path, *, byte_limit: int) -> Any:
+        events.append("cas")
+        return original_cas(identity, set_path, byte_limit=byte_limit)
+
+    original_write = write_json_new
+
+    def tracked_write(path: Path, value: Any) -> str:
+        events.append(f"write:{path.name}")
+        return original_write(path, value)
+
+    monkeypatch.setattr(recovery_module, "_owner_mode_driver", lambda connection: reader)
+    monkeypatch.setattr(recovery_module, "_capture_personal_source_database", capture_database)
+    monkeypatch.setattr(recovery_module, "reference_closure", capture_closure)
+    monkeypatch.setattr(
+        recovery_module, "learning_owner_transaction_identity", transaction_identity_query
+    )
+    monkeypatch.setattr(recovery_module, "verify_learning_owner_origins", verify_origins)
+    monkeypatch.setattr(recovery_module, "verify_monitoring_history", verify_monitoring)
+    monkeypatch.setattr(recovery_module, "verify_monitoring_main_history", verify_main)
+    monkeypatch.setattr(recovery_module, "verify_learning_publications", verify_publications)
+    monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
+    monkeypatch.setattr(recovery_module, "write_json_new", tracked_write)
+
+    def run() -> _ClosedPersonalSourceCapture:
+        return _capture_closed_personal_source(
+            cast(Any, object()),
+            cast(Any, object()),
+            "a" * 64,
+            gate,
+            None,
+            **_joint_inputs(
+                gate,
+                staging,
+                staging_identity,
+                closure_mode=CLOSURE_MODE_LEARNING_V2,
+                source_owner_reader=owner_reader,
+            ),
+        )
+
+    return SimpleNamespace(
+        gate=gate,
+        staging=staging,
+        staging_identity=staging_identity,
+        source=source,
+        sql_closure=sql_closure,
+        events=events,
+        reader=reader,
+        owner_connection=owner_connection,
+        calls=calls,
+        values=values,
+        run=run,
+    )
+
+
 def test_closed_personal_capture_orders_reader_close_before_cas_and_returns_after_hold(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -5081,6 +5320,7 @@ def test_closed_personal_v2_closure_uses_same_reader_and_binds_staged_cas(
     assert result.closure is not None
     assert result.closure.sql_sha256 == sql_closure["closure_sha256"]
     document = result.closure.document
+    assert "owner_evidence_segments" not in document
     binding = document["staged_cas_binding"]
     assert document["sql_closure_sha256"] == sql_closure["closure_sha256"]
     assert binding["source"] == {
@@ -5224,6 +5464,24 @@ def test_closed_personal_v2_owner_mode_uses_one_reader_and_binds_owner_segment(
         owner_calls.append((connection, cas, origins, expected_driver))
         return integrity
 
+    def verify_monitoring(connection: Any, cas: Any) -> MonitoringHistoryIntegrity:
+        events.append("monitoring")
+        assert connection is owner_connection
+        assert cas.root == Path(gate.resource.cas.root).resolve()
+        return MonitoringHistoryIntegrity("0025_learning_review", (), (), ())
+
+    def verify_main(connection: Any, cas: Any) -> MonitoringMainHistoryIntegrity:
+        events.append("monitoring-main")
+        assert connection is owner_connection
+        assert cas.root == Path(gate.resource.cas.root).resolve()
+        return MonitoringMainHistoryIntegrity("0025_learning_review", ())
+
+    def verify_publications(connection: Any, cas: Any) -> LearningPublicationIntegrity:
+        events.append("publications")
+        assert connection is owner_connection
+        assert cas.root == Path(gate.resource.cas.root).resolve()
+        return LearningPublicationIntegrity("0025_learning_review", (), ())
+
     original_cas = recovery_module.collect_locked_maintenance_cas
 
     def capture_cas(identity: CASIdentity, set_path: str | Path, *, byte_limit: int) -> Any:
@@ -5245,6 +5503,9 @@ def test_closed_personal_v2_owner_mode_uses_one_reader_and_binds_owner_segment(
         transaction_identity_query,
     )
     monkeypatch.setattr(recovery_module, "verify_learning_owner_origins", verify_origins)
+    monkeypatch.setattr(recovery_module, "verify_monitoring_history", verify_monitoring)
+    monkeypatch.setattr(recovery_module, "verify_monitoring_main_history", verify_main)
+    monkeypatch.setattr(recovery_module, "verify_learning_publications", verify_publications)
     monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", capture_cas)
     monkeypatch.setattr(recovery_module, "write_json_new", tracked_write)
 
@@ -5263,7 +5524,7 @@ def test_closed_personal_v2_owner_mode_uses_one_reader_and_binds_owner_segment(
         ),
     )
 
-    assert len(identity_calls) == 3
+    assert len(identity_calls) == 5
     assert len(owner_calls) == 1
     assert owner_calls[0][0] is owner_connection
     assert owner_calls[0][3] is reader
@@ -5315,6 +5576,9 @@ def test_closed_personal_v2_owner_mode_uses_one_reader_and_binds_owner_segment(
         "database",
         "closure",
         "owner",
+        "monitoring",
+        "monitoring-main",
+        "publications",
         "owner-reader-close",
         "cas",
         "write:closure.json",
@@ -5516,6 +5780,15 @@ def test_closed_personal_v2_owner_mode_rejects_staged_inventory_drift(
         events.append("owner")
         return integrity
 
+    def verify_monitoring(*args: Any, **kwargs: Any) -> MonitoringHistoryIntegrity:
+        return MonitoringHistoryIntegrity("0025_learning_review", (), (), ())
+
+    def verify_main(*args: Any, **kwargs: Any) -> MonitoringMainHistoryIntegrity:
+        return MonitoringMainHistoryIntegrity("0025_learning_review", ())
+
+    def verify_publications(*args: Any, **kwargs: Any) -> LearningPublicationIntegrity:
+        return LearningPublicationIntegrity("0025_learning_review", (), ())
+
     def drift_cas(identity: CASIdentity, set_path: str | Path, *, byte_limit: int) -> Any:
         events.append("cas")
         return MaintenanceCASCollection(
@@ -5538,6 +5811,9 @@ def test_closed_personal_v2_owner_mode_rejects_staged_inventory_drift(
         transaction_identity_query,
     )
     monkeypatch.setattr(recovery_module, "verify_learning_owner_origins", verify_origins)
+    monkeypatch.setattr(recovery_module, "verify_monitoring_history", verify_monitoring)
+    monkeypatch.setattr(recovery_module, "verify_monitoring_main_history", verify_main)
+    monkeypatch.setattr(recovery_module, "verify_learning_publications", verify_publications)
     monkeypatch.setattr(recovery_module, "collect_locked_maintenance_cas", drift_cas)
 
     with pytest.raises(IntegrityFailure, match="staged CAS inventory digest differs"):
@@ -5740,6 +6016,239 @@ def test_closed_personal_v2_owner_mode_stops_on_owner_failure(
     assert reader.closed is True
     assert not (staging / "cas").exists()
     assert not (staging / "closure.json").exists()
+
+
+def test_closed_personal_v2_owner_mode_runs_t20_t22_segments_on_one_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    published = PublishedLearningResult(
+        result_id="result-1",
+        kind="REVIEW",
+        frozen_at=_JOINT_CLOSED_AT,
+        generated_at=_JOINT_CLOSED_AT + timedelta(seconds=1),
+        request_id="request-1",
+        attempt_id="attempt-1",
+        run_id="run-1",
+        content_sha256="d" * 64,
+    )
+    harness = _owner_evidence_setup(
+        tmp_path,
+        monkeypatch,
+        responses={
+            "monitoring_history": _owner_evidence_monitoring(empty=False),
+            "monitoring_main_history": _owner_evidence_main(records=(_frozen_main_record(),)),
+            "learning_publications": _owner_evidence_publications(
+                published=(published,), unpublished=("input-1",)
+            ),
+        },
+    )
+
+    result = harness.run()
+
+    assert harness.events == [
+        "hold-open",
+        "owner-reader-open",
+        "cluster",
+        "database",
+        "closure",
+        "owner",
+        "monitoring_history",
+        "monitoring_main_history",
+        "learning_publications",
+        "owner-reader-close",
+        "cas",
+        "write:closure.json",
+        "write:schema.json",
+        "write:content.json",
+        "write:sequences.json",
+        "write:permissions.json",
+        "write:coordination.json",
+        "hold-close",
+    ]
+    all_calls = [call for calls in harness.calls.values() for call in calls]
+    assert len(all_calls) == 3
+    assert all(call[0] is harness.owner_connection for call in all_calls)
+    assert len({id(call[1]) for call in all_calls}) == 1
+    assert all(call[1].root == Path(harness.gate.resource.cas.root).resolve() for call in all_calls)
+    assert result.closure is not None
+    document = result.closure.document
+    segments = document["owner_evidence_segments"]
+    assert segments == result.owner_evidence_segments
+    assert tuple(segments) == (
+        "monitoring_history",
+        "monitoring_main_history",
+        "learning_publications",
+    )
+    monitoring = segments["monitoring_history"]
+    main = segments["monitoring_main_history"]
+    publications = segments["learning_publications"]
+    assert monitoring["segment_version"] == "t18p.owner-evidence-segment@1"
+    assert monitoring["verifier"] == "verify_monitoring_history"
+    assert monitoring["integrity_type"].endswith("MonitoringHistoryIntegrity")
+    assert monitoring["schema_revision"] == "0025_learning_review"
+    assert monitoring["empty"] is False
+    assert monitoring["counts"] == {"rules": 1, "observations": 1, "triggers": 1}
+    assert monitoring["recorded_count"] == 3
+    assert monitoring["segment_sha256"] == harness.values["monitoring_history"].sha256
+    assert main["segment_type"] == "monitoring_main_history"
+    assert main["empty"] is False
+    assert main["counts"] == {
+        "records": 1,
+        "unconsumed": 0,
+        "frozen": 1,
+        "published": 0,
+    }
+    assert main["recorded_count"] == 1
+    assert main["segment_sha256"] == harness.values["monitoring_main_history"].sha256
+    assert publications["segment_type"] == "learning_publications"
+    assert publications["empty"] is False
+    assert publications["counts"] == {"published": 1, "unpublished": 1}
+    assert publications["recorded_count"] == 2
+    assert publications["segment_sha256"] == harness.values["learning_publications"].sha256
+    for segment in (monitoring, main, publications):
+        assert segment["sql_closure_sha256"] == harness.sql_closure["closure_sha256"]
+        assert segment["source_cas_inventory_sha256"] == result.cas.inventory_sha256
+        assert segment["staged_cas_inventory_sha256"] == result.cas.inventory_sha256
+        assert segment["coverage"]["staged_cas"] == "BOUND_EXACT_COPY_INVENTORY"
+        assert segment["coverage"]["complete_recovery_set"] is False
+        assert segment["coverage"]["runtime_activation"] is False
+        assert segment["coverage"]["authority_directory"] == "NOT_COVERED"
+        assert segment["coverage"]["completion_marker"] is False
+        assert segment["evidence_segment_sha256"] == canonical_digest(
+            {key: value for key, value in segment.items() if key != "evidence_segment_sha256"}
+        )
+    assert document["staged_cas_binding"]["coverage"]["owner_evidence_segments"] == (
+        "EXACT_OWNER_READS_BOUND"
+    )
+    assert document["closure_sha256"] == canonical_digest(
+        {key: value for key, value in document.items() if key != "closure_sha256"}
+    )
+    assert harness.reader.closed is True
+    assert not (harness.staging / "manifest.json").exists()
+    assert not (harness.staging / "completion.json").exists()
+
+
+def test_closed_personal_v2_owner_segments_stage_explicit_empty_coverage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _owner_evidence_setup(
+        tmp_path,
+        monkeypatch,
+        responses={
+            "monitoring_main_history": _owner_evidence_main(records=(_unconsumed_main_record(),)),
+        },
+    )
+
+    result = harness.run()
+
+    assert result.closure is not None
+    segments = result.closure.document["owner_evidence_segments"]
+    monitoring = segments["monitoring_history"]
+    main = segments["monitoring_main_history"]
+    publications = segments["learning_publications"]
+    assert monitoring["empty"] is True
+    assert monitoring["counts"] == {"rules": 0, "observations": 0, "triggers": 0}
+    assert monitoring["recorded_count"] == 0
+    assert main["empty"] is True
+    assert main["counts"] == {
+        "records": 1,
+        "unconsumed": 1,
+        "frozen": 0,
+        "published": 0,
+    }
+    assert main["recorded_count"] == 0
+    assert publications["empty"] is True
+    assert publications["counts"] == {"published": 0, "unpublished": 0}
+    assert publications["recorded_count"] == 0
+    for segment in (monitoring, main, publications):
+        assert segment["coverage"]["complete_recovery_set"] is False
+        assert segment["coverage"]["runtime_activation"] is False
+        assert segment["coverage"]["staged_cas"] == "BOUND_EXACT_COPY_INVENTORY"
+
+
+def test_closed_personal_v2_owner_segments_reject_a_wrong_revision(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _owner_evidence_setup(
+        tmp_path,
+        monkeypatch,
+        responses={
+            "monitoring_history": _owner_evidence_monitoring(
+                revision="0026_scheduler", empty=False
+            ),
+        },
+    )
+
+    with pytest.raises(IntegrityFailure, match="monitoring_history revision differs"):
+        harness.run()
+
+    assert harness.events[-1] == "hold-close"
+    assert harness.reader.closed is True
+    assert not (harness.staging / "cas").exists()
+    assert not (harness.staging / "closure.json").exists()
+    assert not (harness.staging / "completion.json").exists()
+
+
+@pytest.mark.parametrize(
+    ("name", "error", "message"),
+    [
+        (
+            "monitoring_history",
+            MonitoringHistoryIntegrityError("rule has no exact origin"),
+            "Monitoring history segment failed",
+        ),
+        (
+            "monitoring_main_history",
+            MonitoringMainHistoryIntegrityError("main input has no exact cause"),
+            "Monitoring Main segment failed",
+        ),
+        (
+            "learning_publications",
+            LearningPublicationIntegrityError("publication has no exact history"),
+            "Learning publication segment failed",
+        ),
+    ],
+)
+def test_closed_personal_v2_owner_segments_stop_on_any_segment_failure(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    error: BaseException,
+    message: str,
+) -> None:
+    harness = _owner_evidence_setup(tmp_path, monkeypatch, responses={name: error})
+
+    with pytest.raises(IntegrityFailure, match=message):
+        harness.run()
+
+    assert harness.events[-1] == "hold-close"
+    assert harness.reader.closed is True
+    assert not (harness.staging / "cas").exists()
+    assert not (harness.staging / "closure.json").exists()
+    assert not (harness.staging / "manifest.json").exists()
+    assert not (harness.staging / "completion.json").exists()
+
+
+def test_closed_personal_v2_owner_segments_do_not_bypass_exit_recheck(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _owner_evidence_setup(
+        tmp_path,
+        monkeypatch,
+        exit_error=RuntimeError("final gate and drain recheck failed"),
+    )
+    returned: list[_ClosedPersonalSourceCapture] = []
+
+    with pytest.raises(RuntimeError, match="final gate and drain recheck failed"):
+        returned.append(harness.run())
+
+    assert returned == []
+    assert harness.owner_connection.closed is True
+    assert harness.reader.closed is True
+    assert (harness.staging / "cas").is_dir()
+    assert (harness.staging / "closure.json").is_file()
+    assert not (harness.staging / "manifest.json").exists()
+    assert not (harness.staging / "completion.json").exists()
 
 
 @pytest.mark.parametrize("change_at", ["archive", "closure"])

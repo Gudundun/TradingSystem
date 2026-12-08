@@ -51,12 +51,19 @@ from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.maintenance_observer import _read_history
 from trading_system.platform.maintenance_recovery_checks import (
     LearningHorizonIntegrityError,
+    LearningInputIntegrityError,
     LearningOriginReaders,
     LearningOwnerOriginIntegrity,
     LearningOwnerOriginIntegrityError,
     LearningOwnerTransactionIdentity,
+    LearningPublicationIntegrityError,
+    MonitoringHistoryIntegrityError,
+    MonitoringMainHistoryIntegrityError,
     learning_owner_transaction_identity,
     verify_learning_owner_origins,
+    verify_learning_publications,
+    verify_monitoring_history,
+    verify_monitoring_main_history,
 )
 from trading_system.platform.maintenance_release_transport import (
     GATE_OWNER,
@@ -3453,6 +3460,7 @@ class _ClosedPersonalSourceCapture:
     staging_file_identity: str
     closure: _PersonalClosureArtifact | None = None
     learning_owner_origins: dict[str, Any] | None = None
+    owner_evidence_segments: dict[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -3833,6 +3841,232 @@ def _learning_owner_origin_segment(
     }
 
 
+_OWNER_EVIDENCE_SEGMENT_ORDER = (
+    "monitoring_history",
+    "monitoring_main_history",
+    "learning_publications",
+)
+_OWNER_EVIDENCE_SEGMENT_VERSION = "t18p.owner-evidence-segment@1"
+
+
+def _owner_evidence_counts(name: str, integrity: Any) -> tuple[dict[str, int], int]:
+    """Return the type-specific counts and the rows that make the segment non-empty."""
+    if name == "monitoring_history":
+        counts = {
+            "rules": len(integrity.rules),
+            "observations": len(integrity.observations),
+            "triggers": len(integrity.triggers),
+        }
+        return counts, sum(counts.values())
+    if name == "monitoring_main_history":
+        states = [record.state for record in integrity.records]
+        counts = {
+            "records": len(states),
+            "unconsumed": states.count("UNCONSUMED"),
+            "frozen": states.count("FROZEN"),
+            "published": states.count("PUBLISHED"),
+        }
+        return counts, counts["frozen"] + counts["published"]
+    if name == "learning_publications":
+        counts = {
+            "published": len(integrity.published),
+            "unpublished": len(integrity.unpublished),
+        }
+        return counts, sum(counts.values())
+    raise ContractError(f"unknown Owner evidence segment: {name!r}")
+
+
+def _owner_evidence_segment(
+    name: str,
+    integrity: Any,
+    *,
+    verifier: str,
+    expected_revision: str,
+    sql_closure_sha256: str,
+    source_cas_inventory_sha256: str,
+) -> dict[str, Any]:
+    """Build one bounded T20/T22 evidence segment before CAS copy binding."""
+    if name not in _OWNER_EVIDENCE_SEGMENT_ORDER:
+        raise ContractError(f"unknown Owner evidence segment: {name!r}")
+    revision = getattr(integrity, "revision", None)
+    if revision != expected_revision:
+        raise IntegrityFailure(f"{name} revision differs from the source")
+    empty = getattr(integrity, "empty", None)
+    if type(empty) is not bool:
+        raise IntegrityFailure(f"{name} empty flag is not explicit")
+    counts, recorded_count = _owner_evidence_counts(name, integrity)
+    if empty is not (recorded_count == 0):
+        raise IntegrityFailure(f"{name} empty flag is inconsistent with its records")
+    segment_sha256 = getattr(integrity, "sha256", None)
+    if not isinstance(segment_sha256, str) or re.fullmatch(r"[0-9a-f]{64}", segment_sha256) is None:
+        raise IntegrityFailure(f"{name} segment digest is invalid")
+    coverage = getattr(integrity, "coverage", None)
+    if not isinstance(coverage, Mapping):
+        raise IntegrityFailure(f"{name} coverage is unavailable")
+    coverage_document = dict(coverage)
+    if (
+        coverage_document.get("complete_recovery_set") is not False
+        or coverage_document.get("runtime_activation") is not False
+        or coverage_document.get("authority_directory") != "NOT_COVERED"
+    ):
+        raise IntegrityFailure(f"{name} coverage exceeds its bounded scope")
+    coverage_document.update(
+        {
+            "sql_closure": "BOUND",
+            "staged_cas": "PENDING_COPY_BINDING",
+            "completion_marker": False,
+        }
+    )
+    return {
+        "segment_version": _OWNER_EVIDENCE_SEGMENT_VERSION,
+        "segment_type": name,
+        "verifier": verifier,
+        "integrity_type": f"{type(integrity).__module__}.{type(integrity).__qualname__}",
+        "schema_revision": revision,
+        "empty": empty,
+        "counts": counts,
+        "recorded_count": recorded_count,
+        "segment_sha256": segment_sha256,
+        "sql_closure_sha256": sql_closure_sha256,
+        "source_cas_inventory_sha256": source_cas_inventory_sha256,
+        "coverage": coverage_document,
+    }
+
+
+def _bind_owner_evidence_segment_to_staged_cas(
+    segment: Mapping[str, Any],
+    *,
+    expected_name: str,
+    expected_revision: str,
+    sql_closure_sha256: str,
+    source_cas_inventory_sha256: str,
+    staged_cas_inventory_sha256: str,
+) -> dict[str, Any]:
+    """Bind one T20/T22 evidence segment to the exact copied CAS inventory."""
+    document = dict(segment)
+    if document.get("segment_version") != _OWNER_EVIDENCE_SEGMENT_VERSION:
+        raise IntegrityFailure(f"{expected_name} segment version is unknown")
+    if document.get("segment_type") != expected_name:
+        raise IntegrityFailure(f"{expected_name} segment type is inconsistent")
+    for field in ("verifier", "integrity_type"):
+        value = document.get(field)
+        if not isinstance(value, str) or not value:
+            raise IntegrityFailure(f"{expected_name} segment {field} is unavailable")
+    if document.get("schema_revision") != expected_revision:
+        raise IntegrityFailure(f"{expected_name} segment revision differs from the source")
+    if document.get("sql_closure_sha256") != sql_closure_sha256:
+        raise IntegrityFailure(f"{expected_name} segment does not bind the SQL closure")
+    if document.get("source_cas_inventory_sha256") != source_cas_inventory_sha256:
+        raise IntegrityFailure(f"{expected_name} segment does not bind the source CAS")
+    counts = document.get("counts")
+    if not isinstance(counts, Mapping) or any(
+        isinstance(value, bool) or not isinstance(value, int) or value < 0
+        for value in counts.values()
+    ):
+        raise IntegrityFailure(f"{expected_name} segment counts are malformed")
+    recorded_count = document.get("recorded_count")
+    if (
+        isinstance(recorded_count, bool)
+        or not isinstance(recorded_count, int)
+        or recorded_count < 0
+    ):
+        raise IntegrityFailure(f"{expected_name} segment record count is malformed")
+    if document.get("empty") is not (recorded_count == 0):
+        raise IntegrityFailure(f"{expected_name} segment empty flag is inconsistent")
+    segment_sha256 = document.get("segment_sha256")
+    if not isinstance(segment_sha256, str) or re.fullmatch(r"[0-9a-f]{64}", segment_sha256) is None:
+        raise IntegrityFailure(f"{expected_name} segment digest is invalid")
+    coverage = document.get("coverage")
+    if (
+        not isinstance(coverage, Mapping)
+        or coverage.get("complete_recovery_set") is not False
+        or coverage.get("runtime_activation") is not False
+        or coverage.get("authority_directory") != "NOT_COVERED"
+        or coverage.get("completion_marker") is not False
+    ):
+        raise IntegrityFailure(f"{expected_name} segment coverage is not bounded")
+    document["staged_cas_inventory_sha256"] = staged_cas_inventory_sha256
+    document["coverage"] = {
+        **dict(coverage),
+        "staged_cas": "BOUND_EXACT_COPY_INVENTORY",
+    }
+    document["evidence_segment_sha256"] = canonical_digest(document)
+    return document
+
+
+def _run_owner_evidence_segments(
+    connection: Connection,
+    driver: psycopg.Connection[Any],
+    cas: LocalCAS,
+    *,
+    cas_identity: CASIdentity,
+    transaction_identity: tuple[int, str, str, str],
+    owner_transaction_identity: LearningOwnerTransactionIdentity,
+    expected_revision: str,
+    sql_closure_sha256: str,
+    source_cas_inventory_sha256: str,
+) -> dict[str, dict[str, Any]]:
+    """Run the T20/T22 Owner checks on the capture driver and one exact CAS.
+
+    The caller has already bound ``connection`` to the raw archive driver and
+    opened no second transaction.  The pre/post checks reuse the existing
+    Owner and raw transaction identity checks, and every verifier reads the
+    same ``LocalCAS`` that the post-copy binding must match byte for byte.
+    """
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction_identity:
+        raise IntegrityFailure("Learning Owner reader transaction changed before T20/T22 segments")
+    if _capture_transaction_identity(driver) != transaction_identity:
+        raise IntegrityFailure("personal source transaction changed before T20/T22 segments")
+    _verify_directory_identity(cas.root, cas_identity.file_identity, "maintenance CAS source")
+    try:
+        monitoring = verify_monitoring_history(connection, cas)
+    except MonitoringHistoryIntegrityError as exc:
+        raise IntegrityFailure(f"Monitoring history segment failed: {exc}") from exc
+    try:
+        main = verify_monitoring_main_history(connection, cas)
+    except MonitoringMainHistoryIntegrityError as exc:
+        raise IntegrityFailure(f"Monitoring Main segment failed: {exc}") from exc
+    try:
+        publications = verify_learning_publications(connection, cas)
+    except (
+        LearningPublicationIntegrityError,
+        LearningInputIntegrityError,
+        LearningHorizonIntegrityError,
+    ) as exc:
+        raise IntegrityFailure(f"Learning publication segment failed: {exc}") from exc
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction_identity:
+        raise IntegrityFailure("Learning Owner reader transaction changed during T20/T22 segments")
+    if _capture_transaction_identity(driver) != transaction_identity:
+        raise IntegrityFailure("personal source transaction changed during T20/T22 segments")
+    _verify_directory_identity(cas.root, cas_identity.file_identity, "maintenance CAS source")
+    return {
+        "monitoring_history": _owner_evidence_segment(
+            "monitoring_history",
+            monitoring,
+            verifier="verify_monitoring_history",
+            expected_revision=expected_revision,
+            sql_closure_sha256=sql_closure_sha256,
+            source_cas_inventory_sha256=source_cas_inventory_sha256,
+        ),
+        "monitoring_main_history": _owner_evidence_segment(
+            "monitoring_main_history",
+            main,
+            verifier="verify_monitoring_main_history",
+            expected_revision=expected_revision,
+            sql_closure_sha256=sql_closure_sha256,
+            source_cas_inventory_sha256=source_cas_inventory_sha256,
+        ),
+        "learning_publications": _owner_evidence_segment(
+            "learning_publications",
+            publications,
+            verifier="verify_learning_publications",
+            expected_revision=expected_revision,
+            sql_closure_sha256=sql_closure_sha256,
+            source_cas_inventory_sha256=source_cas_inventory_sha256,
+        ),
+    }
+
+
 def _bind_learning_owner_origins_to_staged_cas(
     segment: Mapping[str, Any],
     *,
@@ -3892,6 +4126,7 @@ def _bind_learning_closure_to_staged_cas(
     source_inventory_sha256: str,
     staged: MaintenanceCASCollection,
     learning_owner_origins: Mapping[str, Any] | None = None,
+    owner_evidence_segments: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], str]:
     """Bind one same-transaction SQL closure to the exact copied CAS inventory."""
     if closure.get("closure_mode") != CLOSURE_MODE_LEARNING_V2:
@@ -3936,6 +4171,20 @@ def _bind_learning_closure_to_staged_cas(
             source_cas_inventory_sha256=source_inventory_sha256,
             staged_cas_inventory_sha256=staged.inventory_sha256,
         )
+    if owner_evidence_segments is not None:
+        if set(owner_evidence_segments) != set(_OWNER_EVIDENCE_SEGMENT_ORDER):
+            raise IntegrityFailure("Owner evidence segment set is not the registered T20/T22 set")
+        document["owner_evidence_segments"] = {
+            name: _bind_owner_evidence_segment_to_staged_cas(
+                owner_evidence_segments[name],
+                expected_name=name,
+                expected_revision=expected_revision,
+                sql_closure_sha256=sql_sha256,
+                source_cas_inventory_sha256=source_inventory_sha256,
+                staged_cas_inventory_sha256=staged.inventory_sha256,
+            )
+            for name in _OWNER_EVIDENCE_SEGMENT_ORDER
+        }
     document["staged_cas_binding"] = {
         "binding_version": "t18p.staged-cas-closure@1",
         "closure_mode": CLOSURE_MODE_LEARNING_V2,
@@ -3964,6 +4213,10 @@ def _bind_learning_closure_to_staged_cas(
     }
     if learning_owner_origins is not None:
         document["staged_cas_binding"]["coverage"]["learning_horizon_owner_segment"] = (
+            "EXACT_OWNER_READS_BOUND"
+        )
+    if owner_evidence_segments is not None:
+        document["staged_cas_binding"]["coverage"]["owner_evidence_segments"] = (
             "EXACT_OWNER_READS_BOUND"
         )
     document["closure_sha256"] = canonical_digest(document)
@@ -4099,6 +4352,17 @@ def _capture_closed_personal_source(
     horizon registry remains empty evidence only.  With the default legacy
     mode no closure is read or written.
 
+    In that explicit Owner mode the T20 ``verify_monitoring_history`` and
+    ``verify_monitoring_main_history`` checks and the T22
+    ``verify_learning_publications`` check also run on the same SQLAlchemy
+    connection, driver, READ ONLY REPEATABLE READ transaction and exact
+    inventoried source ``LocalCAS`` as the archive and SQL closure. Each
+    segment stages its type, revision, explicit empty flag, actual digest and
+    bounded coverage, and the post-copy binding adds the exact copied CAS
+    inventory digest.  These segments cover only the registered T20/T22 Owner
+    history; they do not claim the complete Authority directory, a
+    RecoverySet, runtime activation or completion.
+
     The reader is closed before the exact CAS copy is taken while the original
     maintenance locks remain held.  The admitted staging root must retain one
     physical identity before database capture, between database and CAS
@@ -4181,6 +4445,7 @@ def _capture_closed_personal_source(
             None
         )
         owner_origin_segment: dict[str, Any] | None = None
+        owner_evidence_segments: dict[str, dict[str, Any]] | None = None
         owner_connection: Connection | None = None
         reader: psycopg.Connection[Any]
         with ExitStack() as stack:
@@ -4301,6 +4566,17 @@ def _capture_closed_personal_source(
                         sql_closure_sha256=sql_sha256,
                         source_cas_inventory_sha256=source_inventory,
                     )
+                    owner_evidence_segments = _run_owner_evidence_segments(
+                        owner_connection,
+                        reader,
+                        source_cas,
+                        cas_identity=resource.cas,
+                        transaction_identity=transaction_identity,
+                        owner_transaction_identity=owner_transaction_identity,
+                        expected_revision=expected_revision,
+                        sql_closure_sha256=sql_sha256,
+                        source_cas_inventory_sha256=source_inventory,
+                    )
                 closure_observation = (
                     source_identity,
                     source_objects,
@@ -4342,6 +4618,7 @@ def _capture_closed_personal_source(
                 source_inventory_sha256=source_inventory,
                 staged=cas,
                 learning_owner_origins=owner_origin_segment,
+                owner_evidence_segments=owner_evidence_segments,
             )
             closure = _write_personal_closure(
                 staging_path,
@@ -4387,6 +4664,14 @@ def _capture_closed_personal_source(
                 None
                 if closure is None
                 else cast(dict[str, Any] | None, closure.document.get("learning_owner_origins"))
+            ),
+            owner_evidence_segments=(
+                None
+                if closure is None
+                else cast(
+                    dict[str, Any] | None,
+                    closure.document.get("owner_evidence_segments"),
+                )
             ),
         )
     if capture is None:
