@@ -44,6 +44,9 @@ PERSONAL_COORDINATION_VERSION: Literal["t18p.coordination-evidence@1"] = (
     "t18p.coordination-evidence@1"
 )
 PERSONAL_COORDINATION_MEMBER = "coordination.json"
+PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION: Literal["t18p.owner-closure-expectation@1"] = (
+    "t18p.owner-closure-expectation@1"
+)
 _PERSONAL_SOURCE_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-source")
 PERSONAL_TARGET_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-target")
 PERSONAL_TARGET_PGDATA = PERSONAL_TARGET_ROOT / "cluster"
@@ -653,6 +656,63 @@ class PersonalCoordinationEvidence(FrozenModel):
             raise ValueError("coordination collection starts before the source closed")
         if self.ended_at < self.started_at:
             raise ValueError("coordination collection ends before it starts")
+        return self
+
+
+class PersonalOwnerEvidenceExpectation(FrozenModel):
+    """Typed digest of one already-verified Owner evidence segment.
+
+    The value is a comparison target for a later target-side recomputation. It
+    is not an observation of a restored target, a restore authorization, an
+    Authority result, or a P3 completion.
+    """
+
+    segment_type: Identifier
+    verifier: Identifier
+    integrity_type: Identifier
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    counts: dict[str, int]
+    recorded_count: int = Field(ge=0)
+    empty: bool
+    segment_sha256: Hash
+    evidence_segment_sha256: Hash
+    source_admission_timezone: str | None = None
+
+
+class PersonalOwnerClosureExpectation(FrozenModel):
+    """Bounded Owner digests from one read-only canonical `closure.json` read.
+
+    The readback binds the closure file bytes to the independently verified
+    manifest and exposes only typed digests for a later target recomputation to
+    compare. It does not restore anything, contact a target, write a completion
+    marker, or claim Authority/P3 status.
+    """
+
+    expectation_version: Literal["t18p.owner-closure-expectation@1"]
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    closure_file_sha256: Hash
+    closure_document_sha256: Hash
+    sql_closure_sha256: Hash
+    source_cas_inventory_sha256: Hash
+    staged_cas_inventory_sha256: Hash
+    object_count: int = Field(ge=0)
+    referenced_count: int = Field(ge=0)
+    unreferenced_count: int = Field(ge=0)
+    owner_evidence_segments: dict[str, PersonalOwnerEvidenceExpectation]
+    learning_owner_origins_sha256: Hash | None = None
+    expectation_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_expected_owner(self) -> Self:
+        if self.referenced_count + self.unreferenced_count != self.object_count:
+            raise ValueError("Owner closure reference counts do not partition objects")
+        if self.source_cas_inventory_sha256 != self.staged_cas_inventory_sha256:
+            raise ValueError("Owner closure source and staged CAS inventories differ")
+        for name, segment in self.owner_evidence_segments.items():
+            if segment.segment_type != name:
+                raise ValueError("Owner evidence segment key and type differ")
+            if segment.schema_revision != self.schema_revision:
+                raise ValueError("Owner evidence segment revision differs")
         return self
 
 
@@ -1643,6 +1703,7 @@ __all__ = [
     "PathError",
     "PERSONAL_COORDINATION_MEMBER",
     "PERSONAL_COORDINATION_VERSION",
+    "PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION",
     "PERSONAL_RECOVERY_PROFILE",
     "PERSONAL_RECOVERY_SET_VERSION",
     "PERSONAL_TARGET_CAS_ROOT",
@@ -1653,6 +1714,8 @@ __all__ = [
     "PERSONAL_TARGET_PORT",
     "PERSONAL_TARGET_ROOT",
     "PersonalCoordinationEvidence",
+    "PersonalOwnerClosureExpectation",
+    "PersonalOwnerEvidenceExpectation",
     "PersonalRecoveryManifest",
     "PersonalRecoverySource",
     "PersonalTargetCreationReceipt",

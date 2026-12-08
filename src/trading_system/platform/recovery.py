@@ -103,6 +103,7 @@ from trading_system.platform.recovery_contracts import (
     MAX_ROUND_BYTES,
     NESTED_CAS_KEYS,
     PERSONAL_COORDINATION_MEMBER,
+    PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
     PERSONAL_TARGET_CAS_ROOT,
     PERSONAL_TARGET_PGDATA,
     PERSONAL_TARGET_PORT,
@@ -126,6 +127,8 @@ from trading_system.platform.recovery_contracts import (
     IsolationFailure,
     PathError,
     PersonalCoordinationEvidence,
+    PersonalOwnerClosureExpectation,
+    PersonalOwnerEvidenceExpectation,
     PersonalRecoveryManifest,
     PersonalTargetCreationIntent,
     RecoveryError,
@@ -6063,6 +6066,472 @@ def read_personal_recovery_set(
         coordination_evidence=coordination,
         cas_objects=tuple(cas_objects),
         cas_total_bytes=cas_total,
+    )
+
+
+_OWNER_CLOSURE_REQUIRED_KEYS = frozenset(
+    {
+        "references",
+        "nested_references",
+        "object_count",
+        "referenced_count",
+        "unreferenced_count",
+        "unreferenced",
+        "cas_content",
+        "closure_mode",
+        "schema_revision",
+        "coverage",
+        "sql_closure_sha256",
+        "owner_evidence_segments",
+        "staged_cas_binding",
+        "closure_sha256",
+    }
+)
+_OWNER_CLOSURE_OPTIONAL_KEYS = frozenset({"learning_owner_origins"})
+_OWNER_CLOSURE_SEGMENT_KEYS = frozenset(
+    {
+        "segment_version",
+        "segment_type",
+        "verifier",
+        "integrity_type",
+        "schema_revision",
+        "counts",
+        "recorded_count",
+        "empty",
+        "segment_sha256",
+        "sql_closure_sha256",
+        "source_cas_inventory_sha256",
+        "staged_cas_inventory_sha256",
+        "coverage",
+        "evidence_segment_sha256",
+    }
+)
+_OWNER_CLOSURE_SCHEDULER_KEYS = frozenset({"bundle_version", "source_admission_timezone"})
+_OWNER_CLOSURE_ORIGIN_KEYS = frozenset(
+    {
+        "segment_version",
+        "schema_revision",
+        "origin_count",
+        "empty",
+        "origins_sha256",
+        "origins",
+        "sql_closure_sha256",
+        "source_cas_inventory_sha256",
+        "staged_cas_inventory_sha256",
+        "coverage",
+        "owner_segment_sha256",
+    }
+)
+_OWNER_CLOSURE_BINDING_KEYS = frozenset(
+    {
+        "binding_version",
+        "closure_mode",
+        "schema_revision",
+        "source",
+        "staged",
+        "coverage",
+    }
+)
+_OWNER_CLOSURE_BINDING_SIDE_KEYS = frozenset(
+    {"file_identity", "object_count", "total_bytes", "inventory_sha256"}
+)
+
+
+def _owner_closure_hash(value: Any, message: str) -> str:
+    if not isinstance(value, str) or re.fullmatch(r"[0-9a-f]{64}", value) is None:
+        raise IntegrityFailure(message)
+    return value
+
+
+def _owner_closure_document(raw: bytes) -> dict[str, Any]:
+    """Parse the already-read bytes and reject duplicate JSON keys."""
+
+    def unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+        result: dict[str, Any] = {}
+        for key, value in pairs:
+            if key in result:
+                raise ContractError("personal closure contains duplicate keys")
+            result[key] = value
+        return result
+
+    try:
+        value: Any = json.loads(raw, object_pairs_hook=unique)
+    except UnicodeDecodeError, json.JSONDecodeError:
+        raise ContractError("personal closure is not valid UTF-8 JSON") from None
+    if not isinstance(value, dict):
+        raise ContractError("personal closure must be a JSON object")
+    return cast(dict[str, Any], value)
+
+
+def _owner_closure_binding_side(value: Any, label: str) -> tuple[int, int, str, str]:
+    if not isinstance(value, Mapping) or set(value) != _OWNER_CLOSURE_BINDING_SIDE_KEYS:
+        raise IntegrityFailure(f"Owner closure {label} CAS binding is malformed")
+    identity = value["file_identity"]
+    object_count = value["object_count"]
+    total_bytes = value["total_bytes"]
+    if (
+        not isinstance(identity, str)
+        or not identity
+        or type(object_count) is not int
+        or object_count < 0
+        or type(total_bytes) is not int
+        or total_bytes < 0
+    ):
+        raise IntegrityFailure(f"Owner closure {label} CAS binding is malformed")
+    inventory_sha256 = _owner_closure_hash(
+        value["inventory_sha256"], f"Owner closure {label} CAS digest is invalid"
+    )
+    return object_count, total_bytes, inventory_sha256, identity
+
+
+def _owner_closure_origins(
+    document: Mapping[str, Any],
+    manifest: PersonalRecoveryManifest,
+    *,
+    sql_closure_sha256: str,
+    source_cas_inventory_sha256: str,
+    revision: str,
+) -> str | None:
+    """Check the optional learning-origins segment and return its derived digest.
+
+    The existing post-copy binding primitive is rerun without its own derived
+    field, and the complete result must equal the stored segment.
+    """
+    origins_document = document.get("learning_owner_origins")
+    if origins_document is None:
+        if "learning_owner_origins" in document:
+            raise IntegrityFailure("Learning Owner origin segment is not the bounded profile")
+        return None
+    if (
+        not isinstance(origins_document, Mapping)
+        or set(origins_document) != _OWNER_CLOSURE_ORIGIN_KEYS
+    ):
+        raise IntegrityFailure("Learning Owner origin segment is not the bounded profile")
+    rows = origins_document["origins"]
+    if not isinstance(rows, list) or any(not isinstance(row, Mapping) for row in rows):
+        raise IntegrityFailure("Learning Owner origin segment rows are malformed")
+    for row in rows:
+        if set(row) != {"horizon_key", "plan_ref", "state_ref", "market_ref"}:
+            raise IntegrityFailure("Learning Owner origin segment rows are malformed")
+        if any(not isinstance(value, str) or not value for value in row.values()):
+            raise IntegrityFailure("Learning Owner origin segment rows are malformed")
+    candidate = dict(origins_document)
+    candidate.pop("owner_segment_sha256")
+    rebound = _bind_learning_owner_origins_to_staged_cas(
+        candidate,
+        expected_revision=revision,
+        sql_closure_sha256=sql_closure_sha256,
+        source_cas_inventory_sha256=source_cas_inventory_sha256,
+        staged_cas_inventory_sha256=manifest.cas.inventory_sha256,
+    )
+    if rebound != dict(origins_document):
+        raise IntegrityFailure("Learning Owner origin segment does not bind the staged CAS")
+    return _owner_closure_hash(
+        rebound["owner_segment_sha256"],
+        "Learning Owner origin segment digest is invalid",
+    )
+
+
+def _owner_closure_segment_expectation(
+    name: str,
+    segment: Any,
+    *,
+    revision: str,
+    sql_closure_sha256: str,
+    source_cas_inventory_sha256: str,
+    staged_cas_inventory_sha256: str,
+    expected_source_timezone: str | None,
+) -> PersonalOwnerEvidenceExpectation:
+    """Check one bounded Owner segment and return its typed comparison digest.
+
+    The existing post-copy binding primitive is rerun from its pre-binding
+    coverage value without its own derived field, and the complete result must
+    equal the stored segment.
+    """
+    scheduler = name == _SCHEDULER_EVIDENCE_SEGMENT
+    expected_keys = _OWNER_CLOSURE_SEGMENT_KEYS | (
+        _OWNER_CLOSURE_SCHEDULER_KEYS if scheduler else frozenset()
+    )
+    if not isinstance(segment, Mapping) or set(segment) != expected_keys:
+        raise IntegrityFailure(f"{name} segment is not the bounded Owner profile")
+    candidate = dict(segment)
+    candidate.pop("evidence_segment_sha256")
+    coverage = candidate["coverage"]
+    if not isinstance(coverage, Mapping):
+        raise IntegrityFailure(f"{name} segment coverage is not bounded")
+    candidate["coverage"] = {
+        **dict(coverage),
+        "staged_cas": "PENDING_COPY_BINDING",
+    }
+    rebound = _bind_owner_evidence_segment_to_staged_cas(
+        candidate,
+        expected_name=name,
+        expected_revision=revision,
+        sql_closure_sha256=sql_closure_sha256,
+        source_cas_inventory_sha256=source_cas_inventory_sha256,
+        staged_cas_inventory_sha256=staged_cas_inventory_sha256,
+    )
+    if rebound != dict(segment):
+        raise IntegrityFailure(f"{name} segment does not bind the staged CAS or derived digest")
+    source_timezone: str | None = None
+    if scheduler:
+        timezone_key = segment["source_admission_timezone"]
+        if timezone_key != expected_source_timezone:
+            raise IntegrityFailure(
+                f"{name} source admission timezone differs from the independent expectation"
+            )
+        source_timezone = timezone_key
+    counts = segment["counts"]
+    recorded_count = segment["recorded_count"]
+    _owner_closure_hash(segment["segment_sha256"], f"{name} segment digest is invalid")
+    evidence_segment_sha256 = _owner_closure_hash(
+        segment["evidence_segment_sha256"], f"{name} segment derived digest is invalid"
+    )
+    return PersonalOwnerEvidenceExpectation(
+        segment_type=name,
+        verifier=segment["verifier"],
+        integrity_type=segment["integrity_type"],
+        schema_revision=cast(Literal["0025_learning_review", "0026_scheduler"], revision),
+        counts=dict(counts),
+        recorded_count=recorded_count,
+        empty=segment["empty"],
+        segment_sha256=segment["segment_sha256"],
+        evidence_segment_sha256=evidence_segment_sha256,
+        source_admission_timezone=source_timezone,
+    )
+
+
+def _owner_closure_expected_timezone(value: str | ZoneInfo | None, revision: str) -> str | None:
+    if value is None:
+        if revision == _SCHEDULER_REVISION:
+            raise ContractError(
+                "0026 Owner closure requires the expected source admission timezone"
+            )
+        return None
+    key = value.key if isinstance(value, ZoneInfo) else value
+    if not isinstance(key, str) or not key:
+        raise ContractError("expected Owner source timezone is not a valid IANA zone")
+    try:
+        ZoneInfo(key)
+    except ValueError, ZoneInfoNotFoundError:
+        raise ContractError("expected Owner source timezone is not a valid IANA zone") from None
+    if revision != _SCHEDULER_REVISION:
+        raise ContractError("expected Owner source timezone applies only to 0026")
+    return key
+
+
+def read_personal_owner_closure(
+    readback: PersonalRecoveryReadback,
+    *,
+    expected_source_timezone: str | ZoneInfo | None = None,
+) -> PersonalOwnerClosureExpectation:
+    """Read the bounded Owner digests from one already-verified RecoverySet.
+
+    The function performs exactly one bounded read of the fixed ``closure.json``
+    member and compares those same bytes with ``manifest.closure_sha256``.
+    It then checks the closure self-digest, the fixed 0025 three-segment or 0026
+    four-segment set, the exact staged CAS inventory and SQL closure binding,
+    each segment verifier/type/count/derived digest and its bounded coverage,
+    and the 0026 source admission timezone against the caller's independent
+    expectation.
+
+    The returned value is only a typed comparison target for a later target
+    recomputation. The manifest's ``coordination.json`` still binds only the
+    CLOSED boundary and collection interval; this read does not prove the lock
+    was held, that a completion marker or approval exists, that restore or
+    Owner verification passed, or any Authority/P3 status.
+    """
+    manifest = readback.manifest
+    revision = manifest.source.revision
+    timezone_key = _owner_closure_expected_timezone(expected_source_timezone, revision)
+    closure_path = readback.artifact_paths.get("closure.json")
+    if closure_path is None or closure_path.parent != readback.set_path:
+        raise IntegrityFailure("personal closure member is not bound to the set")
+    try:
+        with closure_path.open("rb") as stream:
+            raw = stream.read(MAX_DOCUMENT_BYTES + 1)
+    except OSError:
+        raise IntegrityFailure("personal closure cannot be read") from None
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        raise ContractError("personal closure is too large")
+    if hashlib.sha256(raw).hexdigest() != manifest.closure_sha256:
+        raise IntegrityFailure("personal closure digest does not match the manifest")
+    document = _owner_closure_document(raw)
+    canonical = canonical_bytes(document)
+    if raw not in (canonical, canonical + b"\n"):
+        raise IntegrityFailure("personal closure is not canonical")
+    if (
+        not _OWNER_CLOSURE_REQUIRED_KEYS.issubset(document)
+        or set(document) - _OWNER_CLOSURE_REQUIRED_KEYS - _OWNER_CLOSURE_OPTIONAL_KEYS
+    ):
+        raise IntegrityFailure("personal closure member set is not the bounded Owner profile")
+    closure_document_sha256 = _owner_closure_hash(
+        document["closure_sha256"], "personal closure digest is invalid"
+    )
+    without_closure_digest = {
+        key: value for key, value in document.items() if key != "closure_sha256"
+    }
+    if canonical_digest(without_closure_digest) != closure_document_sha256:
+        raise IntegrityFailure("personal closure self-digest is inconsistent")
+    if document["closure_mode"] != CLOSURE_MODE_LEARNING_V2:
+        raise IntegrityFailure("personal closure is not in the Learning v2 mode")
+    if document["schema_revision"] != revision or revision not in LEARNING_CLOSURE_REVISIONS:
+        raise IntegrityFailure("personal closure schema revision does not match the source")
+    sql_closure_sha256 = _owner_closure_hash(
+        document["sql_closure_sha256"], "personal closure SQL digest is invalid"
+    )
+    coverage = document["coverage"]
+    if (
+        not isinstance(coverage, Mapping)
+        or coverage.get("scope") != "SQL_CAS_REFERENCES_ONLY"
+        or coverage.get("cas_origin_typed_chain") != "NOT_COVERED"
+        or coverage.get("owner_origin_segment") != "REQUIRED_SEPARATELY"
+        or coverage.get("complete_recovery_set") is not False
+    ):
+        raise IntegrityFailure("personal closure SQL coverage is not bounded")
+
+    object_count = document["object_count"]
+    referenced_count = document["referenced_count"]
+    unreferenced_count = document["unreferenced_count"]
+    if (
+        type(object_count) is not int
+        or type(referenced_count) is not int
+        or type(unreferenced_count) is not int
+        or object_count < 0
+        or referenced_count < 0
+        or unreferenced_count < 0
+        or object_count != manifest.cas.object_count
+        or referenced_count + unreferenced_count != object_count
+    ):
+        raise IntegrityFailure("personal closure reference counts do not match the manifest CAS")
+    inventory_keys = {item.key for item in manifest.cas.objects}
+    references = document["references"]
+    nested_references = document["nested_references"]
+    if not isinstance(references, list) or not isinstance(nested_references, list):
+        raise IntegrityFailure("personal closure reference rows are malformed")
+    referenced_keys: set[str] = set()
+    for reference in (*references, *nested_references):
+        if not isinstance(reference, Mapping) or set(reference) != {
+            "schema",
+            "table",
+            "column",
+            "member",
+            "key",
+        }:
+            raise IntegrityFailure("personal closure reference rows are malformed")
+        if any(
+            not isinstance(reference[field], str)
+            for field in ("schema", "table", "column", "member")
+        ):
+            raise IntegrityFailure("personal closure reference rows are malformed")
+        key = reference["key"]
+        if not isinstance(key, str) or key not in inventory_keys:
+            raise IntegrityFailure("personal closure reference is not in the copied CAS inventory")
+        referenced_keys.add(key)
+    if len(referenced_keys) != referenced_count:
+        raise IntegrityFailure("personal closure reference count is inconsistent")
+    unreferenced = document["unreferenced"]
+    if (
+        not isinstance(unreferenced, list)
+        or any(not isinstance(key, str) or key not in inventory_keys for key in unreferenced)
+        or len(set(unreferenced)) != len(unreferenced)
+        or set(unreferenced) != inventory_keys - referenced_keys
+        or len(unreferenced) != unreferenced_count
+    ):
+        raise IntegrityFailure(
+            "personal closure unreferenced set does not match the copied CAS inventory"
+        )
+
+    binding = document["staged_cas_binding"]
+    if not isinstance(binding, Mapping) or set(binding) != _OWNER_CLOSURE_BINDING_KEYS:
+        raise IntegrityFailure("Owner closure staged CAS binding is malformed")
+    if binding["binding_version"] != "t18p.staged-cas-closure@1":
+        raise IntegrityFailure("Owner closure staged CAS binding version is unknown")
+    if binding["closure_mode"] != CLOSURE_MODE_LEARNING_V2:
+        raise IntegrityFailure("Owner closure staged CAS binding mode is inconsistent")
+    if binding["schema_revision"] != revision:
+        raise IntegrityFailure("Owner closure staged CAS binding revision differs")
+    source_count, source_total, source_inventory, source_identity = _owner_closure_binding_side(
+        binding["source"], "source"
+    )
+    staged_count, staged_total, staged_inventory, _ = _owner_closure_binding_side(
+        binding["staged"], "staged"
+    )
+    if (
+        staged_count != manifest.cas.object_count
+        or staged_total != manifest.cas.total_bytes
+        or staged_inventory != manifest.cas.inventory_sha256
+    ):
+        raise IntegrityFailure("Owner closure staged CAS inventory does not match the manifest")
+    if (source_count, source_total, source_inventory) != (
+        staged_count,
+        staged_total,
+        staged_inventory,
+    ):
+        raise IntegrityFailure("Owner closure source and staged CAS inventories differ")
+    if source_identity != manifest.source.resource.cas.file_identity:
+        raise IntegrityFailure("Owner closure source CAS identity does not match the manifest")
+    binding_coverage = binding["coverage"]
+    if (
+        not isinstance(binding_coverage, Mapping)
+        or binding_coverage.get("scope") != "SQL_CAS_REFERENCES_ONLY"
+        or binding_coverage.get("owner_originals") != "REQUIRED_SEPARATELY"
+        or binding_coverage.get("owner_originals_overwritten") is not False
+        or binding_coverage.get("authority_directory") != "REQUIRED_SEPARATELY"
+        or binding_coverage.get("complete_recovery_set") is not False
+        or binding_coverage.get("completion_marker") is not False
+        or binding_coverage.get("prior_real_collections") != "NOT_MODIFIED"
+        or binding_coverage.get("owner_evidence_segments") != "EXACT_OWNER_READS_BOUND"
+    ):
+        raise IntegrityFailure("Owner closure staged CAS binding coverage is not bounded")
+    origins_sha256 = _owner_closure_origins(
+        document,
+        manifest,
+        sql_closure_sha256=sql_closure_sha256,
+        source_cas_inventory_sha256=source_inventory,
+        revision=revision,
+    )
+    if origins_sha256 is None:
+        if "learning_horizon_owner_segment" in binding_coverage:
+            raise IntegrityFailure("Owner closure claims a missing origin segment")
+    elif binding_coverage.get("learning_horizon_owner_segment") != "EXACT_OWNER_READS_BOUND":
+        raise IntegrityFailure("Owner closure origin coverage is not bounded")
+
+    segment_names = _owner_evidence_segment_names(revision)
+    segments = document["owner_evidence_segments"]
+    if not isinstance(segments, Mapping) or set(segments) != set(segment_names):
+        raise IntegrityFailure(
+            "personal Owner evidence segment set does not match the schema revision"
+        )
+    expectations = {
+        name: _owner_closure_segment_expectation(
+            name,
+            segments[name],
+            revision=revision,
+            sql_closure_sha256=sql_closure_sha256,
+            source_cas_inventory_sha256=source_inventory,
+            staged_cas_inventory_sha256=staged_inventory,
+            expected_source_timezone=timezone_key,
+        )
+        for name in segment_names
+    }
+    expectation = PersonalOwnerClosureExpectation(
+        expectation_version=PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
+        schema_revision=revision,
+        closure_file_sha256=manifest.closure_sha256,
+        closure_document_sha256=closure_document_sha256,
+        sql_closure_sha256=sql_closure_sha256,
+        source_cas_inventory_sha256=source_inventory,
+        staged_cas_inventory_sha256=staged_inventory,
+        object_count=object_count,
+        referenced_count=referenced_count,
+        unreferenced_count=unreferenced_count,
+        owner_evidence_segments=expectations,
+        learning_owner_origins_sha256=origins_sha256,
+        expectation_sha256="0" * 64,
+    )
+    return expectation.model_copy(
+        update={"expectation_sha256": document_digest(expectation, exclude="expectation_sha256")}
     )
 
 
