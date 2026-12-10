@@ -119,6 +119,7 @@ from trading_system.platform.recovery_contracts import (
     PERSONAL_TARGET_PGDATA,
     PERSONAL_TARGET_PORT,
     PERSONAL_TARGET_ROOT,
+    PERSONAL_TARGET_VERIFICATION_VERSION,
     RECOVERY_SET_VERSION,
     REF_SUFFIX,
     REF_TABLE_REGISTRY,
@@ -156,6 +157,8 @@ from trading_system.platform.recovery_contracts import (
     PersonalStructureSequenceComparison,
     PersonalStructureSequenceCoverage,
     PersonalTargetCreationIntent,
+    PersonalTargetVerificationCoverage,
+    PersonalTargetVerificationReceipt,
     RecoveryError,
     SessionFailure,
     SourceIdentity,
@@ -9371,6 +9374,250 @@ def _verify_closed_personal_permissions_target(
                 expected_target_database_oid=expected.resource.database.oid,
             )
     return comparison
+
+
+def _verify_personal_recovery_on_target(
+    connection: Connection,
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    target_resource: ResourceIdentity,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+    expected_source_timezone: str | ZoneInfo | None = None,
+) -> PersonalTargetVerificationReceipt:
+    """Verify five exact components on one active target snapshot.
+
+    A completed source set is required before any target database call. The
+    caller supplies one open SQLAlchemy ``Connection`` whose exact psycopg
+    driver is already in a REPEATABLE READ, READ ONLY transaction; no
+    caller-constructed sub-receipt or source document is accepted.
+
+    The five private comparisons run in a fixed order on that one connection.
+    After each step and again at the end, the same backend, virtual
+    transaction, roles, database oid, cluster system identifier, PGDATA and
+    source set directory identity are rechecked. The completion marker is
+    reloaded and compared at the end so a source set replaced or revoked
+    during verification cannot produce a receipt.
+
+    This function opens, begins and commits no transaction, writes no file or
+    database row, and makes no cluster-role, next-allocation, generation
+    state-machine, Authority or P3 claim.
+    """
+    if not isinstance(source_resource, ResourceIdentity):
+        raise ContractError("a pinned source resource identity is required")
+    if not isinstance(target_resource, ResourceIdentity):
+        raise ContractError("an admitted target resource identity is required")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    if not isinstance(expected_target_role, str) or not expected_target_role.strip():
+        raise ContractError("a caller-designated target reader role is required")
+    if expected_target_role == target_resource.database.app_role:
+        raise ContractError("the target reader identity cannot be the application role")
+    if (
+        isinstance(expected_target_database_oid, bool)
+        or not isinstance(expected_target_database_oid, int)
+        or expected_target_database_oid <= 0
+        or expected_target_database_oid != target_resource.database.oid
+    ):
+        raise ContractError("the target database oid must match the admitted resource")
+    validate_personal_target_separation(source_resource, target_resource)
+
+    readback, completion = read_completed_personal_recovery_set(
+        set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        expected_resource=source_resource,
+        expected_revision=expected_revision,
+    )
+    initial_set_identity = _directory_file_identity(readback.set_path)
+
+    driver = _owner_mode_driver(connection)
+    read_only, isolation = _personal_target_transaction(driver)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only target transaction is required")
+    initial_transaction = _owner_capture_transaction_identity(connection, driver)
+    initial_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+
+    def recheck(label: str) -> None:
+        _verify_directory_identity(
+            readback.set_path, initial_set_identity, "personal source RecoverySet"
+        )
+        if _owner_capture_transaction_identity(connection, driver) != initial_transaction:
+            raise IntegrityFailure(f"personal target transaction changed after {label}")
+        if (
+            _personal_target_identity(
+                driver,
+                expected=target_resource,
+                expected_role=expected_target_role,
+                expected_database_oid=expected_target_database_oid,
+            )
+            != initial_identity
+        ):
+            raise IntegrityFailure(f"personal target identity changed after {label}")
+
+    structure_sequence = _compare_personal_structure_sequences_on_target(
+        connection,
+        set_path=readback.set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        source_resource=source_resource,
+        expected_revision=expected_revision,
+        target_resource=target_resource,
+        expected_target_role=expected_target_role,
+        expected_target_database_oid=expected_target_database_oid,
+    )
+    recheck("structure/sequence comparison")
+
+    permissions = _compare_personal_permissions_on_target(
+        connection,
+        set_path=readback.set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        source_resource=source_resource,
+        expected_revision=expected_revision,
+        target_resource=target_resource,
+        expected_target_role=expected_target_role,
+        expected_target_database_oid=expected_target_database_oid,
+    )
+    recheck("permissions comparison")
+
+    stable_content = _compare_personal_stable_content_on_target(
+        connection,
+        set_path=readback.set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        source_resource=source_resource,
+        expected_revision=expected_revision,
+        target_resource=target_resource,
+        expected_target_role=expected_target_role,
+        expected_target_database_oid=expected_target_database_oid,
+    )
+    recheck("stable content comparison")
+
+    maintenance_history = _read_personal_maintenance_history_on_target(
+        connection,
+        set_path=readback.set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        source_resource=source_resource,
+        expected_revision=expected_revision,
+        target_resource=target_resource,
+        expected_target_role=expected_target_role,
+        expected_target_database_oid=expected_target_database_oid,
+    )
+    recheck("maintenance history readback")
+
+    owner_closure = _compare_personal_owner_closure_on_target(
+        connection,
+        set_path=readback.set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        source_resource=source_resource,
+        expected_revision=expected_revision,
+        target_resource=target_resource,
+        expected_target_role=expected_target_role,
+        expected_target_database_oid=expected_target_database_oid,
+        expected_source_timezone=expected_source_timezone,
+    )
+    recheck("Owner closure comparison")
+
+    final_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if final_identity != initial_identity:
+        raise IntegrityFailure("personal target identity changed during verification")
+    if _owner_capture_transaction_identity(connection, driver) != initial_transaction:
+        raise IntegrityFailure("personal target transaction changed during final recheck")
+    _verify_directory_identity(
+        readback.set_path, initial_set_identity, "personal source RecoverySet"
+    )
+    final_completion = load_personal_completion(
+        _personal_member_file(readback.set_path, "completion.json"),
+        manifest=readback.manifest,
+        expected_manifest_file_sha256=readback.manifest_file_sha256,
+    )
+    if final_completion != completion:
+        raise IntegrityFailure("personal source completion marker changed during verification")
+    _verify_directory_identity(
+        readback.set_path, initial_set_identity, "personal source RecoverySet"
+    )
+
+    revision = cast(Literal["0025_learning_review", "0026_scheduler"], expected_revision)
+    receipt = PersonalTargetVerificationReceipt(
+        verification_version=PERSONAL_TARGET_VERIFICATION_VERSION,
+        schema_revision=revision,
+        set_id=readback.manifest.set_id,
+        run_id=readback.manifest.run_id,
+        source_manifest_sha256=readback.manifest.manifest_sha256,
+        source_manifest_file_sha256=readback.manifest_file_sha256,
+        source_completion_sha256=completion.completion_sha256,
+        source_resource_incarnation=source_resource.incarnation,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=final_identity["database_oid"],
+        target_cluster_system_identifier=final_identity["system_identifier"],
+        structure_sequence=structure_sequence,
+        permissions=permissions,
+        stable_content=stable_content,
+        maintenance_history=maintenance_history,
+        owner_closure=owner_closure,
+        coverage=PersonalTargetVerificationCoverage(
+            scope="CLOSED_TARGET_FIVE_COMPONENT_READBACK",
+            source_set_completed=True,
+            structure_and_sequences="EXACT_V2_PARAMETERS_OWNERSHIP_AND_STATE",
+            permissions="EXACT_OBJECT_ACLS_RAW",
+            stable_content="EXACT_NON_GATE_TABLES",
+            retained_maintenance_history="EXACT_PREFIX_AND_HASH_CHAIN",
+            owner_closure="EXACT_BOUNDED_OWNER_SEGMENTS",
+            cluster_roles_and_memberships="NOT_COVERED_SEPARATE_ROLE_CHECK",
+            next_allocation="NOT_VERIFIED_NO_NEXTVAL",
+            new_generation_state_machine="NOT_VERIFIED",
+            full_authority_directory="NOT_COVERED",
+            p3="NOT_RUN",
+        ),
+        verification_sha256="0" * 64,
+    )
+    return receipt.model_copy(
+        update={"verification_sha256": document_digest(receipt, exclude="verification_sha256")}
+    )
+
+
+def _verify_closed_personal_recovery_target(
+    operator_engine: Engine,
+    files: MaintenanceFiles,
+    lock_digest: str,
+    expected: GateSnapshot,
+    target_reader: Callable[[], AbstractContextManager[Connection]],
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    expected_target_role: str,
+    expected_source_timezone: str | ZoneInfo | None = None,
+) -> PersonalTargetVerificationReceipt:
+    """Verify all five components inside one restored target's CLOSED boundary."""
+    if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
+        raise ContractError("unified target verification requires an admitted CLOSED snapshot")
+    validate_personal_target_separation(source_resource, expected.resource)
+    with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
+        with target_reader() as connection:
+            receipt = _verify_personal_recovery_on_target(
+                connection,
+                set_path=set_path,
+                expected_manifest_sha256=expected_manifest_sha256,
+                source_resource=source_resource,
+                expected_revision=expected_revision,
+                target_resource=expected.resource,
+                expected_target_role=expected_target_role,
+                expected_target_database_oid=expected.resource.database.oid,
+                expected_source_timezone=expected_source_timezone,
+            )
+    return receipt
 
 
 def _verify_set_members(set_path: Path, manifest: Any) -> None:

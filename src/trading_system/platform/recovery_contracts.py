@@ -64,6 +64,9 @@ PERSONAL_PERMISSIONS_COMPARISON_VERSION: Literal["t18p.permissions-comparison@1"
 PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION: Literal["t18p.maintenance-history-readback@1"] = (
     "t18p.maintenance-history-readback@1"
 )
+PERSONAL_TARGET_VERIFICATION_VERSION: Literal["t18p.target-verification@1"] = (
+    "t18p.target-verification@1"
+)
 _PERSONAL_SOURCE_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-source")
 PERSONAL_TARGET_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-target")
 PERSONAL_TARGET_PGDATA = PERSONAL_TARGET_ROOT / "cluster"
@@ -1108,6 +1111,117 @@ class PersonalMaintenanceHistoryReadback(FrozenModel):
                 raise ValueError("appended maintenance event sequence range is inverted")
             if self.appended_tail_event_hash is None:
                 raise ValueError("appended history is missing its tail hash")
+        return self
+
+
+class PersonalTargetVerificationCoverage(FrozenModel):
+    """Explicit limits of the unified CLOSED target readback.
+
+    Each component above is exact within its own stated scope. This coverage
+    adds no cluster-role, next-allocation, generation state-machine,
+    full-authority-directory or P3 claim.
+    """
+
+    scope: Literal["CLOSED_TARGET_FIVE_COMPONENT_READBACK"]
+    source_set_completed: Literal[True]
+    structure_and_sequences: Literal["EXACT_V2_PARAMETERS_OWNERSHIP_AND_STATE"]
+    permissions: Literal["EXACT_OBJECT_ACLS_RAW"]
+    stable_content: Literal["EXACT_NON_GATE_TABLES"]
+    retained_maintenance_history: Literal["EXACT_PREFIX_AND_HASH_CHAIN"]
+    owner_closure: Literal["EXACT_BOUNDED_OWNER_SEGMENTS"]
+    cluster_roles_and_memberships: Literal["NOT_COVERED_SEPARATE_ROLE_CHECK"]
+    next_allocation: Literal["NOT_VERIFIED_NO_NEXTVAL"]
+    new_generation_state_machine: Literal["NOT_VERIFIED"]
+    full_authority_directory: Literal["NOT_COVERED"]
+    p3: Literal["NOT_RUN"]
+
+
+class PersonalTargetVerificationReceipt(FrozenModel):
+    """One self-digested receipt from the five-component CLOSED target readback.
+
+    The receipt is assembled only by the unified verifier from one open
+    REPEATABLE READ, READ ONLY target transaction. It is not restore
+    authorization, an Authority decision, a business acceptance or a P3 result.
+
+    The component contracts do not all carry the same shared identity fields:
+    ``PersonalOwnerClosureComparison`` has no source incarnation and
+    ``PersonalMaintenanceHistoryReadback`` has no schema revision, database oid
+    or cluster system identifier. Every shared field that a component does
+    declare must equal the top-level value; the remaining identity is bound by
+    that component's own target recomputation.
+    """
+
+    verification_version: Literal["t18p.target-verification@1"]
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    set_id: Nonce
+    run_id: Nonce
+    source_manifest_sha256: Hash
+    source_manifest_file_sha256: Hash
+    source_completion_sha256: Hash
+    source_resource_incarnation: Nonce
+    target_resource_incarnation: Nonce
+    target_database_oid: int = Field(gt=0)
+    target_cluster_system_identifier: str
+    structure_sequence: PersonalStructureSequenceComparison
+    permissions: PersonalPermissionsComparison
+    stable_content: PersonalStableContentComparison
+    maintenance_history: PersonalMaintenanceHistoryReadback
+    owner_closure: PersonalOwnerClosureComparison
+    coverage: PersonalTargetVerificationCoverage
+    verification_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_verification(self) -> Self:
+        if re.fullmatch(r"[0-9]+", self.target_cluster_system_identifier) is None:
+            raise ValueError("target cluster system identifier is invalid")
+        if self.source_resource_incarnation == self.target_resource_incarnation:
+            raise ValueError("source and target resource incarnations must differ")
+
+        def shared(sub: Any, label: str, names: tuple[str, ...]) -> None:
+            for name in names:
+                if getattr(sub, name) != getattr(self, name):
+                    raise ValueError(f"{label} {name} differs from the unified receipt")
+
+        all_identity = (
+            "schema_revision",
+            "source_manifest_sha256",
+            "source_resource_incarnation",
+            "target_resource_incarnation",
+            "target_database_oid",
+            "target_cluster_system_identifier",
+        )
+        shared(self.structure_sequence, "structure/sequence", all_identity)
+        shared(self.permissions, "permissions", all_identity)
+        shared(self.stable_content, "stable content", all_identity)
+        shared(
+            self.owner_closure,
+            "Owner closure",
+            (
+                "schema_revision",
+                "source_manifest_sha256",
+                "target_resource_incarnation",
+                "target_database_oid",
+                "target_cluster_system_identifier",
+            ),
+        )
+        shared(
+            self.maintenance_history,
+            "maintenance history",
+            (
+                "source_manifest_sha256",
+                "source_resource_incarnation",
+                "target_resource_incarnation",
+            ),
+        )
+        for label, sub, field in (
+            ("structure/sequence", self.structure_sequence, "comparison_sha256"),
+            ("permissions", self.permissions, "comparison_sha256"),
+            ("stable content", self.stable_content, "comparison_sha256"),
+            ("maintenance history", self.maintenance_history, "readback_sha256"),
+            ("Owner closure", self.owner_closure, "comparison_sha256"),
+        ):
+            if getattr(sub, field) != document_digest(sub, exclude=field):
+                raise ValueError(f"{label} self-digest does not match its content")
         return self
 
 
@@ -2188,6 +2302,7 @@ __all__ = [
     "PERSONAL_TARGET_PLAN_VERSION",
     "PERSONAL_TARGET_PORT",
     "PERSONAL_TARGET_ROOT",
+    "PERSONAL_TARGET_VERIFICATION_VERSION",
     "PersonalCoordinationEvidence",
     "PersonalOwnerClosureComparison",
     "PersonalOwnerClosureExpectation",
@@ -2207,6 +2322,8 @@ __all__ = [
     "PersonalTargetCreationIntent",
     "PersonalTargetPlan",
     "PersonalTargetPrecreation",
+    "PersonalTargetVerificationCoverage",
+    "PersonalTargetVerificationReceipt",
     "RECOVERY_SET_VERSION",
     "RESTORE_RECEIPT_VERSION",
     "RESTORE_STAGE_NAMES",
