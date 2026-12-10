@@ -40,6 +40,8 @@ RECOVERY_SET_VERSION: Literal["t18a.recovery-set@1"] = "t18a.recovery-set@1"
 RESTORE_RECEIPT_VERSION: Literal["t18a.restore-receipt@1"] = "t18a.restore-receipt@1"
 PERSONAL_RECOVERY_SET_VERSION: Literal["t18p.recovery-set@1"] = "t18p.recovery-set@1"
 PERSONAL_RECOVERY_PROFILE: Literal["t18p.recovery-profile@1"] = "t18p.recovery-profile@1"
+PERSONAL_COMPLETION_VERSION: Literal["t18p.completion-marker@1"] = "t18p.completion-marker@1"
+PERSONAL_PUBLICATION_VERSION: Literal["t18p.recovery-publication@1"] = "t18p.recovery-publication@1"
 PERSONAL_COORDINATION_VERSION: Literal["t18p.coordination-evidence@1"] = (
     "t18p.coordination-evidence@1"
 )
@@ -672,6 +674,52 @@ class PersonalCoordinationEvidence(FrozenModel):
         if self.ended_at < self.started_at:
             raise ValueError("coordination collection ends before it starts")
         return self
+
+
+class PersonalRecoveryCompletion(FrozenModel):
+    """The atomic `completion.json` marker for one published personal set."""
+
+    completion_version: Literal["t18p.completion-marker@1"]
+    recovery_set_version: Literal["t18p.recovery-set@1"]
+    profile: Literal["t18p.recovery-profile@1"]
+    gate_contract: Literal["t18.personal-maintenance@2"]
+    set_id: Nonce
+    run_id: Nonce
+    operation_id: Nonce
+    source_resource_incarnation: Nonce
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    manifest_sha256: Hash
+    manifest_file_sha256: Hash
+    completed_at: Timestamp
+    completion_sha256: Hash
+
+
+class PersonalRecoveryPublicationCoverage(FrozenModel):
+    """The exact boundary of the publication receipt; no restore is implied."""
+
+    scope: Literal["CLOSED_SOURCE_RECOVERY_SET_PUBLISHED"]
+    owner_closure_verified: Literal[True]
+    members_readback_verified: Literal[True]
+    completion_marker_published: Literal[True]
+    target_restore: Literal["NOT_RUN"]
+    owner_rebuild: Literal["NOT_RUN"]
+    p3: Literal["NOT_RUN"]
+
+
+class PersonalRecoveryPublication(FrozenModel):
+    """One in-memory receipt returned only after the CLOSED holder exits."""
+
+    publication_version: Literal["t18p.recovery-publication@1"]
+    set_id: Nonce
+    run_id: Nonce
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    manifest: PersonalRecoveryManifest
+    manifest_file_sha256: Hash
+    completion: PersonalRecoveryCompletion
+    completion_file_sha256: Hash
+    staging_file_identity: str = Field(pattern=r"^[0-9]+:[0-9]+$")
+    coverage: PersonalRecoveryPublicationCoverage
+    publication_sha256: Hash
 
 
 class PersonalOwnerEvidenceExpectation(FrozenModel):
@@ -1672,6 +1720,67 @@ def load_personal_coordination(path: Path, *, expected_sha256: str) -> PersonalC
     return evidence
 
 
+def load_personal_completion(
+    path: Path,
+    *,
+    manifest: PersonalRecoveryManifest,
+    expected_manifest_file_sha256: str,
+) -> PersonalRecoveryCompletion:
+    """Read the fixed completion marker and bind every key to the manifest.
+
+    A missing marker means the staged set was not published and raises
+    ``IncompleteSetError``. A present marker must be a canonical regular file
+    whose self-digest and every source/manifest binding are exact.
+    """
+    if not isinstance(expected_manifest_file_sha256, str) or (
+        re.fullmatch(r"[0-9a-f]{64}", expected_manifest_file_sha256) is None
+    ):
+        raise ContractError("expected manifest file digest is invalid")
+    if not isinstance(manifest, PersonalRecoveryManifest):
+        raise ContractError("completion binding requires a personal manifest")
+    if path.is_symlink() or path.is_junction():
+        raise ContractError("personal completion marker must not be a link")
+    if not path.exists():
+        raise IncompleteSetError("personal RecoverySet completion marker is missing")
+    if not path.is_file():
+        raise ContractError("personal completion marker must be a regular file")
+    raw = _read_bounded_personal_document(path, "personal completion marker")
+    try:
+        completion = PersonalRecoveryCompletion.model_validate_json(raw)
+    except ValidationError as exc:
+        raise ContractError(
+            f"completion marker does not match the {PERSONAL_COMPLETION_VERSION} contract"
+        ) from exc
+    if completion.completion_sha256 != document_digest(completion, exclude="completion_sha256"):
+        raise IntegrityFailure("completion marker digest mismatch")
+    canonical = canonical_bytes(completion.model_dump(mode="json"))
+    if raw not in (canonical, canonical + b"\n"):
+        raise IntegrityFailure("completion marker is not canonical")
+    source = manifest.source
+    if (
+        completion.recovery_set_version != manifest.recovery_set_version
+        or completion.profile != manifest.profile
+        or completion.gate_contract != manifest.gate_contract
+        or completion.set_id != manifest.set_id
+    ):
+        raise IntegrityFailure("completion marker does not bind the manifest")
+    if completion.run_id != manifest.run_id:
+        raise IntegrityFailure("completion run does not match the manifest")
+    if completion.operation_id != source.operation_id:
+        raise IntegrityFailure("completion operation does not match the manifest source")
+    if completion.source_resource_incarnation != source.resource.incarnation:
+        raise IntegrityFailure("completion resource does not match the manifest source")
+    if completion.schema_revision != source.revision:
+        raise IntegrityFailure("completion revision does not match the manifest source")
+    if completion.manifest_sha256 != manifest.manifest_sha256:
+        raise IntegrityFailure("completion typed manifest digest does not match")
+    if completion.manifest_file_sha256 != expected_manifest_file_sha256:
+        raise IntegrityFailure("completion manifest file digest does not match")
+    if completion.completed_at < manifest.created_at:
+        raise IntegrityFailure("completion precedes manifest creation")
+    return completion
+
+
 def new_personal_target_plan(nonce: str) -> PersonalTargetPlan:
     """Build the fixed P3 target plan; this performs no IO and creates nothing."""
     return PersonalTargetPlan(
@@ -2025,9 +2134,11 @@ __all__ = [
     "PathError",
     "PERSONAL_COORDINATION_MEMBER",
     "PERSONAL_COORDINATION_VERSION",
+    "PERSONAL_COMPLETION_VERSION",
     "PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION",
     "PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION",
     "PERSONAL_PERMISSIONS_COMPARISON_VERSION",
+    "PERSONAL_PUBLICATION_VERSION",
     "PERSONAL_RECOVERY_PROFILE",
     "PERSONAL_RECOVERY_SET_VERSION",
     "PERSONAL_STABLE_CONTENT_COMPARISON_VERSION",
@@ -2046,6 +2157,9 @@ __all__ = [
     "PersonalPermissionsComparison",
     "PersonalPermissionsCoverage",
     "PersonalRecoveryManifest",
+    "PersonalRecoveryCompletion",
+    "PersonalRecoveryPublication",
+    "PersonalRecoveryPublicationCoverage",
     "PersonalRecoverySource",
     "PersonalStableContentComparison",
     "PersonalStableContentCoverage",
@@ -2097,6 +2211,7 @@ __all__ = [
     "load_completion",
     "load_manifest",
     "load_personal_coordination",
+    "load_personal_completion",
     "load_personal_manifest",
     "load_personal_target_creation_receipt",
     "load_personal_target_intent",

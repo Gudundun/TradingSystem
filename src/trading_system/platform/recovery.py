@@ -102,11 +102,13 @@ from trading_system.platform.recovery_contracts import (
     MAX_DOCUMENT_BYTES,
     MAX_ROUND_BYTES,
     NESTED_CAS_KEYS,
+    PERSONAL_COMPLETION_VERSION,
     PERSONAL_COORDINATION_MEMBER,
     PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION,
     PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION,
     PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
     PERSONAL_PERMISSIONS_COMPARISON_VERSION,
+    PERSONAL_PUBLICATION_VERSION,
     PERSONAL_STABLE_CONTENT_COMPARISON_VERSION,
     PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION,
     PERSONAL_TARGET_CAS_ROOT,
@@ -139,7 +141,11 @@ from trading_system.platform.recovery_contracts import (
     PersonalOwnerEvidenceExpectation,
     PersonalPermissionsComparison,
     PersonalPermissionsCoverage,
+    PersonalRecoveryCompletion,
     PersonalRecoveryManifest,
+    PersonalRecoveryPublication,
+    PersonalRecoveryPublicationCoverage,
+    PersonalRecoverySource,
     PersonalStableContentComparison,
     PersonalStableContentCoverage,
     PersonalStructureSequenceComparison,
@@ -172,6 +178,7 @@ from trading_system.platform.recovery_contracts import (
     load_creation_intent,
     load_creation_receipt,
     load_manifest,
+    load_personal_completion,
     load_personal_coordination,
     load_personal_manifest,
     load_restore_receipt,
@@ -3712,6 +3719,66 @@ def _verify_joint_staging(staging: str | Path, expected_file_identity: str) -> P
     return path
 
 
+_PERSONAL_PUBLICATION_NONCE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+)
+_PERSONAL_PUBLICATION_OBJECT_ID = re.compile(r"^[0-9a-f]{40}$")
+_PERSONAL_PUBLICATION_HASH = re.compile(r"^[0-9a-f]{64}$")
+_PERSONAL_PUBLICATION_IDENTIFIER = re.compile(r"^\S(?:.*\S)?$")
+_PERSONAL_PUBLICATION_MEMBERS = ("manifest.json", "completion.json")
+
+
+@dataclass(frozen=True, slots=True)
+class _PersonalPublicationSpec:
+    """Validated non-evidence inputs for one closed-set publication receipt."""
+
+    set_id: str
+    run_id: str
+    code_commit: str
+    code_tree: str
+    migration_chain_sha256: str
+    authority_directory_version: str
+
+    def __post_init__(self) -> None:
+        for name in ("set_id", "run_id"):
+            value = getattr(self, name)
+            if type(value) is not str or _PERSONAL_PUBLICATION_NONCE.fullmatch(value) is None:
+                raise ContractError(f"personal publication {name} must be a lowercase UUID")
+        for name in ("code_commit", "code_tree"):
+            value = getattr(self, name)
+            if type(value) is not str or _PERSONAL_PUBLICATION_OBJECT_ID.fullmatch(value) is None:
+                raise ContractError(f"personal publication {name} must be a lowercase Git SHA")
+        if (
+            type(self.migration_chain_sha256) is not str
+            or _PERSONAL_PUBLICATION_HASH.fullmatch(self.migration_chain_sha256) is None
+        ):
+            raise ContractError(
+                "personal publication migration_chain_sha256 must be a lowercase SHA-256"
+            )
+        if (
+            type(self.authority_directory_version) is not str
+            or _PERSONAL_PUBLICATION_IDENTIFIER.fullmatch(self.authority_directory_version) is None
+        ):
+            raise ContractError(
+                "personal publication authority_directory_version must be a non-empty token"
+            )
+
+
+def _reject_existing_personal_publication_targets(staging: Path) -> None:
+    for name in _PERSONAL_PUBLICATION_MEMBERS:
+        target = staging / name
+        if target.exists() or target.is_symlink() or target.is_junction():
+            raise ContractError(f"personal RecoverySet publication target {name} already exists")
+
+
+def _reject_existing_personal_completion_target(staging: Path) -> None:
+    target = staging / "completion.json"
+    if target.exists() or target.is_symlink() or target.is_junction():
+        raise ContractError(
+            "personal RecoverySet publication target completion.json already exists"
+        )
+
+
 _PERSONAL_INVENTORY_ARTIFACTS = (
     ("schema.json", "schema", "structure_sha256"),
     ("content.json", "content", "content_sha256"),
@@ -4631,6 +4698,194 @@ def _write_personal_closure(
     )
 
 
+def _publish_personal_recovery_set_in_closed_scope(
+    connection: Connection,
+    *,
+    expected: GateSnapshot,
+    expected_revision: str,
+    staging: Path,
+    staging_file_identity: str,
+    database: _PersonalSourceCapture,
+    cas: MaintenanceCASCollection,
+    inventories: _PersonalInventoryArtifacts,
+    coordination: _PersonalCoordinationArtifact,
+    closure: _PersonalClosureArtifact | None,
+    publish_spec: _PersonalPublicationSpec,
+    source_admission_timezone: str | None,
+) -> PersonalRecoveryPublication:
+    """Publish manifest/completion inside one already-held CLOSED boundary."""
+    if closure is None:
+        raise IntegrityFailure("personal publication requires the Learning v2 closure member")
+    operation_id = expected.operation_id
+    if operation_id is None:
+        raise IntegrityFailure("personal publication requires a CLOSED operation id")
+    revision = cast(Literal["0025_learning_review", "0026_scheduler"], expected_revision)
+    dump = _personal_member_file(staging, "db.dump")
+    dump_size = dump.stat().st_size
+    dump_sha256 = file_sha256(dump)
+    if (dump_size, dump_sha256) != (database.artifact.size, database.artifact.sha256):
+        raise IntegrityFailure("personal publication dump differs from the captured artifact")
+    created_at = _operator_utc_timestamp(connection, "manifest")
+    if created_at < coordination.evidence.ended_at:
+        raise IntegrityFailure("manifest creation precedes the end of coordination collection")
+    manifest = PersonalRecoveryManifest(
+        recovery_set_version="t18p.recovery-set@1",
+        profile="t18p.recovery-profile@1",
+        gate_contract="t18.personal-maintenance@2",
+        set_id=publish_spec.set_id,
+        run_id=publish_spec.run_id,
+        created_at=created_at,
+        source=PersonalRecoverySource(
+            resource=expected.resource,
+            state="CLOSED",
+            epoch=expected.epoch,
+            operation_id=operation_id,
+            closed_at=coordination.evidence.closed_at,
+            code_commit=publish_spec.code_commit,
+            code_tree=publish_spec.code_tree,
+            revision=revision,
+            migration_chain_sha256=publish_spec.migration_chain_sha256,
+        ),
+        database=DatabaseArtifact(
+            file="db.dump",
+            format="custom",
+            sha256=dump_sha256,
+            size=dump_size,
+        ),
+        cas=CASInventory(
+            object_count=len(cas.objects),
+            total_bytes=cas.total_bytes,
+            inventory_sha256=cas.inventory_sha256,
+            objects=list(cas.objects),
+        ),
+        structure_sha256=inventories.schema_sha256,
+        content_sha256=inventories.content_sha256,
+        roles_sha256=inventories.permissions_sha256,
+        sequences_sha256=inventories.sequences_sha256,
+        closure_sha256=closure.sha256,
+        authority_directory_version=publish_spec.authority_directory_version,
+        coordination_evidence_sha256=coordination.sha256,
+        manifest_sha256="0" * 64,
+    )
+    manifest = manifest.model_copy(
+        update={"manifest_sha256": document_digest(manifest, exclude="manifest_sha256")}
+    )
+    _verify_joint_staging(staging, staging_file_identity)
+    _reject_existing_personal_publication_targets(staging)
+    written_manifest_sha256 = write_json_new(staging / "manifest.json", manifest)
+    _verify_joint_staging(staging, staging_file_identity)
+    manifest_file_sha256 = file_sha256(staging / "manifest.json")
+    if manifest_file_sha256 != written_manifest_sha256:
+        raise IntegrityFailure("personal manifest file digest changed during publication")
+
+    readback = read_personal_recovery_set(
+        staging,
+        expected_manifest_sha256=manifest.manifest_sha256,
+        expected_resource=expected.resource,
+        expected_revision=expected_revision,
+    )
+    if readback.manifest != manifest or readback.manifest_file_sha256 != manifest_file_sha256:
+        raise IntegrityFailure("personal manifest readback differs from publication")
+    read_personal_owner_closure(
+        staging,
+        expected_manifest_sha256=manifest.manifest_sha256,
+        expected_resource=expected.resource,
+        expected_revision=expected_revision,
+        expected_source_timezone=(
+            source_admission_timezone if expected_revision == _SCHEDULER_REVISION else None
+        ),
+    )
+    _read_personal_structure_sequences(
+        staging,
+        expected_manifest_sha256=manifest.manifest_sha256,
+        expected_resource=expected.resource,
+        expected_revision=expected_revision,
+    )
+    _read_personal_permissions(
+        staging,
+        expected_manifest_sha256=manifest.manifest_sha256,
+        expected_resource=expected.resource,
+        expected_revision=expected_revision,
+    )
+    _read_personal_stable_content(
+        staging,
+        expected_manifest_sha256=manifest.manifest_sha256,
+        expected_resource=expected.resource,
+        expected_revision=expected_revision,
+    )
+    _verify_joint_staging(staging, staging_file_identity)
+    _verify_directory_identity(
+        readback.cas_path,
+        cas.target_file_identity,
+        "maintenance CAS target",
+    )
+
+    completed_at = _operator_utc_timestamp(connection, "completion")
+    if completed_at < manifest.created_at:
+        raise IntegrityFailure("completion precedes manifest creation")
+    completion = PersonalRecoveryCompletion(
+        completion_version=PERSONAL_COMPLETION_VERSION,
+        recovery_set_version=manifest.recovery_set_version,
+        profile=manifest.profile,
+        gate_contract=manifest.gate_contract,
+        set_id=manifest.set_id,
+        run_id=manifest.run_id,
+        operation_id=manifest.source.operation_id,
+        source_resource_incarnation=manifest.source.resource.incarnation,
+        schema_revision=manifest.source.revision,
+        manifest_sha256=manifest.manifest_sha256,
+        manifest_file_sha256=manifest_file_sha256,
+        completed_at=completed_at,
+        completion_sha256="0" * 64,
+    )
+    completion = completion.model_copy(
+        update={"completion_sha256": document_digest(completion, exclude="completion_sha256")}
+    )
+    _verify_joint_staging(staging, staging_file_identity)
+    _reject_existing_personal_completion_target(staging)
+    written_completion_sha256 = write_json_new(staging / "completion.json", completion)
+    completion_file_sha256 = file_sha256(staging / "completion.json")
+    if completion_file_sha256 != written_completion_sha256:
+        raise IntegrityFailure("personal completion file digest changed during publication")
+    loaded_completion = load_personal_completion(
+        staging / "completion.json",
+        manifest=readback.manifest,
+        expected_manifest_file_sha256=readback.manifest_file_sha256,
+    )
+    if loaded_completion != completion:
+        raise IntegrityFailure("personal completion readback differs from publication")
+    _verify_joint_staging(staging, staging_file_identity)
+    _verify_directory_identity(
+        readback.cas_path,
+        cas.target_file_identity,
+        "maintenance CAS target",
+    )
+    publication = PersonalRecoveryPublication(
+        publication_version=PERSONAL_PUBLICATION_VERSION,
+        set_id=manifest.set_id,
+        run_id=manifest.run_id,
+        schema_revision=manifest.source.revision,
+        manifest=manifest,
+        manifest_file_sha256=manifest_file_sha256,
+        completion=completion,
+        completion_file_sha256=completion_file_sha256,
+        staging_file_identity=staging_file_identity,
+        coverage=PersonalRecoveryPublicationCoverage(
+            scope="CLOSED_SOURCE_RECOVERY_SET_PUBLISHED",
+            owner_closure_verified=True,
+            members_readback_verified=True,
+            completion_marker_published=True,
+            target_restore="NOT_RUN",
+            owner_rebuild="NOT_RUN",
+            p3="NOT_RUN",
+        ),
+        publication_sha256="0" * 64,
+    )
+    return publication.model_copy(
+        update={"publication_sha256": document_digest(publication, exclude="publication_sha256")}
+    )
+
+
 def _require_joint_source_isolation(staging: Path, resource: ResourceIdentity) -> None:
     for candidate in (resource.cluster.data_directory, resource.cas.root):
         source = ensure_no_symlink(Path(candidate), "joint collection source root")
@@ -4670,7 +4925,7 @@ def _verify_personal_source_cluster(
         )
 
 
-def _capture_closed_personal_source(
+def _collect_closed_personal_source(
     engine: Engine,
     files: MaintenanceFiles,
     digest: str,
@@ -4693,7 +4948,8 @@ def _capture_closed_personal_source(
     closure_mode: str = CLOSURE_MODE_LEGACY,
     source_owner_reader: Callable[[], AbstractContextManager[Connection]] | None = None,
     source_admission_timezone: str | None = None,
-) -> _ClosedPersonalSourceCapture:
+    publish_spec: _PersonalPublicationSpec | None = None,
+) -> _ClosedPersonalSourceCapture | PersonalRecoveryPublication:
     """Collect one database archive, inventories and CAS below one CLOSED source.
 
     The caller supplies an already authorized source-reader context factory.
@@ -4763,11 +5019,14 @@ def _capture_closed_personal_source(
     and read back as canonical bytes. The result carries their raw-byte SHA-256
     digests. The result is returned only after the CLOSED holder's exit recheck
     of the real gate, original transaction and drained database/process state
-    succeeds. This function writes no manifest, completion marker or release;
-    the Learning v2 closure member claims only the selected SQL and Owner
-    segments; it does not claim the full Authority directory, a complete
-    RecoverySet, runtime activation or completion. Failure deliberately leaves
-    staged residue for explicit reconciliation.
+    succeeds. Without a publication spec this function writes no manifest,
+    completion marker or release. With one, it requires explicit Owner mode and
+    the Learning v2 closure, then writes the manifest and atomic completion
+    marker only after every fixed-member readback succeeds. The Learning v2
+    closure member itself still claims only the selected SQL and Owner
+    segments; publication does not claim the full Authority directory, a target
+    restore, Owner rebuild or P3. Failure deliberately leaves staged residue
+    for explicit reconciliation.
     """
     if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
         raise ContractError("joint collection requires an admitted CLOSED snapshot")
@@ -4794,6 +5053,13 @@ def _capture_closed_personal_source(
             raise ContractError("explicit Owner mode requires the Learning v2 closure")
     elif not callable(source_reader):
         raise ContractError("joint collection requires a source-reader context factory")
+    if publish_spec is not None:
+        if not isinstance(publish_spec, _PersonalPublicationSpec):
+            raise ContractError("personal publication requires a validated publication spec")
+        if not owner_mode:
+            raise ContractError("personal RecoverySet publication requires explicit Owner mode")
+        if closure_mode != CLOSURE_MODE_LEARNING_V2:
+            raise ContractError("personal RecoverySet publication requires the Learning v2 closure")
     if expected_revision not in LEARNING_CLOSURE_REVISIONS:
         raise ContractError("a supported personal source revision is required")
     if (
@@ -4829,9 +5095,12 @@ def _capture_closed_personal_source(
 
     staging_path = _verify_joint_staging(staging, staging_file_identity)
     _reject_existing_personal_targets(staging_path)
+    if publish_spec is not None:
+        _reject_existing_personal_publication_targets(staging_path)
     if closure_mode == CLOSURE_MODE_LEARNING_V2:
         _reject_existing_personal_closure_target(staging_path)
     capture: _ClosedPersonalSourceCapture | None = None
+    publication: PersonalRecoveryPublication | None = None
     with hold_closed_collection_snapshot(engine, files, digest, expected) as c:
         c.execute(text("SET LOCAL TIME ZONE 'UTC'"))
         observed, events = _read_history(c, expected.resource)
@@ -4841,6 +5110,8 @@ def _capture_closed_personal_source(
         _verify_joint_staging(staging_path, staging_file_identity)
         _require_joint_source_isolation(staging_path, resource)
         _reject_existing_personal_targets(staging_path)
+        if publish_spec is not None:
+            _reject_existing_personal_publication_targets(staging_path)
         if closure_mode == CLOSURE_MODE_LEARNING_V2:
             _reject_existing_personal_closure_target(staging_path)
         started_at = _operator_utc_timestamp(c, "start")
@@ -4873,6 +5144,8 @@ def _capture_closed_personal_source(
             _verify_personal_source_cluster(reader, resource.cluster)
             _verify_joint_staging(staging_path, staging_file_identity)
             _reject_existing_personal_targets(staging_path)
+            if publish_spec is not None:
+                _reject_existing_personal_publication_targets(staging_path)
             if closure_mode == CLOSURE_MODE_LEARNING_V2:
                 _reject_existing_personal_closure_target(staging_path)
             database = _capture_personal_source_database(
@@ -5060,6 +5333,21 @@ def _capture_closed_personal_source(
                 raise IntegrityFailure("staged CAS changed before the end of collection")
             _verify_directory_identity(target, cas.target_file_identity, "maintenance CAS target")
             _verify_joint_staging(staging_path, staging_file_identity)
+        if publish_spec is not None:
+            publication = _publish_personal_recovery_set_in_closed_scope(
+                c,
+                expected=expected,
+                expected_revision=expected_revision,
+                staging=staging_path,
+                staging_file_identity=staging_file_identity,
+                database=database,
+                cas=cas,
+                inventories=inventories,
+                coordination=coordination,
+                closure=closure,
+                publish_spec=publish_spec,
+                source_admission_timezone=source_admission_timezone,
+            )
         capture = _ClosedPersonalSourceCapture(
             database=database,
             cas=cas,
@@ -5081,9 +5369,123 @@ def _capture_closed_personal_source(
                 )
             ),
         )
+    if publish_spec is not None:
+        if publication is None:
+            raise IntegrityFailure("personal RecoverySet publication did not complete")
+        return publication
     if capture is None:
         raise IntegrityFailure("closed personal source capture did not complete")
     return capture
+
+
+def _capture_closed_personal_source(
+    engine: Engine,
+    files: MaintenanceFiles,
+    digest: str,
+    expected: GateSnapshot,
+    source_reader: Callable[[], AbstractContextManager[psycopg.Connection[Any]]] | None = None,
+    *,
+    staging: str | Path,
+    staging_file_identity: str,
+    expected_reader_role: str,
+    expected_revision: str,
+    database_byte_limit: int,
+    cas_byte_limit: int,
+    binary: str | os.PathLike[str],
+    password: str,
+    ca_file: str | os.PathLike[str],
+    certificate_file: str | os.PathLike[str],
+    private_key_file: str | os.PathLike[str],
+    timeout: float,
+    base_environment: Mapping[str, str] | None = None,
+    closure_mode: str = CLOSURE_MODE_LEGACY,
+    source_owner_reader: Callable[[], AbstractContextManager[Connection]] | None = None,
+    source_admission_timezone: str | None = None,
+) -> _ClosedPersonalSourceCapture:
+    """Preserve the staged-only capture entry; publication is a separate call."""
+    result = _collect_closed_personal_source(
+        engine,
+        files,
+        digest,
+        expected,
+        source_reader,
+        staging=staging,
+        staging_file_identity=staging_file_identity,
+        expected_reader_role=expected_reader_role,
+        expected_revision=expected_revision,
+        database_byte_limit=database_byte_limit,
+        cas_byte_limit=cas_byte_limit,
+        binary=binary,
+        password=password,
+        ca_file=ca_file,
+        certificate_file=certificate_file,
+        private_key_file=private_key_file,
+        timeout=timeout,
+        base_environment=base_environment,
+        closure_mode=closure_mode,
+        source_owner_reader=source_owner_reader,
+        source_admission_timezone=source_admission_timezone,
+    )
+    if not isinstance(result, _ClosedPersonalSourceCapture):
+        raise IntegrityFailure("staged capture did not return the staged-only result")
+    return result
+
+
+def _publish_closed_personal_recovery_set(
+    engine: Engine,
+    files: MaintenanceFiles,
+    digest: str,
+    expected: GateSnapshot,
+    source_owner_reader: Callable[[], AbstractContextManager[Connection]],
+    *,
+    staging: str | Path,
+    staging_file_identity: str,
+    expected_reader_role: str,
+    expected_revision: str,
+    database_byte_limit: int,
+    cas_byte_limit: int,
+    binary: str | os.PathLike[str],
+    password: str,
+    ca_file: str | os.PathLike[str],
+    certificate_file: str | os.PathLike[str],
+    private_key_file: str | os.PathLike[str],
+    timeout: float,
+    publish_spec: _PersonalPublicationSpec,
+    base_environment: Mapping[str, str] | None = None,
+    source_admission_timezone: str | None = None,
+) -> PersonalRecoveryPublication:
+    """Publish one complete personal set only after every readback succeeds."""
+    if not isinstance(publish_spec, _PersonalPublicationSpec):
+        raise ContractError("personal publication requires a validated publication spec")
+    if not callable(source_owner_reader):
+        raise ContractError("personal RecoverySet publication requires explicit Owner mode")
+    result = _collect_closed_personal_source(
+        engine,
+        files,
+        digest,
+        expected,
+        None,
+        staging=staging,
+        staging_file_identity=staging_file_identity,
+        expected_reader_role=expected_reader_role,
+        expected_revision=expected_revision,
+        database_byte_limit=database_byte_limit,
+        cas_byte_limit=cas_byte_limit,
+        binary=binary,
+        password=password,
+        ca_file=ca_file,
+        certificate_file=certificate_file,
+        private_key_file=private_key_file,
+        timeout=timeout,
+        base_environment=base_environment,
+        closure_mode=CLOSURE_MODE_LEARNING_V2,
+        source_owner_reader=source_owner_reader,
+        source_admission_timezone=source_admission_timezone,
+        publish_spec=publish_spec,
+    )
+    if not isinstance(result, PersonalRecoveryPublication):
+        raise IntegrityFailure("personal RecoverySet publication did not return a receipt")
+    return result
 
 
 def _walk_nested(
@@ -6202,6 +6604,28 @@ def read_personal_recovery_set(
         expected_revision=expected_revision,
         verify_closure_file=True,
     )
+
+
+def read_completed_personal_recovery_set(
+    set_path: str | Path,
+    *,
+    expected_manifest_sha256: str,
+    expected_resource: ResourceIdentity,
+    expected_revision: str,
+) -> tuple[PersonalRecoveryReadback, PersonalRecoveryCompletion]:
+    """Read a fully published set; a staged-only set is incomplete by contract."""
+    readback = read_personal_recovery_set(
+        set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        expected_resource=expected_resource,
+        expected_revision=expected_revision,
+    )
+    completion = load_personal_completion(
+        readback.set_path / "completion.json",
+        manifest=readback.manifest,
+        expected_manifest_file_sha256=readback.manifest_file_sha256,
+    )
+    return readback, completion
 
 
 def _read_personal_recovery_set(
