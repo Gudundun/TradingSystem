@@ -2369,6 +2369,7 @@ def _check_t18p_tls_overlay(connection: Any) -> dict[str, Any]:
     return {"name": T18P_TLS_EXTENSION, **extension}
 
 
+_SEQUENCE_DATA_TYPES: frozenset[str] = frozenset({"smallint", "integer", "bigint"})
 _SEQUENCE_DEFINITION_KEYS: tuple[str, ...] = (
     "schema",
     "name",
@@ -2480,6 +2481,11 @@ def _sequence_definitions(connection: Any) -> list[dict[str, Any]]:
             raise IntegrityFailure("sequence ownership dependency relation is unreadable")
         if row["owning_column_dropped"] is not False or row["owned_by_column"] is None:
             raise IntegrityFailure("sequence ownership dependency column is missing or dropped")
+        if (
+            type(row["owned_by_column_ordinal"]) is not int
+            or row["owned_by_column_ordinal"] != reference_subid
+        ):
+            raise IntegrityFailure("sequence ownership dependency column ordinal disagrees")
         dependency_type = row["ownership_dependency_type"]
         if dependency_type not in ("a", "i"):
             raise IntegrityFailure("sequence ownership dependency type is invalid")
@@ -2495,7 +2501,7 @@ def _sequence_definitions(connection: Any) -> list[dict[str, Any]]:
     for row in parameters:
         key = (str(row["schema"]), str(row["name"]))
         data_type = row["data_type"]
-        if type(data_type) is not str or not data_type:
+        if type(data_type) is not str or data_type not in _SEQUENCE_DATA_TYPES:
             raise IntegrityFailure("sequence definition data_type is invalid")
         numeric_values: dict[str, int] = {}
         for field_name in ("start_value", "increment_by", "min_value", "max_value", "cache_size"):
@@ -7817,6 +7823,116 @@ _PERSONAL_SEQUENCE_OWNERSHIP_KEYS: tuple[str, ...] = (
 )
 
 
+_PERSONAL_STRUCTURE_FIELD_TYPES: dict[str, dict[str, str]] = {
+    "schemas": {
+        "schema": "nonempty_str",
+        "owner": "nonempty_str",
+        "acl": "str_or_none",
+    },
+    "relations": {
+        "schema": "nonempty_str",
+        "name": "nonempty_str",
+        "kind": "nonempty_str",
+        "owner": "nonempty_str",
+        "acl": "str_or_none",
+        "persistence": "nonempty_str",
+    },
+    "columns": {
+        "schema": "nonempty_str",
+        "relation": "nonempty_str",
+        "ordinal": "pos_int",
+        "name": "nonempty_str",
+        "data_type": "nonempty_str",
+        "not_null": "bool",
+        "default_expression": "str_or_none",
+        "identity": "str",
+        "generated": "str",
+        "collation": "str_or_none",
+    },
+    "constraints": {
+        "schema": "nonempty_str",
+        "relation": "nonempty_str",
+        "name": "nonempty_str",
+        "kind": "nonempty_str",
+        "definition": "nonempty_str",
+        "deferrable": "bool",
+        "deferred": "bool",
+        "validated": "bool",
+    },
+    "indexes": {
+        "schema": "nonempty_str",
+        "relation": "nonempty_str",
+        "name": "nonempty_str",
+        "definition": "nonempty_str",
+        "is_unique": "bool",
+        "is_primary": "bool",
+        "is_valid": "bool",
+    },
+    "triggers": {
+        "schema": "nonempty_str",
+        "relation": "nonempty_str",
+        "name": "nonempty_str",
+        "definition": "nonempty_str",
+        "enabled": "nonempty_str",
+    },
+    "routines": {
+        "schema": "nonempty_str",
+        "name": "nonempty_str",
+        "arguments": "str",
+        "definition": "nonempty_str",
+        "language": "nonempty_str",
+        "security_definer": "bool",
+        "owner": "nonempty_str",
+        "acl": "str_or_none",
+    },
+    "views": {
+        "schema": "nonempty_str",
+        "name": "nonempty_str",
+        "definition": "nonempty_str",
+    },
+    "types": {
+        "schema": "nonempty_str",
+        "name": "nonempty_str",
+        "kind": "nonempty_str",
+        "category": "nonempty_str",
+        "relation_schema": "str_or_none",
+        "relation_name": "str_or_none",
+        "relation_kind": "str_or_none",
+        "owner": "nonempty_str",
+        "acl": "str_or_none",
+    },
+    "extensions": {
+        "name": "nonempty_str",
+        "version": "nonempty_str",
+        "owner": "nonempty_str",
+        "schema": "nonempty_str",
+    },
+}
+
+
+def _validate_structure_field_value(
+    section: str, field_name: str, value: Any, kind: str, label: str
+) -> None:
+    """Enforce exact Python runtime types before hashing or comparing entries."""
+    if kind == "nonempty_str":
+        if type(value) is not str or not value:
+            raise IntegrityFailure(f"{label} {section}.{field_name} must be a non-empty string")
+    elif kind == "str":
+        if type(value) is not str:
+            raise IntegrityFailure(f"{label} {section}.{field_name} must be a string")
+    elif kind == "str_or_none":
+        if value is not None and type(value) is not str:
+            raise IntegrityFailure(f"{label} {section}.{field_name} must be a string or null")
+    elif kind == "pos_int":
+        if type(value) is not int or value <= 0:
+            raise IntegrityFailure(f"{label} {section}.{field_name} must be a positive integer")
+    elif kind == "bool":
+        if type(value) is not bool:
+            raise IntegrityFailure(f"{label} {section}.{field_name} must be a boolean")
+    else:
+        raise AssertionError(f"unknown structure field type spec: {kind}")
+
+
 def _validate_sequence_definitions(
     structure: Mapping[str, list[dict[str, Any]]], label: str
 ) -> None:
@@ -7843,7 +7959,7 @@ def _validate_sequence_definitions(
         if key in definition_keys:
             raise IntegrityFailure(f"{label} sequence definitions contain a duplicate identity")
         definition_keys.add(key)
-        if type(entry["data_type"]) is not str or not entry["data_type"]:
+        if type(entry["data_type"]) is not str or entry["data_type"] not in _SEQUENCE_DATA_TYPES:
             raise IntegrityFailure(f"{label} sequence {key} has an invalid data type")
         for name in ("start_value", "increment_by", "min_value", "max_value", "cache_size"):
             if type(entry[name]) is not int:
@@ -7922,6 +8038,17 @@ def _validate_personal_structure_document(
             if not isinstance(entry, Mapping) or set(entry) != set(required):
                 raise IntegrityFailure(f"{label} {section} entry shape is invalid")
             entry_document = {name: entry[name] for name in required}
+            if section == "sequence_definitions":
+                for name in identity:
+                    _validate_structure_field_value(
+                        section, name, entry_document[name], "nonempty_str", label
+                    )
+            else:
+                field_types = _PERSONAL_STRUCTURE_FIELD_TYPES[section]
+                for name in required:
+                    _validate_structure_field_value(
+                        section, name, entry_document[name], field_types[name], label
+                    )
             key = tuple(entry_document[name] for name in identity)
             if key in seen:
                 raise IntegrityFailure(f"{label} {section} contains a duplicate identity")
@@ -8215,6 +8342,10 @@ def _compare_personal_structure_sequences_on_target(
     _require_sequence_name_coverage(
         target_structure, target_sequences, "personal target structure/sequence"
     )
+    if canonical_bytes(expectation.structure) != canonical_bytes(target_structure):
+        raise IntegrityFailure("personal target structure canonical bytes differ from source")
+    if canonical_bytes(expectation.sequences) != canonical_bytes(target_sequences):
+        raise IntegrityFailure("personal target sequence canonical bytes differ from source")
 
     if _personal_row_security(driver) != "off":
         raise IntegrityFailure("personal target row_security changed during comparison")

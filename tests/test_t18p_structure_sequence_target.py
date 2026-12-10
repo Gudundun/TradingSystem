@@ -1061,3 +1061,123 @@ def test_structure_sequence_comparison_rejects_version_and_count_mismatch(
     old_version["comparison_version"] = "t18p.structure-sequence-comparison@1"
     with pytest.raises(ValidationError):
         PersonalStructureSequenceComparison.model_validate(old_version)
+
+
+@pytest.mark.parametrize(
+    ("section", "field", "bad_value", "message"),
+    [
+        ("columns", "ordinal", True, r"columns\.ordinal must be a positive integer"),
+        ("columns", "ordinal", 1.0, r"columns\.ordinal must be a positive integer"),
+        ("columns", "not_null", 1, r"columns\.not_null must be a boolean"),
+        ("constraints", "validated", 1, r"constraints\.validated must be a boolean"),
+        ("indexes", "is_valid", 1, r"indexes\.is_valid must be a boolean"),
+        ("routines", "security_definer", 0, r"routines\.security_definer must be a boolean"),
+        ("schemas", "schema", ["workflow"], r"schemas\.schema must be a non-empty string"),
+        ("relations", "name", {"bad": True}, r"relations\.name must be a non-empty string"),
+        (
+            "sequence_definitions",
+            "schema",
+            ["workflow"],
+            r"sequence_definitions\.schema must be a non-empty string",
+        ),
+        ("sequence_definitions", "data_type", "numeric", r"invalid data type"),
+    ],
+)
+def test_structure_sequence_read_rejects_field_type_confusion_and_unhashable_keys(
+    tmp_path: Path, section: str, field: str, bad_value: Any, message: str
+) -> None:
+    structure = _structure_document()
+    structure[section][0][field] = bad_value
+    set_path, manifest = _build_set(tmp_path, structure=structure)
+
+    with pytest.raises(IntegrityFailure, match=message):
+        recovery_module._read_personal_structure_sequences(
+            set_path,
+            expected_manifest_sha256=manifest.manifest_sha256,
+            expected_resource=manifest.source.resource,
+            expected_revision=manifest.source.revision,
+        )
+
+
+def test_closed_verifier_exits_reader_before_releasing_hold_and_rejects_same_resource(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_path, _ = _build_set(tmp_path)
+    source = _source_resource()
+    same_expected = GateSnapshot(
+        gate_contract="t18.personal-maintenance@2",
+        state="CLOSED",
+        epoch=4,
+        resource=source,
+        operation_id=str(uuid4()),
+        from_release_hash=None,
+        to_release_hash=None,
+        last_verified_hash=None,
+        runtime_session=RuntimeSession(
+            nonce=None,
+            root_process_identity=None,
+            backend_identity=None,
+            start_epoch=None,
+            state="NONE",
+            outcome=None,
+            verification_hash=None,
+        ),
+    )
+    events: list[str] = []
+
+    @contextmanager
+    def holder(*args: Any, **kwargs: Any) -> Iterator[object]:
+        events.append("hold_enter")
+        try:
+            yield object()
+        finally:
+            events.append("hold_exit")
+
+    @contextmanager
+    def reader() -> Iterator[Connection]:
+        events.append("reader_enter")
+        try:
+            yield cast(Connection, object())
+        finally:
+            events.append("reader_exit")
+
+    def _compare_stub(*args: Any, **kwargs: Any) -> object:
+        events.append("compare")
+        return object()
+
+    monkeypatch.setattr(recovery_module, "hold_closed_collection_snapshot", holder)
+    monkeypatch.setattr(
+        recovery_module,
+        "_compare_personal_structure_sequences_on_target",
+        _compare_stub,
+    )
+
+    with pytest.raises(ContractError):
+        recovery_module._verify_closed_personal_structure_sequences_target(
+            object(),  # type: ignore[arg-type]
+            object(),  # type: ignore[arg-type]
+            "d" * 64,
+            same_expected,
+            reader,
+            set_path=set_path,
+            expected_manifest_sha256="e" * 64,
+            source_resource=source,
+            expected_revision=_REVISION_0025,
+            expected_target_role=_TARGET_ROLE,
+        )
+    assert events == []
+
+    target_expected = same_expected.model_copy(update={"resource": _target_resource()})
+    recovery_module._verify_closed_personal_structure_sequences_target(
+        object(),  # type: ignore[arg-type]
+        object(),  # type: ignore[arg-type]
+        "d" * 64,
+        target_expected,
+        reader,
+        set_path=set_path,
+        expected_manifest_sha256="e" * 64,
+        source_resource=source,
+        expected_revision=_REVISION_0025,
+        expected_target_role=_TARGET_ROLE,
+    )
+    assert events == ["hold_enter", "reader_enter", "compare", "reader_exit", "hold_exit"]
