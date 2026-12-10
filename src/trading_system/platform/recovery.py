@@ -106,6 +106,7 @@ from trading_system.platform.recovery_contracts import (
     PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION,
     PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION,
     PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
+    PERSONAL_PERMISSIONS_COMPARISON_VERSION,
     PERSONAL_STABLE_CONTENT_COMPARISON_VERSION,
     PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION,
     PERSONAL_TARGET_CAS_ROOT,
@@ -136,6 +137,8 @@ from trading_system.platform.recovery_contracts import (
     PersonalOwnerClosureComparison,
     PersonalOwnerClosureExpectation,
     PersonalOwnerEvidenceExpectation,
+    PersonalPermissionsComparison,
+    PersonalPermissionsCoverage,
     PersonalRecoveryManifest,
     PersonalStableContentComparison,
     PersonalStableContentCoverage,
@@ -8420,6 +8423,418 @@ def _verify_closed_personal_structure_sequences_target(
     with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
         with target_reader() as connection:
             comparison = _compare_personal_structure_sequences_on_target(
+                connection,
+                set_path=set_path,
+                expected_manifest_sha256=expected_manifest_sha256,
+                source_resource=source_resource,
+                expected_revision=expected_revision,
+                target_resource=expected.resource,
+                expected_target_role=expected_target_role,
+                expected_target_database_oid=expected.resource.database.oid,
+            )
+    return comparison
+
+
+_PERSONAL_PERMISSION_SECTIONS: dict[str, tuple[str, ...]] = {
+    "database": ("database", "owner", "acl"),
+    "schemas": ("schema", "owner", "acl"),
+    "relations": ("schema", "name", "kind", "owner", "acl"),
+    "routines": ("schema", "name", "arguments", "owner", "acl"),
+    "default_acls": ("owner", "schema", "object_type", "acl"),
+}
+_PERSONAL_PERMISSION_IDENTITIES: dict[str, tuple[str, ...]] = {
+    "database": ("database",),
+    "schemas": ("schema",),
+    "relations": ("schema", "name"),
+    "routines": ("schema", "name", "arguments"),
+    "default_acls": ("owner", "schema", "object_type"),
+}
+_PERSONAL_PERMISSION_FIELD_TYPES: dict[str, dict[str, str]] = {
+    "database": {
+        "database": "nonempty_str",
+        "owner": "nonempty_str",
+        "acl": "str_or_none",
+    },
+    "schemas": {
+        "schema": "nonempty_str",
+        "owner": "nonempty_str",
+        "acl": "str_or_none",
+    },
+    "relations": {
+        "schema": "nonempty_str",
+        "name": "nonempty_str",
+        "kind": "relation_kind",
+        "owner": "nonempty_str",
+        "acl": "str_or_none",
+    },
+    "routines": {
+        "schema": "nonempty_str",
+        "name": "nonempty_str",
+        "arguments": "str",
+        "owner": "nonempty_str",
+        "acl": "str_or_none",
+    },
+    "default_acls": {
+        "owner": "nonempty_str",
+        "schema": "optional_nonempty_str",
+        "object_type": "nonempty_str",
+        "acl": "str_or_none",
+    },
+}
+
+
+def _validate_personal_permission_field_value(
+    section: str, field_name: str, value: Any, kind: str, label: str
+) -> None:
+    """Enforce exact Python runtime types before identity hashing or comparison."""
+    if kind == "nonempty_str":
+        if type(value) is not str or not value:
+            raise IntegrityFailure(f"{label} {section}.{field_name} must be a non-empty string")
+    elif kind == "str":
+        if type(value) is not str:
+            raise IntegrityFailure(f"{label} {section}.{field_name} must be a string")
+    elif kind == "str_or_none":
+        if value is not None and type(value) is not str:
+            raise IntegrityFailure(f"{label} {section}.{field_name} must be a string or null")
+    elif kind == "optional_nonempty_str":
+        if value is not None and (type(value) is not str or not value):
+            raise IntegrityFailure(
+                f"{label} {section}.{field_name} must be a non-empty string or null"
+            )
+    elif kind == "relation_kind":
+        if type(value) is not str or value not in ("r", "p", "v", "m", "S"):
+            raise IntegrityFailure(f"{label} {section}.{field_name} is not a supported kind")
+    else:
+        raise AssertionError(f"unknown permission field type spec: {kind}")
+
+
+def _validate_personal_permissions_document(
+    value: Any, label: str, *, expected_database_name: str
+) -> dict[str, list[dict[str, Any]]]:
+    """Require every real `permission_inventory` section and entry shape.
+
+    A canonical document that silently drops a section or row, changes a
+    runtime type, or repeats an identity is rejected before comparison.
+    Identities are built only after every field type is checked, so an
+    unhashable JSON value cannot leak ``TypeError``.
+    """
+    if not isinstance(value, Mapping):
+        raise IntegrityFailure(f"{label} must be a JSON object")
+    sections = set(value)
+    expected_sections = set(_PERSONAL_PERMISSION_SECTIONS)
+    if sections != expected_sections:
+        missing = sorted(expected_sections - sections)
+        extra = sorted(sections - expected_sections)
+        raise IntegrityFailure(
+            f"{label} sections are incomplete or unknown (missing={missing}, extra={extra})"
+        )
+    normalized: dict[str, list[dict[str, Any]]] = {}
+    for section in _PERSONAL_PERMISSION_SECTIONS:
+        entries = value[section]
+        if not isinstance(entries, list):
+            raise IntegrityFailure(f"{label} {section} section is not a list")
+        if section == "database" and len(entries) != 1:
+            raise IntegrityFailure(f"{label} database section must contain exactly one row")
+        required = _PERSONAL_PERMISSION_SECTIONS[section]
+        identity = _PERSONAL_PERMISSION_IDENTITIES[section]
+        seen: set[tuple[Any, ...]] = set()
+        section_entries: list[dict[str, Any]] = []
+        for entry in entries:
+            if not isinstance(entry, Mapping) or set(entry) != set(required):
+                raise IntegrityFailure(f"{label} {section} entry shape is invalid")
+            entry_document = {name: entry[name] for name in required}
+            field_types = _PERSONAL_PERMISSION_FIELD_TYPES[section]
+            for name in required:
+                _validate_personal_permission_field_value(
+                    section, name, entry_document[name], field_types[name], label
+                )
+            if section == "database" and entry_document["database"] != expected_database_name:
+                raise IntegrityFailure(f"{label} database name differs from the expected database")
+            key = tuple(entry_document[name] for name in identity)
+            if key in seen:
+                raise IntegrityFailure(f"{label} {section} contains a duplicate identity")
+            seen.add(key)
+            section_entries.append(entry_document)
+        normalized[section] = section_entries
+    return normalized
+
+
+@dataclass(frozen=True)
+class _PersonalPermissionsExpectation:
+    """One bounded read of the fixed source `permissions.json` member."""
+
+    manifest_sha256: str
+    permissions_sha256: str
+    revision: Literal["0025_learning_review", "0026_scheduler"]
+    permissions: dict[str, list[dict[str, Any]]]
+
+
+def _read_personal_permissions(
+    set_path: str | Path,
+    *,
+    expected_manifest_sha256: str,
+    expected_resource: ResourceIdentity,
+    expected_revision: str,
+) -> _PersonalPermissionsExpectation:
+    """Read one pinned source permissions member, one bounded read each.
+
+    The manifest digest must match the caller's independent pin, and its source
+    resource and revision must match the request. `permissions.json` is opened
+    exactly once; the same bytes produce both the file digest and the parsed
+    document. Its digest must match the manifest's independently bound
+    ``roles_sha256``.
+    """
+    if re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None:
+        raise ContractError("expected manifest digest is invalid")
+    if not isinstance(expected_resource, ResourceIdentity):
+        raise ContractError("a pinned source resource identity is required")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    candidate = Path(set_path)
+    if not candidate.is_absolute():
+        raise PathError("personal permissions set path must be absolute")
+    root = ensure_no_symlink(candidate, "personal permissions set")
+    if not root.is_dir():
+        raise PathError("personal permissions set must be a directory")
+
+    _, manifest_raw = _read_bounded_personal_set_member(root, "manifest.json", "personal manifest")
+    try:
+        manifest = PersonalRecoveryManifest.model_validate_json(manifest_raw)
+    except ValidationError as exc:
+        raise ContractError("personal manifest does not match the pinned set contract") from exc
+    if manifest.manifest_sha256 != document_digest(manifest, exclude="manifest_sha256"):
+        raise IntegrityFailure("personal manifest digest mismatch")
+    if manifest.manifest_sha256 != expected_manifest_sha256:
+        raise IntegrityFailure("personal manifest digest does not match the independent pin")
+    if manifest.source.resource != expected_resource:
+        raise IntegrityFailure("personal manifest source resource mismatch")
+    if manifest.source.revision != expected_revision:
+        raise IntegrityFailure("personal manifest source revision mismatch")
+    canonical_manifest = canonical_bytes(manifest.model_dump(mode="json"))
+    if manifest_raw not in (canonical_manifest, canonical_manifest + b"\n"):
+        raise IntegrityFailure("personal manifest is not canonical")
+
+    _, permissions_raw = _read_bounded_personal_set_member(
+        root, "permissions.json", "personal permissions"
+    )
+    permissions_sha256 = hashlib.sha256(permissions_raw).hexdigest()
+    if permissions_sha256 != manifest.roles_sha256:
+        raise IntegrityFailure("personal permissions file digest does not match the manifest")
+    permissions_document = _parse_personal_set_document(permissions_raw, "personal permissions")
+    permissions = _validate_personal_permissions_document(
+        permissions_document,
+        "personal permissions",
+        expected_database_name=expected_resource.database.name,
+    )
+    return _PersonalPermissionsExpectation(
+        manifest_sha256=manifest.manifest_sha256,
+        permissions_sha256=permissions_sha256,
+        revision=manifest.source.revision,
+        permissions=permissions,
+    )
+
+
+def _personal_permissions_difference(
+    source: Mapping[str, list[dict[str, Any]]],
+    target: Mapping[str, list[dict[str, Any]]],
+) -> str | None:
+    """Describe the first permissions section that is not exactly equal."""
+    source_sections = set(source)
+    target_sections = set(target)
+    if source_sections != target_sections:
+        return (
+            "sections "
+            f"missing={sorted(source_sections - target_sections)} "
+            f"extra={sorted(target_sections - source_sections)}"
+        )
+    for section in _PERSONAL_PERMISSION_SECTIONS:
+        identity = _PERSONAL_PERMISSION_IDENTITIES[section]
+        source_entries = source[section]
+        target_entries = target[section]
+        source_by_key = {tuple(entry[name] for name in identity): entry for entry in source_entries}
+        target_by_key = {tuple(entry[name] for name in identity): entry for entry in target_entries}
+        missing = sorted(source_by_key.keys() - target_by_key.keys(), key=repr)
+        extra = sorted(target_by_key.keys() - source_by_key.keys(), key=repr)
+        changed = sorted(
+            (
+                key
+                for key in source_by_key.keys() & target_by_key.keys()
+                if source_by_key[key] != target_by_key[key]
+            ),
+            key=repr,
+        )
+        if missing or extra or changed or source_entries != target_entries:
+            detail = f"{section} missing={missing} extra={extra} changed={changed}"
+            if not missing and not extra and not changed:
+                detail += " order differs"
+            return detail
+    return None
+
+
+def _compare_personal_permissions_on_target(
+    connection: Connection,
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    target_resource: ResourceIdentity,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+) -> PersonalPermissionsComparison:
+    """Exact-compare target object permissions with a pinned source set.
+
+    This private entry derives its comparison target by calling
+    ``_read_personal_permissions`` with the caller's independently pinned
+    source set, manifest digest, source resource and revision. It accepts no
+    caller-constructed permissions document.
+
+    The enclosing CLOSED verification holds the target coordination barriers
+    and drains; this function supplies one open SQLAlchemy ``Connection`` whose
+    exact psycopg driver is in the same active REPEATABLE READ, READ ONLY
+    transaction. ``permission_inventory`` is called with
+    ``normalize_legacy_database_acl=False`` so a legacy database grant cannot
+    be hidden by normalization. Known schema checks run before that inventory
+    so its ``LIKE`` patterns cannot skip an unknown schema.
+
+    This function opens no connection, begins or commits no transaction, writes
+    no file, manifest, completion marker or authorization, and makes no
+    cluster-role, Owner rebuild, Authority or P3 claim.
+    """
+    if not isinstance(source_resource, ResourceIdentity):
+        raise ContractError("a pinned source resource identity is required")
+    if not isinstance(target_resource, ResourceIdentity):
+        raise ContractError("an admitted target resource identity is required")
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    if not isinstance(expected_target_role, str) or not expected_target_role.strip():
+        raise ContractError("a caller-designated target reader role is required")
+    if expected_target_role == target_resource.database.app_role:
+        raise ContractError("the target reader identity cannot be the application role")
+    if (
+        isinstance(expected_target_database_oid, bool)
+        or not isinstance(expected_target_database_oid, int)
+        or expected_target_database_oid <= 0
+        or expected_target_database_oid != target_resource.database.oid
+    ):
+        raise ContractError("the target database oid must match the admitted resource")
+
+    expectation = _read_personal_permissions(
+        set_path,
+        expected_manifest_sha256=expected_manifest_sha256,
+        expected_resource=source_resource,
+        expected_revision=expected_revision,
+    )
+    if expectation.revision != expected_revision:
+        raise IntegrityFailure("source permissions revision differs from the request")
+    if expectation.manifest_sha256 != expected_manifest_sha256:
+        raise IntegrityFailure("source permissions manifest differs from the request")
+
+    validate_personal_target_separation(source_resource, target_resource)
+
+    driver = _owner_mode_driver(connection)
+    read_only, isolation = _personal_target_transaction(driver)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only target transaction is required")
+    owner_transaction = _owner_capture_transaction_identity(connection, driver)
+    identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during target identity")
+
+    _apply_personal_source_output_settings(driver)
+    _verify_personal_source_output_settings(driver)
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("personal target row_security=off is not effective")
+    _verify_personal_target_revision(driver, expected_revision)
+    _check_known_schemas(driver, t18p_tls_overlay=True)
+    _require_supported_personal_data_objects(driver, location="target")
+
+    target_permissions = _validate_personal_permissions_document(
+        permission_inventory(driver, normalize_legacy_database_acl=False),
+        "personal target permissions",
+        expected_database_name=target_resource.database.name,
+    )
+    permissions_difference = _personal_permissions_difference(
+        expectation.permissions, target_permissions
+    )
+    if permissions_difference is not None:
+        raise IntegrityFailure(f"personal target permissions differ: {permissions_difference}")
+    if canonical_bytes(expectation.permissions) != canonical_bytes(target_permissions):
+        raise IntegrityFailure("personal target permissions canonical bytes differ from source")
+
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("personal target row_security changed during comparison")
+    _verify_personal_source_output_settings(driver)
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during comparison")
+    final_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if final_identity != identity:
+        raise IntegrityFailure("personal target identity changed during comparison")
+    if _owner_capture_transaction_identity(connection, driver) != owner_transaction:
+        raise IntegrityFailure("personal target transaction changed during final recheck")
+
+    comparison = PersonalPermissionsComparison(
+        comparison_version=PERSONAL_PERMISSIONS_COMPARISON_VERSION,
+        schema_revision=expectation.revision,
+        source_manifest_sha256=expectation.manifest_sha256,
+        permissions_file_sha256=expectation.permissions_sha256,
+        source_resource_incarnation=source_resource.incarnation,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=identity["database_oid"],
+        target_cluster_system_identifier=identity["system_identifier"],
+        permissions_sha256=canonical_digest(target_permissions),
+        database_count=1,
+        schema_count=len(target_permissions["schemas"]),
+        relation_count=len(target_permissions["relations"]),
+        routine_count=len(target_permissions["routines"]),
+        default_acl_count=len(target_permissions["default_acls"]),
+        coverage=PersonalPermissionsCoverage(
+            scope="PERMISSIONS_EXACT",
+            object_acls="EXACT_DATABASE_SCHEMA_RELATION_ROUTINE_DEFAULT_ACLS",
+            legacy_acl_normalization="DISABLED_EXACT_RAW_ACL",
+            cluster_roles_and_memberships="NOT_COVERED_SEPARATE_ROLE_CHECK",
+            structure_and_sequences="NOT_COVERED",
+            owner_rebuild="NOT_COVERED",
+            authority="NOT_COVERED",
+            complete_recovery_set=False,
+        ),
+        comparison_sha256="0" * 64,
+    )
+    return comparison.model_copy(
+        update={"comparison_sha256": document_digest(comparison, exclude="comparison_sha256")}
+    )
+
+
+def _verify_closed_personal_permissions_target(
+    operator_engine: Engine,
+    files: MaintenanceFiles,
+    lock_digest: str,
+    expected: GateSnapshot,
+    target_reader: Callable[[], AbstractContextManager[Connection]],
+    *,
+    set_path: str | Path,
+    expected_manifest_sha256: str,
+    source_resource: ResourceIdentity,
+    expected_revision: str,
+    expected_target_role: str,
+) -> PersonalPermissionsComparison:
+    """Compare permissions only inside a restored target's CLOSED boundary."""
+    if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
+        raise ContractError("permissions comparison requires an admitted CLOSED snapshot")
+    validate_personal_target_separation(source_resource, expected.resource)
+    with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
+        with target_reader() as connection:
+            comparison = _compare_personal_permissions_on_target(
                 connection,
                 set_path=set_path,
                 expected_manifest_sha256=expected_manifest_sha256,

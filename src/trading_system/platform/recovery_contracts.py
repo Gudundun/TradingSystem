@@ -56,6 +56,9 @@ PERSONAL_STABLE_CONTENT_COMPARISON_VERSION: Literal["t18p.stable-content-compari
 PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION: Literal["t18p.structure-sequence-comparison@2"] = (
     "t18p.structure-sequence-comparison@2"
 )
+PERSONAL_PERMISSIONS_COMPARISON_VERSION: Literal["t18p.permissions-comparison@1"] = (
+    "t18p.permissions-comparison@1"
+)
 PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION: Literal["t18p.maintenance-history-readback@1"] = (
     "t18p.maintenance-history-readback@1"
 )
@@ -898,6 +901,62 @@ class PersonalStructureSequenceComparison(FrozenModel):
         for name in self.sequence_names:
             if not isinstance(name, str) or "." not in name:
                 raise ValueError("sequence names must be schema-qualified")
+        return self
+
+
+class PersonalPermissionsCoverage(FrozenModel):
+    """Explicit limits of the exact permissions inventory comparison.
+
+    The slice compares the complete ``permissions.json`` document: the target
+    database row, schemas, relations, routines and default ACLs, with legacy
+    database ACL normalization disabled. It does not inspect cluster roles or
+    memberships, embedded structure/sequence ACL fields, Owner rebuild state or
+    Authority/P3.
+    """
+
+    scope: Literal["PERMISSIONS_EXACT"]
+    object_acls: Literal["EXACT_DATABASE_SCHEMA_RELATION_ROUTINE_DEFAULT_ACLS"]
+    legacy_acl_normalization: Literal["DISABLED_EXACT_RAW_ACL"]
+    cluster_roles_and_memberships: Literal["NOT_COVERED_SEPARATE_ROLE_CHECK"]
+    structure_and_sequences: Literal["NOT_COVERED"]
+    owner_rebuild: Literal["NOT_COVERED"]
+    authority: Literal["NOT_COVERED"]
+    complete_recovery_set: Literal[False]
+
+
+class PersonalPermissionsComparison(FrozenModel):
+    """Target object permissions already matched to one pinned source set.
+
+    ``permissions_sha256`` is the canonical digest of the complete target
+    ``permission_inventory`` document, not of the source member. The source
+    member is bound by ``permissions_file_sha256`` and the manifest's
+    ``roles_sha256``. A successful comparison is not a cluster-role check, an
+    Owner rebuild, an Authority decision or a PASS.
+    """
+
+    comparison_version: Literal["t18p.permissions-comparison@1"]
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    source_manifest_sha256: Hash
+    permissions_file_sha256: Hash
+    source_resource_incarnation: Nonce
+    target_resource_incarnation: Nonce
+    target_database_oid: int = Field(gt=0)
+    target_cluster_system_identifier: str
+    permissions_sha256: Hash
+    database_count: Literal[1]
+    schema_count: int = Field(ge=0)
+    relation_count: int = Field(ge=0)
+    routine_count: int = Field(ge=0)
+    default_acl_count: int = Field(ge=0)
+    coverage: PersonalPermissionsCoverage
+    comparison_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_permissions(self) -> Self:
+        if re.fullmatch(r"[0-9]+", self.target_cluster_system_identifier) is None:
+            raise ValueError("target cluster system identifier is invalid")
+        if self.source_resource_incarnation == self.target_resource_incarnation:
+            raise ValueError("source and target resource incarnations must differ")
         return self
 
 
@@ -1968,6 +2027,7 @@ __all__ = [
     "PERSONAL_COORDINATION_VERSION",
     "PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION",
     "PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION",
+    "PERSONAL_PERMISSIONS_COMPARISON_VERSION",
     "PERSONAL_RECOVERY_PROFILE",
     "PERSONAL_RECOVERY_SET_VERSION",
     "PERSONAL_STABLE_CONTENT_COMPARISON_VERSION",
@@ -1983,6 +2043,8 @@ __all__ = [
     "PersonalOwnerClosureComparison",
     "PersonalOwnerClosureExpectation",
     "PersonalOwnerEvidenceExpectation",
+    "PersonalPermissionsComparison",
+    "PersonalPermissionsCoverage",
     "PersonalRecoveryManifest",
     "PersonalRecoverySource",
     "PersonalStableContentComparison",
