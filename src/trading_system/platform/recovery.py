@@ -2769,7 +2769,7 @@ def permission_inventory(
         SELECT pg_get_userbyid(d.defaclrole) AS owner,
                n.nspname AS schema, d.defaclobjtype AS object_type, d.defaclacl::text AS acl
         FROM pg_default_acl d LEFT JOIN pg_namespace n ON n.oid=d.defaclnamespace
-        ORDER BY n.nspname NULLS FIRST, d.defaclobjtype
+        ORDER BY n.nspname NULLS FIRST, d.defaclobjtype, pg_get_userbyid(d.defaclrole)
         """,
     )
     if normalize_legacy_database_acl:
@@ -6212,7 +6212,10 @@ def _read_personal_recovery_set(
     expected_revision: str,
     verify_closure_file: bool,
 ) -> PersonalRecoveryReadback:
-    if re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None:
+    if (
+        not isinstance(expected_manifest_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None
+    ):
         raise ContractError("expected manifest digest is invalid")
     if not isinstance(expected_resource, ResourceIdentity) or not expected_revision:
         raise ContractError("personal RecoverySet requires an independent source binding")
@@ -7214,7 +7217,10 @@ def _read_personal_stable_content(
     relation set in the pinned `schema.json`, so a self-consistent document
     that silently drops a table is rejected.
     """
-    if re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None:
+    if (
+        not isinstance(expected_manifest_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None
+    ):
         raise ContractError("expected manifest digest is invalid")
     if not isinstance(expected_resource, ResourceIdentity):
         raise ContractError("a pinned source resource identity is required")
@@ -8125,7 +8131,10 @@ def _read_personal_structure_sequences(
     file digest and the parsed document. Section coverage, entry shapes and
     per-section identity uniqueness are checked before comparison.
     """
-    if re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None:
+    if (
+        not isinstance(expected_manifest_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None
+    ):
         raise ContractError("expected manifest digest is invalid")
     if not isinstance(expected_resource, ResourceIdentity):
         raise ContractError("a pinned source resource identity is required")
@@ -8477,7 +8486,7 @@ _PERSONAL_PERMISSION_FIELD_TYPES: dict[str, dict[str, str]] = {
     "default_acls": {
         "owner": "nonempty_str",
         "schema": "optional_nonempty_str",
-        "object_type": "nonempty_str",
+        "object_type": "default_acl_object_type",
         "acl": "str_or_none",
     },
 }
@@ -8504,6 +8513,11 @@ def _validate_personal_permission_field_value(
     elif kind == "relation_kind":
         if type(value) is not str or value not in ("r", "p", "v", "m", "S"):
             raise IntegrityFailure(f"{label} {section}.{field_name} is not a supported kind")
+    elif kind == "default_acl_object_type":
+        if type(value) is not str or value not in ("r", "S", "f", "T", "n"):
+            raise IntegrityFailure(
+                f"{label} {section}.{field_name} is not a supported default ACL object type"
+            )
     else:
         raise AssertionError(f"unknown permission field type spec: {kind}")
 
@@ -8584,7 +8598,10 @@ def _read_personal_permissions(
     document. Its digest must match the manifest's independently bound
     ``roles_sha256``.
     """
-    if re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None:
+    if (
+        not isinstance(expected_manifest_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None
+    ):
         raise ContractError("expected manifest digest is invalid")
     if not isinstance(expected_resource, ResourceIdentity):
         raise ContractError("a pinned source resource identity is required")

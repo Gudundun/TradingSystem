@@ -816,3 +816,109 @@ def test_permissions_comparison_rejects_non_numeric_cluster_identifier() -> None
     kwargs["target_cluster_system_identifier"] = "not-a-number"
     with pytest.raises(ValidationError, match="system identifier"):
         PersonalPermissionsComparison(**kwargs)
+
+
+def test_real_permission_inventory_raw_vs_legacy_normalization_and_owner_order() -> None:
+    """Execute real permission_inventory to verify raw ACL retention and SQL order."""
+    raw_acl = (
+        "{ts_test=CTc/ts_test,t18a_backup=c/ts_test,t18a_verify=c/ts_test,t18p_observer=c/ts_test}"
+    )
+    executed: list[str] = []
+
+    class _RowCursor:
+        def __init__(self, columns: tuple[str, ...], rows: list[tuple[Any, ...]]) -> None:
+            self.description = [SimpleNamespace(name=name) for name in columns]
+            self._rows = rows
+
+        def fetchall(self) -> list[tuple[Any, ...]]:
+            return list(self._rows)
+
+    class _FakePermissionConnection:
+        def execute(self, statement: str) -> _RowCursor:
+            executed.append(statement)
+            if "FROM pg_database" in statement:
+                return _RowCursor(
+                    ("database", "owner", "acl"), [("ai_investment_test", "ts_test", raw_acl)]
+                )
+            if "FROM pg_namespace" in statement:
+                return _RowCursor(("schema", "owner", "acl"), [("workflow", "ts_test", None)])
+            if "FROM pg_class" in statement:
+                return _RowCursor(
+                    ("schema", "name", "kind", "owner", "acl"),
+                    [("workflow", "runs", "r", "ts_test", None)],
+                )
+            if "FROM pg_proc" in statement:
+                return _RowCursor(("schema", "name", "arguments", "owner", "acl"), [])
+            if "FROM pg_default_acl" in statement:
+                return _RowCursor(
+                    ("owner", "schema", "object_type", "acl"),
+                    [("ts_bootstrap_admin", None, "r", None), ("ts_test", None, "r", None)],
+                )
+            raise AssertionError(f"unexpected SQL: {statement}")
+
+    raw_result = recovery_module.permission_inventory(
+        _FakePermissionConnection(), normalize_legacy_database_acl=False
+    )
+    assert raw_result["database"][0]["acl"] == raw_acl
+    assert any(
+        "ORDER BY n.nspname NULLS FIRST, d.defaclobjtype, pg_get_userbyid(d.defaclrole)" in sql
+        for sql in executed
+    )
+
+    legacy_result = recovery_module.permission_inventory(
+        _FakePermissionConnection(), normalize_legacy_database_acl=True
+    )
+    assert legacy_result["database"][0]["acl"] == "{ts_test=CTc/ts_test,t18p_observer=c/ts_test}"
+
+
+def test_permissions_rejects_real_legacy_backup_verify_grants_on_target(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_path, manifest = _build_set(tmp_path)
+    target_permissions = _permissions_document()
+    target_permissions["database"][0]["acl"] = (
+        "{ts_test=CTc/ts_test,t18a_backup=c/ts_test,t18a_verify=c/ts_test,"
+        "t18p_session=c/ts_test,t18p_observer=c/ts_test,t18p_operator=c/ts_test}"
+    )
+    _, target, _, _ = _install_target_fakes(monkeypatch, target_permissions=target_permissions)
+
+    with pytest.raises(IntegrityFailure, match=r"database missing=\[\] extra=\[\] changed="):
+        _compare(set_path, manifest, target)
+
+
+def test_permissions_rejects_unsupported_objects_before_inventory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_path, manifest = _build_set(tmp_path)
+    driver, target, calls, _ = _install_target_fakes(
+        monkeypatch, target_permissions=_permissions_document()
+    )
+    driver.unsupported_objects = True
+
+    with pytest.raises(ContractError):
+        _compare(set_path, manifest, target)
+    assert calls == []
+
+
+def test_permissions_read_rejects_invalid_default_acl_object_type_and_non_str_pin(
+    tmp_path: Path,
+) -> None:
+    permissions = _permissions_document()
+    permissions["default_acls"][0]["object_type"] = "x"
+    set_path, manifest = _build_set(tmp_path, permissions=permissions)
+
+    with pytest.raises(IntegrityFailure, match="not a supported default ACL object type"):
+        recovery_module._read_personal_permissions(
+            set_path,
+            expected_manifest_sha256=manifest.manifest_sha256,
+            expected_resource=manifest.source.resource,
+            expected_revision=manifest.source.revision,
+        )
+
+    with pytest.raises(ContractError, match="expected manifest digest is invalid"):
+        recovery_module._read_personal_permissions(
+            set_path,
+            expected_manifest_sha256=cast(str, 12345),
+            expected_resource=manifest.source.resource,
+            expected_revision=manifest.source.revision,
+        )
