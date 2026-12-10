@@ -1222,6 +1222,29 @@ class PersonalTargetVerificationReceipt(FrozenModel):
         ):
             if getattr(sub, field) != document_digest(sub, exclude=field):
                 raise ValueError(f"{label} self-digest does not match its content")
+        if self.stable_content.content_file_sha256 != self.maintenance_history.content_file_sha256:
+            raise ValueError("stable content and maintenance history content_file_sha256 differ")
+        if (
+            "platform.maintenance_events" in self.stable_content.compared_tables
+            and self.maintenance_history.appended_event_count != 0
+        ):
+            raise ValueError(
+                "stable content exact maintenance_events conflicts with appended events"
+            )
+        expected_segments = (
+            ("monitoring_history", "monitoring_main_history", "learning_publications")
+            if self.schema_revision == "0025_learning_review"
+            else (
+                "monitoring_history",
+                "monitoring_main_history",
+                "learning_publications",
+                "scheduler_snapshot",
+            )
+        )
+        if self.owner_closure.matched_segment_names != expected_segments:
+            raise ValueError("Owner closure segment set does not match schema_revision")
+        if self.verification_sha256 != document_digest(self, exclude="verification_sha256"):
+            raise ValueError("unified target verification self-digest does not match its content")
         return self
 
 
