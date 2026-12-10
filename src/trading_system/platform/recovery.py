@@ -2369,7 +2369,177 @@ def _check_t18p_tls_overlay(connection: Any) -> dict[str, Any]:
     return {"name": T18P_TLS_EXTENSION, **extension}
 
 
-def schema_inventory(connection: Any, *, t18p_tls_overlay: bool = False) -> dict[str, Any]:
+_SEQUENCE_DEFINITION_KEYS: tuple[str, ...] = (
+    "schema",
+    "name",
+    "data_type",
+    "start_value",
+    "increment_by",
+    "min_value",
+    "max_value",
+    "cache_size",
+    "cycle",
+    "owned_by_schema",
+    "owned_by_relation",
+    "owned_by_column",
+    "owned_by_column_ordinal",
+    "ownership_dependency_type",
+)
+
+
+def _sequence_definitions(connection: Any) -> list[dict[str, Any]]:
+    """Read PostgreSQL sequence parameters and their column ownership.
+
+    A sequence without an ``OWNED BY``/identity dependency is independent and
+    reports every ``owned_by_*`` field as ``None``. Any sequence that appears
+    twice in ``pg_depend``, that owns a missing or dropped column, or that
+    depends on a non-table object fails closed; the caller never receives a
+    partially attributed definition.
+    """
+    classes = _table_rows(
+        connection,
+        """
+        SELECT n.nspname AS schema, c.relname AS name,
+               s.seqrelid IS NOT NULL AS has_sequence_definition
+        FROM pg_class c
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        LEFT JOIN pg_sequence s ON s.seqrelid=c.oid
+        WHERE c.relkind='S'
+          AND n.nspname NOT IN ('pg_catalog','information_schema')
+          AND NOT pg_catalog.starts_with(n.nspname::text, 'pg_toast')
+          AND NOT pg_catalog.starts_with(n.nspname::text, 'pg_temp')
+        ORDER BY n.nspname, c.relname
+        """,
+    )
+    parameters = _table_rows(
+        connection,
+        """
+        SELECT n.nspname AS schema, c.relname AS name,
+               format_type(s.seqtypid, NULL) AS data_type,
+               s.seqstart AS start_value, s.seqincrement AS increment_by,
+               s.seqmin AS min_value, s.seqmax AS max_value,
+               s.seqcache AS cache_size, s.seqcycle AS cycle
+        FROM pg_sequence s
+        JOIN pg_class c ON c.oid=s.seqrelid
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        WHERE c.relkind='S'
+          AND n.nspname NOT IN ('pg_catalog','information_schema')
+          AND NOT pg_catalog.starts_with(n.nspname::text, 'pg_toast')
+          AND NOT pg_catalog.starts_with(n.nspname::text, 'pg_temp')
+        ORDER BY n.nspname, c.relname
+        """,
+    )
+    dependencies = _table_rows(
+        connection,
+        """
+        SELECT n.nspname AS schema, c.relname AS name,
+               tn.nspname AS owned_by_schema, tc.relname AS owned_by_relation,
+               ta.attname AS owned_by_column, ta.attnum AS owned_by_column_ordinal,
+               d.deptype AS ownership_dependency_type,
+               d.refobjsubid AS reference_subid,
+               tc.relkind AS owning_relation_kind,
+               ta.attisdropped AS owning_column_dropped
+        FROM pg_depend d
+        JOIN pg_class c ON c.oid=d.objid
+        JOIN pg_namespace n ON n.oid=c.relnamespace
+        LEFT JOIN pg_class tc ON tc.oid=d.refobjid
+        LEFT JOIN pg_namespace tn ON tn.oid=tc.relnamespace
+        LEFT JOIN pg_attribute ta ON ta.attrelid=d.refobjid AND ta.attnum=d.refobjsubid
+        WHERE d.classid='pg_class'::regclass AND d.objid=c.oid AND d.objsubid=0
+          AND d.refclassid='pg_class'::regclass AND d.deptype IN ('a','i')
+          AND c.relkind='S'
+          AND n.nspname NOT IN ('pg_catalog','information_schema')
+          AND NOT pg_catalog.starts_with(n.nspname::text, 'pg_toast')
+          AND NOT pg_catalog.starts_with(n.nspname::text, 'pg_temp')
+        ORDER BY n.nspname, c.relname, d.deptype
+        """,
+    )
+
+    class_keys = {(str(row["schema"]), str(row["name"])) for row in classes}
+    parameter_keys = {(str(row["schema"]), str(row["name"])) for row in parameters}
+    if len(class_keys) != len(classes) or len(parameter_keys) != len(parameters):
+        raise IntegrityFailure("sequence catalog contains duplicate identities")
+    if any(row["has_sequence_definition"] is not True for row in classes) or (
+        class_keys != parameter_keys
+    ):
+        raise IntegrityFailure("pg_class sequences and pg_sequence definitions disagree")
+
+    ownership: dict[tuple[str, str], dict[str, Any]] = {}
+    for row in dependencies:
+        key = (str(row["schema"]), str(row["name"]))
+        if key not in parameter_keys:
+            raise IntegrityFailure("sequence ownership dependency targets an unknown sequence")
+        if key in ownership:
+            raise IntegrityFailure("sequence has multiple ownership dependencies")
+        reference_subid = row["reference_subid"]
+        if type(reference_subid) is not int or reference_subid <= 0:
+            raise IntegrityFailure("sequence ownership dependency does not reference a column")
+        if row["owning_relation_kind"] not in ("r", "p"):
+            raise IntegrityFailure("sequence ownership dependency does not reference a table")
+        if row["owned_by_schema"] is None or row["owned_by_relation"] is None:
+            raise IntegrityFailure("sequence ownership dependency relation is unreadable")
+        if row["owning_column_dropped"] is not False or row["owned_by_column"] is None:
+            raise IntegrityFailure("sequence ownership dependency column is missing or dropped")
+        dependency_type = row["ownership_dependency_type"]
+        if dependency_type not in ("a", "i"):
+            raise IntegrityFailure("sequence ownership dependency type is invalid")
+        ownership[key] = {
+            "owned_by_schema": str(row["owned_by_schema"]),
+            "owned_by_relation": str(row["owned_by_relation"]),
+            "owned_by_column": str(row["owned_by_column"]),
+            "owned_by_column_ordinal": int(reference_subid),
+            "ownership_dependency_type": dependency_type,
+        }
+
+    result: list[dict[str, Any]] = []
+    for row in parameters:
+        key = (str(row["schema"]), str(row["name"]))
+        data_type = row["data_type"]
+        if type(data_type) is not str or not data_type:
+            raise IntegrityFailure("sequence definition data_type is invalid")
+        numeric_values: dict[str, int] = {}
+        for field_name in ("start_value", "increment_by", "min_value", "max_value", "cache_size"):
+            value = row[field_name]
+            if type(value) is not int:
+                raise IntegrityFailure(f"sequence definition {field_name} is not an integer")
+            numeric_values[field_name] = value
+        cycle = row["cycle"]
+        if type(cycle) is not bool:
+            raise IntegrityFailure("sequence definition cycle flag is not a boolean")
+        if (
+            numeric_values["increment_by"] == 0
+            or numeric_values["cache_size"] < 1
+            or numeric_values["min_value"] > numeric_values["max_value"]
+            or not (
+                numeric_values["min_value"]
+                <= numeric_values["start_value"]
+                <= numeric_values["max_value"]
+            )
+        ):
+            raise IntegrityFailure("sequence definition parameters are outside PostgreSQL bounds")
+        record: dict[str, Any] = {
+            "schema": key[0],
+            "name": key[1],
+            "data_type": data_type,
+            **numeric_values,
+            "cycle": cycle,
+            "owned_by_schema": None,
+            "owned_by_relation": None,
+            "owned_by_column": None,
+            "owned_by_column_ordinal": None,
+            "ownership_dependency_type": None,
+        }
+        record.update(ownership.get(key, {}))
+        result.append(record)
+    return result
+
+
+def schema_inventory(
+    connection: Any,
+    *,
+    t18p_tls_overlay: bool = False,
+    include_sequence_definitions: bool = False,
+) -> dict[str, Any]:
     _check_known_schemas(connection, t18p_tls_overlay=t18p_tls_overlay)
     extension = _check_t18p_tls_overlay(connection) if t18p_tls_overlay else None
     schemas = _table_rows(
@@ -2518,6 +2688,8 @@ def schema_inventory(connection: Any, *, t18p_tls_overlay: bool = False) -> dict
         "views": views,
         "types": types,
     }
+    if include_sequence_definitions:
+        inventory["sequence_definitions"] = _sequence_definitions(connection)
     if extension is not None:
         inventory["extensions"] = [extension]
     return inventory
@@ -2820,7 +2992,9 @@ def collect_personal_source_documents(
     for command, _ in _PERSONAL_OUTPUT_FORMAT:
         connection.execute(command)
     try:
-        schema = schema_inventory(connection, t18p_tls_overlay=True)
+        schema = schema_inventory(
+            connection, t18p_tls_overlay=True, include_sequence_definitions=True
+        )
         content = content_inventory(connection)
         sequences = sequence_inventory(connection)
         permissions = permission_inventory(connection, normalize_legacy_database_acl=False)
@@ -7618,6 +7792,7 @@ _PERSONAL_STRUCTURE_SECTIONS: dict[str, tuple[str, ...]] = {
         "owner",
         "acl",
     ),
+    "sequence_definitions": _SEQUENCE_DEFINITION_KEYS,
 }
 _PERSONAL_STRUCTURE_EXTENSION_KEYS = ("name", "version", "owner", "schema")
 _PERSONAL_STRUCTURE_IDENTITIES: dict[str, tuple[str, ...]] = {
@@ -7630,8 +7805,85 @@ _PERSONAL_STRUCTURE_IDENTITIES: dict[str, tuple[str, ...]] = {
     "routines": ("schema", "name", "arguments"),
     "views": ("schema", "name"),
     "types": ("schema", "name"),
+    "sequence_definitions": ("schema", "name"),
     "extensions": ("name",),
 }
+_PERSONAL_SEQUENCE_OWNERSHIP_KEYS: tuple[str, ...] = (
+    "owned_by_schema",
+    "owned_by_relation",
+    "owned_by_column",
+    "owned_by_column_ordinal",
+    "ownership_dependency_type",
+)
+
+
+def _validate_sequence_definitions(
+    structure: Mapping[str, list[dict[str, Any]]], label: str
+) -> None:
+    """Type-check every sequence definition and its cross-section references."""
+    definitions = structure["sequence_definitions"]
+    relations = structure["relations"]
+    table_relation_keys = {
+        (str(entry["schema"]), str(entry["name"]))
+        for entry in relations
+        if entry["kind"] in ("r", "p")
+    }
+    sequence_relation_keys = {
+        (str(entry["schema"]), str(entry["name"])) for entry in relations if entry["kind"] == "S"
+    }
+    columns = {
+        (str(entry["schema"]), str(entry["relation"]), entry["ordinal"]): entry
+        for entry in structure["columns"]
+    }
+    definition_keys: set[tuple[str, str]] = set()
+    for entry in definitions:
+        key = (entry["schema"], entry["name"])
+        if any(type(entry[name]) is not str or not entry[name] for name in ("schema", "name")):
+            raise IntegrityFailure(f"{label} sequence definition identity is invalid")
+        if key in definition_keys:
+            raise IntegrityFailure(f"{label} sequence definitions contain a duplicate identity")
+        definition_keys.add(key)
+        if type(entry["data_type"]) is not str or not entry["data_type"]:
+            raise IntegrityFailure(f"{label} sequence {key} has an invalid data type")
+        for name in ("start_value", "increment_by", "min_value", "max_value", "cache_size"):
+            if type(entry[name]) is not int:
+                raise IntegrityFailure(f"{label} sequence {key} has a non-integer parameter")
+        if type(entry["cycle"]) is not bool:
+            raise IntegrityFailure(f"{label} sequence {key} has a non-boolean cycle flag")
+        if (
+            entry["increment_by"] == 0
+            or entry["cache_size"] < 1
+            or entry["min_value"] > entry["max_value"]
+            or not (entry["min_value"] <= entry["start_value"] <= entry["max_value"])
+        ):
+            raise IntegrityFailure(f"{label} sequence {key} has out-of-range parameters")
+
+        owned_values = [entry[name] for name in _PERSONAL_SEQUENCE_OWNERSHIP_KEYS]
+        if all(value is None for value in owned_values):
+            continue
+        if any(value is None for value in owned_values):
+            raise IntegrityFailure(f"{label} sequence {key} has a partial ownership reference")
+        if any(
+            type(entry[name]) is not str or not entry[name]
+            for name in ("owned_by_schema", "owned_by_relation", "owned_by_column")
+        ):
+            raise IntegrityFailure(f"{label} sequence {key} has an invalid ownership identity")
+        ordinal = entry["owned_by_column_ordinal"]
+        if type(ordinal) is not int or ordinal <= 0:
+            raise IntegrityFailure(f"{label} sequence {key} has an invalid ownership ordinal")
+        if entry["ownership_dependency_type"] not in ("a", "i"):
+            raise IntegrityFailure(f"{label} sequence {key} has an invalid dependency type")
+        owning_relation = (entry["owned_by_schema"], entry["owned_by_relation"])
+        if owning_relation not in table_relation_keys:
+            raise IntegrityFailure(f"{label} sequence {key} references an unknown table relation")
+        owning_column = columns.get((entry["owned_by_schema"], entry["owned_by_relation"], ordinal))
+        if owning_column is None or owning_column["name"] != entry["owned_by_column"]:
+            raise IntegrityFailure(f"{label} sequence {key} references an unknown column")
+
+    if definition_keys != sequence_relation_keys:
+        raise IntegrityFailure(
+            f"{label} sequence definitions do not match the relations of kind 'S'"
+        )
 
 
 def _validate_personal_structure_document(
@@ -7676,6 +7928,7 @@ def _validate_personal_structure_document(
             seen.add(key)
             section_entries.append(entry_document)
         normalized[section] = section_entries
+    _validate_sequence_definitions(normalized, label)
     return normalized
 
 
@@ -7695,6 +7948,24 @@ def _validate_personal_sequence_document(value: Any, label: str) -> dict[str, di
             raise IntegrityFailure(f"{label} sequence {name} has invalid state values")
         sequences[name] = {"last_value": last_value, "is_called": is_called}
     return sequences
+
+
+def _require_sequence_name_coverage(
+    structure: Mapping[str, list[dict[str, Any]]],
+    sequences: Mapping[str, Mapping[str, Any]],
+    label: str,
+) -> None:
+    """Require the structure definitions and sequence states to name one set."""
+    definitions = {
+        f"{entry['schema']}.{entry['name']}" for entry in structure["sequence_definitions"]
+    }
+    names = set(sequences)
+    if definitions != names:
+        raise IntegrityFailure(
+            f"{label} sequence names differ "
+            f"(definitions missing={sorted(definitions - names)}, "
+            f"sequences missing={sorted(names - definitions)})"
+        )
 
 
 @dataclass(frozen=True)
@@ -7767,6 +8038,7 @@ def _read_personal_structure_sequences(
         raise IntegrityFailure("personal sequences file digest does not match the manifest")
     sequences_document = _parse_personal_set_document(sequences_raw, "personal sequences")
     sequences = _validate_personal_sequence_document(sequences_document, "personal sequences")
+    _require_sequence_name_coverage(structure, sequences, "personal structure/sequence set")
 
     return _PersonalStructureSequenceExpectation(
         manifest_sha256=manifest.manifest_sha256,
@@ -7859,9 +8131,11 @@ def _compare_personal_structure_sequences_on_target(
     cluster system identifier and PGDATA. The same source JSON output settings
     are applied and verified before the inventories run.
 
-    ``schema_inventory(..., t18p_tls_overlay=True)`` and ``sequence_inventory``
-    are compared exactly, including constraints, indexes, triggers, routines,
-    views, definitions and every sequence's ``last_value``/``is_called``.
+    ``schema_inventory(..., t18p_tls_overlay=True,
+    include_sequence_definitions=True)`` and ``sequence_inventory`` are
+    compared exactly, including constraints, indexes, triggers, routines,
+    views, definitions, sequence parameters/ownership and every sequence's
+    ``last_value``/``is_called``.
     ``nextval`` is never called, so next allocation is not claimed. A target
     sequence added for an unimplemented generation is rejected; it requires a
     separate mapping proof and is never ignored as a platform exception.
@@ -7926,7 +8200,8 @@ def _compare_personal_structure_sequences_on_target(
     _require_supported_personal_data_objects(driver, location="target")
 
     target_structure = _validate_personal_structure_document(
-        schema_inventory(driver, t18p_tls_overlay=True), "personal target structure"
+        schema_inventory(driver, t18p_tls_overlay=True, include_sequence_definitions=True),
+        "personal target structure",
     )
     target_sequences = _validate_personal_sequence_document(
         sequence_inventory(driver), "personal target sequences"
@@ -7937,6 +8212,9 @@ def _compare_personal_structure_sequences_on_target(
     sequence_difference = _personal_sequence_difference(expectation.sequences, target_sequences)
     if sequence_difference is not None:
         raise IntegrityFailure(f"personal target {sequence_difference}")
+    _require_sequence_name_coverage(
+        target_structure, target_sequences, "personal target structure/sequence"
+    )
 
     if _personal_row_security(driver) != "off":
         raise IntegrityFailure("personal target row_security changed during comparison")
@@ -7971,10 +8249,12 @@ def _compare_personal_structure_sequences_on_target(
         structure_index_count=len(target_structure["indexes"]),
         structure_trigger_count=len(target_structure["triggers"]),
         sequence_count=len(target_sequences),
+        sequence_definition_count=len(target_structure["sequence_definitions"]),
         sequence_names=tuple(sorted(target_sequences)),
         coverage=PersonalStructureSequenceCoverage(
             scope="STRUCTURE_AND_SEQUENCE_EXACT",
             structure="EXACT_FULL_INVENTORY",
+            sequence_definitions="EXACT_PARAMETERS_AND_OWNED_BY_DEPENDENCY",
             sequences="EXACT_LAST_VALUE_AND_IS_CALLED",
             next_allocation="NOT_VERIFIED_NO_NEXTVAL",
             permissions="NOT_COVERED",

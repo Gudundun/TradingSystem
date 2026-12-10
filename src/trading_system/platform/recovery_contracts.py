@@ -53,8 +53,8 @@ PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION: Literal["t18p.owner-closure-compariso
 PERSONAL_STABLE_CONTENT_COMPARISON_VERSION: Literal["t18p.stable-content-comparison@1"] = (
     "t18p.stable-content-comparison@1"
 )
-PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION: Literal["t18p.structure-sequence-comparison@1"] = (
-    "t18p.structure-sequence-comparison@1"
+PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION: Literal["t18p.structure-sequence-comparison@2"] = (
+    "t18p.structure-sequence-comparison@2"
 )
 PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION: Literal["t18p.maintenance-history-readback@1"] = (
     "t18p.maintenance-history-readback@1"
@@ -836,13 +836,15 @@ class PersonalStructureSequenceCoverage(FrozenModel):
 
     The slice compares the complete source ``schema_inventory`` document,
     including constraints, indexes, triggers, routines, views and definitions,
-    and every sequence's ``last_value`` and ``is_called``. It does not call
-    ``nextval``, prove that the next allocation succeeds, compare permissions,
-    rebuild Owner state, or claim Authority/P3.
+    every sequence's definition parameters and ``OWNED BY``/identity column
+    dependency, and every sequence's ``last_value`` and ``is_called``. It does
+    not call ``nextval``, prove that the next allocation succeeds, compare
+    permissions, rebuild Owner state, or claim Authority/P3.
     """
 
     scope: Literal["STRUCTURE_AND_SEQUENCE_EXACT"]
     structure: Literal["EXACT_FULL_INVENTORY"]
+    sequence_definitions: Literal["EXACT_PARAMETERS_AND_OWNED_BY_DEPENDENCY"]
     sequences: Literal["EXACT_LAST_VALUE_AND_IS_CALLED"]
     next_allocation: Literal["NOT_VERIFIED_NO_NEXTVAL"]
     permissions: Literal["NOT_COVERED"]
@@ -862,7 +864,7 @@ class PersonalStructureSequenceComparison(FrozenModel):
     next-allocation, Authority or P3 result.
     """
 
-    comparison_version: Literal["t18p.structure-sequence-comparison@1"]
+    comparison_version: Literal["t18p.structure-sequence-comparison@2"]
     schema_revision: Literal["0025_learning_review", "0026_scheduler"]
     source_manifest_sha256: Hash
     structure_file_sha256: Hash
@@ -878,6 +880,7 @@ class PersonalStructureSequenceComparison(FrozenModel):
     structure_index_count: int = Field(ge=0)
     structure_trigger_count: int = Field(ge=0)
     sequence_count: int = Field(ge=0)
+    sequence_definition_count: int = Field(ge=0)
     sequence_names: tuple[str, ...]
     coverage: PersonalStructureSequenceCoverage
     comparison_sha256: Hash
@@ -888,6 +891,8 @@ class PersonalStructureSequenceComparison(FrozenModel):
             raise ValueError("target cluster system identifier is invalid")
         if self.sequence_count != len(self.sequence_names):
             raise ValueError("sequence count does not match the sequence names")
+        if self.sequence_definition_count != self.sequence_count:
+            raise ValueError("sequence definition count does not match the sequence count")
         if len(set(self.sequence_names)) != len(self.sequence_names):
             raise ValueError("sequence names are not unique")
         for name in self.sequence_names:

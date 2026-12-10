@@ -1551,7 +1551,10 @@ def test_personal_source_documents_share_one_verified_snapshot(
     )
     assert [name for name, _, _ in calls] == ["schema", "content", "sequences", "permissions"]
     assert all(shared is connection for _, shared, _ in calls)
-    assert calls[0][2] == {"t18p_tls_overlay": True}
+    assert calls[0][2] == {
+        "t18p_tls_overlay": True,
+        "include_sequence_definitions": True,
+    }
     assert all(kwargs == {} for _, _, kwargs in calls[1:3])
     assert calls[3][2] == {"normalize_legacy_database_acl": False}
     assert connection.statements[0].startswith(

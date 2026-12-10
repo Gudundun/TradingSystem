@@ -13,6 +13,7 @@ from typing import Any, cast
 from uuid import uuid4
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import Connection
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -33,6 +34,7 @@ from trading_system.platform.recovery_contracts import (
     ContractError,
     IntegrityFailure,
     PersonalRecoveryManifest,
+    PersonalStructureSequenceComparison,
     canonical_bytes,
     document_digest,
     write_json_new,
@@ -72,7 +74,31 @@ def _structure_document() -> dict[str, Any]:
             },
             {
                 "schema": "workflow",
+                "name": "attempts",
+                "kind": "r",
+                "owner": "ts_test",
+                "acl": None,
+                "persistence": "p",
+            },
+            {
+                "schema": "workflow",
                 "name": "runs_sequence",
+                "kind": "S",
+                "owner": "ts_test",
+                "acl": None,
+                "persistence": "p",
+            },
+            {
+                "schema": "workflow",
+                "name": "attempts_sequence",
+                "kind": "S",
+                "owner": "ts_test",
+                "acl": None,
+                "persistence": "p",
+            },
+            {
+                "schema": "workflow",
+                "name": "runs_identity",
                 "kind": "S",
                 "owner": "ts_test",
                 "acl": None,
@@ -99,7 +125,43 @@ def _structure_document() -> dict[str, Any]:
                 "identity": "",
                 "generated": "",
                 "collation": None,
-            }
+            },
+            {
+                "schema": "workflow",
+                "relation": "runs",
+                "ordinal": 2,
+                "name": "attempt_no",
+                "data_type": "bigint",
+                "not_null": False,
+                "default_expression": None,
+                "identity": "",
+                "generated": "",
+                "collation": None,
+            },
+            {
+                "schema": "workflow",
+                "relation": "runs",
+                "ordinal": 3,
+                "name": "label",
+                "data_type": "text",
+                "not_null": False,
+                "default_expression": None,
+                "identity": "",
+                "generated": "",
+                "collation": None,
+            },
+            {
+                "schema": "workflow",
+                "relation": "attempts",
+                "ordinal": 1,
+                "name": "id",
+                "data_type": "bigint",
+                "not_null": True,
+                "default_expression": None,
+                "identity": "",
+                "generated": "",
+                "collation": None,
+            },
         ],
         "constraints": [
             {
@@ -176,6 +238,56 @@ def _structure_document() -> dict[str, Any]:
                 "schema": "t18p_tls",
             }
         ],
+        "sequence_definitions": [
+            {
+                "schema": "workflow",
+                "name": "attempts_sequence",
+                "data_type": "bigint",
+                "start_value": 1,
+                "increment_by": 1,
+                "min_value": 1,
+                "max_value": 9223372036854775807,
+                "cache_size": 1,
+                "cycle": False,
+                "owned_by_schema": "workflow",
+                "owned_by_relation": "runs",
+                "owned_by_column": "attempt_no",
+                "owned_by_column_ordinal": 2,
+                "ownership_dependency_type": "a",
+            },
+            {
+                "schema": "workflow",
+                "name": "runs_identity",
+                "data_type": "bigint",
+                "start_value": 1,
+                "increment_by": 1,
+                "min_value": 1,
+                "max_value": 9223372036854775807,
+                "cache_size": 1,
+                "cycle": False,
+                "owned_by_schema": "workflow",
+                "owned_by_relation": "runs",
+                "owned_by_column": "id",
+                "owned_by_column_ordinal": 1,
+                "ownership_dependency_type": "i",
+            },
+            {
+                "schema": "workflow",
+                "name": "runs_sequence",
+                "data_type": "bigint",
+                "start_value": 1,
+                "increment_by": 1,
+                "min_value": 1,
+                "max_value": 9223372036854775807,
+                "cache_size": 1,
+                "cycle": False,
+                "owned_by_schema": None,
+                "owned_by_relation": None,
+                "owned_by_column": None,
+                "owned_by_column_ordinal": None,
+                "ownership_dependency_type": None,
+            },
+        ],
     }
 
 
@@ -183,6 +295,7 @@ def _sequence_document() -> dict[str, dict[str, Any]]:
     return {
         "workflow.runs_sequence": {"last_value": 7, "is_called": True},
         "workflow.attempts_sequence": {"last_value": 1, "is_called": False},
+        "workflow.runs_identity": {"last_value": 3, "is_called": True},
     }
 
 
@@ -311,11 +424,11 @@ def _install_target_fakes(
     target_sequences: dict[str, dict[str, Any]],
     transaction: tuple[str, str] = ("on", "repeatable read"),
     revision: str = _REVISION_0025,
-) -> tuple[_FakeDriver, ResourceIdentity, list[bool]]:
+) -> tuple[_FakeDriver, ResourceIdentity, list[dict[str, bool]]]:
     driver = _FakeDriver(revision)
     target = _target_resource()
     transaction_identity = ("backend", "3/27", _TARGET_ROLE, _TARGET_ROLE)
-    overlay_calls: list[bool] = []
+    inventory_calls: list[dict[str, bool]] = []
     identity = {
         "database": "ai_investment_test",
         "database_oid": _TARGET_OID,
@@ -327,8 +440,18 @@ def _install_target_fakes(
         "server_version_num": 180000,
     }
 
-    def structure_inventory(connection: Any, *, t18p_tls_overlay: bool = False) -> Any:
-        overlay_calls.append(t18p_tls_overlay)
+    def structure_inventory(
+        connection: Any,
+        *,
+        t18p_tls_overlay: bool = False,
+        include_sequence_definitions: bool = False,
+    ) -> Any:
+        inventory_calls.append(
+            {
+                "overlay": t18p_tls_overlay,
+                "definitions": include_sequence_definitions,
+            }
+        )
         return copy.deepcopy(target_structure)
 
     monkeypatch.setattr(recovery_module, "_owner_mode_driver", lambda connection: driver)
@@ -354,7 +477,7 @@ def _install_target_fakes(
         "sequence_inventory",
         lambda connection: copy.deepcopy(target_sequences),
     )
-    return driver, target, overlay_calls
+    return driver, target, inventory_calls
 
 
 def _compare(
@@ -378,7 +501,7 @@ def test_structure_sequence_accepts_matching_target(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     set_path, manifest = _build_set(tmp_path)
-    driver, target, overlay_calls = _install_target_fakes(
+    driver, target, inventory_calls = _install_target_fakes(
         monkeypatch,
         target_structure=_structure_document(),
         target_sequences=_sequence_document(),
@@ -386,25 +509,29 @@ def test_structure_sequence_accepts_matching_target(
 
     comparison = _compare(set_path, manifest, target)
 
-    assert overlay_calls == [True]
+    assert inventory_calls == [{"overlay": True, "definitions": True}]
     assert comparison.source_manifest_sha256 == manifest.manifest_sha256
     assert comparison.structure_file_sha256 == manifest.structure_sha256
     assert comparison.sequences_file_sha256 == manifest.sequences_sha256
-    assert comparison.structure_relation_count == 3
+    assert comparison.structure_relation_count == 6
     assert comparison.structure_constraint_count == 1
     assert comparison.structure_index_count == 1
     assert comparison.structure_trigger_count == 1
-    assert comparison.sequence_count == 2
+    assert comparison.sequence_count == 3
+    assert comparison.sequence_definition_count == 3
     assert comparison.sequence_names == (
         "workflow.attempts_sequence",
+        "workflow.runs_identity",
         "workflow.runs_sequence",
     )
     assert comparison.coverage.scope == "STRUCTURE_AND_SEQUENCE_EXACT"
     assert comparison.coverage.structure == "EXACT_FULL_INVENTORY"
+    assert comparison.coverage.sequence_definitions == "EXACT_PARAMETERS_AND_OWNED_BY_DEPENDENCY"
     assert comparison.coverage.sequences == "EXACT_LAST_VALUE_AND_IS_CALLED"
     assert comparison.coverage.next_allocation == "NOT_VERIFIED_NO_NEXTVAL"
     assert comparison.coverage.permissions == "NOT_COVERED"
     assert comparison.coverage.complete_recovery_set is False
+    assert comparison.comparison_version == "t18p.structure-sequence-comparison@2"
     assert len(comparison.comparison_sha256) == 64
     assert "SET LOCAL TIME ZONE 'UTC'" in driver.commands
     assert "SET LOCAL extra_float_digits = 3" in driver.commands
@@ -717,3 +844,220 @@ def test_closed_verifier_uses_one_target_reader(
     assert len(calls) == 1
     assert calls[0]["target_resource"] == target
     assert calls[0]["expected_target_database_oid"] == _TARGET_OID
+
+
+@pytest.mark.parametrize(
+    ("field", "drifted"),
+    [
+        ("data_type", "integer"),
+        ("start_value", 2),
+        ("increment_by", 2),
+        ("min_value", 0),
+        ("max_value", 10),
+        ("cache_size", 5),
+        ("cycle", True),
+    ],
+)
+def test_structure_sequence_rejects_definition_parameter_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, field: str, drifted: Any
+) -> None:
+    set_path, manifest = _build_set(tmp_path)
+    target_structure = _structure_document()
+    target_structure["sequence_definitions"][2][field] = drifted
+    _, target, _ = _install_target_fakes(
+        monkeypatch,
+        target_structure=target_structure,
+        target_sequences=_sequence_document(),
+    )
+
+    with pytest.raises(
+        IntegrityFailure, match=r"sequence_definitions missing=\[\] extra=\[\] changed="
+    ):
+        _compare(set_path, manifest, target)
+
+
+@pytest.mark.parametrize(
+    ("index", "update"),
+    [
+        (
+            0,
+            {
+                "owned_by_schema": None,
+                "owned_by_relation": None,
+                "owned_by_column": None,
+                "owned_by_column_ordinal": None,
+                "ownership_dependency_type": None,
+            },
+        ),
+        (0, {"owned_by_column": "label", "owned_by_column_ordinal": 3}),
+        (
+            0,
+            {
+                "owned_by_relation": "attempts",
+                "owned_by_column": "id",
+                "owned_by_column_ordinal": 1,
+            },
+        ),
+        (0, {"ownership_dependency_type": "i"}),
+        (1, {"ownership_dependency_type": "a"}),
+    ],
+)
+def test_structure_sequence_rejects_ownership_drift(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, index: int, update: dict[str, Any]
+) -> None:
+    set_path, manifest = _build_set(tmp_path)
+    target_structure = _structure_document()
+    target_structure["sequence_definitions"][index].update(update)
+    _, target, _ = _install_target_fakes(
+        monkeypatch,
+        target_structure=target_structure,
+        target_sequences=_sequence_document(),
+    )
+
+    with pytest.raises(
+        IntegrityFailure, match=r"sequence_definitions missing=\[\] extra=\[\] changed="
+    ):
+        _compare(set_path, manifest, target)
+
+
+@pytest.mark.parametrize(
+    ("index", "update", "message"),
+    [
+        (0, {"owned_by_relation": "missing_table"}, "references an unknown table relation"),
+        (
+            0,
+            {
+                "owned_by_relation": "runs_view",
+                "owned_by_column": "id",
+                "owned_by_column_ordinal": 1,
+            },
+            "references an unknown table relation",
+        ),
+        (0, {"owned_by_column": "missing_column"}, "references an unknown column"),
+        (0, {"owned_by_column_ordinal": 0}, "invalid ownership ordinal"),
+        (0, {"ownership_dependency_type": "n"}, "invalid dependency type"),
+        (2, {"increment_by": 0}, "out-of-range parameters"),
+        (2, {"cache_size": 0}, "out-of-range parameters"),
+        (2, {"min_value": 10, "max_value": 5}, "out-of-range parameters"),
+        (2, {"start_value": 0, "min_value": 1, "max_value": 10}, "out-of-range parameters"),
+    ],
+)
+def test_structure_sequence_rejects_invalid_ownership_reference(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    index: int,
+    update: dict[str, Any],
+    message: str,
+) -> None:
+    set_path, manifest = _build_set(tmp_path)
+    target_structure = _structure_document()
+    target_structure["sequence_definitions"][index].update(update)
+    _, target, _ = _install_target_fakes(
+        monkeypatch,
+        target_structure=target_structure,
+        target_sequences=_sequence_document(),
+    )
+
+    with pytest.raises(IntegrityFailure, match=message):
+        _compare(set_path, manifest, target)
+
+
+def test_structure_sequence_read_rejects_legacy_document_without_definitions(
+    tmp_path: Path,
+) -> None:
+    structure = _structure_document()
+    del structure["sequence_definitions"]
+    set_path, manifest = _build_set(tmp_path, structure=structure)
+
+    with pytest.raises(IntegrityFailure, match=r"sections are incomplete.*sequence_definitions"):
+        recovery_module._read_personal_structure_sequences(
+            set_path,
+            expected_manifest_sha256=manifest.manifest_sha256,
+            expected_resource=manifest.source.resource,
+            expected_revision=manifest.source.revision,
+        )
+
+
+def test_structure_sequence_read_rejects_definition_relation_set_mismatch(
+    tmp_path: Path,
+) -> None:
+    structure = _structure_document()
+    structure["sequence_definitions"] = structure["sequence_definitions"][:2]
+    set_path, manifest = _build_set(tmp_path, structure=structure)
+
+    with pytest.raises(IntegrityFailure, match=r"do not match the relations of kind 'S'"):
+        recovery_module._read_personal_structure_sequences(
+            set_path,
+            expected_manifest_sha256=manifest.manifest_sha256,
+            expected_resource=manifest.source.resource,
+            expected_revision=manifest.source.revision,
+        )
+
+
+@pytest.mark.parametrize("missing", [True, False])
+def test_structure_sequence_read_rejects_sequence_state_name_mismatch(
+    tmp_path: Path, missing: bool
+) -> None:
+    sequences = _sequence_document()
+    if missing:
+        del sequences["workflow.runs_identity"]
+    else:
+        sequences["workflow.orphan_sequence"] = {"last_value": 0, "is_called": False}
+    set_path, manifest = _build_set(tmp_path, sequences=sequences)
+
+    with pytest.raises(IntegrityFailure, match="sequence names differ"):
+        recovery_module._read_personal_structure_sequences(
+            set_path,
+            expected_manifest_sha256=manifest.manifest_sha256,
+            expected_resource=manifest.source.resource,
+            expected_revision=manifest.source.revision,
+        )
+
+
+def test_structure_sequence_read_rejects_boolean_parameter_disguised_as_int(
+    tmp_path: Path,
+) -> None:
+    structure = _structure_document()
+    structure["sequence_definitions"][2]["start_value"] = True
+    set_path, manifest = _build_set(tmp_path, structure=structure)
+
+    with pytest.raises(IntegrityFailure, match="non-integer parameter"):
+        recovery_module._read_personal_structure_sequences(
+            set_path,
+            expected_manifest_sha256=manifest.manifest_sha256,
+            expected_resource=manifest.source.resource,
+            expected_revision=manifest.source.revision,
+        )
+
+
+def test_sequence_name_coverage_rejects_orphans_and_missing_names() -> None:
+    structure: dict[str, list[dict[str, Any]]] = {
+        "sequence_definitions": [{"schema": "workflow", "name": "runs_sequence"}]
+    }
+
+    with pytest.raises(IntegrityFailure, match="sequence names differ"):
+        recovery_module._require_sequence_name_coverage(
+            structure, {"workflow.attempts_sequence": {}}, "synthetic"
+        )
+
+
+def test_structure_sequence_comparison_rejects_version_and_count_mismatch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    set_path, manifest = _build_set(tmp_path)
+    _, target, _ = _install_target_fakes(
+        monkeypatch,
+        target_structure=_structure_document(),
+        target_sequences=_sequence_document(),
+    )
+    comparison = _compare(set_path, manifest, target)
+
+    wrong_count = comparison.model_dump()
+    wrong_count["sequence_definition_count"] = comparison.sequence_count + 1
+    with pytest.raises(ValidationError, match="sequence definition count"):
+        PersonalStructureSequenceComparison.model_validate(wrong_count)
+
+    old_version = comparison.model_dump()
+    old_version["comparison_version"] = "t18p.structure-sequence-comparison@1"
+    with pytest.raises(ValidationError):
+        PersonalStructureSequenceComparison.model_validate(old_version)

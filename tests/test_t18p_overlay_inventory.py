@@ -14,6 +14,7 @@ from trading_system.platform.recovery_contracts import (
     ADMIN_ROLE,
     EXPECTED_ROLE,
     ContractError,
+    IntegrityFailure,
 )
 
 TLS = recovery.T18P_TLS_SCHEMA
@@ -68,6 +69,9 @@ class _Catalog:
     tls_routines: list[tuple[Any, ...]] = field(default_factory=list)
     tls_routine_acl: list[tuple[Any, ...]] = field(default_factory=list)
     tls_others: list[tuple[Any, ...]] = field(default_factory=list)
+    sequence_classes: list[tuple[Any, ...]] = field(default_factory=list)
+    sequence_definitions: list[tuple[Any, ...]] = field(default_factory=list)
+    sequence_dependencies: list[tuple[Any, ...]] = field(default_factory=list)
 
 
 def _routes(catalog: _Catalog) -> list[tuple[str, tuple[str, ...], list[tuple[Any, ...]]]]:
@@ -161,6 +165,42 @@ def _routes(catalog: _Catalog) -> list[tuple[str, tuple[str, ...], list[tuple[An
                 "acl",
             ),
             catalog.types,
+        ),
+        (
+            "s.seqrelid IS NOT NULL AS has_sequence_definition",
+            ("schema", "name", "has_sequence_definition"),
+            catalog.sequence_classes,
+        ),
+        (
+            "format_type(s.seqtypid, NULL) AS data_type",
+            (
+                "schema",
+                "name",
+                "data_type",
+                "start_value",
+                "increment_by",
+                "min_value",
+                "max_value",
+                "cache_size",
+                "cycle",
+            ),
+            catalog.sequence_definitions,
+        ),
+        (
+            "d.deptype IN ('a','i')",
+            (
+                "schema",
+                "name",
+                "owned_by_schema",
+                "owned_by_relation",
+                "owned_by_column",
+                "owned_by_column_ordinal",
+                "ownership_dependency_type",
+                "reference_subid",
+                "owning_relation_kind",
+                "owning_column_dropped",
+            ),
+            catalog.sequence_dependencies,
         ),
         ("n.oid::bigint AS oid", ("oid", "owner"), catalog.tls_schema),
         (
@@ -517,3 +557,225 @@ def test_opt_in_rejects_any_deviation(mutate: Any, message: str) -> None:
 
     with pytest.raises(ContractError, match=message):
         recovery.schema_inventory(connection, t18p_tls_overlay=True)
+
+
+def _sequence_catalog() -> _Catalog:
+    return _Catalog(
+        sequence_classes=[
+            ("workflow", "attempts_sequence", True),
+            ("workflow", "runs_identity", True),
+            ("workflow", "runs_sequence", True),
+        ],
+        sequence_definitions=[
+            (
+                "workflow",
+                "attempts_sequence",
+                "bigint",
+                1,
+                1,
+                1,
+                9223372036854775807,
+                1,
+                False,
+            ),
+            (
+                "workflow",
+                "runs_identity",
+                "bigint",
+                1,
+                1,
+                1,
+                9223372036854775807,
+                1,
+                False,
+            ),
+            (
+                "workflow",
+                "runs_sequence",
+                "bigint",
+                1,
+                1,
+                1,
+                9223372036854775807,
+                1,
+                False,
+            ),
+        ],
+        sequence_dependencies=[
+            (
+                "workflow",
+                "attempts_sequence",
+                "workflow",
+                "runs",
+                "attempt_no",
+                2,
+                "a",
+                2,
+                "r",
+                False,
+            ),
+            ("workflow", "runs_identity", "workflow", "runs", "id", 1, "i", 1, "r", False),
+        ],
+    )
+
+
+def test_sequence_definitions_are_opt_in_only() -> None:
+    connection = _Connection(_routes(_sequence_catalog()))
+
+    result = recovery.schema_inventory(connection)
+
+    assert "sequence_definitions" not in result
+    assert not any("pg_sequence" in query for query in connection.queries)
+
+
+def test_sequence_definitions_collect_parameters_and_ownership() -> None:
+    connection = _Connection(_routes(_sequence_catalog()))
+
+    result = recovery.schema_inventory(connection, include_sequence_definitions=True)
+
+    assert result["sequence_definitions"] == [
+        {
+            "schema": "workflow",
+            "name": "attempts_sequence",
+            "data_type": "bigint",
+            "start_value": 1,
+            "increment_by": 1,
+            "min_value": 1,
+            "max_value": 9223372036854775807,
+            "cache_size": 1,
+            "cycle": False,
+            "owned_by_schema": "workflow",
+            "owned_by_relation": "runs",
+            "owned_by_column": "attempt_no",
+            "owned_by_column_ordinal": 2,
+            "ownership_dependency_type": "a",
+        },
+        {
+            "schema": "workflow",
+            "name": "runs_identity",
+            "data_type": "bigint",
+            "start_value": 1,
+            "increment_by": 1,
+            "min_value": 1,
+            "max_value": 9223372036854775807,
+            "cache_size": 1,
+            "cycle": False,
+            "owned_by_schema": "workflow",
+            "owned_by_relation": "runs",
+            "owned_by_column": "id",
+            "owned_by_column_ordinal": 1,
+            "ownership_dependency_type": "i",
+        },
+        {
+            "schema": "workflow",
+            "name": "runs_sequence",
+            "data_type": "bigint",
+            "start_value": 1,
+            "increment_by": 1,
+            "min_value": 1,
+            "max_value": 9223372036854775807,
+            "cache_size": 1,
+            "cycle": False,
+            "owned_by_schema": None,
+            "owned_by_relation": None,
+            "owned_by_column": None,
+            "owned_by_column_ordinal": None,
+            "ownership_dependency_type": None,
+        },
+    ]
+    sequence_queries = [
+        query
+        for query in connection.queries
+        if "pg_sequence" in query or "d.deptype IN ('a','i')" in query
+    ]
+    assert len(sequence_queries) == 3
+    assert all(" LIKE " not in query for query in sequence_queries)
+    assert all(
+        "pg_catalog.starts_with(n.nspname::text, 'pg_toast')" in query for query in sequence_queries
+    )
+
+
+def _class_without_sequence_row(catalog: _Catalog) -> _Catalog:
+    return replace(
+        catalog,
+        sequence_classes=[("workflow", "runs_sequence", False)],
+        sequence_definitions=[],
+        sequence_dependencies=[],
+    )
+
+
+def _sequence_row_without_class(catalog: _Catalog) -> _Catalog:
+    return replace(
+        catalog,
+        sequence_classes=[],
+        sequence_definitions=[("workflow", "runs_sequence", "bigint", 1, 1, 1, 10, 1, False)],
+        sequence_dependencies=[],
+    )
+
+
+def _duplicate_sequence_identity(catalog: _Catalog) -> _Catalog:
+    return replace(
+        catalog,
+        sequence_classes=[*catalog.sequence_classes, ("workflow", "runs_sequence", True)],
+    )
+
+
+def _duplicate_ownership(catalog: _Catalog) -> _Catalog:
+    return replace(
+        catalog,
+        sequence_dependencies=[
+            *catalog.sequence_dependencies,
+            ("workflow", "runs_identity", "workflow", "runs", "id", 1, "a", 1, "r", False),
+        ],
+    )
+
+
+def _ownership_without_column(catalog: _Catalog) -> _Catalog:
+    dependencies = list(catalog.sequence_dependencies)
+    dependencies[0] = (
+        *dependencies[0][:5],
+        None,
+        dependencies[0][6],
+        0,
+        dependencies[0][8],
+        dependencies[0][9],
+    )
+    return replace(catalog, sequence_dependencies=dependencies)
+
+
+def _ownership_on_view(catalog: _Catalog) -> _Catalog:
+    dependencies = list(catalog.sequence_dependencies)
+    dependencies[0] = (*dependencies[0][:8], "v", dependencies[0][9])
+    return replace(catalog, sequence_dependencies=dependencies)
+
+
+def _ownership_on_dropped_column(catalog: _Catalog) -> _Catalog:
+    dependencies = list(catalog.sequence_dependencies)
+    dependencies[0] = (*dependencies[0][:9], True)
+    return replace(catalog, sequence_dependencies=dependencies)
+
+
+def _ownership_column_missing(catalog: _Catalog) -> _Catalog:
+    dependencies = list(catalog.sequence_dependencies)
+    dependencies[0] = (*dependencies[0][:4], None, *dependencies[0][5:])
+    return replace(catalog, sequence_dependencies=dependencies)
+
+
+@pytest.mark.parametrize(
+    ("mutate", "message"),
+    [
+        (_class_without_sequence_row, "pg_class sequences and pg_sequence definitions disagree"),
+        (_sequence_row_without_class, "pg_class sequences and pg_sequence definitions disagree"),
+        (_duplicate_sequence_identity, "duplicate identities"),
+        (_duplicate_ownership, "multiple ownership dependencies"),
+        (_ownership_without_column, "does not reference a column"),
+        (_ownership_on_view, "does not reference a table"),
+        (_ownership_on_dropped_column, "missing or dropped"),
+        (_ownership_column_missing, "missing or dropped"),
+    ],
+)
+def test_sequence_definitions_fail_closed(mutate: Any, message: str) -> None:
+    connection = _Connection(_routes(mutate(_sequence_catalog())))
+
+    with pytest.raises(IntegrityFailure, match=message):
+        recovery.schema_inventory(connection, include_sequence_definitions=True)
