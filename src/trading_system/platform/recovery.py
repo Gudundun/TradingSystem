@@ -40,7 +40,11 @@ from sqlalchemy.pool import NullPool
 
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.maintenance_cas import verify_maintenance_cas
-from trading_system.platform.maintenance_close import hold_closed_collection_snapshot
+from trading_system.platform.maintenance_close import (
+    _collection_barrier_transaction,
+    hold_closed_collection_snapshot,
+    recheck_closed_collection_quiescence,
+)
 from trading_system.platform.maintenance_contracts import (
     CASIdentity,
     ClusterIdentity,
@@ -130,6 +134,7 @@ from trading_system.platform.recovery_contracts import (
     CreationReceipt,
     DatabaseArtifact,
     EnvironmentError,
+    IncompleteSetError,
     IntegrityFailure,
     IsolationFailure,
     PathError,
@@ -3725,6 +3730,13 @@ _PERSONAL_PUBLICATION_NONCE = re.compile(
 _PERSONAL_PUBLICATION_OBJECT_ID = re.compile(r"^[0-9a-f]{40}$")
 _PERSONAL_PUBLICATION_HASH = re.compile(r"^[0-9a-f]{64}$")
 _PERSONAL_PUBLICATION_IDENTIFIER = re.compile(r"^\S(?:.*\S)?$")
+_PERSONAL_PUBLICATION_PRELOCK_MEMBERS = (
+    "db.dump",
+    "db.dump.partial",
+    "cas",
+    "manifest.json",
+    "completion.json",
+)
 _PERSONAL_PUBLICATION_MEMBERS = ("manifest.json", "completion.json")
 
 
@@ -3765,6 +3777,13 @@ class _PersonalPublicationSpec:
 
 
 def _reject_existing_personal_publication_targets(staging: Path) -> None:
+    for name in _PERSONAL_PUBLICATION_PRELOCK_MEMBERS:
+        target = staging / name
+        if target.exists() or target.is_symlink() or target.is_junction():
+            raise ContractError(f"personal RecoverySet publication target {name} already exists")
+
+
+def _reject_existing_personal_manifest_targets(staging: Path) -> None:
     for name in _PERSONAL_PUBLICATION_MEMBERS:
         target = staging / name
         if target.exists() or target.is_symlink() or target.is_junction():
@@ -4698,11 +4717,33 @@ def _write_personal_closure(
     )
 
 
+def _read_bounded_dump_digest(path: Path, expected_size: int) -> tuple[int, str]:
+    """Single-open bounded digest of db.dump capped at expected_size + 1."""
+    if expected_size <= 0:
+        raise IntegrityFailure("personal publication dump size must be positive")
+    digest = hashlib.sha256()
+    remaining = expected_size + 1
+    total = 0
+    try:
+        with path.open("rb") as stream:
+            while remaining > 0:
+                chunk = stream.read(min(65536, remaining))
+                if not chunk:
+                    break
+                total += len(chunk)
+                remaining -= len(chunk)
+                digest.update(chunk)
+    except OSError as exc:
+        raise IntegrityFailure("personal publication dump cannot be read") from exc
+    return total, digest.hexdigest()
+
+
 def _publish_personal_recovery_set_in_closed_scope(
     connection: Connection,
     *,
     expected: GateSnapshot,
     expected_revision: str,
+    expected_barrier_transaction: str,
     staging: Path,
     staging_file_identity: str,
     database: _PersonalSourceCapture,
@@ -4721,8 +4762,7 @@ def _publish_personal_recovery_set_in_closed_scope(
         raise IntegrityFailure("personal publication requires a CLOSED operation id")
     revision = cast(Literal["0025_learning_review", "0026_scheduler"], expected_revision)
     dump = _personal_member_file(staging, "db.dump")
-    dump_size = dump.stat().st_size
-    dump_sha256 = file_sha256(dump)
+    dump_size, dump_sha256 = _read_bounded_dump_digest(dump, database.artifact.size)
     if (dump_size, dump_sha256) != (database.artifact.size, database.artifact.sha256):
         raise IntegrityFailure("personal publication dump differs from the captured artifact")
     created_at = _operator_utc_timestamp(connection, "manifest")
@@ -4770,12 +4810,21 @@ def _publish_personal_recovery_set_in_closed_scope(
     manifest = manifest.model_copy(
         update={"manifest_sha256": document_digest(manifest, exclude="manifest_sha256")}
     )
+    expected_manifest_bytes = canonical_bytes(manifest.model_dump(mode="json")) + b"\n"
+    if len(expected_manifest_bytes) > MAX_DOCUMENT_BYTES:
+        raise IntegrityFailure("personal manifest exceeds the bounded document limit")
     _verify_joint_staging(staging, staging_file_identity)
-    _reject_existing_personal_publication_targets(staging)
+    _reject_existing_personal_manifest_targets(staging)
     written_manifest_sha256 = write_json_new(staging / "manifest.json", manifest)
     _verify_joint_staging(staging, staging_file_identity)
-    manifest_file_sha256 = file_sha256(staging / "manifest.json")
-    if manifest_file_sha256 != written_manifest_sha256:
+    manifest_file = _personal_member_file(staging, "manifest.json")
+    with manifest_file.open("rb") as stream:
+        manifest_readback_bytes = stream.read(len(expected_manifest_bytes) + 1)
+    manifest_file_sha256 = hashlib.sha256(manifest_readback_bytes).hexdigest()
+    if (
+        manifest_readback_bytes != expected_manifest_bytes
+        or manifest_file_sha256 != written_manifest_sha256
+    ):
         raise IntegrityFailure("personal manifest file digest changed during publication")
 
     readback = read_personal_recovery_set(
@@ -4841,16 +4890,24 @@ def _publish_personal_recovery_set_in_closed_scope(
     completion = completion.model_copy(
         update={"completion_sha256": document_digest(completion, exclude="completion_sha256")}
     )
+    expected_completion_bytes = canonical_bytes(completion.model_dump(mode="json")) + b"\n"
+    if len(expected_completion_bytes) > MAX_DOCUMENT_BYTES:
+        raise IntegrityFailure("personal completion exceeds the bounded document limit")
     _verify_joint_staging(staging, staging_file_identity)
     _reject_existing_personal_completion_target(staging)
+    recheck_closed_collection_quiescence(
+        connection,
+        expected,
+        expected_barrier_transaction=expected_barrier_transaction,
+    )
     written_completion_sha256 = write_json_new(staging / "completion.json", completion)
-    completion_file_sha256 = file_sha256(staging / "completion.json")
-    if completion_file_sha256 != written_completion_sha256:
-        raise IntegrityFailure("personal completion file digest changed during publication")
+    _verify_joint_staging(staging, staging_file_identity)
+    completion_file = _personal_member_file(staging, "completion.json")
     loaded_completion = load_personal_completion(
-        staging / "completion.json",
+        completion_file,
         manifest=readback.manifest,
         expected_manifest_file_sha256=readback.manifest_file_sha256,
+        expected_completion_file_sha256=written_completion_sha256,
     )
     if loaded_completion != completion:
         raise IntegrityFailure("personal completion readback differs from publication")
@@ -4868,13 +4925,14 @@ def _publish_personal_recovery_set_in_closed_scope(
         manifest=manifest,
         manifest_file_sha256=manifest_file_sha256,
         completion=completion,
-        completion_file_sha256=completion_file_sha256,
+        completion_file_sha256=written_completion_sha256,
         staging_file_identity=staging_file_identity,
         coverage=PersonalRecoveryPublicationCoverage(
             scope="CLOSED_SOURCE_RECOVERY_SET_PUBLISHED",
             owner_closure_verified=True,
             members_readback_verified=True,
             completion_marker_published=True,
+            authority="NOT_COVERED",
             target_restore="NOT_RUN",
             owner_rebuild="NOT_RUN",
             p3="NOT_RUN",
@@ -5106,6 +5164,11 @@ def _collect_closed_personal_source(
         observed, events = _read_history(c, expected.resource)
         if observed != expected:
             raise ValueError("Maintenance gate changed during joint collection")
+        initial_barrier_transaction = (
+            _collection_barrier_transaction(c, expected.resource.incarnation)
+            if publish_spec is not None
+            else None
+        )
         closed_at = _joint_closed_recorded_at(events, expected)
         _verify_joint_staging(staging_path, staging_file_identity)
         _require_joint_source_isolation(staging_path, resource)
@@ -5334,10 +5397,15 @@ def _collect_closed_personal_source(
             _verify_directory_identity(target, cas.target_file_identity, "maintenance CAS target")
             _verify_joint_staging(staging_path, staging_file_identity)
         if publish_spec is not None:
+            if initial_barrier_transaction is None:
+                raise IntegrityFailure(
+                    "personal publication requires an active barrier transaction"
+                )
             publication = _publish_personal_recovery_set_in_closed_scope(
                 c,
                 expected=expected,
                 expected_revision=expected_revision,
+                expected_barrier_transaction=initial_barrier_transaction,
                 staging=staging_path,
                 staging_file_identity=staging_file_identity,
                 database=database,
@@ -6614,14 +6682,31 @@ def read_completed_personal_recovery_set(
     expected_revision: str,
 ) -> tuple[PersonalRecoveryReadback, PersonalRecoveryCompletion]:
     """Read a fully published set; a staged-only set is incomplete by contract."""
+    if not isinstance(expected_manifest_sha256, str) or (
+        re.fullmatch(r"[0-9a-f]{64}", expected_manifest_sha256) is None
+    ):
+        raise ContractError("expected manifest digest is invalid")
+    if not isinstance(expected_resource, ResourceIdentity) or not expected_revision:
+        raise ContractError("personal RecoverySet requires an independent source binding")
+    candidate = Path(set_path)
+    if not candidate.is_absolute():
+        raise PathError("personal RecoverySet path must be absolute")
+    root = ensure_no_symlink(candidate, "personal RecoverySet")
+    if not root.is_dir():
+        raise PathError("personal RecoverySet must be a directory")
+    completion_candidate = root / "completion.json"
+    if completion_candidate.is_symlink() or completion_candidate.is_junction():
+        raise ContractError("personal completion marker must not be a link")
+    if not completion_candidate.exists():
+        raise IncompleteSetError("personal RecoverySet completion marker is missing")
     readback = read_personal_recovery_set(
-        set_path,
+        root,
         expected_manifest_sha256=expected_manifest_sha256,
         expected_resource=expected_resource,
         expected_revision=expected_revision,
     )
     completion = load_personal_completion(
-        readback.set_path / "completion.json",
+        _personal_member_file(readback.set_path, "completion.json"),
         manifest=readback.manifest,
         expected_manifest_file_sha256=readback.manifest_file_sha256,
     )

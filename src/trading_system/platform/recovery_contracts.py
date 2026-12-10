@@ -607,7 +607,7 @@ class PersonalRecoverySource(FrozenModel):
 
 
 class PersonalRecoveryManifest(FrozenModel):
-    """Draft `t18p.recovery-set@1` shape only; it is not a backup or a PASS."""
+    """Typed `t18p.recovery-set@1` source-set manifest; not a restore or PASS."""
 
     recovery_set_version: Literal["t18p.recovery-set@1"]
     profile: Literal["t18p.recovery-profile@1"]
@@ -701,6 +701,7 @@ class PersonalRecoveryPublicationCoverage(FrozenModel):
     owner_closure_verified: Literal[True]
     members_readback_verified: Literal[True]
     completion_marker_published: Literal[True]
+    authority: Literal["NOT_COVERED"]
     target_restore: Literal["NOT_RUN"]
     owner_rebuild: Literal["NOT_RUN"]
     p3: Literal["NOT_RUN"]
@@ -720,6 +721,30 @@ class PersonalRecoveryPublication(FrozenModel):
     staging_file_identity: str = Field(pattern=r"^[0-9]+:[0-9]+$")
     coverage: PersonalRecoveryPublicationCoverage
     publication_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_publication(self) -> Self:
+        source = self.manifest.source
+        if self.set_id != self.manifest.set_id or self.set_id != self.completion.set_id:
+            raise ValueError("publication set_id must match manifest and completion")
+        if self.run_id != self.manifest.run_id or self.run_id != self.completion.run_id:
+            raise ValueError("publication run_id must match manifest and completion")
+        if (
+            self.schema_revision != source.revision
+            or self.schema_revision != self.completion.schema_revision
+        ):
+            raise ValueError("publication schema_revision must match manifest and completion")
+        if self.completion.manifest_sha256 != self.manifest.manifest_sha256:
+            raise ValueError("publication completion must bind manifest_sha256")
+        if self.completion.manifest_file_sha256 != self.manifest_file_sha256:
+            raise ValueError("publication completion must bind manifest_file_sha256")
+        if self.completion.operation_id != source.operation_id:
+            raise ValueError("publication completion must bind source operation_id")
+        if self.completion.source_resource_incarnation != source.resource.incarnation:
+            raise ValueError("publication completion must bind source resource incarnation")
+        if self.completion.completed_at < self.manifest.created_at:
+            raise ValueError("publication completion precedes manifest creation")
+        return self
 
 
 class PersonalOwnerEvidenceExpectation(FrozenModel):
@@ -1683,7 +1708,7 @@ def load_personal_manifest(
 
 
 def _read_bounded_personal_document(path: Path, label: str) -> bytes:
-    if path.is_symlink() or not path.is_file():
+    if path.is_symlink() or path.is_junction() or not is_regular_file(path):
         raise ContractError(f"{label} must be a regular file")
     try:
         with path.open("rb") as stream:
@@ -1725,26 +1750,39 @@ def load_personal_completion(
     *,
     manifest: PersonalRecoveryManifest,
     expected_manifest_file_sha256: str,
+    expected_completion_file_sha256: str | None = None,
 ) -> PersonalRecoveryCompletion:
     """Read the fixed completion marker and bind every key to the manifest.
 
     A missing marker means the staged set was not published and raises
     ``IncompleteSetError``. A present marker must be a canonical regular file
-    whose self-digest and every source/manifest binding are exact.
+    with no symlink/junction ancestors whose self-digest and every
+    source/manifest binding are exact.
     """
+    if not isinstance(path, Path) or not path.is_absolute():
+        raise ContractError("personal completion marker path must be an absolute Path")
     if not isinstance(expected_manifest_file_sha256, str) or (
         re.fullmatch(r"[0-9a-f]{64}", expected_manifest_file_sha256) is None
     ):
         raise ContractError("expected manifest file digest is invalid")
+    if expected_completion_file_sha256 is not None and (
+        not isinstance(expected_completion_file_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected_completion_file_sha256) is None
+    ):
+        raise ContractError("expected completion file digest is invalid")
     if not isinstance(manifest, PersonalRecoveryManifest):
         raise ContractError("completion binding requires a personal manifest")
-    if path.is_symlink() or path.is_junction():
-        raise ContractError("personal completion marker must not be a link")
+    _reject_links(path)
     if not path.exists():
         raise IncompleteSetError("personal RecoverySet completion marker is missing")
-    if not path.is_file():
+    if not is_regular_file(path):
         raise ContractError("personal completion marker must be a regular file")
     raw = _read_bounded_personal_document(path, "personal completion marker")
+    if (
+        expected_completion_file_sha256 is not None
+        and hashlib.sha256(raw).hexdigest() != expected_completion_file_sha256
+    ):
+        raise IntegrityFailure("personal completion file digest changed during publication")
     try:
         completion = PersonalRecoveryCompletion.model_validate_json(raw)
     except ValidationError as exc:

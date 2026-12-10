@@ -310,6 +310,31 @@ def _hold_drained_snapshot(
                 c.commit()
 
 
+def recheck_closed_collection_quiescence(
+    c: Connection, expected: GateSnapshot, *, expected_barrier_transaction: str
+) -> None:
+    """Re-verify barrier transaction, CLOSED gate, and drain before publishing.
+
+    Calling this inside an active ``hold_closed_collection_snapshot`` block
+    before writing ``completion.json`` ensures any barrier drift, gate change,
+    or drain failure aborts before an authoritative completion marker hits disk.
+    """
+    if expected.state != "CLOSED":
+        raise ValueError("Collection quiescence recheck requires an admitted CLOSED snapshot")
+    if not isinstance(expected_barrier_transaction, str) or not expected_barrier_transaction:
+        raise ValueError("Collection quiescence recheck requires the original barrier transaction")
+    if not c.in_transaction():
+        raise ValueError("Collection transaction ended before recheck")
+    if expected_barrier_transaction != _collection_barrier_transaction(
+        c, expected.resource.incarnation
+    ):
+        raise ValueError("Collection database transaction changed during collection")
+    c.execute(text("SELECT pg_catalog.pg_stat_clear_snapshot()"))
+    if _read_operator(c, expected) != expected:
+        raise ValueError("CLOSED maintenance observation changed during collection")
+    _verify_drained(c, expected)
+
+
 @contextmanager
 def hold_closed_collection_snapshot(
     engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot

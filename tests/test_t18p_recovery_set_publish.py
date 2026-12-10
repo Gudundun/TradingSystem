@@ -405,7 +405,19 @@ def _setup(
         events.append(f"write:{path.name}")
         return original_write(path, value)
 
+    def tracked_quiescence(
+        connection: Any, snapshot: Any, *, expected_barrier_transaction: str
+    ) -> None:
+        assert expected_barrier_transaction == "barrier-vxid-1"
+        events.append("quiescence-recheck")
+
     monkeypatch.setattr(recovery_module, "_owner_mode_driver", lambda connection: reader)
+    monkeypatch.setattr(
+        recovery_module,
+        "_collection_barrier_transaction",
+        lambda connection, resource_incarnation: "barrier-vxid-1",
+    )
+    monkeypatch.setattr(recovery_module, "recheck_closed_collection_quiescence", tracked_quiescence)
     monkeypatch.setattr(
         recovery_module,
         "_capture_transaction_identity",
@@ -507,6 +519,7 @@ def test_complete_publication_is_readable_before_and_after_hold_exit(
         "owner_closure_verified": True,
         "members_readback_verified": True,
         "completion_marker_published": True,
+        "authority": "NOT_COVERED",
         "target_restore": "NOT_RUN",
         "owner_rebuild": "NOT_RUN",
         "p3": "NOT_RUN",
@@ -515,11 +528,12 @@ def test_complete_publication_is_readable_before_and_after_hold_exit(
         publication, exclude="publication_sha256"
     )
     manifest_index = harness.events.index("write:manifest.json")
+    quiescence_index = harness.events.index("quiescence-recheck")
     completion_index = harness.events.index("write:completion.json")
     exit_index = harness.events.index("hold-close")
     assert harness.events.index("clock:manifest") < manifest_index
     assert harness.events.index("clock:manifest") < harness.events.index("clock:completion")
-    assert completion_index < exit_index
+    assert manifest_index < quiescence_index < completion_index < exit_index
     assert (harness.staging / "manifest.json").is_file()
     assert (harness.staging / "completion.json").is_file()
     readback, completion = _read_completed(harness, publication)
@@ -562,12 +576,18 @@ def test_manifest_readback_failure_leaves_no_completion_marker(
         )
 
 
-@pytest.mark.parametrize("name", ["manifest.json", "completion.json"])
+@pytest.mark.parametrize(
+    "name", ["db.dump", "db.dump.partial", "cas", "manifest.json", "completion.json"]
+)
 def test_existing_publication_target_is_rejected_before_lock(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, name: str
 ) -> None:
     harness = _setup(tmp_path, monkeypatch)
-    (harness.staging / name).write_text("{}", encoding="utf-8")
+    target = harness.staging / name
+    if name == "cas":
+        target.mkdir()
+    else:
+        target.write_text("{}", encoding="utf-8")
 
     with pytest.raises(ContractError, match="already exists"):
         harness.run()
@@ -602,13 +622,13 @@ def test_non_owner_and_legacy_publication_are_rejected(
             closure_mode=CLOSURE_MODE_LEARNING_V2,
             publish_spec=harness.spec,
         )
-    with pytest.raises(ContractError, match="explicit Owner mode"):
+    with pytest.raises(ContractError, match="Learning v2 closure"):
         _collect_closed_personal_source(
             cast(Any, object()),
             cast(Any, object()),
             "a" * 64,
             harness.gate,
-            harness.open_reader,
+            None,
             staging=harness.staging,
             staging_file_identity=harness.staging_identity,
             expected_reader_role=_READER_ROLE,
@@ -622,6 +642,7 @@ def test_non_owner_and_legacy_publication_are_rejected(
             private_key_file="key.pem",
             timeout=30,
             closure_mode=CLOSURE_MODE_LEGACY,
+            source_owner_reader=harness.open_reader,
             publish_spec=harness.spec,
         )
     assert "hold-open" not in harness.events
@@ -690,13 +711,72 @@ def test_completion_must_follow_manifest_creation(
     assert not (harness.staging / "completion.json").exists()
 
 
+def test_quiescence_recheck_failure_aborts_before_completion_marker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    harness = _setup(tmp_path, monkeypatch)
+
+    def fail_quiescence(*args: Any, **kwargs: Any) -> None:
+        raise ValueError("Maintenance database identities or transactions are not drained")
+
+    monkeypatch.setattr(recovery_module, "recheck_closed_collection_quiescence", fail_quiescence)
+    with pytest.raises(ValueError, match="not drained"):
+        harness.run()
+    assert (harness.staging / "manifest.json").is_file()
+    assert not (harness.staging / "completion.json").exists()
+
+
+def test_real_recheck_closed_collection_quiescence_enforces_barrier_gate_and_drain(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.platform import maintenance_close as close_module
+
+    harness = _setup(tmp_path, monkeypatch)
+    gate = harness.gate
+    executed: list[str] = []
+
+    class _FakeOperatorConnection:
+        def __init__(self, active: bool = True) -> None:
+            self._active = active
+
+        def in_transaction(self) -> bool:
+            return self._active
+
+        def execute(self, statement: Any) -> None:
+            executed.append(str(statement))
+
+    monkeypatch.setattr(close_module, "_collection_barrier_transaction", lambda c, r: "vxid-1")
+    monkeypatch.setattr(close_module, "_read_operator", lambda c, e: gate)
+    monkeypatch.setattr(close_module, "_verify_drained", lambda c, e: None)
+
+    close_module.recheck_closed_collection_quiescence(
+        cast(Any, _FakeOperatorConnection(active=True)),
+        gate,
+        expected_barrier_transaction="vxid-1",
+    )
+    assert any("pg_stat_clear_snapshot" in stmt for stmt in executed)
+
+    with pytest.raises(ValueError, match="ended before recheck"):
+        close_module.recheck_closed_collection_quiescence(
+            cast(Any, _FakeOperatorConnection(active=False)),
+            gate,
+            expected_barrier_transaction="vxid-1",
+        )
+    with pytest.raises(ValueError, match="transaction changed"):
+        close_module.recheck_closed_collection_quiescence(
+            cast(Any, _FakeOperatorConnection(active=True)),
+            gate,
+            expected_barrier_transaction="vxid-other",
+        )
+
+
 def test_hold_exit_failure_returns_no_publication_receipt(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    harness = _setup(tmp_path, monkeypatch, exit_error=RuntimeError("drain failed"))
-    with pytest.raises(RuntimeError, match="drain failed"):
+    harness = _setup(tmp_path, monkeypatch, exit_error=RuntimeError("commit failed"))
+    with pytest.raises(RuntimeError, match="commit failed"):
         harness.run()
-    assert (harness.staging / "completion.json").is_file()
+    assert "quiescence-recheck" in harness.events
 
 
 def _rewrite_completion(path: Path, document: dict[str, Any]) -> None:
@@ -824,12 +904,28 @@ def test_completion_loader_rejects_a_symlink(
         )
         if created.returncode:
             pytest.skip("link creation unavailable")
-    with pytest.raises(ContractError, match="must not be a link"):
+    with pytest.raises(ContractError, match="links are forbidden|must not be a link"):
         load_personal_completion(
             path,
             manifest=publication.manifest,
             expected_manifest_file_sha256=publication.manifest_file_sha256,
         )
+
+    if os.name == "nt":
+        ancestor_link = tmp_path / "staging-junction"
+        linked = subprocess.run(
+            ["cmd", "/d", "/c", "mklink", "/J", str(ancestor_link), str(harness.staging)],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if linked.returncode == 0:
+            with pytest.raises(ContractError, match="links are forbidden"):
+                load_personal_completion(
+                    ancestor_link / "completion.json",
+                    manifest=publication.manifest,
+                    expected_manifest_file_sha256=publication.manifest_file_sha256,
+                )
 
 
 def test_completed_readback_rejects_missing_or_tampered_completion(
@@ -881,6 +977,13 @@ def test_staged_only_capture_remains_staged_and_is_not_complete(
     assert isinstance(result, _ClosedPersonalSourceCapture)
     assert not (harness.staging / "manifest.json").exists()
     assert not (harness.staging / "completion.json").exists()
+    with pytest.raises(IncompleteSetError, match="completion marker is missing"):
+        read_completed_personal_recovery_set(
+            harness.staging,
+            expected_manifest_sha256="a" * 64,
+            expected_resource=harness.gate.resource,
+            expected_revision=_REVISION_0025,
+        )
     assert set(result.inventories.__dict__) == {
         "schema_sha256",
         "content_sha256",
@@ -888,3 +991,32 @@ def test_staged_only_capture_remains_staged_and_is_not_complete(
         "permissions_sha256",
     }
     assert isinstance(cast(Mapping[str, Any], result.coordination.evidence.model_dump()), dict)
+
+
+def test_publication_model_rejects_cross_field_mismatch_and_loader_rejects_bad_paths(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from pydantic import ValidationError
+
+    harness, publication = _completed_set(tmp_path, monkeypatch)
+    with pytest.raises(ValidationError, match="set_id must match"):
+        PersonalRecoveryPublication.model_validate(
+            {**publication.model_dump(mode="python"), "set_id": str(uuid4())}
+        )
+    with pytest.raises(ValidationError, match="manifest_file_sha256"):
+        PersonalRecoveryPublication.model_validate(
+            {**publication.model_dump(mode="python"), "manifest_file_sha256": "f" * 64}
+        )
+    with pytest.raises(ContractError, match="absolute Path"):
+        load_personal_completion(
+            Path("relative/completion.json"),
+            manifest=publication.manifest,
+            expected_manifest_file_sha256=publication.manifest_file_sha256,
+        )
+    with pytest.raises(IntegrityFailure, match="completion file digest changed"):
+        load_personal_completion(
+            harness.staging / "completion.json",
+            manifest=publication.manifest,
+            expected_manifest_file_sha256=publication.manifest_file_sha256,
+            expected_completion_file_sha256="0" * 64,
+        )
