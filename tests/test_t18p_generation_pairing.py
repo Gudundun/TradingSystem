@@ -12,7 +12,6 @@ import hashlib
 import io
 import re
 import sys
-from collections import Counter
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
@@ -208,12 +207,30 @@ def test_rebind_sql_pins_endpoint_roles_and_database_barrier_guards() -> None:
         "session_user <> 't18p_operator'",
         "current_user <> 't18p_gate_owner'",
         "current_database() <> 'ai_investment_test'",
+        "platform.maintenance_release_holds_database_barrier_v2(expected_source_incarnation) "
+        "IS NOT TRUE",
         "platform.maintenance_release_holds_database_barrier_v2(target_incarnation) IS NOT TRUE",
         "maintenance_release_writer_role_state_v2(false) IS NOT TRUE",
         "FROM pg_prepared_xacts WHERE database = current_database()",
         "rolname = 't18p_gate_owner' AND NOT rolcanlogin",
+        "GRANT EXECUTE ON FUNCTION platform.maintenance_cluster_identity_v2() TO t18p_gate_owner;",
+        "maintenance_release_v2.sql prerequisite is not installed",
+        "OLD.state <> 'CLOSED'",
+        "OLD.runtime_session->>'state' NOT IN ('NONE', 'CLEAN')",
+        "gate.state IS DISTINCT FROM 'CLOSED'",
+        "gate.runtime_session->>'state' NOT IN ('NONE', 'CLEAN')",
+        "NEW.from_state <> 'CLOSED'",
     ):
         assert required in SQL_FLAT
+    rebind_body = SQL_FLAT[
+        SQL_FLAT.index("CREATE FUNCTION platform.maintenance_rebind_target_v2(") :
+    ]
+    assert rebind_body.index("FROM platform.maintenance_gate WHERE gate_id = 1 FOR UPDATE") < (
+        rebind_body.index("maintenance_release_holds_database_barrier_v2")
+    )
+    assert rebind_body.index("maintenance_release_holds_database_barrier_v2") < (
+        rebind_body.index("maintenance_release_writer_role_state_v2(false)")
+    )
 
 
 def test_rebind_sql_enforces_jsonb_types_and_source_target_separation() -> None:
@@ -232,7 +249,12 @@ def test_rebind_sql_enforces_jsonb_types_and_source_target_separation() -> None:
         "tail.resource_incarnation IS DISTINCT FROM expected_source_incarnation",
         "cluster_doc->>'system_identifier' IS NOT DISTINCT FROM "
         "gate.cluster_identity->>'system_identifier'",
-        "cas_doc->>'root' IS NOT DISTINCT FROM gate.cas_root_identity->>'root'",
+        "replace(lower(cas_doc->>'root'), '\\', '/') IS NOT DISTINCT FROM "
+        "replace(lower(gate.cas_root_identity->>'root'), '\\', '/')",
+        "replace(lower(cluster_doc->>'data_directory'), '\\', '/') IS DISTINCT FROM "
+        "replace(lower(actual_data_dir), '\\', '/')",
+        "target_incarnation::text IS NOT DISTINCT FROM gate.cas_root_identity->>'nonce'",
+        "cas_doc->>'nonce' IS NOT DISTINCT FROM expected_source_incarnation::text",
         "prior.resource_incarnation = target_incarnation",
     ):
         assert required in SQL_FLAT
@@ -281,20 +303,75 @@ def test_qualify_rebind_sql_asset_rejects_a_different_trusted_pin() -> None:
 
 
 class _FakeSQLPath:
-    def __init__(self, data: bytes) -> None:
+    def __init__(self, data: bytes, *, symlink: bool = False, regular: bool = True) -> None:
         self._data = data
+        self._symlink = symlink
+        self._regular = regular
 
     def with_name(self, name: str) -> _FakeSQLPath:
         return self
+
+    def is_symlink(self) -> bool:
+        return self._symlink
+
+    def is_junction(self) -> bool:
+        return False
 
     def open(self, mode: str = "rb") -> io.BytesIO:
         return io.BytesIO(self._data)
 
 
-def _inject_sql(monkeypatch: pytest.MonkeyPatch, tampered: str) -> str:
+def _inject_sql(
+    monkeypatch: pytest.MonkeyPatch,
+    tampered: str,
+    *,
+    symlink: bool = False,
+    regular: bool = True,
+) -> str:
     data = tampered.encode("utf-8")
-    monkeypatch.setattr(recovery_module, "Path", lambda *args, **kwargs: _FakeSQLPath(data))
+    fake = _FakeSQLPath(data, symlink=symlink, regular=regular)
+    monkeypatch.setattr(recovery_module, "Path", lambda *args, **kwargs: fake)
+    monkeypatch.setattr(recovery_module, "ensure_no_symlink", lambda path, label: path)
+    monkeypatch.setattr(recovery_module, "is_regular_file", lambda path: regular)
     return hashlib.sha256(data).hexdigest()
+
+
+@pytest.mark.parametrize(
+    ("injected", "match"),
+    [
+        (
+            "\nSELECT 1; GRANT EXECUTE ON ALL FUNCTIONS IN SCHEMA platform TO t18p_operator;\n",
+            "unexpected GRANT",
+        ),
+        ("\nALTER TABLE platform.maintenance_events DISABLE TRIGGER ALL;\n", "disable triggers"),
+        ("\nSET LOCAL session_replication_role = 'replica';\n", "disable triggers"),
+        (
+            "\nALTER TABLE platform.maintenance_gate ADD COLUMN extra text;\n",
+            "alter platform.maintenance_gate",
+        ),
+        ("\nCREATE TABLE platform.rogue (id int);\n", "create tables or databases"),
+    ],
+)
+def test_qualify_rebind_sql_asset_rejects_midline_grants_and_trigger_bypass(
+    monkeypatch: pytest.MonkeyPatch,
+    injected: str,
+    match: str,
+) -> None:
+    with pytest.raises(ContractError, match=match):
+        recovery_module._qualify_rebind_sql_asset(_inject_sql(monkeypatch, REBIND_SQL + injected))
+
+
+def test_qualify_rebind_sql_asset_rejects_symlink_and_non_regular_file(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with pytest.raises(ContractError, match="must not be a link"):
+        recovery_module._qualify_rebind_sql_asset(
+            _inject_sql(monkeypatch, REBIND_SQL, symlink=True)
+        )
+    with pytest.raises(ContractError, match="must be a regular file"):
+        recovery_module._qualify_rebind_sql_asset(
+            _inject_sql(monkeypatch, REBIND_SQL, regular=False)
+        )
 
 
 def test_qualify_rebind_sql_asset_rejects_tampered_history_mutation(
@@ -2521,6 +2598,15 @@ def test_closed_pairing_wrapper_nests_reader_strictly_inside_the_hold(
     manifest, target, receipt, intent = pairing_fixture
     events: list[str] = []
     expected_receipt = cast(PersonalGenerationPairingReceipt, object())
+    args = _closed_args(
+        target=target, receipt=receipt, intent=intent, source=manifest.source.resource
+    )
+    snapshot = _closed_snapshot(target).model_copy(
+        update={
+            "operation_id": args["restore_operation_id"],
+            "last_verified_hash": receipt.verification_sha256,
+        }
+    )
 
     @contextmanager
     def hold(*args: Any, **kwargs: Any) -> Iterator[None]:
@@ -2550,15 +2636,200 @@ def test_closed_pairing_wrapper_nests_reader_strictly_inside_the_hold(
         cast(Any, object()),
         cast(Any, object()),
         "d" * 64,
-        _closed_snapshot(target),
+        snapshot,
         reader,
-        **_closed_args(
-            target=target, receipt=receipt, intent=intent, source=manifest.source.resource
-        ),
+        **args,
     )
 
     assert observed is expected_receipt
     assert events == ["hold_enter", "reader_enter", "verify", "reader_exit", "hold_exit"]
+
+
+def test_closed_pairing_wrapper_rejects_mismatched_operation_or_verification_before_hold(
+    monkeypatch: pytest.MonkeyPatch,
+    pairing_fixture: tuple[
+        Any, ResourceIdentity, PersonalTargetVerificationReceipt, PersonalTargetCreationIntent
+    ],
+) -> None:
+    manifest, target, receipt, intent = pairing_fixture
+    entered: list[str] = []
+
+    @contextmanager
+    def hold(*args: Any, **kwargs: Any) -> Iterator[None]:
+        entered.append("hold")
+        yield
+
+    @contextmanager
+    def reader() -> Iterator[Any]:
+        entered.append("reader")
+        yield _FakeConnection()
+
+    monkeypatch.setattr(recovery_module, "hold_closed_collection_snapshot", hold)
+    args = _closed_args(
+        target=target, receipt=receipt, intent=intent, source=manifest.source.resource
+    )
+    bad_snapshot = _closed_snapshot(target).model_copy(
+        update={
+            "operation_id": str(uuid4()),
+            "last_verified_hash": receipt.verification_sha256,
+        }
+    )
+    with pytest.raises(ContractError, match="pinned operation or verification"):
+        recovery_module._verify_closed_paired_personal_target_generation(
+            cast(Any, object()),
+            cast(Any, object()),
+            "d" * 64,
+            bad_snapshot,
+            reader,
+            **args,
+        )
+    assert entered == []
+
+
+def test_pairing_rejects_restore_intent_mismatched_to_source_or_receipt_with_zero_db_calls(
+    monkeypatch: pytest.MonkeyPatch,
+    pairing_fixture: tuple[
+        Any, ResourceIdentity, PersonalTargetVerificationReceipt, PersonalTargetCreationIntent
+    ],
+) -> None:
+    manifest, target, receipt, intent = pairing_fixture
+    operation_id = str(uuid4())
+    rows = _pairing_rows(receipt, intent, operation_id, manifest.source.resource, target)
+    gate = _pairing_gate(target, receipt, operation_id)
+    harness = _PairingHarness(monkeypatch, rows=rows, gate=gate)
+
+    def _redigest_intent(updated: PersonalTargetCreationIntent) -> PersonalTargetCreationIntent:
+        return updated.model_copy(
+            update={"intent_sha256": document_digest(updated, exclude="intent_sha256")}
+        )
+
+    wrong_manifest_intent = _redigest_intent(
+        intent.model_copy(update={"source_manifest_sha256": "f" * 64})
+    )
+    with pytest.raises(IntegrityFailure, match="restore intent does not match the pinned source"):
+        _verify_paired(
+            harness,
+            receipt=receipt,
+            intent=wrong_manifest_intent,
+            source=manifest.source.resource,
+            target=target,
+            operation_id=operation_id,
+        )
+
+    wrong_revision_intent = _redigest_intent(
+        intent.model_copy(
+            update={
+                "source": intent.source.model_copy(update={"revision": "0026_scheduler"}),
+            }
+        )
+    )
+    with pytest.raises(IntegrityFailure, match="restore intent does not match the pinned source"):
+        _verify_paired(
+            harness,
+            receipt=receipt,
+            intent=wrong_revision_intent,
+            source=manifest.source.resource,
+            target=target,
+            operation_id=operation_id,
+        )
+
+    wrong_source_intent = _redigest_intent(
+        intent.model_copy(
+            update={
+                "source": intent.source.model_copy(
+                    update={
+                        "resource": manifest.source.resource.model_copy(
+                            update={"incarnation": str(uuid4())}
+                        )
+                    }
+                )
+            }
+        )
+    )
+    with pytest.raises(IntegrityFailure, match="restore intent does not match the pinned source"):
+        _verify_paired(
+            harness,
+            receipt=receipt,
+            intent=wrong_source_intent,
+            source=manifest.source.resource,
+            target=target,
+            operation_id=operation_id,
+        )
+
+    assert harness.driver_calls == []
+
+
+def test_observer_rejects_restore_rebind_from_non_closed_source_state(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source_res = _source_resource()
+    target_res = _target_resource()
+    gen1 = _Events(
+        source_res.incarnation,
+        oid=SOURCE_OID,
+        system_identifier=SOURCE_SYSTEM_IDENTIFIER,
+    )
+    gen1.add(
+        "INSTALL",
+        from_state=None,
+        to_state="CLOSED",
+        expected_epoch=0,
+        actual_epoch=0,
+        operation=SOURCE_OPERATION,
+    )
+    gen1.add(
+        "STATE_TRANSITION",
+        from_state="CLOSED",
+        to_state="MIGRATING",
+        expected_epoch=0,
+        actual_epoch=1,
+        operation=SOURCE_OPERATION,
+        release_hash=SOURCE_RELEASE,
+        evidence=SOURCE_EVIDENCE,
+    )
+    gen2 = _Events(
+        target_res.incarnation,
+        oid=TARGET_OID,
+        system_identifier=TARGET_SYSTEM_IDENTIFIER,
+        rows=gen1.rows,
+    )
+    gen2.add(
+        "RESTORE_REBIND",
+        from_state="MIGRATING",
+        to_state="CLOSED",
+        expected_epoch=0,
+        actual_epoch=0,
+        operation=TARGET_OPERATION,
+        evidence=TARGET_EVIDENCE,
+        log_hash=TARGET_REBIND_LOG,
+    )
+    gate_snapshot = GateSnapshot(
+        gate_contract=CONTRACT,
+        state="CLOSED",
+        epoch=0,
+        resource=target_res,
+        operation_id=TARGET_OPERATION,
+        from_release_hash=None,
+        to_release_hash=None,
+        last_verified_hash=TARGET_EVIDENCE,
+        runtime_session=RuntimeSession(
+            nonce=None,
+            root_process_identity=None,
+            backend_identity=None,
+            start_epoch=None,
+            state="NONE",
+            outcome=None,
+            verification_hash=None,
+        ),
+    )
+    monkeypatch.setattr(observer, "read_gate", lambda _: gate_snapshot)
+    connection = MagicMock(spec=Connection)
+    result = MagicMock()
+    result.mappings.return_value = gen2.rows
+    connection.execute.return_value = result
+
+    with pytest.raises(ValueError, match="lineage is discontinuous"):
+        observer._read_history(connection, target_res)
 
 
 def test_closed_pairing_wrapper_unwinds_and_fails_closed(
@@ -2570,6 +2841,12 @@ def test_closed_pairing_wrapper_unwinds_and_fails_closed(
     manifest, target, receipt, intent = pairing_fixture
     args = _closed_args(
         target=target, receipt=receipt, intent=intent, source=manifest.source.resource
+    )
+    snapshot = _closed_snapshot(target).model_copy(
+        update={
+            "operation_id": args["restore_operation_id"],
+            "last_verified_hash": receipt.verification_sha256,
+        }
     )
     events: list[str] = []
 
@@ -2603,7 +2880,7 @@ def test_closed_pairing_wrapper_unwinds_and_fails_closed(
             cast(Any, object()),
             cast(Any, object()),
             "d" * 64,
-            _closed_snapshot(target),
+            snapshot,
             reader_ok,
             **args,
         )
@@ -2626,7 +2903,7 @@ def test_closed_pairing_wrapper_unwinds_and_fails_closed(
             cast(Any, object()),
             cast(Any, object()),
             "d" * 64,
-            _closed_snapshot(target),
+            snapshot,
             reader_ok,
             **args,
         )
@@ -2641,15 +2918,20 @@ def test_closed_pairing_wrapper_unwinds_and_fails_closed(
             cast(Any, object()),
             cast(Any, object()),
             "d" * 64,
-            _closed_snapshot(target),
+            snapshot,
             reader_leaks,
             **args,
         )
 
 
-def test_observer_event_kind_partition_matches_the_sql_contract() -> None:
-    counts = Counter(row["event_kind"] for row in _source_events().rows)
-
-    assert set(counts) <= set(EVENT_KINDS)
-    assert counts["INSTALL"] == 1
-    assert counts["SESSION_BEGIN"] == counts["SESSION_END"] == 1
+def test_sql_event_kinds_match_qualified_asset_contract() -> None:
+    sql, digest = recovery_module._qualify_rebind_sql_asset(REBIND_SQL_SHA256)
+    match = re.search(
+        r"ADD CONSTRAINT maintenance_events_event_kind_check CHECK \(event_kind IN \((.*?)\)\)",
+        sql,
+        re.S,
+    )
+    assert digest == REBIND_SQL_SHA256
+    assert match is not None
+    kinds = tuple(re.findall(r"'([A-Z_]+)'", match.group(1)))
+    assert kinds == EVENT_KINDS

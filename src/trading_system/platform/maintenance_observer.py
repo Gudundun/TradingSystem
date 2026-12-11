@@ -161,6 +161,7 @@ def _read_history(
                 or last_applied is None
                 or event_resource in seen_resources
                 or event["result"] != "APPLIED"
+                or event["from_state"] != "CLOSED"
                 or event["from_state"] != last_applied["to_state"]
                 or event["to_state"] != "CLOSED"
                 or event["expected_epoch"] != 0

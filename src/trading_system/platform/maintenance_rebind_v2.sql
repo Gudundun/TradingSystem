@@ -1,5 +1,9 @@
 -- T18 v2 additive new-generation pairing (RESTORE_REBIND) SQL candidate.
 --
+-- Mandatory prerequisite: maintenance_gate_v2.sql AND maintenance_release_v2.sql
+-- must already be installed in the restored target database (verified fail-closed
+-- by the install-time guard block below).
+--
 -- Install ONLY as one transaction on a clean restored target database (port 63372)
 -- AFTER pg_restore and pre-pairing five-component verification have succeeded,
 -- while ts_test and t18p_session are NOLOGIN and the target is drained.
@@ -7,8 +11,34 @@
 -- This asset NEVER modifies or deletes historical rows in platform.maintenance_events,
 -- NEVER disables immutability/chain/owner triggers, NEVER creates or alters roles,
 -- NEVER grants EXECUTE to callers, and NEVER opens the gate. It adds only the
--- controlled RESTORE_REBIND generation boundary from restored history into a
--- brand-new CLOSED / epoch 0 / session NONE generation.
+-- controlled RESTORE_REBIND generation boundary from a drained CLOSED source gate
+-- (with NONE or CLEAN runtime_session) into a brand-new CLOSED / epoch 0 / NONE
+-- generation.
+
+DO $guard$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_trigger
+         WHERE tgrelid = 'platform.maintenance_gate'::regclass
+           AND tgname = 'maintenance_enforce_release_owner'
+           AND NOT tgisinternal
+    ) OR NOT EXISTS (
+        SELECT 1 FROM pg_catalog.pg_trigger
+         WHERE tgrelid = 'platform.maintenance_events'::regclass
+           AND tgname = 'maintenance_release_record_authority'
+           AND NOT tgisinternal
+    ) OR pg_catalog.to_regprocedure(
+        'platform.maintenance_release_holds_database_barrier_v2(uuid)'
+    ) IS NULL OR pg_catalog.to_regprocedure(
+        'platform.maintenance_release_writer_role_state_v2(boolean)'
+    ) IS NULL OR pg_catalog.to_regprocedure(
+        'platform.maintenance_cluster_identity_v2()'
+    ) IS NULL THEN
+        RAISE EXCEPTION 'maintenance_release_v2.sql prerequisite is not installed'
+            USING ERRCODE = '55000';
+    END IF;
+END;
+$guard$;
 
 ALTER TABLE platform.maintenance_events
     DROP CONSTRAINT maintenance_events_event_kind_check,
@@ -38,6 +68,8 @@ BEGIN
                 USING ERRCODE = '42501';
         END IF;
         IF NEW.gate_contract IS DISTINCT FROM OLD.gate_contract
+           OR OLD.state <> 'CLOSED'
+           OR OLD.runtime_session->>'state' NOT IN ('NONE', 'CLEAN')
            OR NEW.resource_incarnation IS NOT DISTINCT FROM OLD.resource_incarnation
            OR NEW.state <> 'CLOSED'
            OR NEW.epoch <> 0
@@ -102,7 +134,7 @@ BEGIN
                 USING ERRCODE = '42501';
         END IF;
         IF NEW.result <> 'APPLIED'
-           OR NEW.from_state IS NULL
+           OR NEW.from_state <> 'CLOSED'
            OR NEW.to_state <> 'CLOSED'
            OR NEW.expected_epoch <> 0
            OR NEW.actual_epoch <> 0
@@ -327,8 +359,9 @@ $fn$;
 
 -- Owner-only controlled generation pairing for one clean restored target (port 63372).
 -- The outer controller must hold target OS locks, prove pre-pairing target readback
--- (PersonalTargetVerificationReceipt) and restore intent, and acquire the target
--- database advisory barrier before invoking this function.
+-- (PersonalTargetVerificationReceipt) and restore intent, and pre-acquire BOTH the
+-- restored source incarnation barrier and the new target incarnation database
+-- advisory barrier before invoking this function.
 CREATE FUNCTION platform.maintenance_rebind_target_v2(
     expected_source_incarnation uuid,
     expected_source_tail_seq bigint,
@@ -414,8 +447,15 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
 
-    IF platform.maintenance_release_holds_database_barrier_v2(target_incarnation) IS NOT TRUE THEN
-        RAISE EXCEPTION 'pre-acquired target database barrier required'
+    -- Lock the gate row FIRST (matching release/ready/reconcile lock order)
+    -- before verifying advisory barriers, writer roles, and database drain.
+    SELECT * INTO STRICT gate FROM platform.maintenance_gate WHERE gate_id = 1 FOR UPDATE;
+
+    IF platform.maintenance_release_holds_database_barrier_v2(expected_source_incarnation)
+       IS NOT TRUE
+       OR platform.maintenance_release_holds_database_barrier_v2(target_incarnation)
+       IS NOT TRUE THEN
+        RAISE EXCEPTION 'pre-acquired source and target database barriers required'
             USING ERRCODE = '55000';
     END IF;
 
@@ -449,7 +489,8 @@ BEGIN
         OR db_doc->>'oid' IS DISTINCT FROM actual_db_oid
         OR db_doc->>'app_role' IS DISTINCT FROM 'ts_test'
         OR cluster_doc->>'system_identifier' IS DISTINCT FROM actual_cluster
-        OR cluster_doc->>'data_directory' IS DISTINCT FROM actual_data_dir
+        OR replace(lower(cluster_doc->>'data_directory'), '\', '/')
+           IS DISTINCT FROM replace(lower(actual_data_dir), '\', '/')
         OR cluster_doc->>'host' IS DISTINCT FROM '127.0.0.1'
         OR cluster_doc->>'port' IS DISTINCT FROM '63372'
     ) IS NOT FALSE THEN
@@ -457,20 +498,25 @@ BEGIN
             USING ERRCODE = '55000';
     END IF;
 
-    SELECT * INTO STRICT gate FROM platform.maintenance_gate WHERE gate_id = 1 FOR UPDATE;
     SELECT * INTO STRICT tail FROM platform.maintenance_events ORDER BY event_seq DESC LIMIT 1;
 
     IF (
         gate.gate_contract IS DISTINCT FROM 't18.personal-maintenance@2'
+        OR gate.state IS DISTINCT FROM 'CLOSED'
+        OR gate.runtime_session->>'state' NOT IN ('NONE', 'CLEAN')
         OR gate.resource_incarnation IS DISTINCT FROM expected_source_incarnation
         OR tail.resource_incarnation IS DISTINCT FROM expected_source_incarnation
         OR tail.event_seq IS DISTINCT FROM expected_source_tail_seq
         OR tail.event_hash IS DISTINCT FROM expected_source_tail_hash
         OR cluster_doc->>'system_identifier' IS NOT DISTINCT FROM gate.cluster_identity->>'system_identifier'
-        OR cluster_doc->>'data_directory' IS NOT DISTINCT FROM gate.cluster_identity->>'data_directory'
-        OR cas_doc->>'root' IS NOT DISTINCT FROM gate.cas_root_identity->>'root'
+        OR replace(lower(cluster_doc->>'data_directory'), '\', '/')
+           IS NOT DISTINCT FROM replace(lower(gate.cluster_identity->>'data_directory'), '\', '/')
+        OR replace(lower(cas_doc->>'root'), '\', '/')
+           IS NOT DISTINCT FROM replace(lower(gate.cas_root_identity->>'root'), '\', '/')
         OR cas_doc->>'file_identity' IS NOT DISTINCT FROM gate.cas_root_identity->>'file_identity'
         OR cas_doc->>'nonce' IS NOT DISTINCT FROM gate.cas_root_identity->>'nonce'
+        OR target_incarnation::text IS NOT DISTINCT FROM gate.cas_root_identity->>'nonce'
+        OR cas_doc->>'nonce' IS NOT DISTINCT FROM expected_source_incarnation::text
         OR EXISTS (
             SELECT 1 FROM platform.maintenance_events AS prior
              WHERE prior.resource_incarnation = target_incarnation
@@ -509,7 +555,7 @@ BEGIN
         expected_epoch, actual_epoch, resource_incarnation, release_hash,
         evidence_sha256, log_sha256, result, actor, reason
     ) VALUES (
-        restore_operation_id, gate.gate_contract, 'RESTORE_REBIND', gate.state, 'CLOSED',
+        restore_operation_id, gate.gate_contract, 'RESTORE_REBIND', 'CLOSED', 'CLOSED',
         0, 0, target_incarnation, NULL,
         verification_receipt_sha256, restore_intent_sha256, 'APPLIED',
         verified_principal, 'controlled target restore generation rebind'
@@ -538,3 +584,5 @@ REVOKE ALL ON FUNCTION platform.session_begin_v2(jsonb, bigint, text, uuid, json
     FROM PUBLIC, ts_test, t18p_observer, t18p_operator;
 GRANT EXECUTE ON FUNCTION platform.session_begin_v2(jsonb, bigint, text, uuid, jsonb)
     TO t18p_session;
+GRANT EXECUTE ON FUNCTION platform.maintenance_cluster_identity_v2()
+    TO t18p_gate_owner;

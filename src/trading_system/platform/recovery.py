@@ -9718,19 +9718,33 @@ def _verify_closed_personal_recovery_target(
 
 _REBIND_SQL_ROLE_CHANGE = re.compile(r"\b(?:CREATE|ALTER|DROP)\s+ROLE\b|\bSET\s+ROLE\b", re.I)
 _REBIND_SQL_DEFAULT_PRIVS = re.compile(r"\bALTER\s+DEFAULT\s+PRIVILEGES\b", re.I)
-_REBIND_SQL_GRANT = re.compile(r"^\s*GRANT\s+[^;]*;", re.I | re.MULTILINE)
+_REBIND_SQL_GRANT = re.compile(r"(?:^|;)\s*GRANT\s+[^;]*;", re.I | re.MULTILINE)
 _REBIND_SQL_GRANT_PUBLIC = re.compile(r"\bGRANT\b[^;]*\bTO\s+PUBLIC\b", re.I | re.DOTALL)
 _REBIND_SQL_HISTORY_MUTATION = re.compile(
     r"\b(?:UPDATE|DELETE\s+FROM)\s+platform\.maintenance_events\b"
     r"|\bDELETE\s+FROM\s+platform\.maintenance_gate\b|\bTRUNCATE\b",
     re.I,
 )
+_REBIND_SQL_GATE_ALTER = re.compile(r"\bALTER\s+TABLE\s+platform\.maintenance_gate\b", re.I)
+_REBIND_SQL_CREATE_RESOURCE = re.compile(r"\bCREATE\s+(?:TABLE|DATABASE)\b", re.I)
+_REBIND_SQL_DISABLE_TRIGGER = re.compile(
+    r"\bDISABLE\s+TRIGGER\b|\bsession_replication_role\b", re.I
+)
 _REBIND_SQL_DROP_OBJECT = re.compile(r"\bDROP\s+(?:TRIGGER|TABLE|SCHEMA|DATABASE|FUNCTION)\b", re.I)
 _REBIND_SQL_LEGACY_EDGE = re.compile(r"\(\s*'CLOSED'\s*,\s*'OPEN'\s*\)", re.I)
-_REBIND_SQL_KNOWN_SESSION_GRANT = (
-    "GRANT EXECUTE ON FUNCTION platform.session_begin_v2(jsonb, bigint, text, uuid, jsonb) "
-    "TO t18p_session"
+_REBIND_SQL_KNOWN_GRANTS = frozenset(
+    {
+        (
+            "GRANT EXECUTE ON FUNCTION platform.session_begin_v2"
+            "(jsonb, bigint, text, uuid, jsonb) TO t18p_session"
+        ),
+        "GRANT EXECUTE ON FUNCTION platform.maintenance_cluster_identity_v2() TO t18p_gate_owner",
+    }
 )
+
+
+def _strip_sql_line_comments(sql: str) -> str:
+    return "\n".join(line.split("--", 1)[0] for line in sql.splitlines())
 
 
 def _qualify_rebind_sql_asset(expected_sha256: str) -> tuple[str, str]:
@@ -9741,6 +9755,11 @@ def _qualify_rebind_sql_asset(expected_sha256: str) -> tuple[str, str]:
     ):
         raise ContractError("expected rebind SQL digest is invalid")
     path = Path(__file__).with_name("maintenance_rebind_v2.sql")
+    if path.is_symlink() or path.is_junction():
+        raise ContractError("maintenance_rebind_v2.sql must not be a link")
+    ensure_no_symlink(path, "maintenance_rebind_v2.sql")
+    if not is_regular_file(path):
+        raise ContractError("maintenance_rebind_v2.sql must be a regular file")
     try:
         with path.open("rb") as stream:
             raw = stream.read(MAX_DOCUMENT_BYTES + 1)
@@ -9755,23 +9774,30 @@ def _qualify_rebind_sql_asset(expected_sha256: str) -> tuple[str, str]:
         sql = raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         raise ContractError("maintenance_rebind_v2.sql is not valid UTF-8") from exc
-    if _REBIND_SQL_ROLE_CHANGE.search(sql):
+    uncommented = _strip_sql_line_comments(sql)
+    if _REBIND_SQL_ROLE_CHANGE.search(uncommented):
         raise ContractError("rebind SQL cannot create, alter, drop, or assume roles")
-    if _REBIND_SQL_DEFAULT_PRIVS.search(sql):
+    if _REBIND_SQL_DEFAULT_PRIVS.search(uncommented):
         raise ContractError("rebind SQL cannot alter default privileges")
-    if _REBIND_SQL_GRANT_PUBLIC.search(sql):
+    if _REBIND_SQL_GRANT_PUBLIC.search(uncommented):
         raise ContractError("rebind SQL cannot grant privileges to PUBLIC")
-    for statement in _REBIND_SQL_GRANT.findall(sql):
-        normalized = " ".join(statement.split()).rstrip(";")
-        if normalized != _REBIND_SQL_KNOWN_SESSION_GRANT:
+    for statement in _REBIND_SQL_GRANT.findall(uncommented):
+        normalized = " ".join(statement.lstrip(";").split()).rstrip(";")
+        if normalized not in _REBIND_SQL_KNOWN_GRANTS:
             raise ContractError("rebind SQL contains an unexpected GRANT statement")
-    if _REBIND_SQL_HISTORY_MUTATION.search(sql):
+    if _REBIND_SQL_HISTORY_MUTATION.search(uncommented):
         raise ContractError("rebind SQL cannot mutate maintenance history or delete the gate")
-    if _REBIND_SQL_DROP_OBJECT.search(sql):
+    if _REBIND_SQL_GATE_ALTER.search(uncommented):
+        raise ContractError("rebind SQL cannot alter platform.maintenance_gate")
+    if _REBIND_SQL_CREATE_RESOURCE.search(uncommented):
+        raise ContractError("rebind SQL cannot create tables or databases")
+    if _REBIND_SQL_DISABLE_TRIGGER.search(uncommented):
+        raise ContractError("rebind SQL cannot disable triggers or alter replication role")
+    if _REBIND_SQL_DROP_OBJECT.search(uncommented):
         raise ContractError(
             "rebind SQL cannot drop triggers, tables, schemas, databases, or functions"
         )
-    if _REBIND_SQL_LEGACY_EDGE.search(sql):
+    if _REBIND_SQL_LEGACY_EDGE.search(uncommented):
         raise ContractError("rebind SQL cannot reintroduce the historical CLOSED -> OPEN edge")
     for required in (
         "inet_server_port() IS DISTINCT FROM 63372",
@@ -9779,9 +9805,15 @@ def _qualify_rebind_sql_asset(expected_sha256: str) -> tuple[str, str]:
         "CREATE UNIQUE INDEX maintenance_event_rebind",
         "'RESTORE_REBIND'",
         "CREATE FUNCTION platform.maintenance_rebind_target_v2(",
+        "LANGUAGE plpgsql SECURITY INVOKER",
+        "maintenance_release_v2.sql prerequisite is not installed",
     ):
-        if required not in sql:
+        if required not in uncommented:
             raise ContractError(f"rebind SQL is missing required guard: {required}")
+    rebind_body_start = uncommented.index("CREATE FUNCTION platform.maintenance_rebind_target_v2(")
+    rebind_body_end = uncommented.index("$fn$;", rebind_body_start)
+    if re.search(r"\bSECURITY\s+DEFINER\b", uncommented[rebind_body_start:rebind_body_end], re.I):
+        raise ContractError("maintenance_rebind_target_v2 must remain SECURITY INVOKER")
     return sql, digest
 
 
@@ -9821,6 +9853,14 @@ def _validate_personal_generation_pairing_inputs(
         raise ContractError("an admitted target resource identity is required")
     validate_personal_target_separation(source_resource, target_resource)
     _verify_personal_target_draft(validated_intent, target_resource)
+    if (
+        validated_intent.source_manifest_sha256 != validated_receipt.source_manifest_sha256
+        or validated_intent.source.resource != source_resource
+        or validated_intent.source.revision != validated_receipt.schema_revision
+    ):
+        raise IntegrityFailure(
+            "target restore intent does not match the pinned source and verification receipt"
+        )
     if (
         validated_receipt.source_resource_incarnation != source_resource.incarnation
         or validated_receipt.target_resource_incarnation != target_resource.incarnation
@@ -9928,6 +9968,8 @@ def _verify_paired_personal_target_generation(
         raise IntegrityFailure("paired target gate does not match expected CLOSED epoch 0 state")
 
     source_history = validated_receipt.maintenance_history
+    if source_history.appended_event_count != 0:
+        raise IntegrityFailure("pre-pairing verification receipt must have zero appended events")
     expected_prefix_count = source_history.source_event_count
     if len(events) != expected_prefix_count + 1:
         raise IntegrityFailure(
@@ -9950,6 +9992,7 @@ def _verify_paired_personal_target_generation(
         or rebind["resource_key"] != target_resource.incarnation
         or rebind["prev_event_hash"] != source_history.original_tail_event_hash
         or rebind["event_seq"] <= source_history.original_last_event_seq
+        or rebind["from_state"] != "CLOSED"
         or rebind["to_state"] != "CLOSED"
         or rebind["expected_epoch"] != 0
         or rebind["actual_epoch"] != 0
@@ -10061,7 +10104,7 @@ def _verify_closed_paired_personal_target_generation(
         )
     if not callable(target_reader):
         raise ContractError("a target reader context manager is required")
-    _validate_personal_generation_pairing_inputs(
+    validated_receipt, _, _ = _validate_personal_generation_pairing_inputs(
         verification_receipt=verification_receipt,
         restore_intent=restore_intent,
         source_resource=source_resource,
@@ -10072,6 +10115,15 @@ def _verify_closed_paired_personal_target_generation(
         expected_rebind_sql_sha256=expected_rebind_sql_sha256,
         verified_principal=verified_principal,
     )
+    if (
+        expected.operation_id != restore_operation_id
+        or expected.from_release_hash is not None
+        or expected.to_release_hash is not None
+        or expected.last_verified_hash != validated_receipt.verification_sha256
+    ):
+        raise ContractError(
+            "expected paired target gate does not match the pinned operation or verification"
+        )
     with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
         with target_reader() as connection:
             receipt = _verify_paired_personal_target_generation(
