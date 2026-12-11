@@ -1257,6 +1257,28 @@ class PersonalTargetVerificationReceipt(FrozenModel):
         return self
 
 
+_PG_SEQUENCE_TYPE_BOUNDS: dict[str, tuple[int, int]] = {
+    "smallint": (-32768, 32767),
+    "integer": (-2147483648, 2147483647),
+    "bigint": (-9223372036854775808, 9223372036854775807),
+}
+_PERSONAL_REQUIRED_CLUSTER_ROLES = frozenset(
+    {
+        "t18p_gate_owner",
+        "t18p_observer",
+        "t18p_operator",
+        "t18p_session",
+        "ts_bootstrap_admin",
+        "ts_test",
+    }
+)
+
+
+def _is_schema_qualified(value: str) -> bool:
+    parts = value.split(".")
+    return len(parts) == 2 and all(bool(part.strip()) and part == part.strip() for part in parts)
+
+
 class PersonalClusterRolesCoverage(FrozenModel):
     """Explicit limits of the closed target cluster-role verification."""
 
@@ -1269,13 +1291,13 @@ class PersonalClusterRolesCoverage(FrozenModel):
 
 
 class PersonalClusterRolesVerification(FrozenModel):
-    """Self-digested receipt for the five closed target roles and memberships."""
+    """Self-digested receipt for closed target cluster roles and memberships."""
 
     verification_version: Literal["t18p.cluster-roles-verification@1"]
     target_resource_incarnation: Nonce
     target_database_oid: int = Field(gt=0)
     target_cluster_system_identifier: str
-    checked_roles: tuple[str, ...]
+    checked_roles: tuple[Identifier, ...]
     observed_memberships: tuple[tuple[str, str, bool, bool, bool], ...]
     roles_snapshot_sha256: Hash
     coverage: PersonalClusterRolesCoverage
@@ -1285,12 +1307,11 @@ class PersonalClusterRolesVerification(FrozenModel):
     def coherent_roles(self) -> Self:
         if re.fullmatch(r"[0-9]+", self.target_cluster_system_identifier) is None:
             raise ValueError("target cluster system identifier is invalid")
-        if self.checked_roles != (
-            "t18p_gate_owner",
-            "t18p_observer",
-            "t18p_operator",
-            "t18p_session",
-            "ts_test",
+        if (
+            self.checked_roles != tuple(sorted(set(self.checked_roles)))
+            or not _PERSONAL_REQUIRED_CLUSTER_ROLES.issubset(self.checked_roles)
+            or len(self.checked_roles) not in (6, 7)
+            or any(role.startswith("pg_") for role in self.checked_roles)
         ):
             raise ValueError("checked roles are not the exact closed role set")
         if self.observed_memberships != (("t18p_session", "t18p_gate_owner", False, True, False),):
@@ -1323,21 +1344,32 @@ class PersonalSequenceReadinessEntry(FrozenModel):
     last_value: int | None
     is_called: bool
     expected_next_value: int
-    owned_by_table: str | None
-    owned_by_column: str | None
+    owned_by_table: Identifier | None
+    owned_by_column: Identifier | None
     observed_column_extreme: int | None
 
     @model_validator(mode="after")
     def coherent_entry(self) -> Self:
+        if not _is_schema_qualified(self.sequence_name):
+            raise ValueError("sequence name must be schema-qualified")
+        type_min, type_max = _PG_SEQUENCE_TYPE_BOUNDS[self.data_type]
         if self.increment_by == 0:
             raise ValueError("sequence increment cannot be zero")
+        if not type_min <= self.min_value <= self.max_value <= type_max:
+            raise ValueError("sequence bounds exceed PostgreSQL data type range")
         if not self.min_value <= self.expected_next_value <= self.max_value:
             raise ValueError("expected next value is outside the sequence bounds")
+        if self.last_value is not None and not type_min <= self.last_value <= type_max:
+            raise ValueError("last value exceeds PostgreSQL data type range")
         if (self.owned_by_table is None) != (self.owned_by_column is None):
             raise ValueError("owned table and column must both be present or both absent")
+        if self.owned_by_table is not None and not _is_schema_qualified(self.owned_by_table):
+            raise ValueError("owned table must be schema-qualified")
         if self.owned_by_table is None and self.observed_column_extreme is not None:
             raise ValueError("unowned sequence cannot carry a column extreme")
         if self.observed_column_extreme is not None:
+            if not type_min <= self.observed_column_extreme <= type_max:
+                raise ValueError("observed column extreme exceeds PostgreSQL data type range")
             if self.increment_by > 0 and self.expected_next_value <= self.observed_column_extreme:
                 raise ValueError("ascending sequence next value is not above the column maximum")
             if self.increment_by < 0 and self.expected_next_value >= self.observed_column_extreme:
@@ -1384,6 +1416,12 @@ class PersonalSequenceReadinessReceipt(FrozenModel):
         if len(matching) != 1:
             raise ValueError("maintenance event sequence is missing or duplicated")
         event_sequence = matching[0]
+        if (
+            event_sequence.owned_by_table != "platform.maintenance_events"
+            or event_sequence.owned_by_column != "event_seq"
+            or event_sequence.increment_by <= 0
+        ):
+            raise ValueError("maintenance event sequence ownership or direction is invalid")
         if event_sequence.expected_next_value != self.maintenance_events_next_seq:
             raise ValueError("maintenance event next value differs from the receipt")
         if self.maintenance_events_next_seq <= self.maintenance_events_tail_seq:

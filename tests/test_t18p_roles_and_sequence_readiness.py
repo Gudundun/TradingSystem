@@ -126,14 +126,20 @@ def _role_rows(
     *,
     can_login: bool = False,
     privileged: str | None = None,
+    include_target_reader: bool = True,
 ) -> list[dict[str, Any]]:
-    return [
+    rows = [
         _role_row("t18p_gate_owner", can_login=can_login, privileged=privileged),
         _role_row("t18p_observer", can_login=True, privileged=privileged),
         _role_row("t18p_operator", can_login=True, privileged=privileged),
         _role_row("t18p_session", can_login=can_login, privileged=privileged),
+        _role_row("ts_bootstrap_admin", can_login=True, privileged="rolsuper"),
         _role_row("ts_test", can_login=can_login, privileged=privileged),
     ]
+    if include_target_reader:
+        rows.append(_role_row(_TARGET_ROLE, can_login=True, privileged=privileged))
+    rows.sort(key=lambda item: item["rolname"])
+    return rows
 
 
 def _membership_row(
@@ -160,7 +166,9 @@ class _FakeDriver:
         self.roles: list[dict[str, Any]] = _role_rows()
         self.memberships: list[dict[str, Any]] = [_membership_row()]
         self.aggregates: dict[tuple[str, str], int | None] = {}
-        self.relations: dict[str, tuple[str, str]] = {}
+        self.relations: dict[str, tuple[int, str, str, bool, bool, bool, bool] | None] = {}
+        self.bad_partitions: dict[int, list[tuple[Any, ...]]] = {}
+        self.row_security_values: list[str] = ["off", "off"]
 
     def execute(self, statement: Any, params: Any = None) -> _FakeRows:
         command = str(statement)
@@ -190,10 +198,16 @@ class _FakeDriver:
                     "set_option",
                 ),
             )
+        if "WITH RECURSIVE parts" in command:
+            parent_oid = params[0] if isinstance(params, tuple) and params else 0
+            return _FakeRows(self.bad_partitions.get(parent_oid, []))
         if "relpersistence" in command:
-            literals = re.findall(r"Literal\('([^']+)'\)", command)
-            key = f"{literals[0]}.{literals[1]}"
-            return _FakeRows([self.relations.get(key, ("r", "p"))])
+            assert isinstance(params, tuple) and len(params) == 2
+            key = f"{params[0]}.{params[1]}"
+            if key in self.relations:
+                entry = self.relations[key]
+                return _FakeRows([] if entry is None else [entry])
+            return _FakeRows([(101, "r", "p", False, False, False, False)])
         if "pg_catalog.max" in command or "pg_catalog.min" in command:
             identifiers = re.findall(r"Identifier\('([^']+)'\)", command)
             table = f"{identifiers[-2]}.{identifiers[-1]}"
@@ -280,6 +294,8 @@ def test_cluster_roles_accepts_exact_closed_roles(
         "t18p_observer",
         "t18p_operator",
         "t18p_session",
+        "ts_bootstrap_admin",
+        "ts_target_read",
         "ts_test",
     )
     assert verification.observed_memberships == (
@@ -299,6 +315,7 @@ def test_cluster_roles_accepts_exact_closed_roles(
             ],
         }
     )
+    assert "SET LOCAL search_path = pg_catalog, pg_temp" in driver.commands
     assert verification.coverage == PersonalClusterRolesCoverage(
         scope="CLOSED_TARGET_CLUSTER_ROLES_AND_MEMBERSHIPS",
         required_roles="EXACT_ATTRIBUTES_AND_NOLOGIN_ISOLATION",
@@ -318,11 +335,11 @@ def test_cluster_roles_accepts_exact_closed_roles(
 @pytest.mark.parametrize(
     ("label", "roles", "message"),
     [
-        ("missing-role", _role_rows()[1:], "exactly five roles"),
+        ("missing-role", _role_rows()[1:], "missing required roles or contains unexpected roles"),
         (
             "duplicate-role",
-            [*_role_rows()[:4], _role_rows()[0]],
-            "missing or has an unexpected role",
+            [*_role_rows()[:-1], _role_rows()[0]],
+            "missing required roles or contains unexpected roles",
         ),
     ],
 )
@@ -433,7 +450,11 @@ def test_cluster_roles_rejects_any_non_allowlisted_membership(
             lambda driver: driver.memberships[0].update({"admin_option": 1}),
             "not a boolean",
         ),
-        ("role-name", lambda driver: driver.roles[0].update({"rolname": None}), "not a string"),
+        (
+            "role-name",
+            lambda driver: driver.roles[0].update({"rolname": None}),
+            "role name is invalid",
+        ),
     ],
 )
 def test_cluster_roles_rejects_type_confusion(
@@ -450,13 +471,72 @@ def test_cluster_roles_rejects_type_confusion(
         _verify_roles()
 
 
-def test_cluster_roles_rejects_non_repeatable_read_transaction(
+@pytest.mark.parametrize(
+    "transaction",
+    [("off", "repeatable read"), ("on", "read committed")],
+)
+def test_cluster_roles_rejects_non_repeatable_read_or_read_write_transaction(
     monkeypatch: pytest.MonkeyPatch,
+    transaction: tuple[str, str],
 ) -> None:
-    _install_roles_fakes(monkeypatch, _FakeDriver(), transaction=("off", "repeatable read"))
+    _install_roles_fakes(monkeypatch, _FakeDriver(), transaction=transaction)
 
     with pytest.raises(ContractError, match="repeatable-read read-only"):
         _verify_roles()
+
+
+def test_cluster_roles_rejects_extra_rogue_role_and_non_listed_memberships(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver = _FakeDriver()
+    driver.roles.append(_role_row("rogue_superuser", can_login=True, privileged="rolsuper"))
+    _install_roles_fakes(monkeypatch, driver)
+    with pytest.raises(IntegrityFailure, match="unexpected roles"):
+        _verify_roles()
+
+    driver2 = _FakeDriver()
+    driver2.memberships.append(
+        _membership_row(role_name="pg_write_all_data", member_name="t18p_observer")
+    )
+    _install_roles_fakes(monkeypatch, driver2)
+    with pytest.raises(IntegrityFailure, match="exact closed allowlist"):
+        _verify_roles()
+
+    driver3 = _FakeDriver()
+    driver3.memberships.append(
+        _membership_row(role_name="ts_bootstrap_admin", member_name="t18p_observer")
+    )
+    _install_roles_fakes(monkeypatch, driver3)
+    with pytest.raises(IntegrityFailure, match="exact closed allowlist"):
+        _verify_roles()
+
+    driver4 = _FakeDriver()
+    driver4.roles = _role_rows(include_target_reader=False)
+    _install_roles_fakes(monkeypatch, driver4)
+    observer_verification = _verify_roles(expected_target_role="t18p_observer")
+    assert observer_verification.checked_roles == (
+        "t18p_gate_owner",
+        "t18p_observer",
+        "t18p_operator",
+        "t18p_session",
+        "ts_bootstrap_admin",
+        "ts_test",
+    )
+
+
+def test_cluster_roles_rejects_reserved_pg_reader_and_bad_inner_inputs(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver = _FakeDriver()
+    calls = _install_roles_fakes(monkeypatch, driver)
+    with pytest.raises(ContractError, match="reserved pg_ role"):
+        _verify_roles(expected_target_role="pg_read_all_data")
+    with pytest.raises(ContractError, match="application writer role"):
+        _verify_roles(expected_target_role="ts_test")
+    with pytest.raises(ContractError, match="database oid must match"):
+        _verify_roles(expected_target_database_oid=_TARGET_OID + 1)
+    assert calls["transaction"] == 0
+    assert driver.commands == []
 
 
 @pytest.mark.parametrize("drift", ["transaction", "identity"])
@@ -1002,8 +1082,21 @@ def _install_sequence_fakes(
     def revision(connection: Any, expected_revision: str) -> None:
         calls["revision"] = expected_revision
 
+    def supported_objects(connection: Any, *, location: str) -> None:
+        calls["supported_objects"] = location
+
+    row_security_iter = iter(driver.row_security_values)
+
+    def row_security(connection: Any) -> str:
+        calls["row_security"] = calls.get("row_security", 0) + 1
+        return next(row_security_iter, "off")
+
     monkeypatch.setattr(recovery_module, "_check_known_schemas", known_schemas)
-    monkeypatch.setattr(recovery_module, "_verify_personal_source_revision", revision)
+    monkeypatch.setattr(recovery_module, "_verify_personal_target_revision", revision)
+    monkeypatch.setattr(
+        recovery_module, "_require_supported_personal_data_objects", supported_objects
+    )
+    monkeypatch.setattr(recovery_module, "_personal_row_security", row_security)
     monkeypatch.setattr(
         recovery_module,
         "_sequence_definitions",
@@ -1075,10 +1168,132 @@ def test_sequence_readiness_accepts_safe_nonempty_target(
         "identity": 2,
         "known_schemas": True,
         "revision": revision,
+        "supported_objects": "target",
+        "row_security": 2,
     }
+    assert "SET LOCAL search_path = pg_catalog, pg_temp" in driver.commands
+    assert "SET LOCAL row_security = off" in driver.commands
+    assert any("FROM ONLY" in command for command in driver.commands)
     assert not any(
         token in command.lower() for command in driver.commands for token in ("nextval", "setval")
     )
+
+
+def test_sequence_readiness_handles_pg18_uncalled_int_last_value_and_partitioned_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver = _FakeDriver()
+    driver.relations = {
+        "platform.maintenance_events": (101, "r", "p", False, False, False, False),
+        "workflow.runs": (202, "p", "p", False, False, False, False),
+    }
+    driver.bad_partitions = {202: []}
+    driver.aggregates = {
+        ("max", "platform.maintenance_events"): 5,
+        ("min", "workflow.runs"): 3,
+    }
+    inventory = _inventory()
+    inventory["public.uncalled_seq"] = {"last_value": 4, "is_called": False}
+    _install_sequence_fakes(monkeypatch, driver, inventory=inventory)
+
+    receipt = _verify_sequences()
+    by_name = {entry.sequence_name: entry for entry in receipt.sequences}
+    assert by_name["public.uncalled_seq"].last_value == 4
+    assert by_name["public.uncalled_seq"].is_called is False
+    assert by_name["public.uncalled_seq"].expected_next_value == 4
+    assert any("pg_catalog.min" in cmd and "FROM ONLY" not in cmd for cmd in driver.commands)
+    assert any("pg_catalog.max" in cmd and "FROM ONLY" in cmd for cmd in driver.commands)
+
+
+@pytest.mark.parametrize(
+    ("relation_row", "bad_parts", "match"),
+    [
+        (None, {}, "owning relation is missing"),
+        ((101, "r", "u", False, False, False, False), {}, "not a persistent table"),
+        ((101, "r", "p", False, True, False, False), {}, "row-level security enabled"),
+        ((101, "r", "p", True, False, False, False), {}, "participates in inheritance"),
+        ((101, "r", "p", False, False, False, True), {}, "participates in inheritance"),
+        (
+            (202, "p", "p", False, False, False, False),
+            {202: [("r", "u", False, False)]},
+            "unsupported leaves",
+        ),
+    ],
+)
+def test_sequence_readiness_rejects_unsafe_owning_tables(
+    monkeypatch: pytest.MonkeyPatch,
+    relation_row: tuple[int, str, str, bool, bool, bool, bool] | None,
+    bad_parts: dict[int, list[tuple[Any, ...]]],
+    match: str,
+) -> None:
+    driver = _FakeDriver()
+    driver.relations = {
+        "platform.maintenance_events": (101, "r", "p", False, False, False, False),
+        "workflow.runs": relation_row,
+    }
+    driver.bad_partitions = bad_parts
+    driver.aggregates = {
+        ("max", "platform.maintenance_events"): 5,
+        ("min", "workflow.runs"): 3,
+    }
+    _install_sequence_fakes(monkeypatch, driver)
+
+    with pytest.raises(IntegrityFailure, match=match):
+        _verify_sequences()
+
+
+def test_sequence_readiness_rejects_row_security_on_and_smallint_overflow_and_forged_dto(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    driver = _FakeDriver()
+    driver.row_security_values = ["on", "off"]
+    _install_sequence_fakes(monkeypatch, driver)
+    with pytest.raises(IntegrityFailure, match="row_security = off"):
+        _verify_sequences()
+
+    defs = _definitions()
+    defs[0] = _definition("public", "called_seq", data_type="smallint", max_value=100_000)
+    driver2 = _FakeDriver()
+    driver2.aggregates = {("max", "platform.maintenance_events"): 5, ("min", "workflow.runs"): 3}
+    _install_sequence_fakes(monkeypatch, driver2, definitions=defs)
+    with pytest.raises(IntegrityFailure, match="exceed smallint range"):
+        _verify_sequences()
+
+    # Forged maintenance_events_event_seq_seq pointing to another table is rejected by DTO.
+    doc = _receipt_kwargs()
+    bad_entry = doc["sequences"][0].model_copy(
+        update={"owned_by_table": "workflow.runs", "owned_by_column": "id"}
+    )
+    doc["sequences"] = (bad_entry, *doc["sequences"][1:])
+    draft = PersonalSequenceReadinessReceipt.model_construct(
+        **{**doc, "readiness_sha256": "0" * 64}
+    )
+    doc["readiness_sha256"] = document_digest(draft, exclude="readiness_sha256")
+    with pytest.raises(ValidationError, match="ownership or direction is invalid"):
+        PersonalSequenceReadinessReceipt(**doc)
+
+    # Smallint range overflow rejected by Entry DTO.
+    with pytest.raises(ValidationError, match="PostgreSQL data type range"):
+        PersonalSequenceReadinessEntry(
+            sequence_name="public.small_seq",
+            data_type="smallint",
+            increment_by=1,
+            min_value=1,
+            max_value=50_000,
+            cycle=False,
+            last_value=5,
+            is_called=True,
+            expected_next_value=6,
+            owned_by_table=None,
+            owned_by_column=None,
+            observed_column_extreme=None,
+        )
+
+    # Non-RR transaction rejected on sequence readiness.
+    driver3 = _FakeDriver()
+    _install_sequence_fakes(monkeypatch, driver3, transaction=("on", "read committed"))
+    with pytest.raises(ContractError, match="repeatable-read read-only"):
+        _verify_sequences()
 
 
 def test_sequence_readiness_accepts_empty_owned_table(
@@ -1338,7 +1553,7 @@ def test_sequence_readiness_rejects_non_persistent_owning_relation(
         ("max", "platform.maintenance_events"): 5,
         ("min", "workflow.runs"): 3,
     }
-    driver.relations = {"workflow.runs": ("v", "p")}
+    driver.relations = {"workflow.runs": (102, "v", "p", False, False, False, False)}
     _install_sequence_fakes(monkeypatch, driver)
 
     with pytest.raises(IntegrityFailure, match="not a persistent table"):

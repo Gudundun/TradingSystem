@@ -9776,6 +9776,13 @@ def _validate_personal_roles_sequence_target_inputs(
         raise ContractError("the target database oid must match the admitted resource")
 
 
+_PERSONAL_PG_SEQUENCE_BOUNDS: dict[str, tuple[int, int]] = {
+    "smallint": (-32768, 32767),
+    "integer": (-2147483648, 2147483647),
+    "bigint": (-9223372036854775808, 9223372036854775807),
+}
+
+
 def _verify_personal_cluster_roles_on_target(
     connection: Connection,
     *,
@@ -9783,18 +9790,22 @@ def _verify_personal_cluster_roles_on_target(
     expected_target_role: str,
     expected_target_database_oid: int,
 ) -> PersonalClusterRolesVerification:
-    """Verify the exact five closed target roles and one-way membership.
+    """Verify the closed target cluster role catalog and one-way membership.
 
     The caller supplies one open SQLAlchemy connection whose exact psycopg
-    driver is already in a REPEATABLE READ, READ ONLY transaction. This
-    function opens, begins and commits no transaction, writes no file or
-    database object, and never evaluates a sequence next value.
+    driver is already in a REPEATABLE READ, READ ONLY transaction. Every
+    non-``pg_`` role on the cluster and every ``pg_auth_members`` edge touching
+    any non-``pg_`` role is inspected. This function opens, begins and commits
+    no transaction, writes no file or database object, and never evaluates a
+    sequence next value.
     """
     _validate_personal_roles_sequence_target_inputs(
         target_resource=target_resource,
         expected_target_role=expected_target_role,
         expected_target_database_oid=expected_target_database_oid,
     )
+    if expected_target_role.startswith("pg_"):
+        raise ContractError("the target reader role cannot be a reserved pg_ role")
 
     driver = _owner_mode_driver(connection)
     if isinstance(driver, psycopg.Connection) and (
@@ -9812,24 +9823,22 @@ def _verify_personal_cluster_roles_on_target(
         expected_database_oid=expected_target_database_oid,
     )
 
+    driver.execute("SET LOCAL search_path = pg_catalog, pg_temp")
     role_rows = _table_rows(
         driver,
         """
         SELECT rolname, rolcanlogin, rolsuper, rolcreaterole,
                rolcreatedb, rolreplication, rolbypassrls
         FROM pg_catalog.pg_roles
-        WHERE rolname IN ('ts_test', 't18p_session', 't18p_gate_owner',
-                          't18p_observer', 't18p_operator')
+        WHERE NOT pg_catalog.starts_with(rolname, 'pg_')
         ORDER BY rolname
         """,
     )
-    if len(role_rows) != len(_PERSONAL_CLUSTER_ROLES):
-        raise IntegrityFailure("cluster role catalog does not contain exactly five roles")
     roles: list[dict[str, Any]] = []
     for row in role_rows:
         role_name = row["rolname"]
-        if type(role_name) is not str:
-            raise IntegrityFailure("cluster role name is not a string")
+        if type(role_name) is not str or not role_name or role_name.startswith("pg_"):
+            raise IntegrityFailure("cluster role name is invalid")
         for field in _PERSONAL_CLUSTER_ROLE_BOOLEANS:
             if type(row[field]) is not bool:
                 raise IntegrityFailure(f"cluster role {field} is not a boolean")
@@ -9844,12 +9853,24 @@ def _verify_personal_cluster_roles_on_target(
                 "rolbypassrls": row["rolbypassrls"],
             }
         )
+    roles.sort(key=lambda item: item["rolname"])
     role_names = [row["rolname"] for row in roles]
-    if len(set(role_names)) != len(role_names) or tuple(sorted(role_names)) != (
-        _PERSONAL_CLUSTER_ROLES
-    ):
-        raise IntegrityFailure("cluster role catalog is missing or has an unexpected role")
-    for role in roles:
+    expected_role_set = set(_PERSONAL_CLUSTER_ROLES) | {ADMIN_ROLE}
+    if expected_target_role not in expected_role_set:
+        expected_role_set.add(expected_target_role)
+    expected_sorted_roles = tuple(sorted(expected_role_set))
+    if len(set(role_names)) != len(role_names) or tuple(role_names) != expected_sorted_roles:
+        raise IntegrityFailure(
+            "cluster role catalog is missing required roles or contains unexpected roles"
+        )
+    roles_by_name = {role["rolname"]: role for role in roles}
+    admin_role = roles_by_name[ADMIN_ROLE]
+    if not admin_role["rolcanlogin"] or not admin_role["rolsuper"]:
+        raise IntegrityFailure("bootstrap admin role does not match the expected cluster posture")
+    for role_name in expected_sorted_roles:
+        if role_name == ADMIN_ROLE:
+            continue
+        role = roles_by_name[role_name]
         if any(
             role[field]
             for field in (
@@ -9862,11 +9883,14 @@ def _verify_personal_cluster_roles_on_target(
         ):
             raise IntegrityFailure("cluster role has privileged attributes")
     for role_name in ("ts_test", "t18p_session", "t18p_gate_owner"):
-        if next(role for role in roles if role["rolname"] == role_name)["rolcanlogin"]:
+        if roles_by_name[role_name]["rolcanlogin"]:
             raise IntegrityFailure("writer and gate owner roles must be NOLOGIN")
     for role_name in ("t18p_observer", "t18p_operator"):
-        if not next(role for role in roles if role["rolname"] == role_name)["rolcanlogin"]:
+        if not roles_by_name[role_name]["rolcanlogin"]:
             raise IntegrityFailure("observer and operator roles must be LOGIN")
+    if expected_target_role not in ("t18p_observer", "t18p_operator", ADMIN_ROLE):
+        if not roles_by_name[expected_target_role]["rolcanlogin"]:
+            raise IntegrityFailure("target reader role must be LOGIN")
 
     membership_rows = _table_rows(
         driver,
@@ -9876,10 +9900,8 @@ def _verify_personal_cluster_roles_on_target(
         FROM pg_catalog.pg_auth_members m
         JOIN pg_catalog.pg_roles r ON r.oid = m.roleid
         JOIN pg_catalog.pg_roles mem ON mem.oid = m.member
-        WHERE r.rolname IN ('ts_test', 't18p_session', 't18p_gate_owner',
-                            't18p_observer', 't18p_operator')
-           OR mem.rolname IN ('ts_test', 't18p_session', 't18p_gate_owner',
-                              't18p_observer', 't18p_operator')
+        WHERE NOT pg_catalog.starts_with(r.rolname, 'pg_')
+           OR NOT pg_catalog.starts_with(mem.rolname, 'pg_')
         ORDER BY r.rolname, mem.rolname, m.admin_option,
                  m.inherit_option, m.set_option
         """,
@@ -9902,6 +9924,7 @@ def _verify_personal_cluster_roles_on_target(
                 row["set_option"],
             )
         )
+    memberships.sort()
     if tuple(memberships) != (("t18p_session", "t18p_gate_owner", False, True, False),):
         raise IntegrityFailure("target cluster memberships are not the exact closed allowlist")
 
@@ -9939,7 +9962,7 @@ def _verify_personal_cluster_roles_on_target(
         target_resource_incarnation=target_resource.incarnation,
         target_database_oid=final_identity["database_oid"],
         target_cluster_system_identifier=final_identity["system_identifier"],
-        checked_roles=_PERSONAL_CLUSTER_ROLES,
+        checked_roles=expected_sorted_roles,
         observed_memberships=tuple(memberships),
         roles_snapshot_sha256=canonical_digest(
             {"roles": roles, "memberships": normalized_memberships}
@@ -9952,7 +9975,7 @@ def _verify_personal_cluster_roles_on_target(
         target_resource_incarnation=target_resource.incarnation,
         target_database_oid=final_identity["database_oid"],
         target_cluster_system_identifier=final_identity["system_identifier"],
-        checked_roles=_PERSONAL_CLUSTER_ROLES,
+        checked_roles=expected_sorted_roles,
         observed_memberships=tuple(memberships),
         roles_snapshot_sha256=draft.roles_snapshot_sha256,
         coverage=coverage,
@@ -9979,6 +10002,8 @@ def _verify_closed_personal_cluster_roles_target(
         expected_target_role=expected_target_role,
         expected_target_database_oid=expected.resource.database.oid,
     )
+    if expected_target_role.startswith("pg_"):
+        raise ContractError("the target reader role cannot be a reserved pg_ role")
     with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
         with target_reader() as connection:
             verification = _verify_personal_cluster_roles_on_target(
@@ -10007,9 +10032,10 @@ def _verify_personal_sequence_allocation_readiness_on_target(
 
     The caller supplies one open SQLAlchemy connection whose exact psycopg
     driver is already in a REPEATABLE READ, READ ONLY transaction. Every
-    statement is a catalog read or a bounded aggregate read. This function
-    never executes ``nextval`` or ``setval``, writes no file or database
-    object, and makes no P3 or release claim.
+    statement is a catalog read or a bounded aggregate read with
+    ``search_path = pg_catalog, pg_temp`` and ``row_security = off``. This
+    function never executes ``nextval`` or ``setval``, writes no file or
+    database object, and makes no P3 or release claim.
     """
     _validate_personal_roles_sequence_target_inputs(
         target_resource=target_resource,
@@ -10041,11 +10067,19 @@ def _verify_personal_sequence_allocation_readiness_on_target(
         expected_database_oid=expected_target_database_oid,
     )
 
+    driver.execute("SET LOCAL search_path = pg_catalog, pg_temp")
+    driver.execute("SET LOCAL row_security = off")
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("sequence readiness requires row_security = off")
     _check_known_schemas(driver, t18p_tls_overlay=True)
-    _verify_personal_source_revision(driver, expected_revision)
+    _verify_personal_target_revision(driver, expected_revision)
+    _require_supported_personal_data_objects(driver, location="target")
+
     definitions = _sequence_definitions(driver)
     inventory = sequence_inventory(driver)
     definition_names = {f"{row['schema']}.{row['name']}" for row in definitions}
+    if len(definitions) != len(definition_names):
+        raise IntegrityFailure("sequence definitions contain duplicate sequence names")
     inventory_names = set(inventory)
     if not definition_names or definition_names != inventory_names:
         raise IntegrityFailure("sequence definitions and inventory do not match")
@@ -10058,7 +10092,7 @@ def _verify_personal_sequence_allocation_readiness_on_target(
         schema = definition["schema"]
         name = definition["name"]
         sequence_name = f"{schema}.{name}"
-        if type(schema) is not str or type(name) is not str:
+        if type(schema) is not str or type(name) is not str or not schema or not name:
             raise IntegrityFailure("sequence definition identity is not a string")
         if definition["cycle"] is not False:
             raise IntegrityFailure(f"sequence {sequence_name} cycles")
@@ -10079,8 +10113,11 @@ def _verify_personal_sequence_allocation_readiness_on_target(
         if min_value > max_value:
             raise IntegrityFailure(f"sequence {sequence_name} bounds are inverted")
         data_type = definition["data_type"]
-        if data_type not in ("smallint", "integer", "bigint"):
+        if data_type not in _PERSONAL_PG_SEQUENCE_BOUNDS:
             raise IntegrityFailure(f"sequence {sequence_name} data type is invalid")
+        type_min, type_max = _PERSONAL_PG_SEQUENCE_BOUNDS[data_type]
+        if not type_min <= min_value <= max_value <= type_max:
+            raise IntegrityFailure(f"sequence {sequence_name} bounds exceed {data_type} range")
 
         state = inventory[sequence_name]
         if not isinstance(state, dict) or set(state) != {"last_value", "is_called"}:
@@ -10089,6 +10126,8 @@ def _verify_personal_sequence_allocation_readiness_on_target(
         is_called = state["is_called"]
         if last_value is not None and type(last_value) is not int:
             raise IntegrityFailure(f"sequence {sequence_name} last value is not an integer")
+        if last_value is not None and not type_min <= last_value <= type_max:
+            raise IntegrityFailure(f"sequence {sequence_name} last value exceeds {data_type} range")
         if type(is_called) is not bool:
             raise IntegrityFailure(f"sequence {sequence_name} is_called is not a boolean")
         if is_called:
@@ -10115,23 +10154,77 @@ def _verify_personal_sequence_allocation_readiness_on_target(
                 type(owned_schema) is not str
                 or type(owned_relation) is not str
                 or type(owned_column) is not str
+                or not owned_schema
+                or not owned_relation
+                or not owned_column
             ):
                 raise IntegrityFailure(f"sequence {sequence_name} ownership is not a string")
             relation_rows = driver.execute(
-                sql.SQL(
-                    "SELECT c.relkind, c.relpersistence "
-                    "FROM pg_catalog.pg_class AS c "
-                    "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
-                    "WHERE n.nspname = {} AND c.relname = {}"
-                ).format(sql.Literal(owned_schema), sql.Literal(owned_relation))
+                """
+                SELECT c.oid, c.relkind, c.relpersistence, c.relispartition,
+                       c.relrowsecurity, c.relforcerowsecurity,
+                       EXISTS (
+                           SELECT 1 FROM pg_catalog.pg_inherits AS i
+                           WHERE i.inhrelid = c.oid OR i.inhparent = c.oid
+                       ) AS has_inheritance
+                FROM pg_catalog.pg_class AS c
+                JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace
+                WHERE n.nspname = %s AND c.relname = %s
+                """,
+                (owned_schema, owned_relation),
             ).fetchall()
-            if len(relation_rows) != 1 or len(relation_rows[0]) != 2:
+            if len(relation_rows) != 1 or len(relation_rows[0]) != 7:
                 raise IntegrityFailure(f"sequence {sequence_name} owning relation is missing")
-            relation_kind, relation_persistence = relation_rows[0]
+            (
+                relation_oid,
+                relation_kind,
+                relation_persistence,
+                relation_is_partition,
+                relation_rls,
+                relation_force_rls,
+                has_inheritance,
+            ) = relation_rows[0]
             if relation_kind not in ("r", "p") or relation_persistence != "p":
                 raise IntegrityFailure(
                     f"sequence {sequence_name} owning relation is not a persistent table"
                 )
+            if relation_rls is not False or relation_force_rls is not False:
+                raise IntegrityFailure(
+                    f"sequence {sequence_name} owning relation has row-level security enabled"
+                )
+            if relation_kind == "r":
+                if relation_is_partition is not False or has_inheritance is not False:
+                    raise IntegrityFailure(
+                        f"sequence {sequence_name} owning table participates in inheritance"
+                    )
+            else:
+                if sequence_name == _PERSONAL_MAINTENANCE_EVENT_SEQUENCE:
+                    raise IntegrityFailure(
+                        "maintenance event sequence owning table cannot be partitioned"
+                    )
+                bad_partitions = driver.execute(
+                    """
+                    WITH RECURSIVE parts(oid) AS (
+                        SELECT i.inhrelid FROM pg_catalog.pg_inherits AS i
+                        WHERE i.inhparent = %s
+                        UNION ALL
+                        SELECT i.inhrelid FROM pg_catalog.pg_inherits AS i
+                        JOIN parts AS p ON i.inhparent = p.oid
+                    )
+                    SELECT c.relkind, c.relpersistence, c.relrowsecurity, c.relforcerowsecurity
+                    FROM parts AS p
+                    JOIN pg_catalog.pg_class AS c ON c.oid = p.oid
+                    WHERE c.relkind NOT IN ('r', 'p')
+                       OR c.relpersistence <> 'p'
+                       OR c.relrowsecurity
+                       OR c.relforcerowsecurity
+                    """,
+                    (relation_oid,),
+                ).fetchall()
+                if bad_partitions:
+                    raise IntegrityFailure(
+                        f"sequence {sequence_name} partitioned owning table has unsupported leaves"
+                    )
             aggregate = "pg_catalog.max" if increment_by > 0 else "pg_catalog.min"
             from_clause = (
                 "SELECT {}({}) FROM ONLY {}.{}"
@@ -10152,6 +10245,10 @@ def _verify_personal_sequence_allocation_readiness_on_target(
             if observed_column_extreme is not None and type(observed_column_extreme) is not int:
                 raise IntegrityFailure(f"sequence {sequence_name} column extreme is not an integer")
             if observed_column_extreme is not None:
+                if not type_min <= observed_column_extreme <= type_max:
+                    raise IntegrityFailure(
+                        f"sequence {sequence_name} column extreme exceeds {data_type} range"
+                    )
                 if increment_by > 0 and expected_next_value <= observed_column_extreme:
                     raise IntegrityFailure(
                         f"sequence {sequence_name} next value collides with the column maximum"
@@ -10192,6 +10289,8 @@ def _verify_personal_sequence_allocation_readiness_on_target(
 
     if maintenance_next is None:
         raise IntegrityFailure("maintenance event sequence readiness is unavailable")
+    if _personal_row_security(driver) != "off":
+        raise IntegrityFailure("sequence readiness row_security drifted during readback")
     if _owner_capture_transaction_identity(connection, driver) != initial_transaction:
         raise IntegrityFailure("personal target transaction changed during sequence readiness")
     final_identity = _personal_target_identity(
