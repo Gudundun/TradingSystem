@@ -55,7 +55,12 @@ from trading_system.platform.maintenance_contracts import (
     ResourceIdentity,
     Timestamp,
 )
-from trading_system.platform.maintenance_observer import Event, _observer_snapshot, _read_history
+from trading_system.platform.maintenance_observer import (
+    Event,
+    _generation_events,
+    _observer_snapshot,
+    _read_history,
+)
 from trading_system.platform.maintenance_overlay_install import _read_provision
 from trading_system.platform.maintenance_physical import verify_maintenance_cluster
 from trading_system.platform.maintenance_release_checkout import maintenance_checkout_identity
@@ -483,9 +488,10 @@ def _verify_registered_intent(
 def _verify_intent_event(
     history: list[Event], expected: GateSnapshot, intent: MigrationIntent
 ) -> None:
+    active = _generation_events(history, expected.resource.incarnation)
     prior = [
         event
-        for event in history
+        for event in active
         if event["result"] == "APPLIED"
         and event["event_kind"] == "STATE_TRANSITION"
         and event["from_state"] == "CLOSED"

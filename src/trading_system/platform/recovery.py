@@ -46,6 +46,7 @@ from trading_system.platform.maintenance_close import (
     recheck_closed_collection_quiescence,
 )
 from trading_system.platform.maintenance_contracts import (
+    GATE_CONTRACT,
     CASIdentity,
     ClusterIdentity,
     GateSnapshot,
@@ -108,6 +109,7 @@ from trading_system.platform.recovery_contracts import (
     NESTED_CAS_KEYS,
     PERSONAL_COMPLETION_VERSION,
     PERSONAL_COORDINATION_MEMBER,
+    PERSONAL_GENERATION_PAIRING_VERSION,
     PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION,
     PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION,
     PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
@@ -127,6 +129,7 @@ from trading_system.platform.recovery_contracts import (
     SCHEMA_REVISION,
     SOURCE_ROOT,
     SYMBOL_REF,
+    UUID_TEXT,
     VERIFY_ROLE,
     CASInventory,
     CASObject,
@@ -140,6 +143,8 @@ from trading_system.platform.recovery_contracts import (
     IsolationFailure,
     PathError,
     PersonalCoordinationEvidence,
+    PersonalGenerationPairingCoverage,
+    PersonalGenerationPairingReceipt,
     PersonalMaintenanceHistoryCoverage,
     PersonalMaintenanceHistoryReadback,
     PersonalOwnerClosureComparison,
@@ -9707,6 +9712,383 @@ def _verify_closed_personal_recovery_target(
         if not connection.closed:
             raise IntegrityFailure(
                 "personal target verification connection stayed open after reader exit"
+            )
+    return receipt
+
+
+_REBIND_SQL_ROLE_CHANGE = re.compile(r"\b(?:CREATE|ALTER|DROP)\s+ROLE\b|\bSET\s+ROLE\b", re.I)
+_REBIND_SQL_DEFAULT_PRIVS = re.compile(r"\bALTER\s+DEFAULT\s+PRIVILEGES\b", re.I)
+_REBIND_SQL_GRANT = re.compile(r"^\s*GRANT\s+[^;]*;", re.I | re.MULTILINE)
+_REBIND_SQL_GRANT_PUBLIC = re.compile(r"\bGRANT\b[^;]*\bTO\s+PUBLIC\b", re.I | re.DOTALL)
+_REBIND_SQL_HISTORY_MUTATION = re.compile(
+    r"\b(?:UPDATE|DELETE\s+FROM)\s+platform\.maintenance_events\b"
+    r"|\bDELETE\s+FROM\s+platform\.maintenance_gate\b|\bTRUNCATE\b",
+    re.I,
+)
+_REBIND_SQL_DROP_OBJECT = re.compile(r"\bDROP\s+(?:TRIGGER|TABLE|SCHEMA|DATABASE|FUNCTION)\b", re.I)
+_REBIND_SQL_LEGACY_EDGE = re.compile(r"\(\s*'CLOSED'\s*,\s*'OPEN'\s*\)", re.I)
+_REBIND_SQL_KNOWN_SESSION_GRANT = (
+    "GRANT EXECUTE ON FUNCTION platform.session_begin_v2(jsonb, bigint, text, uuid, jsonb) "
+    "TO t18p_session"
+)
+
+
+def _qualify_rebind_sql_asset(expected_sha256: str) -> tuple[str, str]:
+    """Read, digest-pin, and statically qualify maintenance_rebind_v2.sql."""
+    if (
+        not isinstance(expected_sha256, str)
+        or re.fullmatch(r"[0-9a-f]{64}", expected_sha256) is None
+    ):
+        raise ContractError("expected rebind SQL digest is invalid")
+    path = Path(__file__).with_name("maintenance_rebind_v2.sql")
+    try:
+        with path.open("rb") as stream:
+            raw = stream.read(MAX_DOCUMENT_BYTES + 1)
+    except OSError as exc:
+        raise IntegrityFailure("maintenance_rebind_v2.sql cannot be read") from exc
+    if len(raw) > MAX_DOCUMENT_BYTES:
+        raise ContractError("maintenance_rebind_v2.sql exceeds size limit")
+    digest = hashlib.sha256(raw).hexdigest()
+    if digest != expected_sha256:
+        raise IntegrityFailure("maintenance_rebind_v2.sql digest does not match the trusted pin")
+    try:
+        sql = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ContractError("maintenance_rebind_v2.sql is not valid UTF-8") from exc
+    if _REBIND_SQL_ROLE_CHANGE.search(sql):
+        raise ContractError("rebind SQL cannot create, alter, drop, or assume roles")
+    if _REBIND_SQL_DEFAULT_PRIVS.search(sql):
+        raise ContractError("rebind SQL cannot alter default privileges")
+    if _REBIND_SQL_GRANT_PUBLIC.search(sql):
+        raise ContractError("rebind SQL cannot grant privileges to PUBLIC")
+    for statement in _REBIND_SQL_GRANT.findall(sql):
+        normalized = " ".join(statement.split()).rstrip(";")
+        if normalized != _REBIND_SQL_KNOWN_SESSION_GRANT:
+            raise ContractError("rebind SQL contains an unexpected GRANT statement")
+    if _REBIND_SQL_HISTORY_MUTATION.search(sql):
+        raise ContractError("rebind SQL cannot mutate maintenance history or delete the gate")
+    if _REBIND_SQL_DROP_OBJECT.search(sql):
+        raise ContractError(
+            "rebind SQL cannot drop triggers, tables, schemas, databases, or functions"
+        )
+    if _REBIND_SQL_LEGACY_EDGE.search(sql):
+        raise ContractError("rebind SQL cannot reintroduce the historical CLOSED -> OPEN edge")
+    for required in (
+        "inet_server_port() IS DISTINCT FROM 63372",
+        "cluster_doc->>'port' IS DISTINCT FROM '63372'",
+        "CREATE UNIQUE INDEX maintenance_event_rebind",
+        "'RESTORE_REBIND'",
+        "CREATE FUNCTION platform.maintenance_rebind_target_v2(",
+    ):
+        if required not in sql:
+            raise ContractError(f"rebind SQL is missing required guard: {required}")
+    return sql, digest
+
+
+def _validate_personal_generation_pairing_inputs(
+    *,
+    verification_receipt: PersonalTargetVerificationReceipt,
+    restore_intent: PersonalTargetCreationIntent,
+    source_resource: ResourceIdentity,
+    target_resource: ResourceIdentity,
+    restore_operation_id: str,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+    expected_rebind_sql_sha256: str,
+    verified_principal: str,
+) -> tuple[PersonalTargetVerificationReceipt, PersonalTargetCreationIntent, str]:
+    if not isinstance(verification_receipt, PersonalTargetVerificationReceipt):
+        raise ContractError("a verified PersonalTargetVerificationReceipt is required")
+    try:
+        validated_receipt = PersonalTargetVerificationReceipt.model_validate(
+            verification_receipt.model_dump(mode="python")
+        )
+    except ValidationError as exc:
+        raise IntegrityFailure("pre-pairing target verification receipt failed validation") from exc
+    if not isinstance(restore_intent, PersonalTargetCreationIntent):
+        raise ContractError("an explicit PersonalTargetCreationIntent is required")
+    try:
+        validated_intent = PersonalTargetCreationIntent.model_validate_json(
+            restore_intent.model_dump_json()
+        )
+    except ValidationError as exc:
+        raise IntegrityFailure("target restore intent failed validation") from exc
+    if validated_intent.intent_sha256 != document_digest(validated_intent, exclude="intent_sha256"):
+        raise IntegrityFailure("target restore intent self-digest mismatch")
+    if not isinstance(source_resource, ResourceIdentity):
+        raise ContractError("a pinned source resource identity is required")
+    if not isinstance(target_resource, ResourceIdentity):
+        raise ContractError("an admitted target resource identity is required")
+    validate_personal_target_separation(source_resource, target_resource)
+    _verify_personal_target_draft(validated_intent, target_resource)
+    if (
+        validated_receipt.source_resource_incarnation != source_resource.incarnation
+        or validated_receipt.target_resource_incarnation != target_resource.incarnation
+        or validated_receipt.target_database_oid != target_resource.database.oid
+        or validated_receipt.target_cluster_system_identifier
+        != target_resource.cluster.system_identifier
+    ):
+        raise IntegrityFailure(
+            "pre-pairing verification receipt does not match the pinned source and target"
+        )
+    if (
+        not isinstance(restore_operation_id, str)
+        or UUID_TEXT.fullmatch(restore_operation_id) is None
+    ):
+        raise ContractError("a valid restore operation_id UUID is required")
+    if not isinstance(expected_target_role, str) or not expected_target_role.strip():
+        raise ContractError("a caller-designated target reader role is required")
+    if expected_target_role in {target_resource.database.app_role, "t18p_session"}:
+        raise ContractError("the target reader identity cannot be an application writer role")
+    if (
+        isinstance(expected_target_database_oid, bool)
+        or not isinstance(expected_target_database_oid, int)
+        or expected_target_database_oid <= 0
+        or expected_target_database_oid != target_resource.database.oid
+    ):
+        raise ContractError("the target database oid must match the admitted resource")
+    if (
+        not isinstance(verified_principal, str)
+        or re.fullmatch(r"S-1-([0-9]+-)+[0-9]+", verified_principal) is None
+    ):
+        raise ContractError("verified principal must be a Windows SID")
+    _, rebind_sql_digest = _qualify_rebind_sql_asset(expected_rebind_sql_sha256)
+    return validated_receipt, validated_intent, rebind_sql_digest
+
+
+def _verify_paired_personal_target_generation(
+    connection: Connection,
+    *,
+    verification_receipt: PersonalTargetVerificationReceipt,
+    restore_intent: PersonalTargetCreationIntent,
+    source_resource: ResourceIdentity,
+    target_resource: ResourceIdentity,
+    restore_operation_id: str,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+    expected_rebind_sql_sha256: str,
+    verified_principal: str,
+) -> PersonalGenerationPairingReceipt:
+    """Verify a paired restored target's new CLOSED generation and retained prefix.
+
+    Runs read-only inside one caller-supplied REPEATABLE READ, READ ONLY target
+    transaction. Proves via production ``_read_history`` that the full cross-
+    generation hash chain is intact, the retained source history prefix matches
+    the pre-pairing verification receipt, exactly one controlled RESTORE_REBIND
+    event binds the new target incarnation to CLOSED / epoch 0 / session NONE,
+    and no gate/history tampering occurred.
+    """
+    validated_receipt, validated_intent, rebind_sql_digest = (
+        _validate_personal_generation_pairing_inputs(
+            verification_receipt=verification_receipt,
+            restore_intent=restore_intent,
+            source_resource=source_resource,
+            target_resource=target_resource,
+            restore_operation_id=restore_operation_id,
+            expected_target_role=expected_target_role,
+            expected_target_database_oid=expected_target_database_oid,
+            expected_rebind_sql_sha256=expected_rebind_sql_sha256,
+            verified_principal=verified_principal,
+        )
+    )
+
+    driver = _owner_mode_driver(connection)
+    if isinstance(driver, psycopg.Connection) and (
+        driver.autocommit or driver.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS
+    ):
+        raise IntegrityFailure("paired target verification requires an active explicit transaction")
+    read_only, isolation = _personal_target_transaction(driver)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only target transaction is required")
+    initial_transaction = _owner_capture_transaction_identity(connection, driver)
+    initial_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+
+    connection.execute(text("SET LOCAL TIME ZONE 'UTC'"))
+    try:
+        gate, events = _read_history(connection, target_resource)
+    except ValueError as exc:
+        raise IntegrityFailure(f"paired target maintenance history failed: {exc}") from exc
+
+    if (
+        gate.gate_contract != GATE_CONTRACT
+        or gate.state != "CLOSED"
+        or gate.epoch != 0
+        or gate.resource != target_resource
+        or gate.operation_id != restore_operation_id
+        or gate.from_release_hash is not None
+        or gate.to_release_hash is not None
+        or gate.last_verified_hash != validated_receipt.verification_sha256
+        or gate.runtime_session.state != "NONE"
+    ):
+        raise IntegrityFailure("paired target gate does not match expected CLOSED epoch 0 state")
+
+    source_history = validated_receipt.maintenance_history
+    expected_prefix_count = source_history.source_event_count
+    if len(events) != expected_prefix_count + 1:
+        raise IntegrityFailure(
+            "paired target history must contain exactly the retained prefix plus one RESTORE_REBIND"
+        )
+    prefix = events[:expected_prefix_count]
+    if any(event["resource_key"] != source_resource.incarnation for event in prefix):
+        raise IntegrityFailure("retained source history prefix contains a non-source incarnation")
+    if (
+        prefix[0]["event_seq"] != source_history.original_first_event_seq
+        or prefix[-1]["event_seq"] != source_history.original_last_event_seq
+        or prefix[-1]["event_hash"] != source_history.original_tail_event_hash
+    ):
+        raise IntegrityFailure("retained source history prefix does not match pre-pairing receipt")
+
+    rebind = events[-1]
+    if (
+        rebind["event_kind"] != "RESTORE_REBIND"
+        or rebind["result"] != "APPLIED"
+        or rebind["resource_key"] != target_resource.incarnation
+        or rebind["prev_event_hash"] != source_history.original_tail_event_hash
+        or rebind["event_seq"] <= source_history.original_last_event_seq
+        or rebind["to_state"] != "CLOSED"
+        or rebind["expected_epoch"] != 0
+        or rebind["actual_epoch"] != 0
+        or rebind["operation_key"] != restore_operation_id
+        or rebind.get("release_hash") is not None
+        or rebind.get("authorization_id") is not None
+        or rebind.get("evidence_sha256") != validated_receipt.verification_sha256
+        or rebind.get("log_sha256") != validated_intent.intent_sha256
+        or rebind.get("actor") != verified_principal
+    ):
+        raise IntegrityFailure("RESTORE_REBIND boundary event does not match pinned pairing inputs")
+
+    if _owner_capture_transaction_identity(connection, driver) != initial_transaction:
+        raise IntegrityFailure("paired target transaction changed during verification")
+    final_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if final_identity != initial_identity:
+        raise IntegrityFailure("paired target identity changed during verification")
+
+    coverage = PersonalGenerationPairingCoverage(
+        scope="CONTROLLED_TARGET_GENERATION_PAIRING",
+        prior_history_preserved="IMMUTABLE_PREFIX_AND_CONTINUOUS_HASH_CHAIN",
+        new_generation_gate="CLOSED_EPOCH_ZERO_SESSION_NONE",
+        appended_state_machine="VERIFIED_RESTORE_REBIND_BOUNDARY",
+        target_verification_bound=True,
+        restore_intent_bound=True,
+        next_allocation="NOT_VERIFIED_NO_NEXTVAL",
+        release_or_open="NOT_AUTHORIZED",
+        p3="NOT_RUN",
+    )
+    draft = PersonalGenerationPairingReceipt.model_construct(
+        pairing_version=PERSONAL_GENERATION_PAIRING_VERSION,
+        schema_revision=validated_receipt.schema_revision,
+        restore_operation_id=restore_operation_id,
+        source_resource_incarnation=source_resource.incarnation,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=final_identity["database_oid"],
+        target_cluster_system_identifier=final_identity["system_identifier"],
+        source_manifest_sha256=validated_receipt.source_manifest_sha256,
+        verification_receipt_sha256=validated_receipt.verification_sha256,
+        restore_intent_sha256=validated_intent.intent_sha256,
+        source_event_count=source_history.source_event_count,
+        source_tail_event_seq=source_history.original_last_event_seq,
+        source_tail_event_hash=source_history.original_tail_event_hash,
+        rebind_event_seq=rebind["event_seq"],
+        rebind_event_hash=str(rebind["event_hash"]),
+        target_gate_state="CLOSED",
+        target_gate_epoch=0,
+        target_runtime_session_state="NONE",
+        rebind_sql_sha256=rebind_sql_digest,
+        verified_principal=verified_principal,
+        coverage=coverage,
+        pairing_sha256="0" * 64,
+    )
+    return PersonalGenerationPairingReceipt(
+        pairing_version=PERSONAL_GENERATION_PAIRING_VERSION,
+        schema_revision=validated_receipt.schema_revision,
+        restore_operation_id=restore_operation_id,
+        source_resource_incarnation=source_resource.incarnation,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=final_identity["database_oid"],
+        target_cluster_system_identifier=final_identity["system_identifier"],
+        source_manifest_sha256=validated_receipt.source_manifest_sha256,
+        verification_receipt_sha256=validated_receipt.verification_sha256,
+        restore_intent_sha256=validated_intent.intent_sha256,
+        source_event_count=source_history.source_event_count,
+        source_tail_event_seq=source_history.original_last_event_seq,
+        source_tail_event_hash=source_history.original_tail_event_hash,
+        rebind_event_seq=rebind["event_seq"],
+        rebind_event_hash=str(rebind["event_hash"]),
+        target_gate_state="CLOSED",
+        target_gate_epoch=0,
+        target_runtime_session_state="NONE",
+        rebind_sql_sha256=rebind_sql_digest,
+        verified_principal=verified_principal,
+        coverage=coverage,
+        pairing_sha256=document_digest(draft, exclude="pairing_sha256"),
+    )
+
+
+def _verify_closed_paired_personal_target_generation(
+    operator_engine: Engine,
+    files: MaintenanceFiles,
+    lock_digest: str,
+    expected: GateSnapshot,
+    target_reader: Callable[[], AbstractContextManager[Connection]],
+    *,
+    verification_receipt: PersonalTargetVerificationReceipt,
+    restore_intent: PersonalTargetCreationIntent,
+    source_resource: ResourceIdentity,
+    restore_operation_id: str,
+    expected_target_role: str,
+    expected_rebind_sql_sha256: str,
+    verified_principal: str,
+) -> PersonalGenerationPairingReceipt:
+    """Verify a paired restored target inside its new CLOSED epoch 0 boundary."""
+    if (
+        not isinstance(expected, GateSnapshot)
+        or expected.state != "CLOSED"
+        or expected.epoch != 0
+        or expected.runtime_session.state != "NONE"
+    ):
+        raise ContractError(
+            "paired target verification requires an admitted CLOSED epoch 0 NONE snapshot"
+        )
+    if not callable(target_reader):
+        raise ContractError("a target reader context manager is required")
+    _validate_personal_generation_pairing_inputs(
+        verification_receipt=verification_receipt,
+        restore_intent=restore_intent,
+        source_resource=source_resource,
+        target_resource=expected.resource,
+        restore_operation_id=restore_operation_id,
+        expected_target_role=expected_target_role,
+        expected_target_database_oid=expected.resource.database.oid,
+        expected_rebind_sql_sha256=expected_rebind_sql_sha256,
+        verified_principal=verified_principal,
+    )
+    with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
+        with target_reader() as connection:
+            receipt = _verify_paired_personal_target_generation(
+                connection,
+                verification_receipt=verification_receipt,
+                restore_intent=restore_intent,
+                source_resource=source_resource,
+                target_resource=expected.resource,
+                restore_operation_id=restore_operation_id,
+                expected_target_role=expected_target_role,
+                expected_target_database_oid=expected.resource.database.oid,
+                expected_rebind_sql_sha256=expected_rebind_sql_sha256,
+                verified_principal=verified_principal,
+            )
+        if not connection.closed:
+            raise IntegrityFailure(
+                "paired target verification connection stayed open after reader exit"
             )
     return receipt
 

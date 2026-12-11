@@ -67,6 +67,9 @@ PERSONAL_MAINTENANCE_HISTORY_READBACK_VERSION: Literal["t18p.maintenance-history
 PERSONAL_TARGET_VERIFICATION_VERSION: Literal["t18p.target-verification@1"] = (
     "t18p.target-verification@1"
 )
+PERSONAL_GENERATION_PAIRING_VERSION: Literal["t18p.target-generation-pairing@1"] = (
+    "t18p.target-generation-pairing@1"
+)
 _PERSONAL_SOURCE_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-source")
 PERSONAL_TARGET_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-target")
 PERSONAL_TARGET_PGDATA = PERSONAL_TARGET_ROOT / "cluster"
@@ -1248,6 +1251,72 @@ class PersonalTargetVerificationReceipt(FrozenModel):
         return self
 
 
+class PersonalGenerationPairingCoverage(FrozenModel):
+    """Explicit limits of the controlled target generation pairing verification.
+
+    The receipt proves that a restored target retained its source maintenance
+    history prefix verbatim, appended one controlled RESTORE_REBIND event linked
+    to the source tail hash, and established a new CLOSED / epoch 0 / NONE gate
+    bound to a verified pre-pairing receipt and restore intent. It does not
+    verify nextval allocation, authorize release/OPEN, or claim P3 completion.
+    """
+
+    scope: Literal["CONTROLLED_TARGET_GENERATION_PAIRING"]
+    prior_history_preserved: Literal["IMMUTABLE_PREFIX_AND_CONTINUOUS_HASH_CHAIN"]
+    new_generation_gate: Literal["CLOSED_EPOCH_ZERO_SESSION_NONE"]
+    appended_state_machine: Literal["VERIFIED_RESTORE_REBIND_BOUNDARY"]
+    target_verification_bound: Literal[True]
+    restore_intent_bound: Literal[True]
+    next_allocation: Literal["NOT_VERIFIED_NO_NEXTVAL"]
+    release_or_open: Literal["NOT_AUTHORIZED"]
+    p3: Literal["NOT_RUN"]
+
+
+class PersonalGenerationPairingReceipt(FrozenModel):
+    """Self-digested receipt proving a restored target's new-generation pairing."""
+
+    pairing_version: Literal["t18p.target-generation-pairing@1"]
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    restore_operation_id: Nonce
+    source_resource_incarnation: Nonce
+    target_resource_incarnation: Nonce
+    target_database_oid: int = Field(gt=0)
+    target_cluster_system_identifier: str
+    source_manifest_sha256: Hash
+    verification_receipt_sha256: Hash
+    restore_intent_sha256: Hash
+    source_event_count: int = Field(ge=1)
+    source_tail_event_seq: int = Field(ge=1)
+    source_tail_event_hash: Hash
+    rebind_event_seq: int = Field(ge=2)
+    rebind_event_hash: Hash
+    target_gate_state: Literal["CLOSED"]
+    target_gate_epoch: Literal[0]
+    target_runtime_session_state: Literal["NONE"]
+    rebind_sql_sha256: Hash
+    verified_principal: Identifier
+    coverage: PersonalGenerationPairingCoverage
+    pairing_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_pairing(self) -> Self:
+        if re.fullmatch(r"[0-9]+", self.target_cluster_system_identifier) is None:
+            raise ValueError("target cluster system identifier is invalid")
+        if self.source_resource_incarnation == self.target_resource_incarnation:
+            raise ValueError("source and target resource incarnations must differ")
+        if self.source_tail_event_seq < self.source_event_count:
+            raise ValueError("source tail sequence cannot be smaller than source event count")
+        if self.rebind_event_seq <= self.source_tail_event_seq:
+            raise ValueError("rebind event sequence must strictly follow the retained source tail")
+        if self.rebind_event_hash == self.source_tail_event_hash:
+            raise ValueError("rebind event hash must differ from the retained source tail hash")
+        if re.fullmatch(r"S-1-([0-9]+-)+[0-9]+", self.verified_principal) is None:
+            raise ValueError("verified principal must be a Windows SID")
+        if self.pairing_sha256 != document_digest(self, exclude="pairing_sha256"):
+            raise ValueError("generation pairing self-digest does not match its content")
+        return self
+
+
 def _personal_paths_overlap(left: PureWindowsPath, right: PureWindowsPath) -> bool:
     return left == right or left in right.parents or right in left.parents
 
@@ -2310,6 +2379,7 @@ __all__ = [
     "PERSONAL_COORDINATION_MEMBER",
     "PERSONAL_COORDINATION_VERSION",
     "PERSONAL_COMPLETION_VERSION",
+    "PERSONAL_GENERATION_PAIRING_VERSION",
     "PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION",
     "PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION",
     "PERSONAL_PERMISSIONS_COMPARISON_VERSION",
@@ -2327,6 +2397,8 @@ __all__ = [
     "PERSONAL_TARGET_ROOT",
     "PERSONAL_TARGET_VERIFICATION_VERSION",
     "PersonalCoordinationEvidence",
+    "PersonalGenerationPairingCoverage",
+    "PersonalGenerationPairingReceipt",
     "PersonalOwnerClosureComparison",
     "PersonalOwnerClosureExpectation",
     "PersonalOwnerEvidenceExpectation",
