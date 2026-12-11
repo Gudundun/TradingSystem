@@ -107,6 +107,7 @@ from trading_system.platform.recovery_contracts import (
     MAX_DOCUMENT_BYTES,
     MAX_ROUND_BYTES,
     NESTED_CAS_KEYS,
+    PERSONAL_CLUSTER_ROLES_VERIFICATION_VERSION,
     PERSONAL_COMPLETION_VERSION,
     PERSONAL_COORDINATION_MEMBER,
     PERSONAL_GENERATION_PAIRING_VERSION,
@@ -115,6 +116,7 @@ from trading_system.platform.recovery_contracts import (
     PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION,
     PERSONAL_PERMISSIONS_COMPARISON_VERSION,
     PERSONAL_PUBLICATION_VERSION,
+    PERSONAL_SEQUENCE_READINESS_VERSION,
     PERSONAL_STABLE_CONTENT_COMPARISON_VERSION,
     PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION,
     PERSONAL_TARGET_CAS_ROOT,
@@ -142,6 +144,8 @@ from trading_system.platform.recovery_contracts import (
     IntegrityFailure,
     IsolationFailure,
     PathError,
+    PersonalClusterRolesCoverage,
+    PersonalClusterRolesVerification,
     PersonalCoordinationEvidence,
     PersonalGenerationPairingCoverage,
     PersonalGenerationPairingReceipt,
@@ -157,6 +161,9 @@ from trading_system.platform.recovery_contracts import (
     PersonalRecoveryPublication,
     PersonalRecoveryPublicationCoverage,
     PersonalRecoverySource,
+    PersonalSequenceReadinessCoverage,
+    PersonalSequenceReadinessEntry,
+    PersonalSequenceReadinessReceipt,
     PersonalStableContentComparison,
     PersonalStableContentCoverage,
     PersonalStructureSequenceComparison,
@@ -9714,6 +9721,567 @@ def _verify_closed_personal_recovery_target(
                 "personal target verification connection stayed open after reader exit"
             )
     return receipt
+
+
+_PERSONAL_CLUSTER_ROLES = (
+    "t18p_gate_owner",
+    "t18p_observer",
+    "t18p_operator",
+    "t18p_session",
+    "ts_test",
+)
+_PERSONAL_CLUSTER_ROLE_BOOLEANS = (
+    "rolcanlogin",
+    "rolsuper",
+    "rolcreaterole",
+    "rolcreatedb",
+    "rolreplication",
+    "rolbypassrls",
+)
+_PERSONAL_MAINTENANCE_EVENT_SEQUENCE = "platform.maintenance_events_event_seq_seq"
+
+
+def _validate_personal_roles_sequence_target_inputs(
+    *,
+    target_resource: ResourceIdentity,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+) -> None:
+    """Reject every invalid target input before a lock or database call."""
+    if not isinstance(target_resource, ResourceIdentity):
+        raise ContractError("a pinned target resource identity is required")
+    if target_resource.database.name != TEST_DATABASE:
+        raise ContractError("the target resource is not the dedicated TEST database")
+    if target_resource.database.app_role != EXPECTED_ROLE:
+        raise ContractError("the target resource does not use the expected application role")
+    if (target_resource.cluster.host, target_resource.cluster.port) != (
+        TEST_HOST,
+        PERSONAL_TARGET_PORT,
+    ):
+        raise ContractError("the target resource is not the approved P3 endpoint")
+    if PureWindowsPath(target_resource.cluster.data_directory) != PERSONAL_TARGET_PGDATA:
+        raise ContractError("the target resource data directory is not the approved P3 PGDATA")
+    if PureWindowsPath(target_resource.cas.root) != PERSONAL_TARGET_CAS_ROOT:
+        raise ContractError("the target resource CAS root is not the approved P3 CAS root")
+    if not isinstance(expected_target_role, str) or not expected_target_role.strip():
+        raise ContractError("a caller-designated target reader role is required")
+    if expected_target_role in {target_resource.database.app_role, "t18p_session"}:
+        raise ContractError("the target reader identity cannot be an application writer role")
+    if (
+        isinstance(expected_target_database_oid, bool)
+        or not isinstance(expected_target_database_oid, int)
+        or expected_target_database_oid <= 0
+        or expected_target_database_oid != target_resource.database.oid
+    ):
+        raise ContractError("the target database oid must match the admitted resource")
+
+
+def _verify_personal_cluster_roles_on_target(
+    connection: Connection,
+    *,
+    target_resource: ResourceIdentity,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+) -> PersonalClusterRolesVerification:
+    """Verify the exact five closed target roles and one-way membership.
+
+    The caller supplies one open SQLAlchemy connection whose exact psycopg
+    driver is already in a REPEATABLE READ, READ ONLY transaction. This
+    function opens, begins and commits no transaction, writes no file or
+    database object, and never evaluates a sequence next value.
+    """
+    _validate_personal_roles_sequence_target_inputs(
+        target_resource=target_resource,
+        expected_target_role=expected_target_role,
+        expected_target_database_oid=expected_target_database_oid,
+    )
+
+    driver = _owner_mode_driver(connection)
+    if isinstance(driver, psycopg.Connection) and (
+        driver.autocommit or driver.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS
+    ):
+        raise IntegrityFailure("cluster roles verification requires an active transaction")
+    read_only, isolation = _personal_target_transaction(driver)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only target transaction is required")
+    initial_transaction = _owner_capture_transaction_identity(connection, driver)
+    initial_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+
+    role_rows = _table_rows(
+        driver,
+        """
+        SELECT rolname, rolcanlogin, rolsuper, rolcreaterole,
+               rolcreatedb, rolreplication, rolbypassrls
+        FROM pg_catalog.pg_roles
+        WHERE rolname IN ('ts_test', 't18p_session', 't18p_gate_owner',
+                          't18p_observer', 't18p_operator')
+        ORDER BY rolname
+        """,
+    )
+    if len(role_rows) != len(_PERSONAL_CLUSTER_ROLES):
+        raise IntegrityFailure("cluster role catalog does not contain exactly five roles")
+    roles: list[dict[str, Any]] = []
+    for row in role_rows:
+        role_name = row["rolname"]
+        if type(role_name) is not str:
+            raise IntegrityFailure("cluster role name is not a string")
+        for field in _PERSONAL_CLUSTER_ROLE_BOOLEANS:
+            if type(row[field]) is not bool:
+                raise IntegrityFailure(f"cluster role {field} is not a boolean")
+        roles.append(
+            {
+                "rolname": role_name,
+                "rolcanlogin": row["rolcanlogin"],
+                "rolsuper": row["rolsuper"],
+                "rolcreaterole": row["rolcreaterole"],
+                "rolcreatedb": row["rolcreatedb"],
+                "rolreplication": row["rolreplication"],
+                "rolbypassrls": row["rolbypassrls"],
+            }
+        )
+    role_names = [row["rolname"] for row in roles]
+    if len(set(role_names)) != len(role_names) or tuple(sorted(role_names)) != (
+        _PERSONAL_CLUSTER_ROLES
+    ):
+        raise IntegrityFailure("cluster role catalog is missing or has an unexpected role")
+    for role in roles:
+        if any(
+            role[field]
+            for field in (
+                "rolsuper",
+                "rolcreaterole",
+                "rolcreatedb",
+                "rolreplication",
+                "rolbypassrls",
+            )
+        ):
+            raise IntegrityFailure("cluster role has privileged attributes")
+    for role_name in ("ts_test", "t18p_session", "t18p_gate_owner"):
+        if next(role for role in roles if role["rolname"] == role_name)["rolcanlogin"]:
+            raise IntegrityFailure("writer and gate owner roles must be NOLOGIN")
+    for role_name in ("t18p_observer", "t18p_operator"):
+        if not next(role for role in roles if role["rolname"] == role_name)["rolcanlogin"]:
+            raise IntegrityFailure("observer and operator roles must be LOGIN")
+
+    membership_rows = _table_rows(
+        driver,
+        """
+        SELECT r.rolname AS role_name, mem.rolname AS member_name,
+               m.admin_option, m.inherit_option, m.set_option
+        FROM pg_catalog.pg_auth_members m
+        JOIN pg_catalog.pg_roles r ON r.oid = m.roleid
+        JOIN pg_catalog.pg_roles mem ON mem.oid = m.member
+        WHERE r.rolname IN ('ts_test', 't18p_session', 't18p_gate_owner',
+                            't18p_observer', 't18p_operator')
+           OR mem.rolname IN ('ts_test', 't18p_session', 't18p_gate_owner',
+                              't18p_observer', 't18p_operator')
+        ORDER BY r.rolname, mem.rolname, m.admin_option,
+                 m.inherit_option, m.set_option
+        """,
+    )
+    memberships: list[tuple[str, str, bool, bool, bool]] = []
+    for row in membership_rows:
+        role_name = row["role_name"]
+        member_name = row["member_name"]
+        if type(role_name) is not str or type(member_name) is not str:
+            raise IntegrityFailure("cluster membership names are not strings")
+        for field in ("admin_option", "inherit_option", "set_option"):
+            if type(row[field]) is not bool:
+                raise IntegrityFailure(f"cluster membership {field} is not a boolean")
+        memberships.append(
+            (
+                role_name,
+                member_name,
+                row["admin_option"],
+                row["inherit_option"],
+                row["set_option"],
+            )
+        )
+    if tuple(memberships) != (("t18p_session", "t18p_gate_owner", False, True, False),):
+        raise IntegrityFailure("target cluster memberships are not the exact closed allowlist")
+
+    if _owner_capture_transaction_identity(connection, driver) != initial_transaction:
+        raise IntegrityFailure("personal target transaction changed during role verification")
+    final_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if final_identity != initial_identity:
+        raise IntegrityFailure("personal target identity changed during role verification")
+
+    normalized_memberships = [
+        {
+            "role_name": role_name,
+            "member_name": member_name,
+            "admin_option": admin_option,
+            "inherit_option": inherit_option,
+            "set_option": set_option,
+        }
+        for role_name, member_name, admin_option, inherit_option, set_option in memberships
+    ]
+    coverage = PersonalClusterRolesCoverage(
+        scope="CLOSED_TARGET_CLUSTER_ROLES_AND_MEMBERSHIPS",
+        required_roles="EXACT_ATTRIBUTES_AND_NOLOGIN_ISOLATION",
+        role_memberships="EXACT_CLOSED_ALLOWLIST_CHECKED",
+        object_acls="NOT_COVERED_SEPARATE_PERMISSIONS_CHECK",
+        next_allocation="NOT_VERIFIED_NO_NEXTVAL",
+        p3="NOT_RUN",
+    )
+    draft = PersonalClusterRolesVerification.model_construct(
+        verification_version=PERSONAL_CLUSTER_ROLES_VERIFICATION_VERSION,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=final_identity["database_oid"],
+        target_cluster_system_identifier=final_identity["system_identifier"],
+        checked_roles=_PERSONAL_CLUSTER_ROLES,
+        observed_memberships=tuple(memberships),
+        roles_snapshot_sha256=canonical_digest(
+            {"roles": roles, "memberships": normalized_memberships}
+        ),
+        coverage=coverage,
+        verification_sha256="0" * 64,
+    )
+    return PersonalClusterRolesVerification(
+        verification_version=PERSONAL_CLUSTER_ROLES_VERIFICATION_VERSION,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=final_identity["database_oid"],
+        target_cluster_system_identifier=final_identity["system_identifier"],
+        checked_roles=_PERSONAL_CLUSTER_ROLES,
+        observed_memberships=tuple(memberships),
+        roles_snapshot_sha256=draft.roles_snapshot_sha256,
+        coverage=coverage,
+        verification_sha256=document_digest(draft, exclude="verification_sha256"),
+    )
+
+
+def _verify_closed_personal_cluster_roles_target(
+    operator_engine: Engine,
+    files: MaintenanceFiles,
+    lock_digest: str,
+    expected: GateSnapshot,
+    target_reader: Callable[[], AbstractContextManager[Connection]],
+    *,
+    expected_target_role: str,
+) -> PersonalClusterRolesVerification:
+    """Verify target roles only inside a restored target's CLOSED boundary."""
+    if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
+        raise ContractError("cluster roles verification requires an admitted CLOSED snapshot")
+    if not callable(target_reader):
+        raise ContractError("a target reader context manager is required")
+    _validate_personal_roles_sequence_target_inputs(
+        target_resource=expected.resource,
+        expected_target_role=expected_target_role,
+        expected_target_database_oid=expected.resource.database.oid,
+    )
+    with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
+        with target_reader() as connection:
+            verification = _verify_personal_cluster_roles_on_target(
+                connection,
+                target_resource=expected.resource,
+                expected_target_role=expected_target_role,
+                expected_target_database_oid=expected.resource.database.oid,
+            )
+        if not connection.closed:
+            raise IntegrityFailure(
+                "cluster roles verification connection stayed open after reader exit"
+            )
+    return verification
+
+
+def _verify_personal_sequence_allocation_readiness_on_target(
+    connection: Connection,
+    *,
+    target_resource: ResourceIdentity,
+    expected_revision: str,
+    expected_target_role: str,
+    expected_target_database_oid: int,
+    expected_maintenance_tail_seq: int,
+) -> PersonalSequenceReadinessReceipt:
+    """Read sequence definitions and next values without ever allocating.
+
+    The caller supplies one open SQLAlchemy connection whose exact psycopg
+    driver is already in a REPEATABLE READ, READ ONLY transaction. Every
+    statement is a catalog read or a bounded aggregate read. This function
+    never executes ``nextval`` or ``setval``, writes no file or database
+    object, and makes no P3 or release claim.
+    """
+    _validate_personal_roles_sequence_target_inputs(
+        target_resource=target_resource,
+        expected_target_role=expected_target_role,
+        expected_target_database_oid=expected_target_database_oid,
+    )
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    if (
+        isinstance(expected_maintenance_tail_seq, bool)
+        or not isinstance(expected_maintenance_tail_seq, int)
+        or expected_maintenance_tail_seq <= 0
+    ):
+        raise ContractError("a positive maintenance event tail sequence is required")
+
+    driver = _owner_mode_driver(connection)
+    if isinstance(driver, psycopg.Connection) and (
+        driver.autocommit or driver.info.transaction_status != psycopg.pq.TransactionStatus.INTRANS
+    ):
+        raise IntegrityFailure("sequence readiness requires an active transaction")
+    read_only, isolation = _personal_target_transaction(driver)
+    if read_only != "on" or isolation != "repeatable read":
+        raise ContractError("a repeatable-read read-only target transaction is required")
+    initial_transaction = _owner_capture_transaction_identity(connection, driver)
+    initial_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+
+    _check_known_schemas(driver, t18p_tls_overlay=True)
+    _verify_personal_source_revision(driver, expected_revision)
+    definitions = _sequence_definitions(driver)
+    inventory = sequence_inventory(driver)
+    definition_names = {f"{row['schema']}.{row['name']}" for row in definitions}
+    inventory_names = set(inventory)
+    if not definition_names or definition_names != inventory_names:
+        raise IntegrityFailure("sequence definitions and inventory do not match")
+    if _PERSONAL_MAINTENANCE_EVENT_SEQUENCE not in definition_names:
+        raise IntegrityFailure("maintenance event sequence is missing")
+
+    entries: list[PersonalSequenceReadinessEntry] = []
+    maintenance_next: int | None = None
+    for definition in sorted(definitions, key=lambda row: f"{row['schema']}.{row['name']}"):
+        schema = definition["schema"]
+        name = definition["name"]
+        sequence_name = f"{schema}.{name}"
+        if type(schema) is not str or type(name) is not str:
+            raise IntegrityFailure("sequence definition identity is not a string")
+        if definition["cycle"] is not False:
+            raise IntegrityFailure(f"sequence {sequence_name} cycles")
+        for field in (
+            "start_value",
+            "increment_by",
+            "min_value",
+            "max_value",
+            "cache_size",
+        ):
+            if type(definition[field]) is not int:
+                raise IntegrityFailure(f"sequence {sequence_name} {field} is not an integer")
+        increment_by = definition["increment_by"]
+        min_value = definition["min_value"]
+        max_value = definition["max_value"]
+        if increment_by == 0:
+            raise IntegrityFailure(f"sequence {sequence_name} increment is zero")
+        if min_value > max_value:
+            raise IntegrityFailure(f"sequence {sequence_name} bounds are inverted")
+        data_type = definition["data_type"]
+        if data_type not in ("smallint", "integer", "bigint"):
+            raise IntegrityFailure(f"sequence {sequence_name} data type is invalid")
+
+        state = inventory[sequence_name]
+        if not isinstance(state, dict) or set(state) != {"last_value", "is_called"}:
+            raise IntegrityFailure(f"sequence {sequence_name} state is invalid")
+        last_value = state["last_value"]
+        is_called = state["is_called"]
+        if last_value is not None and type(last_value) is not int:
+            raise IntegrityFailure(f"sequence {sequence_name} last value is not an integer")
+        if type(is_called) is not bool:
+            raise IntegrityFailure(f"sequence {sequence_name} is_called is not a boolean")
+        if is_called:
+            if last_value is None:
+                raise IntegrityFailure(f"sequence {sequence_name} is called without a last value")
+            expected_next_value = last_value + increment_by
+        else:
+            expected_next_value = definition["start_value"] if last_value is None else last_value
+        if not min_value <= expected_next_value <= max_value:
+            raise IntegrityFailure(f"sequence {sequence_name} next value is outside its bounds")
+
+        owned_schema = definition["owned_by_schema"]
+        owned_relation = definition["owned_by_relation"]
+        owned_column = definition["owned_by_column"]
+        ownership = (owned_schema, owned_relation, owned_column)
+        if any(value is None for value in ownership) and any(
+            value is not None for value in ownership
+        ):
+            raise IntegrityFailure(f"sequence {sequence_name} ownership is incomplete")
+        owned_by_table: str | None = None
+        observed_column_extreme: int | None = None
+        if owned_schema is not None:
+            if (
+                type(owned_schema) is not str
+                or type(owned_relation) is not str
+                or type(owned_column) is not str
+            ):
+                raise IntegrityFailure(f"sequence {sequence_name} ownership is not a string")
+            relation_rows = driver.execute(
+                sql.SQL(
+                    "SELECT c.relkind, c.relpersistence "
+                    "FROM pg_catalog.pg_class AS c "
+                    "JOIN pg_catalog.pg_namespace AS n ON n.oid = c.relnamespace "
+                    "WHERE n.nspname = {} AND c.relname = {}"
+                ).format(sql.Literal(owned_schema), sql.Literal(owned_relation))
+            ).fetchall()
+            if len(relation_rows) != 1 or len(relation_rows[0]) != 2:
+                raise IntegrityFailure(f"sequence {sequence_name} owning relation is missing")
+            relation_kind, relation_persistence = relation_rows[0]
+            if relation_kind not in ("r", "p") or relation_persistence != "p":
+                raise IntegrityFailure(
+                    f"sequence {sequence_name} owning relation is not a persistent table"
+                )
+            aggregate = "pg_catalog.max" if increment_by > 0 else "pg_catalog.min"
+            from_clause = (
+                "SELECT {}({}) FROM ONLY {}.{}"
+                if relation_kind == "r"
+                else "SELECT {}({}) FROM {}.{}"
+            )
+            extreme_row = driver.execute(
+                sql.SQL(from_clause).format(
+                    sql.SQL(aggregate),
+                    sql.Identifier(owned_column),
+                    sql.Identifier(owned_schema),
+                    sql.Identifier(owned_relation),
+                )
+            ).fetchone()
+            if extreme_row is None or len(extreme_row) != 1:
+                raise IntegrityFailure(f"sequence {sequence_name} column extreme is unavailable")
+            observed_column_extreme = extreme_row[0]
+            if observed_column_extreme is not None and type(observed_column_extreme) is not int:
+                raise IntegrityFailure(f"sequence {sequence_name} column extreme is not an integer")
+            if observed_column_extreme is not None:
+                if increment_by > 0 and expected_next_value <= observed_column_extreme:
+                    raise IntegrityFailure(
+                        f"sequence {sequence_name} next value collides with the column maximum"
+                    )
+                if increment_by < 0 and expected_next_value >= observed_column_extreme:
+                    raise IntegrityFailure(
+                        f"sequence {sequence_name} next value collides with the column minimum"
+                    )
+            owned_by_table = f"{owned_schema}.{owned_relation}"
+
+        if sequence_name == _PERSONAL_MAINTENANCE_EVENT_SEQUENCE:
+            if owned_by_table != "platform.maintenance_events" or owned_column != "event_seq":
+                raise IntegrityFailure("maintenance event sequence ownership is not exact")
+            if increment_by <= 0:
+                raise IntegrityFailure("maintenance event sequence is not ascending")
+            if observed_column_extreme != expected_maintenance_tail_seq:
+                raise IntegrityFailure("maintenance event column extreme differs from the tail")
+            if expected_next_value <= expected_maintenance_tail_seq:
+                raise IntegrityFailure("maintenance event next value does not exceed the tail")
+            maintenance_next = expected_next_value
+
+        entries.append(
+            PersonalSequenceReadinessEntry(
+                sequence_name=sequence_name,
+                data_type=cast(Literal["smallint", "integer", "bigint"], data_type),
+                increment_by=increment_by,
+                min_value=min_value,
+                max_value=max_value,
+                cycle=False,
+                last_value=last_value,
+                is_called=is_called,
+                expected_next_value=expected_next_value,
+                owned_by_table=owned_by_table,
+                owned_by_column=owned_column,
+                observed_column_extreme=observed_column_extreme,
+            )
+        )
+
+    if maintenance_next is None:
+        raise IntegrityFailure("maintenance event sequence readiness is unavailable")
+    if _owner_capture_transaction_identity(connection, driver) != initial_transaction:
+        raise IntegrityFailure("personal target transaction changed during sequence readiness")
+    final_identity = _personal_target_identity(
+        driver,
+        expected=target_resource,
+        expected_role=expected_target_role,
+        expected_database_oid=expected_target_database_oid,
+    )
+    if final_identity != initial_identity:
+        raise IntegrityFailure("personal target identity changed during sequence readiness")
+
+    revision = cast(Literal["0025_learning_review", "0026_scheduler"], expected_revision)
+    coverage = PersonalSequenceReadinessCoverage(
+        scope="CLOSED_TARGET_SEQUENCE_ALLOCATION_READINESS",
+        definition_and_bounds="EXACT_NEXT_VALUE_WITHIN_MIN_MAX",
+        owned_column_headroom="STRICT_NEXT_GT_TABLE_MAX_OR_LT_MIN",
+        maintenance_event_seq_headroom="EXACT_NEXT_GT_TAIL_SEQ",
+        nextval_executed=False,
+        p3="NOT_RUN",
+    )
+    draft = PersonalSequenceReadinessReceipt.model_construct(
+        readiness_version=PERSONAL_SEQUENCE_READINESS_VERSION,
+        schema_revision=revision,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=final_identity["database_oid"],
+        target_cluster_system_identifier=final_identity["system_identifier"],
+        sequence_count=len(entries),
+        sequences=tuple(entries),
+        maintenance_events_tail_seq=expected_maintenance_tail_seq,
+        maintenance_events_next_seq=maintenance_next,
+        coverage=coverage,
+        readiness_sha256="0" * 64,
+    )
+    return PersonalSequenceReadinessReceipt(
+        readiness_version=PERSONAL_SEQUENCE_READINESS_VERSION,
+        schema_revision=revision,
+        target_resource_incarnation=target_resource.incarnation,
+        target_database_oid=final_identity["database_oid"],
+        target_cluster_system_identifier=final_identity["system_identifier"],
+        sequence_count=len(entries),
+        sequences=tuple(entries),
+        maintenance_events_tail_seq=expected_maintenance_tail_seq,
+        maintenance_events_next_seq=maintenance_next,
+        coverage=coverage,
+        readiness_sha256=document_digest(draft, exclude="readiness_sha256"),
+    )
+
+
+def _verify_closed_personal_sequence_allocation_readiness_target(
+    operator_engine: Engine,
+    files: MaintenanceFiles,
+    lock_digest: str,
+    expected: GateSnapshot,
+    target_reader: Callable[[], AbstractContextManager[Connection]],
+    *,
+    expected_revision: str,
+    expected_target_role: str,
+    expected_maintenance_tail_seq: int,
+) -> PersonalSequenceReadinessReceipt:
+    """Read sequence readiness only inside a restored target's CLOSED boundary."""
+    if not isinstance(expected, GateSnapshot) or expected.state != "CLOSED":
+        raise ContractError("sequence readiness requires an admitted CLOSED snapshot")
+    if not callable(target_reader):
+        raise ContractError("a target reader context manager is required")
+    _validate_personal_roles_sequence_target_inputs(
+        target_resource=expected.resource,
+        expected_target_role=expected_target_role,
+        expected_target_database_oid=expected.resource.database.oid,
+    )
+    if expected_revision not in LEARNING_CLOSURE_REVISIONS:
+        raise ContractError("a supported 0025/0026 revision is required")
+    if (
+        isinstance(expected_maintenance_tail_seq, bool)
+        or not isinstance(expected_maintenance_tail_seq, int)
+        or expected_maintenance_tail_seq <= 0
+    ):
+        raise ContractError("a positive maintenance event tail sequence is required")
+    with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
+        with target_reader() as connection:
+            readiness = _verify_personal_sequence_allocation_readiness_on_target(
+                connection,
+                target_resource=expected.resource,
+                expected_revision=expected_revision,
+                expected_target_role=expected_target_role,
+                expected_target_database_oid=expected.resource.database.oid,
+                expected_maintenance_tail_seq=expected_maintenance_tail_seq,
+            )
+        if not connection.closed:
+            raise IntegrityFailure("sequence readiness connection stayed open after reader exit")
+    return readiness
 
 
 _REBIND_SQL_ROLE_CHANGE = re.compile(r"\b(?:CREATE|ALTER|DROP)\s+ROLE\b|\bSET\s+ROLE\b", re.I)

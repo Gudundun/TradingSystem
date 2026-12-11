@@ -70,6 +70,12 @@ PERSONAL_TARGET_VERIFICATION_VERSION: Literal["t18p.target-verification@1"] = (
 PERSONAL_GENERATION_PAIRING_VERSION: Literal["t18p.target-generation-pairing@1"] = (
     "t18p.target-generation-pairing@1"
 )
+PERSONAL_CLUSTER_ROLES_VERIFICATION_VERSION: Literal["t18p.cluster-roles-verification@1"] = (
+    "t18p.cluster-roles-verification@1"
+)
+PERSONAL_SEQUENCE_READINESS_VERSION: Literal["t18p.sequence-allocation-readiness@1"] = (
+    "t18p.sequence-allocation-readiness@1"
+)
 _PERSONAL_SOURCE_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-source")
 PERSONAL_TARGET_ROOT = PureWindowsPath("D:/TradingSystem_Development/T18-v2-TEST-target")
 PERSONAL_TARGET_PGDATA = PERSONAL_TARGET_ROOT / "cluster"
@@ -1251,6 +1257,144 @@ class PersonalTargetVerificationReceipt(FrozenModel):
         return self
 
 
+class PersonalClusterRolesCoverage(FrozenModel):
+    """Explicit limits of the closed target cluster-role verification."""
+
+    scope: Literal["CLOSED_TARGET_CLUSTER_ROLES_AND_MEMBERSHIPS"]
+    required_roles: Literal["EXACT_ATTRIBUTES_AND_NOLOGIN_ISOLATION"]
+    role_memberships: Literal["EXACT_CLOSED_ALLOWLIST_CHECKED"]
+    object_acls: Literal["NOT_COVERED_SEPARATE_PERMISSIONS_CHECK"]
+    next_allocation: Literal["NOT_VERIFIED_NO_NEXTVAL"]
+    p3: Literal["NOT_RUN"]
+
+
+class PersonalClusterRolesVerification(FrozenModel):
+    """Self-digested receipt for the five closed target roles and memberships."""
+
+    verification_version: Literal["t18p.cluster-roles-verification@1"]
+    target_resource_incarnation: Nonce
+    target_database_oid: int = Field(gt=0)
+    target_cluster_system_identifier: str
+    checked_roles: tuple[str, ...]
+    observed_memberships: tuple[tuple[str, str, bool, bool, bool], ...]
+    roles_snapshot_sha256: Hash
+    coverage: PersonalClusterRolesCoverage
+    verification_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_roles(self) -> Self:
+        if re.fullmatch(r"[0-9]+", self.target_cluster_system_identifier) is None:
+            raise ValueError("target cluster system identifier is invalid")
+        if self.checked_roles != (
+            "t18p_gate_owner",
+            "t18p_observer",
+            "t18p_operator",
+            "t18p_session",
+            "ts_test",
+        ):
+            raise ValueError("checked roles are not the exact closed role set")
+        if self.observed_memberships != (("t18p_session", "t18p_gate_owner", False, True, False),):
+            raise ValueError("observed memberships are not the exact closed allowlist")
+        if self.verification_sha256 != document_digest(self, exclude="verification_sha256"):
+            raise ValueError("cluster roles verification self-digest does not match its content")
+        return self
+
+
+class PersonalSequenceReadinessCoverage(FrozenModel):
+    """Explicit limits of the read-only sequence allocation readiness check."""
+
+    scope: Literal["CLOSED_TARGET_SEQUENCE_ALLOCATION_READINESS"]
+    definition_and_bounds: Literal["EXACT_NEXT_VALUE_WITHIN_MIN_MAX"]
+    owned_column_headroom: Literal["STRICT_NEXT_GT_TABLE_MAX_OR_LT_MIN"]
+    maintenance_event_seq_headroom: Literal["EXACT_NEXT_GT_TAIL_SEQ"]
+    nextval_executed: Literal[False]
+    p3: Literal["NOT_RUN"]
+
+
+class PersonalSequenceReadinessEntry(FrozenModel):
+    """One sequence's read-only next-allocation readiness evidence."""
+
+    sequence_name: Identifier
+    data_type: Literal["smallint", "integer", "bigint"]
+    increment_by: int
+    min_value: int
+    max_value: int
+    cycle: Literal[False]
+    last_value: int | None
+    is_called: bool
+    expected_next_value: int
+    owned_by_table: str | None
+    owned_by_column: str | None
+    observed_column_extreme: int | None
+
+    @model_validator(mode="after")
+    def coherent_entry(self) -> Self:
+        if self.increment_by == 0:
+            raise ValueError("sequence increment cannot be zero")
+        if not self.min_value <= self.expected_next_value <= self.max_value:
+            raise ValueError("expected next value is outside the sequence bounds")
+        if (self.owned_by_table is None) != (self.owned_by_column is None):
+            raise ValueError("owned table and column must both be present or both absent")
+        if self.owned_by_table is None and self.observed_column_extreme is not None:
+            raise ValueError("unowned sequence cannot carry a column extreme")
+        if self.observed_column_extreme is not None:
+            if self.increment_by > 0 and self.expected_next_value <= self.observed_column_extreme:
+                raise ValueError("ascending sequence next value is not above the column maximum")
+            if self.increment_by < 0 and self.expected_next_value >= self.observed_column_extreme:
+                raise ValueError("descending sequence next value is not below the column minimum")
+        if self.is_called:
+            if self.last_value is None:
+                raise ValueError("called sequence is missing its last value")
+            if self.expected_next_value != self.last_value + self.increment_by:
+                raise ValueError("expected next value does not follow the last value")
+        elif self.last_value is not None and self.expected_next_value != self.last_value:
+            raise ValueError("uncalled sequence expected next value differs from its last value")
+        return self
+
+
+class PersonalSequenceReadinessReceipt(FrozenModel):
+    """Self-digested receipt for read-only sequence allocation readiness."""
+
+    readiness_version: Literal["t18p.sequence-allocation-readiness@1"]
+    schema_revision: Literal["0025_learning_review", "0026_scheduler"]
+    target_resource_incarnation: Nonce
+    target_database_oid: int = Field(gt=0)
+    target_cluster_system_identifier: str
+    sequence_count: int = Field(ge=1)
+    sequences: tuple[PersonalSequenceReadinessEntry, ...]
+    maintenance_events_tail_seq: int = Field(ge=1)
+    maintenance_events_next_seq: int = Field(ge=2)
+    coverage: PersonalSequenceReadinessCoverage
+    readiness_sha256: Hash
+
+    @model_validator(mode="after")
+    def coherent_readiness(self) -> Self:
+        if re.fullmatch(r"[0-9]+", self.target_cluster_system_identifier) is None:
+            raise ValueError("target cluster system identifier is invalid")
+        if len(self.sequences) != self.sequence_count:
+            raise ValueError("sequence count does not match the sequence entries")
+        names = [entry.sequence_name for entry in self.sequences]
+        if names != sorted(names) or len(set(names)) != len(names):
+            raise ValueError("sequence names are not strictly ordered and unique")
+        matching = [
+            entry
+            for entry in self.sequences
+            if entry.sequence_name == "platform.maintenance_events_event_seq_seq"
+        ]
+        if len(matching) != 1:
+            raise ValueError("maintenance event sequence is missing or duplicated")
+        event_sequence = matching[0]
+        if event_sequence.expected_next_value != self.maintenance_events_next_seq:
+            raise ValueError("maintenance event next value differs from the receipt")
+        if self.maintenance_events_next_seq <= self.maintenance_events_tail_seq:
+            raise ValueError("maintenance event next value does not exceed the tail")
+        if event_sequence.observed_column_extreme != self.maintenance_events_tail_seq:
+            raise ValueError("maintenance event column extreme differs from the tail")
+        if self.readiness_sha256 != document_digest(self, exclude="readiness_sha256"):
+            raise ValueError("sequence readiness self-digest does not match its content")
+        return self
+
+
 class PersonalGenerationPairingCoverage(FrozenModel):
     """Explicit limits of the controlled target generation pairing verification.
 
@@ -2379,6 +2523,7 @@ __all__ = [
     "PERSONAL_COORDINATION_MEMBER",
     "PERSONAL_COORDINATION_VERSION",
     "PERSONAL_COMPLETION_VERSION",
+    "PERSONAL_CLUSTER_ROLES_VERIFICATION_VERSION",
     "PERSONAL_GENERATION_PAIRING_VERSION",
     "PERSONAL_OWNER_CLOSURE_COMPARISON_VERSION",
     "PERSONAL_OWNER_CLOSURE_EXPECTATION_VERSION",
@@ -2388,6 +2533,7 @@ __all__ = [
     "PERSONAL_RECOVERY_SET_VERSION",
     "PERSONAL_STABLE_CONTENT_COMPARISON_VERSION",
     "PERSONAL_STRUCTURE_SEQUENCE_COMPARISON_VERSION",
+    "PERSONAL_SEQUENCE_READINESS_VERSION",
     "PERSONAL_TARGET_CAS_ROOT",
     "PERSONAL_TARGET_CREATION_RECEIPT_VERSION",
     "PERSONAL_TARGET_INTENT_VERSION",
@@ -2397,6 +2543,8 @@ __all__ = [
     "PERSONAL_TARGET_ROOT",
     "PERSONAL_TARGET_VERIFICATION_VERSION",
     "PersonalCoordinationEvidence",
+    "PersonalClusterRolesCoverage",
+    "PersonalClusterRolesVerification",
     "PersonalGenerationPairingCoverage",
     "PersonalGenerationPairingReceipt",
     "PersonalOwnerClosureComparison",
@@ -2409,6 +2557,9 @@ __all__ = [
     "PersonalRecoveryPublication",
     "PersonalRecoveryPublicationCoverage",
     "PersonalRecoverySource",
+    "PersonalSequenceReadinessCoverage",
+    "PersonalSequenceReadinessEntry",
+    "PersonalSequenceReadinessReceipt",
     "PersonalStableContentComparison",
     "PersonalStableContentCoverage",
     "PersonalStructureSequenceComparison",
