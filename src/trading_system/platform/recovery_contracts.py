@@ -1272,6 +1272,12 @@ _PERSONAL_REQUIRED_CLUSTER_ROLES = frozenset(
         "ts_test",
     }
 )
+_PERSONAL_TARGET_READER_PREDEFINED_ROLES = frozenset(
+    {
+        "pg_read_all_data",
+        "pg_read_all_settings",
+    }
+)
 
 
 def _is_schema_qualified(value: str) -> bool:
@@ -1314,8 +1320,29 @@ class PersonalClusterRolesVerification(FrozenModel):
             or any(role.startswith("pg_") for role in self.checked_roles)
         ):
             raise ValueError("checked roles are not the exact closed role set")
-        if self.observed_memberships != (("t18p_session", "t18p_gate_owner", False, True, False),):
+        base_membership = ("t18p_session", "t18p_gate_owner", False, True, False)
+        if (
+            self.observed_memberships != tuple(sorted(set(self.observed_memberships)))
+            or base_membership not in self.observed_memberships
+        ):
             raise ValueError("observed memberships are not the exact closed allowlist")
+        extra_memberships = tuple(
+            edge for edge in self.observed_memberships if edge != base_membership
+        )
+        if len(self.checked_roles) == 6:
+            if extra_memberships:
+                raise ValueError("observed memberships are not the exact closed allowlist")
+        else:
+            extra_roles = set(self.checked_roles) - _PERSONAL_REQUIRED_CLUSTER_ROLES
+            if len(extra_roles) != 1:
+                raise ValueError("checked roles are not the exact closed role set")
+            target_reader = next(iter(extra_roles))
+            allowed_extra = {
+                (predefined, target_reader, False, True, False)
+                for predefined in _PERSONAL_TARGET_READER_PREDEFINED_ROLES
+            }
+            if any(edge not in allowed_extra for edge in extra_memberships):
+                raise ValueError("observed memberships are not the exact closed allowlist")
         if self.verification_sha256 != document_digest(self, exclude="verification_sha256"):
             raise ValueError("cluster roles verification self-digest does not match its content")
         return self
@@ -1355,6 +1382,8 @@ class PersonalSequenceReadinessEntry(FrozenModel):
         type_min, type_max = _PG_SEQUENCE_TYPE_BOUNDS[self.data_type]
         if self.increment_by == 0:
             raise ValueError("sequence increment cannot be zero")
+        if not type_min <= self.increment_by <= type_max:
+            raise ValueError("sequence increment exceeds PostgreSQL data type range")
         if not type_min <= self.min_value <= self.max_value <= type_max:
             raise ValueError("sequence bounds exceed PostgreSQL data type range")
         if not self.min_value <= self.expected_next_value <= self.max_value:

@@ -9741,6 +9741,22 @@ _PERSONAL_CLUSTER_ROLE_BOOLEANS = (
 _PERSONAL_MAINTENANCE_EVENT_SEQUENCE = "platform.maintenance_events_event_seq_seq"
 
 
+_PERSONAL_TARGET_READER_PREDEFINED_ROLES = frozenset(
+    {
+        "pg_read_all_data",
+        "pg_read_all_settings",
+    }
+)
+_PERSONAL_TARGET_DISALLOWED_READER_ROLES = frozenset(
+    {
+        "t18p_gate_owner",
+        "t18p_observer",
+        "t18p_operator",
+        "t18p_session",
+    }
+)
+
+
 def _validate_personal_roles_sequence_target_inputs(
     *,
     target_resource: ResourceIdentity,
@@ -9763,10 +9779,20 @@ def _validate_personal_roles_sequence_target_inputs(
         raise ContractError("the target resource data directory is not the approved P3 PGDATA")
     if PureWindowsPath(target_resource.cas.root) != PERSONAL_TARGET_CAS_ROOT:
         raise ContractError("the target resource CAS root is not the approved P3 CAS root")
-    if not isinstance(expected_target_role, str) or not expected_target_role.strip():
+    if (
+        not isinstance(expected_target_role, str)
+        or not expected_target_role.strip()
+        or expected_target_role != expected_target_role.strip()
+    ):
         raise ContractError("a caller-designated target reader role is required")
+    if expected_target_role.startswith("pg_"):
+        raise ContractError("the target reader role cannot be a reserved pg_ role")
     if expected_target_role in {target_resource.database.app_role, "t18p_session"}:
         raise ContractError("the target reader identity cannot be an application writer role")
+    if expected_target_role in _PERSONAL_TARGET_DISALLOWED_READER_ROLES:
+        raise ContractError(
+            "the target reader identity must be ts_bootstrap_admin or a dedicated read-only role"
+        )
     if (
         isinstance(expected_target_database_oid, bool)
         or not isinstance(expected_target_database_oid, int)
@@ -9804,8 +9830,6 @@ def _verify_personal_cluster_roles_on_target(
         expected_target_role=expected_target_role,
         expected_target_database_oid=expected_target_database_oid,
     )
-    if expected_target_role.startswith("pg_"):
-        raise ContractError("the target reader role cannot be a reserved pg_ role")
 
     driver = _owner_mode_driver(connection)
     if isinstance(driver, psycopg.Connection) and (
@@ -9925,8 +9949,20 @@ def _verify_personal_cluster_roles_on_target(
             )
         )
     memberships.sort()
-    if tuple(memberships) != (("t18p_session", "t18p_gate_owner", False, True, False),):
+    base_membership = ("t18p_session", "t18p_gate_owner", False, True, False)
+    if len(set(memberships)) != len(memberships) or base_membership not in memberships:
         raise IntegrityFailure("target cluster memberships are not the exact closed allowlist")
+    extra_memberships = [edge for edge in memberships if edge != base_membership]
+    if expected_target_role == ADMIN_ROLE:
+        if extra_memberships:
+            raise IntegrityFailure("target cluster memberships are not the exact closed allowlist")
+    else:
+        allowed_extra = {
+            (predefined, expected_target_role, False, True, False)
+            for predefined in _PERSONAL_TARGET_READER_PREDEFINED_ROLES
+        }
+        if any(edge not in allowed_extra for edge in extra_memberships):
+            raise IntegrityFailure("target cluster memberships are not the exact closed allowlist")
 
     if _owner_capture_transaction_identity(connection, driver) != initial_transaction:
         raise IntegrityFailure("personal target transaction changed during role verification")
@@ -10002,8 +10038,6 @@ def _verify_closed_personal_cluster_roles_target(
         expected_target_role=expected_target_role,
         expected_target_database_oid=expected.resource.database.oid,
     )
-    if expected_target_role.startswith("pg_"):
-        raise ContractError("the target reader role cannot be a reserved pg_ role")
     with hold_closed_collection_snapshot(operator_engine, files, lock_digest, expected):
         with target_reader() as connection:
             verification = _verify_personal_cluster_roles_on_target(
@@ -10116,6 +10150,8 @@ def _verify_personal_sequence_allocation_readiness_on_target(
         if data_type not in _PERSONAL_PG_SEQUENCE_BOUNDS:
             raise IntegrityFailure(f"sequence {sequence_name} data type is invalid")
         type_min, type_max = _PERSONAL_PG_SEQUENCE_BOUNDS[data_type]
+        if not type_min <= increment_by <= type_max:
+            raise IntegrityFailure(f"sequence {sequence_name} increment exceeds {data_type} range")
         if not type_min <= min_value <= max_value <= type_max:
             raise IntegrityFailure(f"sequence {sequence_name} bounds exceed {data_type} range")
 

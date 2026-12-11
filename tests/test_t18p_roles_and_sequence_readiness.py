@@ -164,7 +164,11 @@ class _FakeDriver:
     def __init__(self) -> None:
         self.commands: list[str] = []
         self.roles: list[dict[str, Any]] = _role_rows()
-        self.memberships: list[dict[str, Any]] = [_membership_row()]
+        self.memberships: list[dict[str, Any]] = [
+            _membership_row(role_name="pg_read_all_data", member_name=_TARGET_ROLE),
+            _membership_row(role_name="pg_read_all_settings", member_name=_TARGET_ROLE),
+            _membership_row(),
+        ]
         self.aggregates: dict[tuple[str, str], int | None] = {}
         self.relations: dict[str, tuple[int, str, str, bool, bool, bool, bool] | None] = {}
         self.bad_partitions: dict[int, list[tuple[Any, ...]]] = {}
@@ -299,6 +303,8 @@ def test_cluster_roles_accepts_exact_closed_roles(
         "ts_test",
     )
     assert verification.observed_memberships == (
+        ("pg_read_all_data", "ts_target_read", False, True, False),
+        ("pg_read_all_settings", "ts_target_read", False, True, False),
         ("t18p_session", "t18p_gate_owner", False, True, False),
     )
     assert verification.roles_snapshot_sha256 == canonical_digest(
@@ -306,16 +312,36 @@ def test_cluster_roles_accepts_exact_closed_roles(
             "roles": _role_rows(),
             "memberships": [
                 {
+                    "role_name": "pg_read_all_data",
+                    "member_name": "ts_target_read",
+                    "admin_option": False,
+                    "inherit_option": True,
+                    "set_option": False,
+                },
+                {
+                    "role_name": "pg_read_all_settings",
+                    "member_name": "ts_target_read",
+                    "admin_option": False,
+                    "inherit_option": True,
+                    "set_option": False,
+                },
+                {
                     "role_name": "t18p_session",
                     "member_name": "t18p_gate_owner",
                     "admin_option": False,
                     "inherit_option": True,
                     "set_option": False,
-                }
+                },
             ],
         }
     )
     assert "SET LOCAL search_path = pg_catalog, pg_temp" in driver.commands
+    assert any("WHERE NOT pg_catalog.starts_with(rolname, 'pg_')" in cmd for cmd in driver.commands)
+    assert any(
+        "WHERE NOT pg_catalog.starts_with(r.rolname, 'pg_')" in cmd
+        and "OR NOT pg_catalog.starts_with(mem.rolname, 'pg_')" in cmd
+        for cmd in driver.commands
+    )
     assert verification.coverage == PersonalClusterRolesCoverage(
         scope="CLOSED_TARGET_CLUSTER_ROLES_AND_MEMBERSHIPS",
         required_roles="EXACT_ATTRIBUTES_AND_NOLOGIN_ISOLATION",
@@ -512,9 +538,10 @@ def test_cluster_roles_rejects_extra_rogue_role_and_non_listed_memberships(
 
     driver4 = _FakeDriver()
     driver4.roles = _role_rows(include_target_reader=False)
+    driver4.memberships = [_membership_row()]
     _install_roles_fakes(monkeypatch, driver4)
-    observer_verification = _verify_roles(expected_target_role="t18p_observer")
-    assert observer_verification.checked_roles == (
+    admin_verification = _verify_roles(expected_target_role="ts_bootstrap_admin")
+    assert admin_verification.checked_roles == (
         "t18p_gate_owner",
         "t18p_observer",
         "t18p_operator",
@@ -522,6 +549,83 @@ def test_cluster_roles_rejects_extra_rogue_role_and_non_listed_memberships(
         "ts_bootstrap_admin",
         "ts_test",
     )
+    assert admin_verification.observed_memberships == (
+        ("t18p_session", "t18p_gate_owner", False, True, False),
+    )
+
+    for label, bad_memberships in (
+        (
+            "reader-set-option-true",
+            [
+                _membership_row(
+                    role_name="pg_read_all_data", member_name=_TARGET_ROLE, set_option=True
+                ),
+                _membership_row(),
+            ],
+        ),
+        (
+            "reader-admin-option-true",
+            [
+                _membership_row(
+                    role_name="pg_read_all_settings", member_name=_TARGET_ROLE, admin=True
+                ),
+                _membership_row(),
+            ],
+        ),
+        (
+            "reader-inherit-false",
+            [
+                _membership_row(
+                    role_name="pg_read_all_data", member_name=_TARGET_ROLE, inherit=False
+                ),
+                _membership_row(),
+            ],
+        ),
+        (
+            "reader-pg-monitor",
+            [
+                _membership_row(role_name="pg_monitor", member_name=_TARGET_ROLE),
+                _membership_row(),
+            ],
+        ),
+        (
+            "reader-pg-write-all-data",
+            [
+                _membership_row(role_name="pg_write_all_data", member_name=_TARGET_ROLE),
+                _membership_row(),
+            ],
+        ),
+        (
+            "core-role-pg-read-all-data",
+            [
+                _membership_row(role_name="pg_read_all_data", member_name="t18p_observer"),
+                _membership_row(),
+            ],
+        ),
+        (
+            "member-of-target-reader",
+            [
+                _membership_row(role_name=_TARGET_ROLE, member_name="t18p_observer"),
+                _membership_row(),
+            ],
+        ),
+    ):
+        bad_driver = _FakeDriver()
+        bad_driver.memberships = bad_memberships
+        _install_roles_fakes(monkeypatch, bad_driver)
+        with pytest.raises(IntegrityFailure, match="exact closed allowlist"):
+            _verify_roles()
+        assert label
+
+    driver6_bad = _FakeDriver()
+    driver6_bad.roles = _role_rows(include_target_reader=False)
+    driver6_bad.memberships = [
+        _membership_row(role_name="pg_read_all_data", member_name="t18p_observer"),
+        _membership_row(),
+    ]
+    _install_roles_fakes(monkeypatch, driver6_bad)
+    with pytest.raises(IntegrityFailure, match="exact closed allowlist"):
+        _verify_roles(expected_target_role="ts_bootstrap_admin")
 
 
 def test_cluster_roles_rejects_reserved_pg_reader_and_bad_inner_inputs(
@@ -533,6 +637,11 @@ def test_cluster_roles_rejects_reserved_pg_reader_and_bad_inner_inputs(
         _verify_roles(expected_target_role="pg_read_all_data")
     with pytest.raises(ContractError, match="application writer role"):
         _verify_roles(expected_target_role="ts_test")
+    with pytest.raises(ContractError, match="reader role is required"):
+        _verify_roles(expected_target_role=" ts_target_read ")
+    for disallowed_core in ("t18p_gate_owner", "t18p_observer", "t18p_operator"):
+        with pytest.raises(ContractError, match="ts_bootstrap_admin or a dedicated read-only role"):
+            _verify_roles(expected_target_role=disallowed_core)
     with pytest.raises(ContractError, match="database oid must match"):
         _verify_roles(expected_target_database_oid=_TARGET_OID + 1)
     assert calls["transaction"] == 0
@@ -569,11 +678,44 @@ def test_cluster_roles_contract_rejects_self_hash_and_invariant_tampering(
         ("target_cluster_system_identifier", "cluster", "system identifier"),
         ("checked_roles", ("t18p_session",), "exact closed role set"),
         ("observed_memberships", (), "exact closed allowlist"),
+        (
+            "observed_memberships",
+            (
+                ("pg_read_all_data", "ts_target_read", False, True, True),
+                ("t18p_session", "t18p_gate_owner", False, True, False),
+            ),
+            "exact closed allowlist",
+        ),
+        (
+            "observed_memberships",
+            (
+                ("pg_write_all_data", "ts_target_read", False, True, False),
+                ("t18p_session", "t18p_gate_owner", False, True, False),
+            ),
+            "exact closed allowlist",
+        ),
     ):
         document = verification.model_dump()
         document[field] = value
         with pytest.raises(ValidationError, match=message):
             PersonalClusterRolesVerification(**document)
+
+    # 6-role DTO rejects even pg_read_all_data memberships.
+    six_role_doc = verification.model_dump()
+    six_role_doc["checked_roles"] = (
+        "t18p_gate_owner",
+        "t18p_observer",
+        "t18p_operator",
+        "t18p_session",
+        "ts_bootstrap_admin",
+        "ts_test",
+    )
+    six_role_doc["observed_memberships"] = (
+        ("pg_read_all_data", "t18p_observer", False, True, False),
+        ("t18p_session", "t18p_gate_owner", False, True, False),
+    )
+    with pytest.raises(ValidationError, match="exact closed allowlist"):
+        PersonalClusterRolesVerification(**six_role_doc)
 
 
 def _closed_roles_reader(entered: list[str], *, close: bool = True) -> Any:
@@ -605,6 +747,29 @@ def _closed_roles_reader(entered: list[str], *, close: bool = True) -> Any:
         ),
         ("writer-role", _gate(_target_resource()), None, "ts_test", "application writer"),
         ("session-role", _gate(_target_resource()), None, "t18p_session", "application writer"),
+        (
+            "gate-owner-role",
+            _gate(_target_resource()),
+            None,
+            "t18p_gate_owner",
+            "ts_bootstrap_admin or a dedicated read-only role",
+        ),
+        (
+            "observer-role",
+            _gate(_target_resource()),
+            None,
+            "t18p_observer",
+            "ts_bootstrap_admin or a dedicated read-only role",
+        ),
+        (
+            "operator-role",
+            _gate(_target_resource()),
+            None,
+            "t18p_operator",
+            "ts_bootstrap_admin or a dedicated read-only role",
+        ),
+        ("pg-role", _gate(_target_resource()), None, "pg_read_all_data", "reserved pg_ role"),
+        ("padded-role", _gate(_target_resource()), None, " ts_target_read ", "reader role"),
         ("empty-role", _gate(_target_resource()), None, " ", "reader role is required"),
     ],
 )
@@ -1211,6 +1376,7 @@ def test_sequence_readiness_handles_pg18_uncalled_int_last_value_and_partitioned
         (None, {}, "owning relation is missing"),
         ((101, "r", "u", False, False, False, False), {}, "not a persistent table"),
         ((101, "r", "p", False, True, False, False), {}, "row-level security enabled"),
+        ((101, "r", "p", False, False, True, False), {}, "row-level security enabled"),
         ((101, "r", "p", True, False, False, False), {}, "participates in inheritance"),
         ((101, "r", "p", False, False, False, True), {}, "participates in inheritance"),
         (
@@ -1251,6 +1417,37 @@ def test_sequence_readiness_rejects_row_security_on_and_smallint_overflow_and_fo
     with pytest.raises(IntegrityFailure, match="row_security = off"):
         _verify_sequences()
 
+    driver_rs_drift = _FakeDriver()
+    driver_rs_drift.aggregates = {
+        ("max", "platform.maintenance_events"): 5,
+        ("min", "workflow.runs"): 3,
+    }
+    driver_rs_drift.row_security_values = ["off", "on"]
+    _install_sequence_fakes(monkeypatch, driver_rs_drift)
+    with pytest.raises(IntegrityFailure, match="row_security drifted"):
+        _verify_sequences()
+
+    driver_part_maint = _FakeDriver()
+    driver_part_maint.relations = {
+        "platform.maintenance_events": (101, "p", "p", False, False, False, False),
+        "workflow.runs": (202, "r", "p", False, False, False, False),
+    }
+    driver_part_maint.aggregates = {
+        ("max", "platform.maintenance_events"): 5,
+        ("min", "workflow.runs"): 3,
+    }
+    _install_sequence_fakes(monkeypatch, driver_part_maint)
+    with pytest.raises(IntegrityFailure, match="cannot be partitioned"):
+        _verify_sequences()
+
+    defs_inc = _definitions()
+    defs_inc[0] = _definition("public", "called_seq", data_type="smallint", increment_by=40_000)
+    driver_inc = _FakeDriver()
+    driver_inc.aggregates = {("max", "platform.maintenance_events"): 5, ("min", "workflow.runs"): 3}
+    _install_sequence_fakes(monkeypatch, driver_inc, definitions=defs_inc)
+    with pytest.raises(IntegrityFailure, match="increment exceeds smallint range"):
+        _verify_sequences()
+
     defs = _definitions()
     defs[0] = _definition("public", "called_seq", data_type="smallint", max_value=100_000)
     driver2 = _FakeDriver()
@@ -1258,6 +1455,23 @@ def test_sequence_readiness_rejects_row_security_on_and_smallint_overflow_and_fo
     _install_sequence_fakes(monkeypatch, driver2, definitions=defs)
     with pytest.raises(IntegrityFailure, match="exceed smallint range"):
         _verify_sequences()
+
+    # Out-of-range increment_by rejected by Entry DTO even when uncalled.
+    with pytest.raises(ValidationError, match="increment exceeds PostgreSQL data type range"):
+        PersonalSequenceReadinessEntry(
+            sequence_name="public.small_inc_seq",
+            data_type="smallint",
+            increment_by=40_000,
+            min_value=1,
+            max_value=32_767,
+            cycle=False,
+            last_value=None,
+            is_called=False,
+            expected_next_value=1,
+            owned_by_table=None,
+            owned_by_column=None,
+            observed_column_extreme=None,
+        )
 
     # Forged maintenance_events_event_seq_seq pointing to another table is rejected by DTO.
     doc = _receipt_kwargs()
@@ -1672,6 +1886,25 @@ def test_closed_sequence_wrapper_rejects_before_hold(
             expected_target_role=_TARGET_ROLE,
             expected_maintenance_tail_seq=tail,
         )
+    assert entered == []
+
+    for bad_role, bad_match in (
+        ("pg_read_all_data", "reserved pg_ role"),
+        ("t18p_gate_owner", "ts_bootstrap_admin or a dedicated read-only role"),
+        ("t18p_observer", "ts_bootstrap_admin or a dedicated read-only role"),
+        (" ts_target_read ", "reader role is required"),
+    ):
+        with pytest.raises(ContractError, match=bad_match):
+            recovery_module._verify_closed_personal_sequence_allocation_readiness_target(
+                cast(Any, object()),
+                cast(Any, object()),
+                "d" * 64,
+                _gate(_target_resource()),
+                _closed_sequence_reader(entered),
+                expected_revision=_REVISION_0025,
+                expected_target_role=bad_role,
+                expected_maintenance_tail_seq=5,
+            )
     assert entered == []
 
 
