@@ -173,7 +173,7 @@ class MonitoringHistoryReader:
         registered = self.read_rule(c, rule.ref())
         if rebuilt != observation or registered != rule.content():
             raise IntegrityError("Monitoring observation provenance mismatch")
-        return rebuilt, rule
+        return observation, rule
 
     def _historical_trigger(
         self, transaction: object, ref: dict[str, Any]

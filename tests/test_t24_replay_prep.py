@@ -22,6 +22,7 @@ from tests.test_research_integration import BUDGET, ResearchHarness
 from trading_system.de.application import ExactRef
 from trading_system.monitoring.contracts import ObservationCommand, digest
 from trading_system.monitoring.replay import ReplayCorrection, ReplayRequest, replay
+from trading_system.monitoring_cli import _monitoring_main_history
 from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.replay.infrastructure import ReplayCapability, ReplayRunner
 from trading_system.workflow.replay.schema.infrastructure import REPLAY_SCHEMA
@@ -305,7 +306,13 @@ def _exercise_formal_replays(
     )
     try:
         runner = ReplayRunner(
-            writer, ReplayCapability(h.runner.main, h.monitoring, research.redactor)
+            writer,
+            ReplayCapability(
+                h.runner.main,
+                h.monitoring,
+                research.redactor,
+                history=_monitoring_main_history(research.cas, h.monitoring, research.redactor),
+            ),
         )
         origin = {
             "run_id": original_run,

@@ -595,10 +595,7 @@ class GovernanceStore(PolicyLifecycle[ScopeParameters]):
         self, c: Connection, inputs: dict[str, Any], *, historical: bool = False
     ) -> tuple[RowMapping, ScopeParameters, ScopeInput]:
         _require_scope_inputs(inputs)
-        # Historical reads use the exact published versions. Only new publication
-        # must hold the live head against concurrent revocation until commit.
-        if not historical:
-            self._head(c, read_only=True)  # fence revocation through the outer publication commit
+        self._head(c, read_only=True)  # fence revocation through the outer publication commit
         return _scope_inputs(self, c, inputs, historical=historical)
 
     def validate(self, transaction: object, inputs: dict[str, Any]) -> None:

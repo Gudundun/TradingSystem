@@ -268,6 +268,7 @@ class PortfolioStore(PortfolioHistoryReader):
         if head != len(events) - 1:
             raise IntegrityError("Company-action Ledger does not match the Portfolio head")
         return events
+
     def fence(self, transaction: object, ref: dict[str, Any]) -> None:
         """Serialize one Run before source Policy locks; this grants no current eligibility."""
         from trading_system.portfolio.contracts import PortfolioStateRef

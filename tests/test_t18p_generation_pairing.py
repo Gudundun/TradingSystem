@@ -286,7 +286,7 @@ def test_qualify_rebind_sql_asset_accepts_the_real_pinned_file() -> None:
     sql, digest = recovery_module._qualify_rebind_sql_asset(REBIND_SQL_SHA256)
 
     assert digest == REBIND_SQL_SHA256
-    assert sql == REBIND_SQL
+    assert sql == SQL_PATH.read_bytes().decode("utf-8")
 
 
 @pytest.mark.parametrize("digest", ["not-a-digest", "", "A" * 64, "0" * 63, "g" * 64, 17, None])

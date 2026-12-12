@@ -14,12 +14,12 @@ from trading_system.de.market.infrastructure import MarketCapability
 from trading_system.de.verified.infrastructure import VerifiedCapability
 from trading_system.decision.contracts import DEFINITION as DECISION_DEF
 from trading_system.decision.contracts import DecisionCommand
-from trading_system.decision.infrastructure import DecisionStore
+from trading_system.decision.infrastructure import DecisionHistoryReader, DecisionStore
 from trading_system.governance.contracts import METHOD
 from trading_system.governance.evaluator import evaluate_scope
-from trading_system.governance.infrastructure import GovernanceStore
-from trading_system.model.infrastructure import GatewayCapability
-from trading_system.monitoring.contracts import ProducerRegistry
+from trading_system.governance.infrastructure import GovernanceStore, ScopePolicyHistoryReader
+from trading_system.model.infrastructure import GatewayCapability, GatewayHistoryReader
+from trading_system.monitoring.contracts import ProducerRegistry, TriggerHistoryReader
 from trading_system.monitoring.infrastructure import MonitoringStore
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.clock import SystemClock
@@ -28,9 +28,12 @@ from trading_system.platform.database import open_engine, verify_database
 from trading_system.platform.observability import StructuredLogger
 from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
 from trading_system.portfolio.infrastructure import PortfolioStore
-from trading_system.research.infrastructure import ResearchStore
-from trading_system.thesis.infrastructure import ThesisStore
-from trading_system.thesis.valuation_store.infrastructure import ValuationStore
+from trading_system.research.infrastructure import ResearchHistoryReader, ResearchStore
+from trading_system.thesis.infrastructure import ThesisHistoryReader, ThesisStore
+from trading_system.thesis.valuation_store.infrastructure import (
+    ValuationHistoryReader,
+    ValuationStore,
+)
 from trading_system.workflow.application import Runtime
 from trading_system.workflow.contracts import (
     REPLAY_ROLE,
@@ -45,11 +48,32 @@ from trading_system.workflow.monitoring.infrastructure import (
     OPERATION,
     MonitoredDecision,
     MonitoringMain,
+    MonitoringMainHistoryReader,
     intake,
 )
 from trading_system.workflow.replay.infrastructure import ReplayCapability, ReplayRunner
 from trading_system.workflow.scheduler import ScheduleDefinition
 from trading_system.workflow.scheduling.infrastructure import Scheduler, ScheduleStore
+
+
+def _monitoring_main_history(
+    cas: LocalCAS, monitoring: TriggerHistoryReader, redactor: SecretRedactor
+) -> MonitoringMainHistoryReader:
+    """Compose lock-free Owner history readers for READ ONLY PostgreSQL Replay transactions."""
+    scope = ScopePolicyHistoryReader(cas, "TEST", redactor)
+    research = ResearchHistoryReader(
+        cas,
+        "TEST",
+        VerifiedCapability(cas, "TEST"),
+        scope,
+        GatewayHistoryReader(cas, "TEST", redactor),
+        redactor,
+    )
+    thesis = ThesisHistoryReader(cas, "TEST", research, scope, redactor)
+    decisions = DecisionHistoryReader(
+        cas, "TEST", thesis, ValuationHistoryReader(thesis, "FINALIZE"), scope, redactor
+    )
+    return MonitoringMainHistoryReader(monitoring, decisions, redactor)
 
 
 class MonitoringRunner:
@@ -330,7 +354,16 @@ def monitoring_command(args: argparse.Namespace, parser: argparse.ArgumentParser
                 connect_args={"connect_timeout": 3},
             )
             replay_result = _run_replay(
-                args, ReplayRunner(writer, ReplayCapability(main, monitoring, redactor))
+                args,
+                ReplayRunner(
+                    writer,
+                    ReplayCapability(
+                        main,
+                        monitoring,
+                        redactor,
+                        history=_monitoring_main_history(cas, monitoring, redactor),
+                    ),
+                ),
             )
             print(json.dumps(replay_result, default=str))
             return 0 if replay_result["workflow"]["state"] == "SUCCEEDED" else 2

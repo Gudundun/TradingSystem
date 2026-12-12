@@ -33,7 +33,10 @@ from trading_system.workflow.contracts import (
 )
 from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.monitoring.infrastructure import DEFINITION as MAIN_DEFINITION
-from trading_system.workflow.monitoring.infrastructure import MonitoringMain
+from trading_system.workflow.monitoring.infrastructure import (
+    MonitoringMain,
+    MonitoringMainHistoryReader,
+)
 
 
 class ReplayOrigin(Record):
@@ -88,11 +91,18 @@ class ReplayCapability:
         original: MonitoringMain,
         monitoring: ReplayObservationReader,
         redactor: SecretRedactor,
+        *,
+        history: MonitoringMainHistoryReader | None = None,
     ) -> None:
         bound_owner: object = original.monitoring
         if bound_owner is not monitoring:
             raise ValueError("Replay requires the original Monitoring owner")
+        if history is not None:
+            history_owner: object = history.monitoring
+            if history_owner is not monitoring:
+                raise ValueError("Replay requires the original Monitoring owner")
         self.original, self.monitoring, self.redactor = original, monitoring, redactor
+        self.history = history
 
     def _calculate(self, selection: ReplaySelection) -> tuple[ReplayReceipt, str]:
         try:
@@ -110,7 +120,8 @@ class ReplayCapability:
         self, owner: Connection, selection: ReplaySelection
     ) -> tuple[ReplayReceipt, str]:
         origin = selection.origin
-        receipt = self.original.read_in(owner, origin.trigger_ref.object_id)
+        reader = self.history if self.history is not None else self.original
+        receipt = reader.read_in(owner, origin.trigger_ref.object_id)
         trigger, observation = self.monitoring.read_trigger_observation(
             owner, origin.trigger_ref.model_dump()
         )
@@ -124,7 +135,7 @@ class ReplayCapability:
             .mappings()
             .one()
         )
-        decision = self.original.decision_in(owner, origin.trigger_ref.object_id)
+        decision = reader.decision_in(owner, origin.trigger_ref.object_id)
         if (
             run["definition"] != MAIN_DEFINITION
             or run["state"] != "SUCCEEDED"

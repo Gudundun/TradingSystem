@@ -68,8 +68,6 @@ class PlanHistoryReader:
         redactor: SecretRedactor,
         planning: PlanningSnapshotReader | None = None,
         execution_policies: Any = None,
-        *,
-        corporate_actions: GuardedCorporateActionWrite | None = None,
     ) -> None:
         if environment != "TEST":
             raise ValueError("PC&R supports adopted SYNTHETIC TEST only")
@@ -82,7 +80,6 @@ class PlanHistoryReader:
         )
         self.redactor = redactor
         self.planning, self.execution_policies = planning, execution_policies
-        self.corporate_actions = corporate_actions
 
     def _resolve(
         self,
@@ -350,6 +347,8 @@ class PlanStore(PlanHistoryReader):
         redactor: SecretRedactor,
         planning: PlanningReader | None = None,
         execution_policies: Any = None,
+        *,
+        corporate_actions: GuardedCorporateActionWrite | None = None,
     ) -> None:
         super().__init__(
             cas,
@@ -362,6 +361,7 @@ class PlanStore(PlanHistoryReader):
             planning,
             execution_policies,
         )
+        self.corporate_actions = corporate_actions
         with engine.connect() as c:
             if tuple(c.execute(text("SELECT current_database(),current_user")).one()) != (
                 "ai_investment_test",
