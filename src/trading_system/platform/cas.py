@@ -1,7 +1,9 @@
 import hashlib
 import os
 import re
+import stat
 import tempfile
+from collections.abc import Mapping
 from pathlib import Path
 from typing import BinaryIO
 
@@ -11,10 +13,11 @@ class IntegrityError(ValueError):
 
 
 class LocalCAS:
-    def __init__(self, root: Path) -> None:
+    def __init__(self, root: Path, *, read_sizes: Mapping[str, int] | None = None) -> None:
         if any(p.is_symlink() or p.is_junction() for p in (root, *root.parents)):
             raise IntegrityError("CAS root and ancestors cannot be links")
         self.root = root.resolve()
+        self._read_sizes = None if read_sizes is None else dict(read_sizes)
 
     def _path(self, key: str) -> Path:
         if not re.fullmatch(r"sha256/[0-9a-f]{2}/[0-9a-f]{64}", key):
@@ -73,7 +76,20 @@ class LocalCAS:
                 temporary.unlink(missing_ok=True)
 
     def read(self, key: str) -> bytes:
-        content = self._path(key).read_bytes()
+        path = self._path(key)
+        if self._read_sizes is None:
+            content = path.read_bytes()
+        else:
+            size = self._read_sizes.get(key)
+            if size is None:
+                raise IntegrityError("CAS object is outside the admitted read inventory")
+            with path.open("rb", buffering=0) as stream:
+                opened = os.fstat(stream.fileno())
+                if not stat.S_ISREG(opened.st_mode) or opened.st_size != size:
+                    raise IntegrityError("CAS object size differs from the admitted read inventory")
+                content = stream.read(size)
+                if len(content) != size or os.fstat(stream.fileno()).st_size != size:
+                    raise IntegrityError("CAS object size changed during the bounded read")
         if hashlib.sha256(content).hexdigest() != key.rsplit("/", 1)[-1]:
             raise IntegrityError("CAS content hash mismatch")
         return content

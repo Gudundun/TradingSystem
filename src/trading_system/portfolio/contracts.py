@@ -6,6 +6,9 @@ from typing import Any, Literal, Protocol
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 from trading_system.portfolio.planning_contracts import PlanningReader as PlanningReader
+from trading_system.portfolio.planning_contracts import (
+    PlanningSnapshotReader as PlanningSnapshotReader,
+)
 
 OPERATION = "portfolio.genesis"
 DEFINITION = "portfolio.genesis@1"

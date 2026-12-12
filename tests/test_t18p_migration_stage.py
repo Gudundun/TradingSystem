@@ -1,17 +1,20 @@
 """Offline boundary tests for the two T18 migration phase registrations."""
 
+import inspect
 from collections.abc import Callable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
+from hashlib import sha256
 from pathlib import Path
 from typing import Any, Literal, cast
 from unittest.mock import Mock
 
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import Connection, Engine
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, MultipleResultsFound, NoResultFound
 
 from tests.test_t18p_contracts import NOW, gate
-from tests.test_t18p_manifest import contents
+from tests.test_t18p_manifest import contents, refresh_synthetic_evidence
 from trading_system.platform import maintenance_close
 from trading_system.platform import maintenance_migration_stage as stage
 from trading_system.platform.maintenance_contracts import (
@@ -20,6 +23,8 @@ from trading_system.platform.maintenance_contracts import (
 )
 from trading_system.platform.maintenance_io import MaintenanceFiles
 from trading_system.platform.release_manifest import (
+    MigrationEntry,
+    ReleaseContents,
     ReleaseManifest,
     canonical_bytes,
     canonical_digest,
@@ -901,3 +906,504 @@ def test_verify_commit_can_be_read_after_restart_without_an_attempt_digest(
     with pytest.raises(ValueError, match="durable registration"):
         stage.observe_migration_stage(connection, expected, intent=intent, to_state="VERIFYING")
     check_original.assert_not_called()
+
+
+def _fixed_source() -> bytes:
+    return (
+        Path(stage.__file__).resolve().parents[3] / "migrations/versions/0026_scheduler.py"
+    ).read_bytes()
+
+
+def _fixed_release(
+    source_sha256: str | None = None,
+    *,
+    observed: str = "0025_learning_review",
+    target: str = "0026_scheduler",
+    app_role: str = "ts_test",
+    database_name: str = "ai_investment_test",
+    port: int = 63371,
+) -> ReleaseManifest:
+    root = Path(__file__).resolve().parents[1]
+    prior = sha256((root / "migrations/versions/0025_learning_review.py").read_bytes()).hexdigest()
+    asset = source_sha256 or sha256(_fixed_source()).hexdigest()
+    data = contents().model_dump()
+    data["observed_schema_revision"] = observed
+    data["target_revision"] = target
+    data["migration_chain"] = (
+        MigrationEntry(revision=observed, parent=None, source_sha256=prior),
+        MigrationEntry(revision=target, parent=observed, source_sha256=asset),
+    )
+    data["config_profile"]["resource"]["database"]["app_role"] = app_role
+    data["config_profile"]["resource"]["database"]["name"] = database_name
+    data["config_profile"]["resource"]["cluster"]["port"] = port
+    refresh_synthetic_evidence(data)
+    return seal_release(ReleaseContents.model_validate(data))
+
+
+def _fixed_scenario() -> tuple[ReleaseManifest, GateSnapshot, stage.MigrationIntent]:
+    release = _fixed_release()
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    return release, _migrating(closed, intent), intent
+
+
+def _patch_fixed_preflight(
+    monkeypatch: pytest.MonkeyPatch, release: ReleaseManifest, trace: list[str]
+) -> None:
+    monkeypatch.setattr(
+        stage, "maintenance_checkout_identity", lambda: (release.code_commit, release.code_tree)
+    )
+    monkeypatch.setattr(
+        stage,
+        "_verify_approval_original",
+        Mock(side_effect=lambda *_: trace.append("approval")),
+    )
+    monkeypatch.setattr(
+        stage,
+        "_verify_registered_intent",
+        Mock(side_effect=lambda *_: trace.append("intent")),
+    )
+    monkeypatch.setattr(
+        stage, "_read_provision", Mock(side_effect=lambda *_: trace.append("provision"))
+    )
+
+
+def test_fixed_scheduler_unit_runs_official_asset_without_committing(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, expected, intent = _fixed_scenario()
+    trace: list[str] = []
+    connection = Mock()
+    connection.scalar.return_value = NOW
+    _patch_fixed_preflight(monkeypatch, release, trace)
+    revisions: Iterator[str] = iter(
+        ("0025_learning_review", "0025_learning_review", "0026_scheduler")
+    )
+
+    def read_revision(_: Connection) -> str:
+        trace.append("revision")
+        return next(revisions)
+
+    def read_expected(_: Connection) -> GateSnapshot:
+        trace.append("gate")
+        return expected
+
+    def upgrade(_: Connection, module: Any) -> None:
+        assert module.revision == "0026_scheduler"
+        assert module.down_revision == "0025_learning_review"
+        trace.append("upgrade")
+
+    monkeypatch.setattr(stage, "_read_schema_revision", read_revision)
+    monkeypatch.setattr(stage, "read_gate", read_expected)
+    monkeypatch.setattr(
+        stage, "_set_local_migration_role", Mock(side_effect=lambda _: trace.append("role"))
+    )
+    monkeypatch.setattr(stage, "_execute_fixed_upgrade", upgrade)
+    advance = Mock(side_effect=lambda _: trace.append("version"))
+    monkeypatch.setattr(stage, "_advance_alembic_version", advance)
+    restore = Mock(side_effect=lambda _: trace.append("restore"))
+    monkeypatch.setattr(stage, "_restore_local_provision_role", restore)
+
+    receipt = stage._apply_fixed_scheduler_migration_locked(
+        connection,
+        expected,
+        intent,
+        release,
+        approved_digest=intent.approval.sha256,
+        before_write=lambda: trace.append("before_write"),
+    )
+    assert receipt.operation_id == intent.operation_id
+    assert receipt.from_revision == "0025_learning_review"
+    assert receipt.to_revision == "0026_scheduler"
+    assert receipt.migration_asset_sha256 == sha256(_fixed_source()).hexdigest()
+    assert receipt.provision_identity == "ts_bootstrap_admin"
+    assert receipt.migration_role == "ts_test"
+    assert receipt.executed_at_in_transaction == NOW
+    assert trace == [
+        "provision",
+        "approval",
+        "intent",
+        "revision",
+        "before_write",
+        "revision",
+        "gate",
+        "role",
+        "upgrade",
+        "version",
+        "restore",
+        "revision",
+    ]
+    advance.assert_called_once_with(connection)
+    restore.assert_called_once_with(connection)
+    connection.commit.assert_not_called()
+    connection.rollback.assert_not_called()
+
+
+def test_fixed_scheduler_unit_stops_after_ddl_failure_without_commit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, expected, intent = _fixed_scenario()
+    trace: list[str] = []
+    connection = Mock()
+    _patch_fixed_preflight(monkeypatch, release, trace)
+    monkeypatch.setattr(stage, "_read_schema_revision", Mock(return_value="0025_learning_review"))
+    monkeypatch.setattr(stage, "read_gate", Mock(return_value=expected))
+    monkeypatch.setattr(stage, "_set_local_migration_role", Mock())
+    monkeypatch.setattr(
+        stage,
+        "_execute_fixed_upgrade",
+        Mock(side_effect=RuntimeError("ddl failed")),
+    )
+    advance = Mock()
+    restore = Mock()
+    monkeypatch.setattr(stage, "_advance_alembic_version", advance)
+    monkeypatch.setattr(stage, "_restore_local_provision_role", restore)
+
+    with pytest.raises(RuntimeError, match="ddl failed"):
+        stage._apply_fixed_scheduler_migration_locked(
+            connection,
+            expected,
+            intent,
+            release,
+            approved_digest=intent.approval.sha256,
+            before_write=lambda: None,
+        )
+    advance.assert_not_called()
+    restore.assert_not_called()
+    connection.commit.assert_not_called()
+    connection.rollback.assert_not_called()
+
+
+def test_fixed_scheduler_unit_stops_after_conditional_version_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, expected, intent = _fixed_scenario()
+    trace: list[str] = []
+    connection = Mock()
+    _patch_fixed_preflight(monkeypatch, release, trace)
+    revisions: Iterator[str] = iter(("0025_learning_review", "0025_learning_review"))
+    monkeypatch.setattr(stage, "_read_schema_revision", Mock(side_effect=lambda _: next(revisions)))
+    monkeypatch.setattr(stage, "read_gate", Mock(return_value=expected))
+    monkeypatch.setattr(stage, "_set_local_migration_role", Mock())
+    monkeypatch.setattr(stage, "_execute_fixed_upgrade", Mock())
+    monkeypatch.setattr(
+        stage,
+        "_advance_alembic_version",
+        Mock(side_effect=ValueError("conditional update did not match one row")),
+    )
+    restore = Mock()
+    monkeypatch.setattr(stage, "_restore_local_provision_role", restore)
+
+    with pytest.raises(ValueError, match="did not match one row"):
+        stage._apply_fixed_scheduler_migration_locked(
+            connection,
+            expected,
+            intent,
+            release,
+            approved_digest=intent.approval.sha256,
+            before_write=lambda: None,
+        )
+    restore.assert_not_called()
+    connection.commit.assert_not_called()
+    connection.rollback.assert_not_called()
+
+
+def test_fixed_scheduler_unit_rejects_another_source_revision_before_write(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, expected, intent = _fixed_scenario()
+    trace: list[str] = []
+    _patch_fixed_preflight(monkeypatch, release, trace)
+    monkeypatch.setattr(
+        stage, "_read_schema_revision", Mock(return_value="0024_monitoring_reevaluation")
+    )
+    before_write = Mock()
+
+    with pytest.raises(ValueError, match="not the approved 0025 source"):
+        stage._apply_fixed_scheduler_migration_locked(
+            Mock(),
+            expected,
+            intent,
+            release,
+            approved_digest=intent.approval.sha256,
+            before_write=before_write,
+        )
+    before_write.assert_not_called()
+    assert trace == ["provision", "approval", "intent"]
+
+
+def test_fixed_scheduler_unit_does_not_load_asset_without_verified_approval(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, expected, intent = _fixed_scenario()
+    trace: list[str] = []
+    _patch_fixed_preflight(monkeypatch, release, trace)
+    monkeypatch.setattr(
+        stage, "_verify_approval_original", Mock(side_effect=ValueError("missing approval"))
+    )
+    load = Mock()
+    monkeypatch.setattr(stage, "_load_fixed_upgrade", load)
+
+    with pytest.raises(ValueError, match="missing approval"):
+        stage._apply_fixed_scheduler_migration_locked(
+            Mock(),
+            expected,
+            intent,
+            release,
+            approved_digest=intent.approval.sha256,
+            before_write=Mock(),
+        )
+
+    assert trace == ["provision"]
+    load.assert_not_called()
+
+
+def test_fixed_scheduler_unit_rejects_asset_hash_before_cas_or_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release = _fixed_release(source_sha256="e" * 64)
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    expected = _migrating(closed, intent)
+    monkeypatch.setattr(
+        stage, "maintenance_checkout_identity", lambda: (release.code_commit, release.code_tree)
+    )
+    approval = Mock()
+    monkeypatch.setattr(stage, "_verify_approval_original", approval)
+    before_write = Mock()
+
+    with pytest.raises(ValueError, match="asset hash"):
+        stage._apply_fixed_scheduler_migration_locked(
+            Mock(),
+            expected,
+            intent,
+            release,
+            approved_digest=intent.approval.sha256,
+            before_write=before_write,
+        )
+    approval.assert_not_called()
+    before_write.assert_not_called()
+
+
+def test_fixed_scheduler_unit_rejects_checkout_drift_before_cas_or_database(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    release, expected, intent = _fixed_scenario()
+    monkeypatch.setattr(stage, "maintenance_checkout_identity", lambda: ("a" * 40, "b" * 40))
+    approval = Mock()
+    monkeypatch.setattr(stage, "_verify_approval_original", approval)
+    before_write = Mock()
+
+    with pytest.raises(ValueError, match="checkout differs"):
+        stage._apply_fixed_scheduler_migration_locked(
+            Mock(),
+            expected,
+            intent,
+            release,
+            approved_digest=intent.approval.sha256,
+            before_write=before_write,
+        )
+    approval.assert_not_called()
+    before_write.assert_not_called()
+
+
+def test_fixed_scheduler_unit_rejects_other_revision_pairs() -> None:
+    release = _fixed_release(observed="0024_monitoring_reevaluation", target="0025_learning_review")
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    expected = _migrating(closed, intent)
+    before_write = Mock()
+
+    with pytest.raises(ValueError, match="only supports"):
+        stage._apply_fixed_scheduler_migration_locked(
+            Mock(),
+            expected,
+            intent,
+            release,
+            approved_digest=intent.approval.sha256,
+            before_write=before_write,
+        )
+    before_write.assert_not_called()
+
+
+def test_fixed_scheduler_unit_requires_the_admitted_ts_test_app_role() -> None:
+    release = _fixed_release(app_role="ts_writer")
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    expected = _migrating(closed, intent)
+    before_write = Mock()
+
+    with pytest.raises(ValueError, match="ts_test app role"):
+        stage._apply_fixed_scheduler_migration_locked(
+            Mock(),
+            expected,
+            intent,
+            release,
+            approved_digest=intent.approval.sha256,
+            before_write=before_write,
+        )
+    before_write.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "database_name,port", [("other_test", 63371), ("ai_investment_test", 63372)]
+)
+def test_fixed_scheduler_unit_rejects_an_unapproved_endpoint(
+    monkeypatch: pytest.MonkeyPatch, database_name: str, port: int
+) -> None:
+    release = _fixed_release(database_name=database_name, port=port)
+    closed = _closed(release)
+    intent = _intent(release, closed)
+    connection = Mock()
+    read_asset = Mock()
+    monkeypatch.setattr(stage, "_read_fixed_asset", read_asset)
+
+    with pytest.raises(ValueError, match="exact dedicated TEST endpoint"):
+        stage._apply_fixed_scheduler_migration_locked(
+            connection,
+            _migrating(closed, intent),
+            intent,
+            release,
+            approved_digest=intent.approval.sha256,
+            before_write=Mock(),
+        )
+
+    read_asset.assert_not_called()
+    assert not connection.mock_calls
+
+
+def test_fixed_scheduler_entry_requires_the_exact_parent_and_one_entry() -> None:
+    entry = MigrationEntry(
+        revision="0026_scheduler", parent="0025_learning_review", source_sha256="a" * 64
+    )
+    assert stage._fixed_scheduler_entry((entry,)) == entry
+    with pytest.raises(ValueError, match="directly follow"):
+        stage._fixed_scheduler_entry((entry.model_copy(update={"parent": "0024"}),))
+    with pytest.raises(ValueError, match="exact"):
+        stage._fixed_scheduler_entry(())
+    with pytest.raises(ValueError, match="exact"):
+        stage._fixed_scheduler_entry((entry, entry))
+
+
+def test_fixed_asset_hash_binds_the_exact_official_bytes() -> None:
+    source = _fixed_source()
+    entry = MigrationEntry(
+        revision="0026_scheduler",
+        parent="0025_learning_review",
+        source_sha256=sha256(source).hexdigest(),
+    )
+    assert stage._read_fixed_asset(entry) == source
+    with pytest.raises(ValueError, match="asset hash"):
+        stage._read_fixed_asset(entry.model_copy(update={"source_sha256": "e" * 64}))
+
+
+def test_fixed_upgrade_reuses_the_official_alembic_asset() -> None:
+    module = stage._load_fixed_upgrade(_fixed_source())
+    assert module.revision == "0026_scheduler"
+    assert module.down_revision == "0025_learning_review"
+    assert callable(module.upgrade)
+    with pytest.raises(ValueError, match="another revision"):
+        stage._load_fixed_upgrade(
+            b"revision='0099'\ndown_revision='0025_learning_review'\ndef upgrade(): pass\n"
+        )
+    with pytest.raises(ValueError, match="another parent"):
+        stage._load_fixed_upgrade(
+            b"revision='0026_scheduler'\ndown_revision='0024'\ndef upgrade(): pass\n"
+        )
+
+
+def test_fixed_role_switch_and_restore_verify_the_actual_order() -> None:
+    connection = Mock()
+    switched = Mock()
+    switched.one.return_value = ("ts_test", "ts_bootstrap_admin", "off", True)
+    connection.execute.side_effect = [Mock(), switched]
+    stage._set_local_migration_role(connection)
+    statements = [str(call.args[0]) for call in connection.execute.call_args_list]
+    assert "SET LOCAL ROLE ts_test" in statements[0]
+    assert "pg_has_role" in statements[1]
+
+    wrong = Mock()
+    wrong.one.return_value = ("ts_test", "ts_user", "off", True)
+    connection.execute.side_effect = [Mock(), wrong]
+    with pytest.raises(ValueError, match="exact provision/app order"):
+        stage._set_local_migration_role(connection)
+
+    restored = Mock()
+    restored.one.return_value = ("ts_bootstrap_admin", "ts_bootstrap_admin")
+    connection.execute.side_effect = [Mock(), restored]
+    stage._restore_local_provision_role(connection)
+    assert "RESET ROLE" in str(connection.execute.call_args_list[-2].args[0])
+
+    connection.execute.side_effect = [Mock(), restored]
+    with pytest.raises(ValueError, match="not restored"):
+        restored.one.return_value = ("ts_test", "ts_bootstrap_admin")
+        stage._restore_local_provision_role(connection)
+
+
+def test_fixed_alembic_update_is_conditional_and_single_row() -> None:
+    connection = Mock()
+    connection.execute.return_value.scalar_one.return_value = "0026_scheduler"
+    stage._advance_alembic_version(connection)
+    statement = str(connection.execute.call_args.args[0])
+    assert "UPDATE public.alembic_version" in statement
+    assert "WHERE version_num=:before" in statement
+    assert "RETURNING version_num" in statement
+    assert connection.execute.call_args.args[1] == {
+        "after": "0026_scheduler",
+        "before": "0025_learning_review",
+    }
+
+    for error in (NoResultFound(), MultipleResultsFound()):
+        failed = Mock()
+        failed.execute.return_value.scalar_one.side_effect = error
+        with pytest.raises(ValueError, match="exactly one"):
+            stage._advance_alembic_version(failed)
+
+    unknown = Mock()
+    unknown.execute.return_value.scalar_one.return_value = "0099_unknown"
+    with pytest.raises(ValueError, match="unknown revision"):
+        stage._advance_alembic_version(unknown)
+
+
+def test_fixed_receipt_rejects_another_revision_shape() -> None:
+    with pytest.raises(ValidationError):
+        stage.FixedMigrationReceipt(
+            operation_id=_release().operation_id,
+            from_revision=cast(Literal["0025_learning_review"], "0024_monitoring_reevaluation"),
+            to_revision="0026_scheduler",
+            migration_asset_sha256=HASH,
+            provision_identity="ts_bootstrap_admin",
+            migration_role="ts_test",
+            executed_at_in_transaction=NOW,
+        )
+
+
+def test_fixed_sql_unit_is_internal_and_does_not_commit_or_take_paths() -> None:
+    assert not hasattr(stage, "apply_fixed_scheduler_migration_locked")
+    core = stage._apply_fixed_scheduler_migration_locked
+    parameters = set(inspect.signature(core).parameters)
+    assert not parameters & {
+        "sql",
+        "dsn",
+        "connection_string",
+        "role",
+        "target_role",
+        "path",
+        "migration_path",
+    }
+    source = inspect.getsource(core)
+    assert ".commit(" not in source
+    assert ".rollback(" not in source
+
+
+def test_fixed_sql_unit_requires_the_in_lock_recheck() -> None:
+    release, expected, intent = _fixed_scenario()
+    call = cast(Any, stage._apply_fixed_scheduler_migration_locked)
+    with pytest.raises(TypeError, match="before_write"):
+        call(Mock(), expected, intent, release, approved_digest=intent.approval.sha256)
+
+
+def test_fixed_sql_unit_does_not_copy_business_ddl() -> None:
+    source = Path(stage.__file__).read_text(encoding="utf-8")
+    assert "CREATE TABLE workflow.schedule" not in source
+    assert "schedule_events" not in source

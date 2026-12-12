@@ -1,11 +1,149 @@
 from collections.abc import Iterator
 from contextlib import contextmanager, nullcontext
+from typing import cast
 from unittest.mock import Mock
 
 import pytest
+from sqlalchemy import Connection, Engine
 
 from tests.test_t18p_contracts import HASH, gate
 from trading_system.platform import maintenance_close
+from trading_system.platform.maintenance_contracts import GateSnapshot
+from trading_system.platform.maintenance_io import MaintenanceFiles
+
+
+class _CollectionTransaction:
+    def __init__(self, trace: list[str]) -> None:
+        self.trace = trace
+        self.is_active = True
+
+
+class _CollectionConnection:
+    def __init__(
+        self,
+        trace: list[str],
+        transaction: _CollectionTransaction,
+        *,
+        stats_failure_on: int | None = None,
+    ) -> None:
+        self.trace = trace
+        self.transaction = transaction
+        self.stats_failure_on = stats_failure_on
+        self.stats_calls = 0
+        self.barrier_transaction: str | None = "9/1"
+
+    def execute(self, statement: object, parameters: object | None = None) -> None:
+        sql = str(statement)
+        if "pg_stat_clear_snapshot" in sql:
+            self.stats_calls += 1
+            self.trace.append("stats clear")
+            if self.stats_calls == self.stats_failure_on:
+                raise RuntimeError("stats snapshot reset failed")
+            return
+        if "SET TRANSACTION READ ONLY" in sql:
+            self.trace.append("read only")
+            return
+        raise AssertionError(f"unexpected execute: {sql}")
+
+    def scalar(self, statement: object, parameters: object | None = None) -> str | None:
+        sql = str(statement)
+        if "pg_locks" in sql and "virtualtransaction" in sql:
+            assert "mode = 'ExclusiveLock'" in sql and "transaction_read_only" in sql
+            self.trace.append("barrier transaction")
+            return self.barrier_transaction
+        raise AssertionError(f"unexpected scalar: {statement}")
+
+    def commit(self) -> None:
+        self.trace.append("commit")
+        self.transaction.is_active = False
+
+    @contextmanager
+    def begin(self) -> Iterator[_CollectionTransaction]:
+        self.trace.append("transaction begin")
+        try:
+            yield self.transaction
+        except BaseException:
+            self.trace.append("transaction rollback")
+            self.transaction.is_active = False
+            raise
+        else:
+            self.trace.append("transaction end")
+
+
+class _CollectionEngine:
+    def __init__(self, trace: list[str], connection: _CollectionConnection) -> None:
+        self.trace = trace
+        self.connection = connection
+
+    @contextmanager
+    def connect(self) -> Iterator[_CollectionConnection]:
+        self.trace.append("connect")
+        try:
+            yield self.connection
+        finally:
+            self.trace.append("disconnect")
+
+
+class _FileExpectation:
+    def __init__(self, incarnation: str) -> None:
+        self.incarnation = incarnation
+
+
+class _CollectionFiles:
+    def __init__(self, incarnation: str, trace: list[str]) -> None:
+        self.expected = _FileExpectation(incarnation)
+        self.trace = trace
+
+    @contextmanager
+    def lock(self, kind: str, digest: str) -> Iterator[None]:
+        assert digest == HASH
+        self.trace.append(f"{kind} lock")
+        try:
+            yield
+        finally:
+            self.trace.append(f"{kind} unlock")
+
+
+def _collection_environment(
+    monkeypatch: pytest.MonkeyPatch,
+    closed: GateSnapshot,
+    *,
+    snapshots: list[GateSnapshot],
+    drained: tuple[bool, ...],
+    stats_failure_on: int | None = None,
+) -> tuple[Engine, MaintenanceFiles, Connection, list[str]]:
+    trace: list[str] = []
+    transaction = _CollectionTransaction(trace)
+    connection = _CollectionConnection(trace, transaction, stats_failure_on=stats_failure_on)
+    engine = _CollectionEngine(trace, connection)
+    files = _CollectionFiles(closed.resource.incarnation, trace)
+    gate_reads = iter(snapshots)
+    drain_results = iter(drained)
+
+    def read_operator(_: object, __: object) -> GateSnapshot:
+        trace.append("gate read")
+        return next(gate_reads)
+
+    def lock_barrier(_: object, __: str) -> None:
+        trace.append("db barrier")
+
+    def verify_cas(_: object) -> None:
+        trace.append("cas verify")
+
+    def processes_ended(_: object) -> bool:
+        trace.append("processes")
+        return True
+
+    def database_drained(*_: object, **__: object) -> bool:
+        trace.append("database drain")
+        return next(drain_results)
+
+    monkeypatch.setattr(maintenance_close, "_read_operator", read_operator)
+    monkeypatch.setattr(maintenance_close, "_lock_database_barrier", lock_barrier)
+    monkeypatch.setattr(maintenance_close, "verify_maintenance_cas", verify_cas)
+    monkeypatch.setattr(maintenance_close, "windows_processes_ended", processes_ended)
+    monkeypatch.setattr(maintenance_close, "_database_drained", database_drained)
+    return cast(Engine, engine), cast(MaintenanceFiles, files), cast(Connection, connection), trace
 
 
 @pytest.mark.parametrize("drained", [True, False])
@@ -324,3 +462,243 @@ def test_verifying_snapshot_rejects_non_verifying_states(state: str) -> None:
     with pytest.raises(ValueError, match="approved non-open"):
         with maintenance_close.hold_verifying_snapshot(Mock(), files, HASH, expected):
             pytest.fail("unexpected snapshot entry")
+
+
+@pytest.mark.parametrize("state", ["OPEN", "CLOSING", "MIGRATING", "VERIFYING", "READY_TO_RELEASE"])
+def test_closed_collection_rejects_non_closed_state_before_locks(state: str) -> None:
+    expected = gate().model_copy(update={"state": state})
+    files, engine = Mock(), Mock()
+    files.expected.incarnation = expected.resource.incarnation
+
+    with pytest.raises(ValueError, match="approved CLOSED"):
+        with maintenance_close.hold_closed_collection_snapshot(engine, files, HASH, expected):
+            pytest.fail("unexpected collection entry")
+
+    files.lock.assert_not_called()
+    engine.connect.assert_not_called()
+
+
+def test_closed_collection_rejects_a_mismatched_file_incarnation() -> None:
+    expected = gate().model_copy(update={"state": "CLOSED"})
+    files, engine = Mock(), Mock()
+    files.expected.incarnation = "00000000-0000-0000-0000-000000000099"
+
+    with pytest.raises(ValueError, match="approved CLOSED"):
+        with maintenance_close.hold_closed_collection_snapshot(engine, files, HASH, expected):
+            pytest.fail("unexpected collection entry")
+
+    files.lock.assert_not_called()
+    engine.connect.assert_not_called()
+
+
+def test_closed_collection_holds_barriers_through_the_final_recheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = gate().model_copy(update={"state": "CLOSED"})
+    engine, files, connection, trace = _collection_environment(
+        monkeypatch,
+        closed,
+        snapshots=[closed, closed, closed],
+        drained=(True, True),
+    )
+
+    with maintenance_close.hold_closed_collection_snapshot(engine, files, HASH, closed) as observed:
+        assert observed is connection
+        trace.append("collect")
+
+    assert trace == [
+        "operator lock",
+        "lifecycle lock",
+        "connect",
+        "transaction begin",
+        "read only",
+        "gate read",
+        "db barrier",
+        "cas lock",
+        "gate read",
+        "barrier transaction",
+        "stats clear",
+        "cas verify",
+        "processes",
+        "database drain",
+        "collect",
+        "barrier transaction",
+        "stats clear",
+        "gate read",
+        "cas verify",
+        "processes",
+        "database drain",
+        "commit",
+        "cas unlock",
+        "transaction end",
+        "disconnect",
+        "lifecycle unlock",
+        "operator unlock",
+    ]
+
+
+def test_closed_collection_rejects_gate_drift_after_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = gate().model_copy(update={"state": "CLOSED"})
+    drifted = closed.model_copy(update={"epoch": closed.epoch + 1})
+    engine, files, connection, trace = _collection_environment(
+        monkeypatch,
+        closed,
+        snapshots=[closed, closed, drifted],
+        drained=(True, True),
+    )
+
+    with pytest.raises(ValueError, match="changed during collection"):
+        with maintenance_close.hold_closed_collection_snapshot(
+            engine, files, HASH, closed
+        ) as observed:
+            assert observed is connection
+            trace.append("collect")
+
+    assert trace.count("gate read") == 3
+    assert trace.count("stats clear") == 2
+    assert trace.count("database drain") == 1
+    assert "commit" not in trace
+    assert trace[-5:] == [
+        "cas unlock",
+        "transaction rollback",
+        "disconnect",
+        "lifecycle unlock",
+        "operator unlock",
+    ]
+
+
+def test_closed_collection_rejects_a_backend_left_after_collection(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = gate().model_copy(update={"state": "CLOSED"})
+    engine, files, connection, trace = _collection_environment(
+        monkeypatch,
+        closed,
+        snapshots=[closed, closed, closed],
+        drained=(True, False),
+    )
+
+    with pytest.raises(ValueError, match="not drained"):
+        with maintenance_close.hold_closed_collection_snapshot(
+            engine, files, HASH, closed
+        ) as observed:
+            assert observed is connection
+            trace.append("collect")
+
+    assert trace.count("stats clear") == 2
+    assert trace.count("database drain") == 2
+    assert "commit" not in trace
+    assert trace[-5:] == [
+        "cas unlock",
+        "transaction rollback",
+        "disconnect",
+        "lifecycle unlock",
+        "operator unlock",
+    ]
+
+
+def test_closed_collection_propagates_a_failed_final_recheck(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = gate().model_copy(update={"state": "CLOSED"})
+    engine, files, connection, trace = _collection_environment(
+        monkeypatch,
+        closed,
+        snapshots=[closed, closed],
+        drained=(True,),
+        stats_failure_on=2,
+    )
+
+    with pytest.raises(RuntimeError, match="stats snapshot reset failed"):
+        with maintenance_close.hold_closed_collection_snapshot(
+            engine, files, HASH, closed
+        ) as observed:
+            assert observed is connection
+            trace.append("collect")
+
+    assert trace.count("stats clear") == 2
+    assert trace.count("gate read") == 2
+    assert "commit" not in trace
+    assert trace[-5:] == [
+        "cas unlock",
+        "transaction rollback",
+        "disconnect",
+        "lifecycle unlock",
+        "operator unlock",
+    ]
+
+
+def test_closed_collection_propagates_a_collector_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = gate().model_copy(update={"state": "CLOSED"})
+    engine, files, connection, trace = _collection_environment(
+        monkeypatch,
+        closed,
+        snapshots=[closed, closed],
+        drained=(True,),
+    )
+
+    with pytest.raises(RuntimeError, match="collector failed"):
+        with maintenance_close.hold_closed_collection_snapshot(
+            engine, files, HASH, closed
+        ) as observed:
+            assert observed is connection
+            trace.append("collect")
+            raise RuntimeError("collector failed")
+
+    assert trace.count("stats clear") == 1
+    assert "commit" not in trace
+
+
+def test_closed_collection_rejects_a_transaction_ended_by_the_collector(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed = gate().model_copy(update={"state": "CLOSED"})
+    engine, files, connection, trace = _collection_environment(
+        monkeypatch,
+        closed,
+        snapshots=[closed, closed],
+        drained=(True,),
+    )
+
+    with pytest.raises(ValueError, match="transaction ended"):
+        with maintenance_close.hold_closed_collection_snapshot(
+            engine, files, HASH, closed
+        ) as observed:
+            trace.append("collect")
+            observed.commit()
+
+    assert trace.count("stats clear") == 1
+    assert trace.count("gate read") == 2
+    assert trace[-5:] == [
+        "cas unlock",
+        "transaction rollback",
+        "disconnect",
+        "lifecycle unlock",
+        "operator unlock",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("replacement", "error"),
+    [("9/2", "transaction changed"), (None, "requires the exclusive database barrier")],
+)
+def test_closed_collection_rejects_a_replaced_or_lost_database_barrier(
+    monkeypatch: pytest.MonkeyPatch, replacement: str | None, error: str
+) -> None:
+    closed = gate().model_copy(update={"state": "CLOSED"})
+    engine, files, connection, trace = _collection_environment(
+        monkeypatch, closed, snapshots=[closed, closed], drained=(True,)
+    )
+
+    with pytest.raises(ValueError, match=error):
+        with maintenance_close.hold_closed_collection_snapshot(engine, files, HASH, closed):
+            # The logical SQLAlchemy transaction stays active in this counterexample.
+            cast(_CollectionConnection, connection).barrier_transaction = replacement
+
+    assert trace.count("barrier transaction") == 2
+    assert trace.count("database drain") == 1
+    assert "commit" not in trace

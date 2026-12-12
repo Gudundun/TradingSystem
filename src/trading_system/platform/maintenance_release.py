@@ -149,6 +149,13 @@ def _verified_original(
     result = IndependentReleaseOriginal.model_validate_json(
         canonical_bytes(decode_document(original.decode("utf-8")))
     )
+    comparison = compare_release(release, measured)
+    migrated_match = (
+        release.observed_schema_revision != release.target_revision
+        and measured.observed_schema_revision == release.target_revision
+        and measured.target_revision == release.target_revision
+        and comparison.differences == ("observed_schema_revision",)
+    )
     if not (
         original == result.original_bytes()
         and result.gate_contract == gate.gate_contract
@@ -160,7 +167,7 @@ def _verified_original(
         and release.tested_sha == release.code_commit
         and measured.tested_sha == measured.code_commit
         and measured.observed_schema_revision == measured.target_revision
-        and compare_release(release, measured).matches
+        and (comparison.matches or migrated_match)
     ):
         raise ValueError("Independent original does not verify the exact measured release")
     session = gate.runtime_session

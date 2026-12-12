@@ -213,22 +213,25 @@ def _database_drained(
     )
 
 
+_DATABASE_BARRIER_ROWS = """
+    FROM pg_catalog.pg_locks,
+         (SELECT hashtextextended(:resource, 1802) AS key) AS barrier
+    WHERE locktype = 'advisory' AND pid = pg_backend_pid()
+      AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+      AND objsubid = 1 AND granted
+      AND classid::bigint = ((barrier.key >> 32) & 4294967295)
+      AND objid::bigint = (barrier.key & 4294967295)
+"""
+_DATABASE_BARRIER_HELD = text(f"SELECT EXISTS (SELECT 1 {_DATABASE_BARRIER_ROWS})")
+_COLLECTION_BARRIER_TRANSACTION = text(f"""
+    SELECT virtualtransaction {_DATABASE_BARRIER_ROWS}
+      AND mode = 'ExclusiveLock' AND current_setting('transaction_read_only') = 'on'
+""")
+
+
 def _lock_database_barrier(c: Connection, resource_incarnation: str) -> None:
     params = {"resource": resource_incarnation}
-    already_held = c.scalar(
-        text("""
-            WITH barrier AS (SELECT hashtextextended(:resource, 1802) AS key)
-            SELECT EXISTS (
-                SELECT 1 FROM pg_catalog.pg_locks, barrier
-                WHERE locktype = 'advisory' AND pid = pg_backend_pid()
-                  AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-                  AND objsubid = 1 AND granted
-                  AND classid::bigint = ((barrier.key >> 32) & 4294967295)
-                  AND objid::bigint = (barrier.key & 4294967295)
-            )
-        """),
-        params,
-    )
+    already_held = c.scalar(_DATABASE_BARRIER_HELD, params)
     if already_held is not False:
         raise ValueError("Maintenance connection already holds the database barrier")
     locked = c.scalar(
@@ -237,6 +240,15 @@ def _lock_database_barrier(c: Connection, resource_incarnation: str) -> None:
     )
     if locked is not True:
         raise ValueError("Maintenance database barrier is still busy")
+
+
+def _collection_barrier_transaction(c: Connection, resource_incarnation: str) -> str:
+    virtual_id = c.scalar(_COLLECTION_BARRIER_TRANSACTION, {"resource": resource_incarnation})
+    if not isinstance(virtual_id, str) or not virtual_id:
+        raise ValueError(
+            "Collection requires the exclusive database barrier in a read-only transaction"
+        )
+    return virtual_id
 
 
 def _verify_drained(
@@ -259,12 +271,14 @@ def _hold_drained_snapshot(
     digest: str,
     expected: GateSnapshot,
     states: frozenset[str],
+    *,
+    recheck_collection: bool = False,
 ) -> Iterator[Connection]:
     if files.expected.incarnation != expected.resource.incarnation or expected.state not in states:
         raise ValueError("Maintenance verification requires an approved non-open resource")
     changed = f"{expected.state} maintenance observation changed"
     with files.lock("operator", digest), files.lock("lifecycle", digest):
-        with engine.connect() as c, c.begin():
+        with engine.connect() as c, c.begin() as transaction:
             c.execute(text("SET TRANSACTION READ ONLY"))
             if _read_operator(c, expected) != expected:
                 raise ValueError(changed)
@@ -272,9 +286,78 @@ def _hold_drained_snapshot(
             with files.lock("cas", digest):
                 if _read_operator(c, expected) != expected:
                     raise ValueError(changed)
+                collection_transaction = None
+                if recheck_collection:
+                    collection_transaction = _collection_barrier_transaction(
+                        c, expected.resource.incarnation
+                    )
+                    c.execute(text("SELECT pg_catalog.pg_stat_clear_snapshot()"))
                 _verify_drained(c, expected)
                 yield c
+                if collection_transaction is not None:
+                    if not transaction.is_active:
+                        raise ValueError("Collection transaction ended before recheck")
+                    if collection_transaction != _collection_barrier_transaction(
+                        c, expected.resource.incarnation
+                    ):
+                        raise ValueError(
+                            "Collection database transaction changed during collection"
+                        )
+                    c.execute(text("SELECT pg_catalog.pg_stat_clear_snapshot()"))
+                    if _read_operator(c, expected) != expected:
+                        raise ValueError(f"{changed} during collection")
+                    _verify_drained(c, expected)
                 c.commit()
+
+
+def recheck_closed_collection_quiescence(
+    c: Connection, expected: GateSnapshot, *, expected_barrier_transaction: str
+) -> None:
+    """Re-verify barrier transaction, CLOSED gate, and drain before publishing.
+
+    Calling this inside an active ``hold_closed_collection_snapshot`` block
+    before writing ``completion.json`` ensures any barrier drift, gate change,
+    or drain failure aborts before an authoritative completion marker hits disk.
+    """
+    if expected.state != "CLOSED":
+        raise ValueError("Collection quiescence recheck requires an admitted CLOSED snapshot")
+    if not isinstance(expected_barrier_transaction, str) or not expected_barrier_transaction:
+        raise ValueError("Collection quiescence recheck requires the original barrier transaction")
+    if not c.in_transaction():
+        raise ValueError("Collection transaction ended before recheck")
+    if expected_barrier_transaction != _collection_barrier_transaction(
+        c, expected.resource.incarnation
+    ):
+        raise ValueError("Collection database transaction changed during collection")
+    c.execute(text("SELECT pg_catalog.pg_stat_clear_snapshot()"))
+    if _read_operator(c, expected) != expected:
+        raise ValueError("CLOSED maintenance observation changed during collection")
+    _verify_drained(c, expected)
+
+
+@contextmanager
+def hold_closed_collection_snapshot(
+    engine: Engine, files: MaintenanceFiles, digest: str, expected: GateSnapshot
+) -> Iterator[Connection]:
+    """Hold an exact CLOSED source while a collector reads it.
+
+    The collector must close every auxiliary database connection before leaving
+    the block. The post-collection recheck runs in the same read-only operator
+    transaction after clearing the PostgreSQL statistics snapshot, so a backend
+    left behind, a state change, or a CAS/process drain failure raises instead
+    of producing a successful exit.
+    """
+    if files.expected.incarnation != expected.resource.incarnation or expected.state != "CLOSED":
+        raise ValueError("Collection requires the approved CLOSED resource")
+    with _hold_drained_snapshot(
+        engine,
+        files,
+        digest,
+        expected,
+        frozenset({"CLOSED"}),
+        recheck_collection=True,
+    ) as c:
+        yield c
 
 
 @contextmanager

@@ -1,10 +1,16 @@
 """Register only the bounded T18 maintenance migration phases.
 
 This module records the contract's ``CLOSED -> MIGRATING`` and
-``MIGRATING -> VERIFYING`` phases. It never runs DDL, a migration tool or a
-role/privilege change. A caller must supply an exact, approved target release
-manifest and an exact migration intent; a boolean "approved" or "verified"
-input is deliberately not part of the interface.
+``MIGRATING -> VERIFYING`` phases. The phase registrations never run DDL, a
+migration tool or a role/privilege change. A caller must supply an exact,
+approved target release manifest and an exact migration intent; a boolean
+"approved" or "verified" input is deliberately not part of the interface.
+
+The separate ``_apply_fixed_scheduler_migration_locked`` core applies only the
+reviewed ``0025_learning_review -> 0026_scheduler`` Alembic asset on an
+already-locked provision connection. It is internal, non-deployable, opens no
+connection, acquires no lock and never commits; the outer admission, locks,
+barriers, approval original and rollback stay caller-owned.
 
 The controlled caller must obtain the approval pin independently of the
 migration intent. The original is read from the bound CAS and checked before
@@ -25,11 +31,16 @@ in-lock recheck callback before any phase write.
 
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
+from hashlib import sha256
+from pathlib import Path
+from types import ModuleType
 from typing import Any, Literal, Self
 
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
 from pydantic import field_validator, model_validator
 from sqlalchemy import Connection, Engine, text
-from sqlalchemy.exc import DBAPIError
+from sqlalchemy.exc import DBAPIError, MultipleResultsFound, NoResultFound
 from sqlalchemy.pool import NullPool
 
 from trading_system.platform import maintenance_close
@@ -44,8 +55,20 @@ from trading_system.platform.maintenance_contracts import (
     ResourceIdentity,
     Timestamp,
 )
-from trading_system.platform.maintenance_observer import Event, _observer_snapshot, _read_history
+from trading_system.platform.maintenance_observer import (
+    Event,
+    _generation_events,
+    _observer_snapshot,
+    _read_history,
+)
+from trading_system.platform.maintenance_overlay_install import _read_provision
 from trading_system.platform.maintenance_physical import verify_maintenance_cluster
+from trading_system.platform.maintenance_release_checkout import maintenance_checkout_identity
+from trading_system.platform.maintenance_release_transport import (
+    TEST_DATABASE,
+    TEST_HOST,
+    TEST_PORT,
+)
 from trading_system.platform.maintenance_session import _event_hash, read_gate
 from trading_system.platform.release_manifest import (
     MigrationEntry,
@@ -58,6 +81,13 @@ from trading_system.platform.release_manifest import (
 INTENT_CONTRACT: Literal["t18.personal-migration-intent@2"] = "t18.personal-migration-intent@2"
 OUTCOME_CONTRACT: Literal["t18.personal-migration-outcome@2"] = "t18.personal-migration-outcome@2"
 _SOURCE_STATES = {"CLOSED": "MIGRATING", "MIGRATING": "VERIFYING"}
+
+FIXED_FROM_REVISION: Literal["0025_learning_review"] = "0025_learning_review"
+FIXED_TO_REVISION: Literal["0026_scheduler"] = "0026_scheduler"
+_PROVISION_ROLE: Literal["ts_bootstrap_admin"] = "ts_bootstrap_admin"
+_MIGRATION_ROLE: Literal["ts_test"] = "ts_test"
+_CHECKOUT_ROOT = Path(__file__).resolve(strict=True).parents[3]
+_FIXED_ASSET = _CHECKOUT_ROOT / "migrations" / "versions" / "0026_scheduler.py"
 
 
 def _validate_chain(chain: tuple[MigrationEntry, ...]) -> None:
@@ -458,9 +488,10 @@ def _verify_registered_intent(
 def _verify_intent_event(
     history: list[Event], expected: GateSnapshot, intent: MigrationIntent
 ) -> None:
+    active = _generation_events(history, expected.resource.incarnation)
     prior = [
         event
-        for event in history
+        for event in active
         if event["result"] == "APPLIED"
         and event["event_kind"] == "STATE_TRANSITION"
         and event["from_state"] == "CLOSED"
@@ -684,3 +715,171 @@ def observe_migration_stage(
             event_hash=event["event_hash"],
             evidence_sha256=evidence_digest,
         )
+
+
+class FixedMigrationReceipt(MaintenanceValue):
+    """Observation of the fixed SQL unit before its caller-owned commit."""
+
+    operation_id: Nonce
+    from_revision: Literal["0025_learning_review"]
+    to_revision: Literal["0026_scheduler"]
+    migration_asset_sha256: Hash
+    provision_identity: Literal["ts_bootstrap_admin"]
+    migration_role: Literal["ts_test"]
+    executed_at_in_transaction: Timestamp
+
+
+def _fixed_scheduler_entry(chain: tuple[MigrationEntry, ...]) -> MigrationEntry:
+    """Return the exact 0026 entry only when it directly follows 0025."""
+    targets = [entry for entry in chain if entry.revision == FIXED_TO_REVISION]
+    if len(targets) != 1:
+        raise ValueError("Fixed SQL unit requires exactly one 0026_scheduler migration entry")
+    entry = targets[0]
+    if entry.parent != FIXED_FROM_REVISION:
+        raise ValueError("Fixed 0026 migration must directly follow 0025_learning_review")
+    return entry
+
+
+def _read_fixed_asset(entry: MigrationEntry) -> bytes:
+    """Read the fixed revision asset and bind its bytes to the approved manifest."""
+    source = _FIXED_ASSET.read_bytes()
+    if sha256(source).hexdigest() != entry.source_sha256:
+        raise ValueError("Fixed migration asset hash does not match the approved manifest")
+    return source
+
+
+def _load_fixed_upgrade(source: bytes) -> ModuleType:
+    """Compile the exact approved bytes; business SQL stays in the Alembic asset."""
+    module = ModuleType("t18_fixed_migration_0026_scheduler")
+    module.__file__ = str(_FIXED_ASSET)
+    exec(compile(source, str(_FIXED_ASSET), "exec"), module.__dict__)
+    if getattr(module, "revision", None) != FIXED_TO_REVISION:
+        raise ValueError("Fixed migration asset declares another revision")
+    if getattr(module, "down_revision", None) != FIXED_FROM_REVISION:
+        raise ValueError("Fixed migration asset declares another parent revision")
+    if not callable(getattr(module, "upgrade", None)):
+        raise ValueError("Fixed migration asset does not provide an upgrade")
+    return module
+
+
+def _set_local_migration_role(connection: Connection) -> None:
+    """Switch the transaction to ts_test and verify the exact role order."""
+    connection.execute(text(f"SET LOCAL ROLE {_MIGRATION_ROLE}"))
+    row = connection.execute(
+        text("""
+            SELECT current_user, session_user,
+                   current_setting('transaction_read_only'),
+                   pg_catalog.pg_has_role(session_user, 'ts_test', 'MEMBER')
+        """)
+    ).one()
+    if tuple(row) != (_MIGRATION_ROLE, _PROVISION_ROLE, "off", True):
+        raise ValueError("Migration role switch did not produce the exact provision/app order")
+
+
+def _restore_local_provision_role(connection: Connection) -> None:
+    """Restore the provision identity inside the caller-owned transaction."""
+    connection.execute(text("RESET ROLE"))
+    row = connection.execute(text("SELECT current_user, session_user")).one()
+    if tuple(row) != (_PROVISION_ROLE, _PROVISION_ROLE):
+        raise ValueError("Provision identity was not restored after the migration asset")
+
+
+def _advance_alembic_version(connection: Connection) -> None:
+    """Conditionally move exactly one known Alembic row to the fixed revision."""
+    try:
+        actual = connection.execute(
+            text("""
+                UPDATE public.alembic_version
+                   SET version_num=:after
+                 WHERE version_num=:before
+             RETURNING version_num
+            """),
+            {"after": FIXED_TO_REVISION, "before": FIXED_FROM_REVISION},
+        ).scalar_one()
+    except MultipleResultsFound, NoResultFound:
+        raise ValueError("Alembic update must change exactly one known revision row") from None
+    if actual != FIXED_TO_REVISION:
+        raise ValueError("Alembic conditional update returned an unknown revision")
+
+
+def _execute_fixed_upgrade(connection: Connection, module: ModuleType) -> None:
+    """Run the official Alembic upgrade body without its environment or commit."""
+    migration_context = MigrationContext.configure(connection)
+    upgrade = getattr(module, "upgrade", None)
+    if not callable(upgrade):
+        raise ValueError("Fixed migration asset does not provide an upgrade")
+    with Operations.context(migration_context):
+        upgrade()
+
+
+def _apply_fixed_scheduler_migration_locked(
+    connection: Connection,
+    expected: GateSnapshot,
+    intent: MigrationIntent,
+    release: ReleaseManifest,
+    *,
+    approved_digest: str,
+    before_write: Callable[[], None],
+) -> FixedMigrationReceipt:
+    """Apply only the reviewed 0025_learning_review -> 0026_scheduler unit.
+
+    This is an internal, non-deployable transaction core. It opens no
+    connection, acquires no lock, runs no Alembic environment and never
+    commits; rollback remains caller-owned. The caller must already hold the
+    admitted provision transaction and the operator/lifecycle/CAS locks plus
+    database barrier and drained predicates, have durably committed the exact
+    MIGRATING intent, and supply the independently pinned approval digest.
+
+    Restore prerequisites, the later VERIFYING registration and the outer
+    recovery/approval chain are not provided here. On failure the caller's
+    rollback also discards the transaction-local role switch.
+    """
+    validated = _validate_intent(expected, intent, release, source_state="MIGRATING")
+    if (
+        validated.observed_schema_revision != FIXED_FROM_REVISION
+        or validated.target_schema_revision != FIXED_TO_REVISION
+    ):
+        raise ValueError("Fixed SQL unit only supports 0025_learning_review -> 0026_scheduler")
+    if expected.resource.database.app_role != _MIGRATION_ROLE:
+        raise ValueError("Fixed SQL unit requires the admitted ts_test app role")
+    resource = expected.resource
+    if (resource.database.name, resource.cluster.host, resource.cluster.port) != (
+        TEST_DATABASE,
+        TEST_HOST,
+        TEST_PORT,
+    ):
+        raise ValueError("Fixed SQL unit requires the exact dedicated TEST endpoint")
+    entry = _fixed_scheduler_entry(validated.migration_chain)
+    if maintenance_checkout_identity() != (release.code_commit, release.code_tree):
+        raise ValueError("Actual maintenance checkout differs from the approved release")
+    source = _read_fixed_asset(entry)
+
+    _read_provision(connection, expected)
+    _verify_approval_original(expected, validated, approved_digest)
+    _verify_registered_intent(connection, expected, validated)
+    if _read_schema_revision(connection) != FIXED_FROM_REVISION:
+        raise ValueError("Actual schema revision is not the approved 0025 source")
+
+    before_write()
+    if _read_schema_revision(connection) != FIXED_FROM_REVISION:
+        raise ValueError("Schema revision changed before the fixed migration write")
+    if read_gate(connection) != expected:
+        raise ValueError("Migration gate changed before the fixed migration write")
+
+    module = _load_fixed_upgrade(source)
+    _set_local_migration_role(connection)
+    _execute_fixed_upgrade(connection, module)
+    _advance_alembic_version(connection)
+    _restore_local_provision_role(connection)
+    if _read_schema_revision(connection) != FIXED_TO_REVISION:
+        raise ValueError("Actual schema revision is not the fixed 0026 target")
+    executed_at = connection.scalar(text("SELECT clock_timestamp()"))
+    return FixedMigrationReceipt(
+        operation_id=validated.operation_id,
+        from_revision=FIXED_FROM_REVISION,
+        to_revision=FIXED_TO_REVISION,
+        migration_asset_sha256=entry.source_sha256,
+        provision_identity=_PROVISION_ROLE,
+        migration_role=_MIGRATION_ROLE,
+        executed_at_in_transaction=executed_at,
+    )

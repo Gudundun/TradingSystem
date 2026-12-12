@@ -88,6 +88,33 @@ def _observer_snapshot(connection: Connection, resource: ResourceIdentity) -> It
         yield
 
 
+def _is_sha256(value: object) -> bool:
+    return (
+        isinstance(value, str)
+        and len(value) == 64
+        and all(ch in "0123456789abcdef" for ch in value)
+    )
+
+
+def _generation_events(events: Sequence[Event], incarnation: str) -> list[Event]:
+    """Return the contiguous suffix of verified events for the active generation."""
+    if not events:
+        return []
+    if all("resource_key" not in event for event in events):
+        return list(events)
+    start: int | None = None
+    for index, event in enumerate(events):
+        resource_key = event.get("resource_key")
+        if resource_key == incarnation:
+            if start is None:
+                start = index
+        elif start is not None or not isinstance(resource_key, str) or not resource_key:
+            raise ValueError("Maintenance event history failed the resource or hash-chain check")
+    if start is None:
+        raise ValueError("Maintenance event history failed the resource or hash-chain check")
+    return list(events[start:])
+
+
 def _read_history(
     connection: Connection, resource: ResourceIdentity
 ) -> tuple[GateSnapshot, list[Event]]:
@@ -109,16 +136,51 @@ def _read_history(
         ).mappings()
     ]
     predecessor = None
-    last_applied = None
+    prev_seq: int | None = None
+    last_applied: Event | None = None
+    current_resource: str | None = None
+    seen_resources: set[str] = set()
     for event in events:
+        seq = event.get("event_seq")
+        if type(seq) is not int or seq < 1 or (prev_seq is not None and seq <= prev_seq):
+            raise ValueError("Maintenance event history failed the resource or hash-chain check")
+        prev_seq = seq
+        event_resource = event.get("resource_key")
         if (
-            event["resource_key"] != resource.incarnation
+            not isinstance(event_resource, str)
+            or not event_resource
             or event["gate_contract"] != gate.gate_contract
             or event["prev_event_hash"] != predecessor
             or event["verified_hash"] is not True
         ):
             raise ValueError("Maintenance event history failed the resource or hash-chain check")
         predecessor = event["event_hash"]
+        if event["event_kind"] == "RESTORE_REBIND":
+            if (
+                event is events[0]
+                or last_applied is None
+                or event_resource in seen_resources
+                or event["result"] != "APPLIED"
+                or event["from_state"] != "CLOSED"
+                or event["from_state"] != last_applied["to_state"]
+                or event["to_state"] != "CLOSED"
+                or event["expected_epoch"] != 0
+                or event["actual_epoch"] != 0
+                or event.get("release_hash") is not None
+                or event.get("authorization_id") is not None
+                or not _is_sha256(event.get("evidence_sha256"))
+                or not _is_sha256(event.get("log_sha256"))
+            ):
+                raise ValueError("Maintenance applied event lineage is discontinuous")
+            current_resource = event_resource
+            seen_resources.add(current_resource)
+            last_applied = event
+            continue
+        if current_resource is None:
+            current_resource = event_resource
+            seen_resources.add(current_resource)
+        elif event_resource != current_resource:
+            raise ValueError("Maintenance event history failed the resource or hash-chain check")
         if event["result"] == "APPLIED":
             if last_applied is None:
                 continuous = (
@@ -147,8 +209,11 @@ def _read_history(
             if not continuous:
                 raise ValueError("Maintenance applied event lineage is discontinuous")
             last_applied = event
+    if current_resource != resource.incarnation:
+        raise ValueError("Maintenance event history failed the resource or hash-chain check")
     if (
         last_applied is None
+        or last_applied["resource_key"] != gate.resource.incarnation
         or last_applied["actual_epoch"] != gate.epoch
         or last_applied["to_state"] != gate.state
         or last_applied["operation_key"] != gate.operation_id
@@ -164,7 +229,9 @@ def observe_maintenance_release(
     with _observer_snapshot(connection, authorization.resource):
         verify_maintenance_cluster(connection, authorization.resource.cluster)
         _, events = _read_history(connection, authorization.resource)
-        return release_receipt(events, authorization)
+        return release_receipt(
+            _generation_events(events, authorization.resource.incarnation), authorization
+        )
 
 
 def observe_maintenance_issuance(
@@ -178,7 +245,9 @@ def observe_maintenance_issuance(
     with _observer_snapshot(connection, authorization.resource):
         verify_maintenance_cluster(connection, authorization.resource.cluster)
         _, events = _read_history(connection, authorization.resource)
-        issued = release_issuance(events, authorization)
+        issued = release_issuance(
+            _generation_events(events, authorization.resource.incarnation), authorization
+        )
         return None if issued is None else _event_hash(issued["event_hash"])
 
 
@@ -196,9 +265,10 @@ def observe_maintenance_ready(
     with _observer_snapshot(connection, expected.resource):
         verify_maintenance_cluster(connection, expected.resource.cluster)
         _, events = _read_history(connection, expected.resource)
+        active = _generation_events(events, expected.resource.incarnation)
         transitions = [
             event
-            for event in events
+            for event in active
             if event["event_kind"] == "STATE_TRANSITION"
             and event["result"] == "APPLIED"
             and event["expected_epoch"] == expected.epoch
@@ -228,9 +298,10 @@ def _session_events(gate: GateSnapshot, events: Sequence[Event]) -> tuple[Event,
     session = gate.runtime_session
     if session.nonce is None or session.start_epoch is None:
         raise ValueError("There is no durable session to read")
+    active = _generation_events(events, gate.resource.incarnation)
     related = [
         event
-        for event in events
+        for event in active
         if event["result"] == "APPLIED" and event["nonce_key"] == session.nonce
     ]
     for event in related:
@@ -247,7 +318,7 @@ def _session_events(gate: GateSnapshot, events: Sequence[Event]) -> tuple[Event,
     opening = _one(
         [
             event
-            for event in events
+            for event in active
             if event["event_kind"] == "STATE_TRANSITION"
             and event["result"] == "APPLIED"
             and event["actual_epoch"] == session.start_epoch
@@ -286,7 +357,7 @@ def _session_events(gate: GateSnapshot, events: Sequence[Event]) -> tuple[Event,
             _one(
                 [
                     event
-                    for event in events
+                    for event in active
                     if event["event_kind"] == "STATE_TRANSITION"
                     and event["result"] == "APPLIED"
                     and event["from_state"] == "OPEN"
@@ -340,9 +411,10 @@ def observe_maintenance_reconciliation(
     with _observer_snapshot(connection, expected.resource):
         verify_maintenance_cluster(connection, expected.resource.cluster)
         _, events = _read_history(connection, expected.resource)
+        active = _generation_events(events, expected.resource.incarnation)
         terminal = [
             event
-            for event in events
+            for event in active
             if event["result"] == "APPLIED"
             and event["nonce_key"] == session.nonce
             and event["event_kind"] in {"SESSION_RECONCILED", "SESSION_END"}
@@ -393,6 +465,7 @@ def observe_maintenance_start(
     """Prove prior departure and the exact OPEN evidence under the lifecycle lock."""
     with _observer_snapshot(connection, resource):
         gate, events = _read_history(connection, resource)
+        active = _generation_events(events, resource.incarnation)
         if (
             gate.state != "OPEN"
             or gate.to_release_hash != expected_release_hash
@@ -403,7 +476,7 @@ def observe_maintenance_start(
         release = _one(
             [
                 event
-                for event in events
+                for event in active
                 if event["event_kind"] == "STATE_TRANSITION"
                 and event["result"] == "APPLIED"
                 and event["from_state"] == "READY_TO_RELEASE"
@@ -416,11 +489,11 @@ def observe_maintenance_start(
                 and event["authorization_id"] is not None
             ]
         )
-        if release["event_seq"] <= events[0]["event_seq"]:
+        if release["event_seq"] <= active[0]["event_seq"]:
             raise ValueError("OPEN release does not follow the original installation")
         if gate.runtime_session.state == "NONE":
             if any(
-                event["nonce_key"] is not None and event["result"] == "APPLIED" for event in events
+                event["nonce_key"] is not None and event["result"] == "APPLIED" for event in active
             ):
                 raise ValueError("Initial gate state conflicts with durable session history")
         else:

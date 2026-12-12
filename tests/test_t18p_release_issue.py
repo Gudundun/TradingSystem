@@ -544,3 +544,30 @@ def test_verifying_preflight_rejects_unrelated_control_root_before_locking(
             Mock(), files, HASH, verifying, declared, measured, original
         )
     snapshot.assert_not_called()
+
+
+def test_release_verification_accepts_schema_migrating_release_once_target_reached() -> None:
+    declared_data = contents().model_dump()
+    assert declared_data["observed_schema_revision"] == "base"
+    assert declared_data["target_revision"] == "final"
+    declared = seal_release(ReleaseContents.model_validate(declared_data))
+
+    measured_data = {**declared_data, "observed_schema_revision": "final"}
+    measured = seal_release(ReleaseContents.model_validate(measured_data))
+    original = _evidence(measured, declared).original_bytes()
+
+    assert verify_verifying_original(_verifying(declared), declared, measured, original)
+    assert verify_release_original(_ready(declared, original), declared, measured, original)
+
+    # Unmigrated measured observation still fails closed.
+    unmigrated = seal_release(ReleaseContents.model_validate(declared_data))
+    unmigrated_original = _evidence(unmigrated, declared).original_bytes()
+    with pytest.raises(ValueError, match="exact measured release"):
+        verify_verifying_original(_verifying(declared), declared, unmigrated, unmigrated_original)
+
+    # Any additional drift alongside the expected schema transition still fails closed.
+    drifted_data = {**measured_data, "code_commit": "e" * 40, "tested_sha": "e" * 40}
+    drifted = seal_release(ReleaseContents.model_validate(drifted_data))
+    drifted_original = _evidence(drifted, declared).original_bytes()
+    with pytest.raises(ValueError, match="exact measured release"):
+        verify_verifying_original(_verifying(declared), declared, drifted, drifted_original)
