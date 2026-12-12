@@ -31,6 +31,7 @@ import os
 import re
 import stat
 import subprocess
+import sys
 from collections.abc import Callable, Iterator, Mapping
 from contextlib import ExitStack, contextmanager
 from ctypes import wintypes
@@ -224,7 +225,7 @@ def validate_release_credentials(
     private_key_file = directory / PRIVATE_KEY_FILENAME
     paths = (root, directory, ca_file, certificate_file, private_key_file)
     if observer is None:
-        if os.name != "nt" or ctypes.windll.kernel32.GetDriveTypeW(str(root.anchor)) != 3:
+        if sys.platform != "win32" or ctypes.windll.kernel32.GetDriveTypeW(str(root.anchor)) != 3:
             raise ValueError("Release credential validation requires a fixed local Windows drive")
         _checked_root(Path(root))
         _checked_root(Path(directory))
@@ -260,6 +261,8 @@ def validate_release_credentials(
 @contextmanager
 def _hold_windows_path(path: Path, *, directory: bool) -> Iterator[None]:
     """Hold name stability on a directory or read stability on a regular file."""
+    if sys.platform != "win32":
+        raise ValueError("Release credential path cannot be held for TLS outside Windows")
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     create = kernel.CreateFileW
     create.argtypes = (
@@ -303,7 +306,7 @@ def hold_release_credentials(
     """Validate and hold the credential paths until the caller finishes using them."""
     root = _root_path(admitted_root)
     owner = _expected_owner(expected_owner_sid)
-    if os.name != "nt" or ctypes.windll.kernel32.GetDriveTypeW(root.anchor) != 3:
+    if sys.platform != "win32" or ctypes.windll.kernel32.GetDriveTypeW(root.anchor) != 3:
         raise ValueError("Release credential validation requires a fixed local Windows drive")
     directory = Path(root / CREDENTIAL_DIRECTORY)
     with ExitStack() as stack:
@@ -403,6 +406,8 @@ def _parse_acl_records(stdout: str, expected: int) -> list[tuple[str, tuple[AclE
 
 
 def _windows_powershell() -> Path:
+    if sys.platform != "win32":
+        raise ValueError("Windows system directory cannot be observed outside Windows")
     buffer = ctypes.create_unicode_buffer(32768)
     size = ctypes.windll.kernel32.GetSystemDirectoryW(buffer, len(buffer))
     if not 0 < size < len(buffer):
