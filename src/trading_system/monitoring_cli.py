@@ -8,18 +8,18 @@ from pathlib import Path
 from threading import Event
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import create_engine, text
 
 from trading_system.de.market.infrastructure import MarketCapability
 from trading_system.de.verified.infrastructure import VerifiedCapability
 from trading_system.decision.contracts import DEFINITION as DECISION_DEF
 from trading_system.decision.contracts import DecisionCommand
-from trading_system.decision.infrastructure import DecisionStore
+from trading_system.decision.infrastructure import DecisionHistoryReader, DecisionStore
 from trading_system.governance.contracts import METHOD
 from trading_system.governance.evaluator import evaluate_scope
-from trading_system.governance.infrastructure import GovernanceStore
-from trading_system.model.infrastructure import GatewayCapability
-from trading_system.monitoring.contracts import ProducerRegistry
+from trading_system.governance.infrastructure import GovernanceStore, ScopePolicyHistoryReader
+from trading_system.model.infrastructure import GatewayCapability, GatewayHistoryReader
+from trading_system.monitoring.contracts import ProducerRegistry, TriggerHistoryReader
 from trading_system.monitoring.infrastructure import MonitoringStore
 from trading_system.platform.cas import LocalCAS
 from trading_system.platform.clock import SystemClock
@@ -28,11 +28,19 @@ from trading_system.platform.database import open_engine, verify_database
 from trading_system.platform.observability import StructuredLogger
 from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
 from trading_system.portfolio.infrastructure import PortfolioStore
-from trading_system.research.infrastructure import ResearchStore
-from trading_system.thesis.infrastructure import ThesisStore
-from trading_system.thesis.valuation_store.infrastructure import ValuationStore
+from trading_system.research.infrastructure import ResearchHistoryReader, ResearchStore
+from trading_system.thesis.infrastructure import ThesisHistoryReader, ThesisStore
+from trading_system.thesis.valuation_store.infrastructure import (
+    ValuationHistoryReader,
+    ValuationStore,
+)
 from trading_system.workflow.application import Runtime
-from trading_system.workflow.contracts import ExecutionPolicy, ExpiredMonitoringParent, IntakeLookup
+from trading_system.workflow.contracts import (
+    REPLAY_ROLE,
+    ExecutionPolicy,
+    ExpiredMonitoringParent,
+    IntakeLookup,
+)
 from trading_system.workflow.infrastructure import PostgresRuntime
 from trading_system.workflow.monitoring.infrastructure import (
     CHILD_OPERATION,
@@ -40,10 +48,32 @@ from trading_system.workflow.monitoring.infrastructure import (
     OPERATION,
     MonitoredDecision,
     MonitoringMain,
+    MonitoringMainHistoryReader,
     intake,
 )
+from trading_system.workflow.replay.infrastructure import ReplayCapability, ReplayRunner
 from trading_system.workflow.scheduler import ScheduleDefinition
 from trading_system.workflow.scheduling.infrastructure import Scheduler, ScheduleStore
+
+
+def _monitoring_main_history(
+    cas: LocalCAS, monitoring: TriggerHistoryReader, redactor: SecretRedactor
+) -> MonitoringMainHistoryReader:
+    """Compose lock-free Owner history readers for READ ONLY PostgreSQL Replay transactions."""
+    scope = ScopePolicyHistoryReader(cas, "TEST", redactor)
+    research = ResearchHistoryReader(
+        cas,
+        "TEST",
+        VerifiedCapability(cas, "TEST"),
+        scope,
+        GatewayHistoryReader(cas, "TEST", redactor),
+        redactor,
+    )
+    thesis = ThesisHistoryReader(cas, "TEST", research, scope, redactor)
+    decisions = DecisionHistoryReader(
+        cas, "TEST", thesis, ValuationHistoryReader(thesis, "FINALIZE"), scope, redactor
+    )
+    return MonitoringMainHistoryReader(monitoring, decisions, redactor)
 
 
 class MonitoringRunner:
@@ -241,8 +271,39 @@ def _schedule_command(args: argparse.Namespace, scheduler: Scheduler) -> dict[st
     return scheduler.tick(definition, items, budget, limit=args.limit, steps=args.scheduler_steps)
 
 
+def _run_replay(args: argparse.Namespace, runner: ReplayRunner) -> dict[str, Any]:
+    if args.command == "replay-submit":
+        if (
+            args.command_file is None
+            or args.run_id is not None
+            or any(
+                x is None
+                for x in (
+                    args.max_attempts,
+                    args.elapsed_seconds,
+                    args.lease_seconds,
+                    args.backoff_seconds,
+                )
+            )
+        ):
+            raise ValueError("Replay submit requires an exact selection file and explicit budgets")
+        budget = ExecutionPolicy(
+            args.max_attempts, args.elapsed_seconds, args.lease_seconds, args.backoff_seconds
+        )
+        run = runner.submit(json.loads(Path(args.command_file).read_bytes()), budget)
+        return runner.advance(run)
+    if args.run_id is None or args.command_file is not None:
+        raise ValueError("Replay status or resume requires an exact Replay run")
+    return (
+        runner.status(args.run_id)
+        if args.command == "replay-status"
+        else runner.advance(args.run_id)
+    )
+
+
 def monitoring_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     engine = None
+    writer = None
     try:
         if args.producer_registry is None:
             raise ValueError("Explicit versioned Portfolio Producer registry required")
@@ -250,7 +311,12 @@ def monitoring_command(args: argparse.Namespace, parser: argparse.ArgumentParser
         settings, secrets, clock = load_settings(), EnvironmentSecrets(), SystemClock()
         if settings.environment.value != "TEST":
             raise ValueError("Monitoring supports TEST only")
-        redactor = SecretRedactor((secrets.get("TS_DB_PASSWORD"),))
+        replay = args.command.startswith("replay-")
+        owner_secret = secrets.get("TS_DB_PASSWORD")
+        writer_secret = secrets.get("TS_DB_REPLAY_PASSWORD") if replay else None
+        redactor = SecretRedactor(
+            (owner_secret,) if writer_secret is None else (owner_secret, writer_secret)
+        )
         logger = StructuredLogger(sys.stderr, clock, redactor)
         engine = open_engine(settings, secrets)
         with engine.connect() as c:
@@ -279,9 +345,29 @@ def monitoring_command(args: argparse.Namespace, parser: argparse.ArgumentParser
             registry,
             redactor,
         )
-        runner = MonitoringRunner(
-            MonitoringMain(engine, monitoring, decisions, redactor, portfolio=portfolio)
-        )
+        main = MonitoringMain(engine, monitoring, decisions, redactor, portfolio=portfolio)
+        if replay:
+            assert writer_secret is not None
+            writer = create_engine(
+                engine.url.set(username=REPLAY_ROLE, password=writer_secret.get_secret_value()),
+                hide_parameters=True,
+                connect_args={"connect_timeout": 3},
+            )
+            replay_result = _run_replay(
+                args,
+                ReplayRunner(
+                    writer,
+                    ReplayCapability(
+                        main,
+                        monitoring,
+                        redactor,
+                        history=_monitoring_main_history(cas, monitoring, redactor),
+                    ),
+                ),
+            )
+            print(json.dumps(replay_result, default=str))
+            return 0 if replay_result["workflow"]["state"] == "SUCCEEDED" else 2
+        runner = MonitoringRunner(main)
         if args.command == "scheduler-tick":
             result = _schedule_command(
                 args,
@@ -335,10 +421,14 @@ def monitoring_command(args: argparse.Namespace, parser: argparse.ArgumentParser
         category = (
             "SCHEDULER_COMMAND_FAILED"
             if args.command == "scheduler-tick"
+            else "REPLAY_COMMAND_FAILED"
+            if args.command.startswith("replay-")
             else "MONITORING_COMMAND_FAILED"
         )
         print(json.dumps({"ok": False, "failure_category": category}))
         return 1
     finally:
+        if writer is not None:
+            writer.dispose()
         if engine is not None:
             engine.dispose()

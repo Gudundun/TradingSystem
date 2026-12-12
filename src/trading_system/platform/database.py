@@ -29,6 +29,10 @@ class ManagedDatabaseRequiresAdmission(ValueError):
 
 def verify_database(connection: Connection, settings: Settings) -> None:
     verify_database_identity(connection, settings)
+    require_unmanaged_database(connection)
+
+
+def require_unmanaged_database(connection: Connection) -> None:
     if connection.scalar(
         text("""
             SELECT to_regclass('platform.maintenance_gate') IS NOT NULL

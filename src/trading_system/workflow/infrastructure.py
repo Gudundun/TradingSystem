@@ -7,7 +7,7 @@ No external effect is inferred absent.
 
 import json
 from collections.abc import Callable, Iterator
-from contextlib import AbstractContextManager, contextmanager
+from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import asdict
 from datetime import datetime, timedelta
 from typing import Any, Literal, cast
@@ -18,8 +18,12 @@ from sqlalchemy.exc import SQLAlchemyError
 
 from trading_system.platform import test_operation
 from trading_system.platform.cas import IntegrityError
+from trading_system.platform.database import require_unmanaged_database
 from trading_system.workflow.application import AdmissionFreeze, LocalCapability
 from trading_system.workflow.contracts import (
+    REPLAY_DEFINITION,
+    REPLAY_OPERATION,
+    REPLAY_ROLE,
     AdmissionExpired,
     Claim,
     ExecutionPolicy,
@@ -28,7 +32,9 @@ from trading_system.workflow.contracts import (
     LeaseLost,
     MonitoringParentRecovery,
     WorkflowConflict,
+    replay_intake_key,
 )
+from trading_system.workflow.replay.schema.infrastructure import verify_replay_writer
 
 DEFINITION = "t02.local-square@1"
 OPERATIONS = frozenset({"test.seed@1", "test.square@1"})
@@ -67,7 +73,10 @@ def _matching_intake(c: Connection, intake_key: str, specification: dict[str, An
     if old is None:
         return None
     stored = old["specification"]
-    if stored.get("admission_specification", stored) != specification:
+    if (
+        old["definition"] != specification["definition"]
+        or stored.get("admission_specification", stored) != specification
+    ):
         raise WorkflowConflict("Intake identity content conflict")
     return str(old["id"])
 
@@ -109,12 +118,25 @@ class PostgresRuntime:
     ) -> None:
         if environment not in {"DEV", "TEST"}:
             raise ValueError("T02 fixture refuses PROD")
-        if write_transaction is not None and environment != "TEST":
+        self.replay_only = REPLAY_DEFINITION in definitions
+        if self.replay_only and (
+            environment != "TEST"
+            or fixed_test_time
+            or definitions != frozenset({REPLAY_DEFINITION})
+            or set(capabilities or {}) != {REPLAY_OPERATION}
+        ):
+            raise ValueError("Replay requires its isolated TEST runtime")
+        if write_transaction is not None and (self.replay_only or environment == "DEV"):
             raise ValueError("Write transaction injection requires the ordinary TEST runtime")
         with engine.connect() as c:
             identity = c.execute(text("SELECT current_database(), current_user")).one()
-            if identity != (f"ai_investment_{environment.lower()}", f"ts_{environment.lower()}"):
+            role = REPLAY_ROLE if self.replay_only else f"ts_{environment.lower()}"
+            if identity != (f"ai_investment_{environment.lower()}", role) or (
+                self.replay_only and c.scalar(text("SELECT session_user")) != REPLAY_ROLE
+            ):
                 raise ValueError("Runtime database identity mismatch")
+            if self.replay_only:
+                verify_replay_writer(c)
         self.engine = engine
         self._write_transaction = runtime_write_transaction(engine, write_transaction)
         self.environment = environment
@@ -137,7 +159,7 @@ class PostgresRuntime:
         return _database_now(c)
 
     def admit(self, intake_key: str, value: int, policy: ExecutionPolicy, now: datetime) -> str:
-        if not intake_key or len(intake_key) > 200 or abs(value) > 1_000_000:
+        if self.replay_only or not intake_key or len(intake_key) > 200 or abs(value) > 1_000_000:
             raise ValueError("Invalid synthetic operation input")
         specification = {
             "value": value,
@@ -158,6 +180,7 @@ class PostgresRuntime:
         *,
         admission: AdmissionFreeze | None = None,
         admit_before: datetime | None = None,
+        transaction: Connection | None = None,
     ) -> str:
         specification = self._operation_specification(
             intake_key, definition, operation, inputs, policy
@@ -177,7 +200,14 @@ class PostgresRuntime:
                 raise ValueError("Cannot replace the registered owner admission adapter")
             admission = capability
         return self._admit(
-            intake_key, specification, policy, now, (operation,), admission, admit_before
+            intake_key,
+            specification,
+            policy,
+            now,
+            (operation,),
+            admission,
+            admit_before,
+            transaction,
         )
 
     def lookup_operation(
@@ -219,6 +249,8 @@ class PostgresRuntime:
             or self.capabilities[operation].definition != definition
         ):
             raise ValueError("Unregistered local operation or invalid intake key")
+        if operation == REPLAY_OPERATION and intake_key != replay_intake_key(inputs):
+            raise ValueError("Replay requires the exact derived intake key")
         if operation in {MONITORING_PARENT, "main.monitored-decision@1"}:
             ref = inputs.get("trigger_ref" if operation == MONITORING_PARENT else "main_ref")
             stage = "MAIN" if operation == MONITORING_PARENT else "DECISION"
@@ -234,6 +266,11 @@ class PostgresRuntime:
             "inputs": inputs,
         }
 
+    def lock_intake(self, c: Connection, intake_key: str) -> None:
+        _require_runtime_transaction(self.engine, c, "Intake fencing")
+        require_unmanaged_database(c)
+        _lock_intake(c, intake_key)
+
     def _admit(
         self,
         intake_key: str,
@@ -243,6 +280,7 @@ class PostgresRuntime:
         operations: tuple[str, ...],
         admission: AdmissionFreeze | None = None,
         admit_before: datetime | None = None,
+        transaction: Connection | None = None,
     ) -> str:
         # Monitoring identities are a closed causal namespace. Even a runtime
         # composed only with the ordinary Decision Owner cannot preempt them.
@@ -251,8 +289,15 @@ class PostgresRuntime:
             ("main.monitored-decision@1",),
         }:
             raise ValueError("Reserved Monitoring intake requires its registered adapter")
+        if intake_key.startswith("replay:") != (operations == (REPLAY_OPERATION,)):
+            raise ValueError("Reserved Replay intake requires its registered adapter")
+        if (operations == (REPLAY_OPERATION,)) != self.replay_only:
+            raise ValueError("Replay intake requires its isolated runtime")
         run_id = str(uuid4())
-        with self._write_transaction() as c:
+        with self._write_transaction() if transaction is None else nullcontext(transaction) as c:
+            _require_runtime_transaction(self.engine, c, "Intake fencing")
+            if transaction is not None:
+                require_unmanaged_database(c)
             # Serialize duplicate intake before resolving any mutable owner head.
             # Every admission follows intake -> owner locks; activation takes no
             # workflow locks. Repeated intake preserves its original frozen world.
@@ -286,7 +331,10 @@ class PostgresRuntime:
             )
             if inserted is None:
                 old = _one(c, "SELECT * FROM workflow.runs WHERE intake_key=:key", key=intake_key)
-                if old["specification"] != specification:
+                if (
+                    old["definition"] != specification["definition"]
+                    or old["specification"] != specification
+                ):
                     raise WorkflowConflict("Intake identity content conflict")
                 return str(old["id"])
             previous = None
@@ -319,7 +367,14 @@ class PostgresRuntime:
         return run_id
 
     def _run(self, c: Connection, run_id: str) -> RowMapping:
-        run = _one(c, "SELECT * FROM workflow.runs WHERE id=:id FOR UPDATE", id=run_id)
+        run = _one(
+            c,
+            """SELECT * FROM workflow.runs WHERE id=:id
+            AND ((definition=:replay) = :replay_only) FOR UPDATE""",
+            id=run_id,
+            replay=REPLAY_DEFINITION,
+            replay_only=self.replay_only,
+        )
         if run["specification"]["environment"] != self.environment:
             raise ValueError("Execution environment mismatch")
         return run
@@ -551,6 +606,8 @@ class PostgresRuntime:
         run_id: str | None = None,
         expired_parent: ExpiredMonitoringParent | None = None,
     ) -> list[str]:
+        if self.replay_only and run_id is None:
+            raise ValueError("Replay recovery requires one exact run")
         blocked: list[str] = []
         parent_capability = self.capabilities.get(MONITORING_PARENT)
         if expired_parent is not None and (
@@ -570,8 +627,14 @@ class PostgresRuntime:
                 WHERE (:targeted_parent OR
                   state NOT IN ('SUCCEEDED','TERMINAL_FAILURE','CANCELLED','OBSOLETE'))
                 AND (CAST(:run AS text) IS NULL OR id=:run)
+                AND ((definition=:replay) = :replay_only)
                 ORDER BY id FOR UPDATE SKIP LOCKED"""),
-                    {"run": run_id, "targeted_parent": expired_parent is not None},
+                    {
+                        "run": run_id,
+                        "targeted_parent": expired_parent is not None,
+                        "replay": REPLAY_DEFINITION,
+                        "replay_only": self.replay_only,
+                    },
                 )
                 .mappings()
                 .all()
@@ -818,24 +881,31 @@ class PostgresRuntime:
 
     def publish(self, claim: Claim, now: datetime) -> str:
         with self._write_transaction() as c:
-            self._run(c, claim.run_id)
-            now = self._time(c, now)
+            _require_runtime_transaction(self.engine, c, "Publication")
+            return self._publish_in(c, claim, now)
+
+    def publish_in(self, c: Connection, claim: Claim, now: datetime) -> str:
+        _require_runtime_transaction(self.engine, c, "Publication")
+        require_unmanaged_database(c)
+        return self._publish_in(c, claim, now)
+
+    def _publish_in(self, c: Connection, claim: Claim, now: datetime) -> str:
+        self._run(c, claim.run_id)
+        now = self._time(c, now)
+        self._fence(c, claim, now)
+        capability = self.capabilities.get(claim.operation)
+        if capability is not None:
+            request = _one(c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id)
+            inputs = request["specification"]["inputs"]
+            capability.validate(c, inputs)
+            result = capability.publish(c, inputs, claim, now)
+            # File work may consume the lease: recheck at the actual commit boundary.
             self._fence(c, claim, now)
-            capability = self.capabilities.get(claim.operation)
-            if capability is not None:
-                request = _one(
-                    c, "SELECT * FROM workflow.requests WHERE id=:id", id=claim.request_id
-                )
-                inputs = request["specification"]["inputs"]
-                capability.validate(c, inputs)
-                result = capability.publish(c, inputs, claim, now)
-                # File work may consume the lease: recheck at the actual commit boundary.
-                self._fence(c, claim, now)
-                return result
-            value = test_operation.compute(claim.operation, claim.value)
-            return test_operation.publish(
-                c, claim.completion_id, claim.attempt_id, claim.operation, value, now
-            )
+            return result
+        value = test_operation.compute(claim.operation, claim.value)
+        return test_operation.publish(
+            c, claim.completion_id, claim.attempt_id, claim.operation, value, now
+        )
 
     def complete(self, claim: Claim, now: datetime) -> None:
         with self._write_transaction() as c:
@@ -871,6 +941,8 @@ class PostgresRuntime:
             self._refresh(c, run, now)
 
     def deliver(self, limit: int, now: datetime, *, acknowledge: bool = True) -> int:
+        if self.replay_only:
+            raise ValueError("Replay runtime cannot deliver")
         if limit < 1:
             raise ValueError("Delivery limit must be positive")
         with self._write_transaction() as c:
@@ -902,7 +974,14 @@ class PostgresRuntime:
 
     def status(self, run_id: str) -> dict[str, Any]:
         with self.engine.connect() as c:
-            run = _one(c, "SELECT * FROM workflow.runs WHERE id=:id", id=run_id)
+            run = _one(
+                c,
+                """SELECT * FROM workflow.runs WHERE id=:id
+                AND ((definition=:replay) = :replay_only)""",
+                id=run_id,
+                replay=REPLAY_DEFINITION,
+                replay_only=self.replay_only,
+            )
             requests = (
                 c.execute(
                     text("""SELECT id,step,state,attempts,completion_id,result_ref,retry_at

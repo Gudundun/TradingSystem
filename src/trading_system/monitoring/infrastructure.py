@@ -98,6 +98,12 @@ class MonitoringHistoryReader:
             **evaluate(rule, command, previous, current, state, observed),
         }
 
+    def read_trigger_observation(
+        self, transaction: object, ref: dict[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        """Return the verified Trigger and its original published Observation."""
+        return self._historical_trigger(transaction, ref)
+
     def read_in(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
         body, _ = self._historical_trigger(transaction, ref)
         return body
@@ -167,7 +173,7 @@ class MonitoringHistoryReader:
         registered = self.read_rule(c, rule.ref())
         if rebuilt != observation or registered != rule.content():
             raise IntegrityError("Monitoring observation provenance mismatch")
-        return rebuilt, rule
+        return observation, rule
 
     def _historical_trigger(
         self, transaction: object, ref: dict[str, Any]

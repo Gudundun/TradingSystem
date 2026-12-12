@@ -4,6 +4,7 @@ import argparse
 import json
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from unittest.mock import MagicMock
 from uuid import UUID
@@ -74,7 +75,6 @@ def test_failed_accounting_retains_identity_trace_duration_and_safe_type(
     for name in (
         "LocalCAS",
         "MarketCapability",
-        "build_plan_store",
         "ApprovalStore",
         "ApprovalPolicyStore",
         "FillStore",
@@ -84,6 +84,9 @@ def test_failed_accounting_retains_identity_trace_duration_and_safe_type(
         "AccountingStore",
     ):
         monkeypatch.setattr(accounting_cli, name, lambda *_, **__: object())
+    monkeypatch.setattr(
+        accounting_cli, "build_plan_store", lambda *_: SimpleNamespace(corporate_actions=None)
+    )
     monkeypatch.setattr(accounting_cli, "PostgresRuntime", lambda *_, **__: store)
     monkeypatch.setattr(accounting_cli, "Runtime", FailedRuntime)
     ticks = iter((10.0, 10.75, 20.0, 20.75))

@@ -1,6 +1,12 @@
 """Closed Genesis reducer. It projects facts; it grants no write authority."""
 
 from trading_system.portfolio.contracts import GenesisFact, PortfolioStateV0, StateRef
+from trading_system.portfolio.corporate_action.infrastructure import (
+    CorporateActionBlocked as CorporateActionBlocked,
+)
+from trading_system.portfolio.corporate_action.infrastructure import (
+    GuardedCorporateActionWrite as GuardedCorporateActionWrite,
+)
 
 
 def rebuild_genesis(

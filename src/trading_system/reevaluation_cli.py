@@ -163,6 +163,7 @@ def reevaluation_command(args: argparse.Namespace, parser: argparse.ArgumentPars
             OpeningStore(engine, cas, "TEST"),
             ExecutionPolicyStore(engine, cas, "TEST", redactor),
             redactor,
+            corporate_actions=plans.corporate_actions,
         )
         main = ReevaluationStore(engine, "TEST", fills, plans, decisions, redactor)
         runner = ReevaluationRunner(main, decisions, plans)

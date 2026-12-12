@@ -7,9 +7,16 @@ from uuid import uuid4
 
 from sqlalchemy import Connection, Engine, text
 
+from trading_system.platform.cas import IntegrityError
 from trading_system.portfolio.application import rebuild_genesis
 from trading_system.portfolio.contracts import DEFINITION, GenesisCommand, GenesisFact, StateRef
-from trading_system.portfolio.ledger.infrastructure import _run, current, has_run, read_state
+from trading_system.portfolio.ledger.infrastructure import (
+    _events,
+    _run,
+    current,
+    has_run,
+    read_state,
+)
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 
@@ -246,6 +253,21 @@ class PortfolioStore(PortfolioHistoryReader):
         )
         c.execute(text("INSERT INTO portfolio.outbox VALUES (:publication,:id)"), params)
         return identity
+
+    def corporate_action_ledger(self, c: Connection, identity: str) -> list[dict[str, Any]]:
+        """Read Portfolio authority while the caller holds its Run fence."""
+        if not has_run(c, identity):
+            self.read_genesis(c, {"object_id": identity, "version": 0})
+            return [{"kind": "OPENING_CASH", "run_id": identity, "sequence": 0}]
+        _run(c, identity)
+        head = c.scalar(
+            text("SELECT version FROM portfolio.accounting_heads WHERE run_id=:id"),
+            {"id": identity},
+        )
+        events = _events(c, identity)
+        if head != len(events) - 1:
+            raise IntegrityError("Company-action Ledger does not match the Portfolio head")
+        return events
 
     def fence(self, transaction: object, ref: dict[str, Any]) -> None:
         """Serialize one Run before source Policy locks; this grants no current eligibility."""
