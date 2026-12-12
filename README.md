@@ -1,5 +1,13 @@
 # TradingSystem｜证据驱动投资研究系统
 
+> **2026-12-12 最新状态总览（`main` `4b93715`）**：完整 V1 路线的 **T01–T24 全部核心工程代码、Alembic 迁移链（`0001 → 0026_scheduler`）与 3,714 项自动化测试均已合入 `main`**（含 [PR #49](https://github.com/Gudundun/TradingSystem/pull/49) T18 v2 备份恢复/迁移放行，与 [PR #50](https://github.com/Gudundun/TradingSystem/pull/50) T24 Replay/公司行动守卫及 T19/T23 边界测试；标准 CI `3714 passed, 19 skipped`，DEV health `0026_scheduler` 全绿）。完整盘点与实证记录见 [T18–T24 基础工程合流与当前状态总览（2026-12-12）](docs/implementation/T18-T24-foundation-closeout-20261212.md)。
+>
+> **边界声明**：当前已验收范围严格限定于 **SYNTHETIC TEST 与标准 CI**；**PROD 环境部署、真实行情/模型供应商接入、券商实盘接入，以及 T19/T23/T24 正式人工与生产影子验收**均尚未启动，需另行获用户明确审批。
+
+---
+
+## 历史阶段交付记录（2026-10 留档）
+
 T17-C 限定 SYNTHETIC/TEST/SHADOW 成功 Fill → Portfolio BOOK_FILL 的单次有界接续入口见[操作说明](docs/development/fill-delivery.md)，契约、原始红绿、独审及精确 SHA/CI/Premerge 状态见[交付记录](docs/implementation/T17-C-delivery.md)。仅在核实原经济 receipt/event 后持久 ack；不声明 T17 整票完成，不启动 T18。
 
 T17-A 独立限定阶段的持久 HUMAN 等待入口见 [操作说明](docs/development/approval-human-wait.md)，契约、原始失败及实际验收状态见 [阶段交付](docs/implementation/T17-A-human-wait.md)。本入口不声明 A 或 T17 整票已通过，不启动 C/T18；最终以独审、精确候选 CI 和 Premerge 回执分别判断。
