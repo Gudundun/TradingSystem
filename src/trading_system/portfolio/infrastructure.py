@@ -13,23 +13,129 @@ from trading_system.portfolio.ledger.infrastructure import _run, current, has_ru
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
 
-class PortfolioStore:
-    definition = DEFINITION
+class PortfolioHistoryReader:
+    """Replay Portfolio history using a caller-owned transaction."""
 
-    def __init__(self, engine: Engine, environment: str) -> None:
+    def __init__(self, environment: str) -> None:
         if environment not in {"DEV", "TEST"}:
             raise ValueError("Genesis supports isolated DEV/TEST only")
-        with engine.connect() as c:
-            identity = c.execute(text("SELECT current_database(), current_user")).one()
-            if identity != (f"ai_investment_{environment.lower()}", f"ts_{environment.lower()}"):
-                raise ValueError("Portfolio database identity mismatch")
-        self.engine, self.environment = engine, environment
+        self.environment = environment
 
     def _command(self, inputs: dict[str, Any]) -> GenesisCommand:
         command = GenesisCommand.model_validate(inputs)
         if command.environment != self.environment:
             raise ValueError("Cross-environment Genesis refused")
         return command
+
+    def _load(self, c: Connection, inputs: dict[str, Any]) -> GenesisCommand:
+        if set(inputs) != {"genesis_ref"}:
+            raise ValueError("Owner admission reference required; fixture State refused")
+        ref = StateRef.model_validate(inputs["genesis_ref"])
+        content = c.scalar(
+            text("SELECT content FROM portfolio.commands WHERE id=:id"), {"id": ref.object_id}
+        )
+        if content is None:
+            raise ValueError("Missing Owner Genesis command")
+        command = self._command(content)
+        if command.portfolio_run_id != ref.object_id:
+            raise ValueError("Genesis command identity mismatch")
+        return command
+
+    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        """Rebuild from immutable Owner ledger, checking the complete publication chain."""
+        c = cast(Connection, transaction)
+        if has_run(c, str(ref.get("object_id", ""))):
+            return read_state(c, ref)
+        return self.read_genesis(c, ref)
+
+    def read_genesis(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        """Original Genesis authority; T16 enrollment never rewrites this chain."""
+        c = cast(Connection, transaction)
+        identity = StateRef.model_validate(ref).object_id
+        command = self._load(c, {"genesis_ref": ref})
+        run = (
+            c.execute(text("SELECT * FROM portfolio.runs WHERE id=:id"), {"id": identity})
+            .mappings()
+            .one()
+        )
+        rows = list(
+            c.execute(
+                text("SELECT * FROM portfolio.ledger WHERE portfolio_run_id=:id"), {"id": identity}
+            ).mappings()
+        )
+        facts = tuple(GenesisFact.model_validate_json(json.dumps(row["content"])) for row in rows)
+        rebuilt = rebuild_genesis(identity, self.environment, facts)
+        fact = facts[0]
+        row = rows[0]
+        publication = (
+            c.execute(
+                text("""SELECT p.* FROM portfolio.publications p
+            JOIN portfolio.outbox o ON o.id=p.id AND o.portfolio_run_id=p.portfolio_run_id
+            WHERE p.portfolio_run_id=:id"""),
+                {"id": identity},
+            )
+            .mappings()
+            .one()
+        )
+        state = (
+            c.execute(
+                text("SELECT * FROM portfolio.states WHERE portfolio_run_id=:id"), {"id": identity}
+            )
+            .mappings()
+            .one()
+        )
+        request = (
+            c.execute(
+                text("""SELECT q.*, a.request_id AS attempt_request
+            FROM workflow.requests q JOIN workflow.attempts a ON a.id=:attempt
+            WHERE q.id=:request"""),
+                {"request": run["request_id"], "attempt": run["attempt_id"]},
+            )
+            .mappings()
+            .one()
+        )
+        if (
+            run["environment"] != command.environment
+            or run["portfolio_mode"] != "SHADOW"
+            or run["workflow_run_id"] != fact.workflow_run_id
+            or run["request_id"] != fact.request_id
+            or run["attempt_id"] != fact.attempt_id
+            or run["created_at"] != fact.recorded_at
+            or row["id"] != fact.ledger_event_id
+            or row["sequence"] != fact.sequence
+            or row["event_type"] != fact.event_type
+            or row["currency"] != fact.currency
+            or str(row["cash_delta"]) != fact.cash_delta
+            or state["version"] != 0
+            or state["ledger_event_id"] != fact.ledger_event_id
+            or state["content"] != rebuilt.model_dump(mode="json")
+            or publication["completion_id"] != run["completion_id"]
+            or publication["attempt_id"] != fact.attempt_id
+            or publication["published_at"] != fact.recorded_at
+            or request["completion_id"] != run["completion_id"]
+            or request["run_id"] != fact.workflow_run_id
+            or request["attempt_request"] != fact.request_id
+            or request["operation"] != "portfolio.genesis"
+            or request["specification"]["definition"] != DEFINITION
+            or request["specification"]["environment"] != self.environment
+            or request["specification"]["inputs"] != {"genesis_ref": ref}
+            or request["specification"]["admission_specification"]["inputs"]
+            != command.model_dump(mode="json")
+        ):
+            raise ValueError("Portfolio ledger/projection/provenance mismatch")
+        return rebuilt.model_dump(mode="json")
+
+
+class PortfolioStore(PortfolioHistoryReader):
+    definition = DEFINITION
+
+    def __init__(self, engine: Engine, environment: str) -> None:
+        super().__init__(environment)
+        with engine.connect() as c:
+            identity = c.execute(text("SELECT current_database(), current_user")).one()
+            if identity != (f"ai_investment_{environment.lower()}", f"ts_{environment.lower()}"):
+                raise ValueError("Portfolio database identity mismatch")
+        self.engine = engine
 
     def freeze(self, transaction: object, inputs: dict[str, Any]) -> dict[str, Any]:
         c = cast(Connection, transaction)
@@ -51,20 +157,6 @@ class PortfolioStore:
             {"id": command.portfolio_run_id, "c": command.model_dump_json()},
         )
         return {"genesis_ref": {"object_id": command.portfolio_run_id, "version": 0}}
-
-    def _load(self, c: Connection, inputs: dict[str, Any]) -> GenesisCommand:
-        if set(inputs) != {"genesis_ref"}:
-            raise ValueError("Owner admission reference required; fixture State refused")
-        ref = StateRef.model_validate(inputs["genesis_ref"])
-        content = c.scalar(
-            text("SELECT content FROM portfolio.commands WHERE id=:id"), {"id": ref.object_id}
-        )
-        if content is None:
-            raise ValueError("Missing Owner Genesis command")
-        command = self._command(content)
-        if command.portfolio_run_id != ref.object_id:
-            raise ValueError("Genesis command identity mismatch")
-        return command
 
     def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
         c = cast(Connection, transaction)
@@ -154,90 +246,6 @@ class PortfolioStore:
         )
         c.execute(text("INSERT INTO portfolio.outbox VALUES (:publication,:id)"), params)
         return identity
-
-    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
-        """Rebuild from immutable Owner ledger, checking the complete publication chain."""
-        c = cast(Connection, transaction)
-        if has_run(c, str(ref.get("object_id", ""))):
-            return read_state(c, ref)
-        return self.read_genesis(c, ref)
-
-    def read_genesis(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
-        """Original Genesis authority; T16 enrollment never rewrites this chain."""
-        c = cast(Connection, transaction)
-        identity = StateRef.model_validate(ref).object_id
-        command = self._load(c, {"genesis_ref": ref})
-        run = (
-            c.execute(text("SELECT * FROM portfolio.runs WHERE id=:id"), {"id": identity})
-            .mappings()
-            .one()
-        )
-        rows = list(
-            c.execute(
-                text("SELECT * FROM portfolio.ledger WHERE portfolio_run_id=:id"), {"id": identity}
-            ).mappings()
-        )
-        facts = tuple(GenesisFact.model_validate_json(json.dumps(row["content"])) for row in rows)
-        rebuilt = rebuild_genesis(identity, self.environment, facts)
-        fact = facts[0]
-        row = rows[0]
-        publication = (
-            c.execute(
-                text("""SELECT p.* FROM portfolio.publications p
-            JOIN portfolio.outbox o ON o.id=p.id AND o.portfolio_run_id=p.portfolio_run_id
-            WHERE p.portfolio_run_id=:id"""),
-                {"id": identity},
-            )
-            .mappings()
-            .one()
-        )
-        state = (
-            c.execute(
-                text("SELECT * FROM portfolio.states WHERE portfolio_run_id=:id"), {"id": identity}
-            )
-            .mappings()
-            .one()
-        )
-        request = (
-            c.execute(
-                text("""SELECT q.*, a.request_id AS attempt_request
-            FROM workflow.requests q JOIN workflow.attempts a ON a.id=:attempt
-            WHERE q.id=:request"""),
-                {"request": run["request_id"], "attempt": run["attempt_id"]},
-            )
-            .mappings()
-            .one()
-        )
-        if (
-            run["environment"] != command.environment
-            or run["portfolio_mode"] != "SHADOW"
-            or run["workflow_run_id"] != fact.workflow_run_id
-            or run["request_id"] != fact.request_id
-            or run["attempt_id"] != fact.attempt_id
-            or run["created_at"] != fact.recorded_at
-            or row["id"] != fact.ledger_event_id
-            or row["sequence"] != fact.sequence
-            or row["event_type"] != fact.event_type
-            or row["currency"] != fact.currency
-            or str(row["cash_delta"]) != fact.cash_delta
-            or state["version"] != 0
-            or state["ledger_event_id"] != fact.ledger_event_id
-            or state["content"] != rebuilt.model_dump(mode="json")
-            or publication["completion_id"] != run["completion_id"]
-            or publication["attempt_id"] != fact.attempt_id
-            or publication["published_at"] != fact.recorded_at
-            or request["completion_id"] != run["completion_id"]
-            or request["run_id"] != fact.workflow_run_id
-            or request["attempt_request"] != fact.request_id
-            or request["operation"] != "portfolio.genesis"
-            or request["specification"]["definition"] != DEFINITION
-            or request["specification"]["environment"] != self.environment
-            or request["specification"]["inputs"] != {"genesis_ref": ref}
-            or request["specification"]["admission_specification"]["inputs"]
-            != command.model_dump(mode="json")
-        ):
-            raise ValueError("Portfolio ledger/projection/provenance mismatch")
-        return rebuilt.model_dump(mode="json")
 
     def fence(self, transaction: object, ref: dict[str, Any]) -> None:
         """Serialize one Run before source Policy locks; this grants no current eligibility."""

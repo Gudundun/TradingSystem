@@ -8,6 +8,7 @@ import pytest
 
 from trading_system.portfolio.application import rebuild_genesis
 from trading_system.portfolio.contracts import GenesisCommand, GenesisFact, StateRef
+from trading_system.portfolio.infrastructure import PortfolioHistoryReader, PortfolioStore
 
 
 def command(environment: str = "TEST") -> dict[str, Any]:
@@ -37,6 +38,26 @@ def fact() -> GenesisFact:
         attempt_id=str(uuid4()),
         recorded_at=datetime.now(UTC),
     )
+
+
+def test_portfolio_history_requires_an_owner_command_on_the_supplied_transaction() -> None:
+    statements: list[tuple[str, dict[str, Any] | None]] = []
+    ref = {"object_id": str(uuid4()), "version": 0}
+
+    class Reader:
+        def scalar(self, sql: object, parameters: dict[str, Any] | None = None) -> None:
+            statements.append((str(sql), parameters))
+
+    history = PortfolioHistoryReader("TEST")
+    with pytest.raises(ValueError, match="Missing Owner Genesis command"):
+        history.read(Reader(), ref)
+
+    assert statements == [
+        ("SELECT to_regclass('portfolio.accounting_runs')", None),
+        ("SELECT content FROM portfolio.commands WHERE id=:id", {"id": ref["object_id"]}),
+    ]
+    assert PortfolioStore.read is PortfolioHistoryReader.read
+    assert PortfolioStore.read_genesis is PortfolioHistoryReader.read_genesis
 
 
 def test_reducer_is_deterministic_and_preserves_exact_zero_and_provenance() -> None:

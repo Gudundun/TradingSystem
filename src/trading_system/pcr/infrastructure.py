@@ -16,8 +16,10 @@ from trading_system.pcr.application import check_publication_time, construct
 from trading_system.pcr.contracts import (
     DEFINITION,
     CandidateReader,
+    ConstraintPolicyHistoryReader,
     ConstraintPolicyReader,
     ConstructionCommand,
+    HistoricalStateReader,
     MarketReader,
     PlanSuperseded,
     ReplanningCommand,
@@ -25,7 +27,7 @@ from trading_system.pcr.contracts import (
 )
 from trading_system.platform.cas import IntegrityError, LocalCAS
 from trading_system.platform.secrets import SecretRedactor
-from trading_system.portfolio.contracts import PlanningReader
+from trading_system.portfolio.contracts import PlanningReader, PlanningSnapshotReader
 from trading_system.thesis.contracts import VersionRef
 from trading_system.workflow.contracts import Claim, WorkflowConflict
 
@@ -42,32 +44,32 @@ def parse(value: dict[str, Any]) -> ConstructionCommand:
     ).model_validate_json(encoded(value))
 
 
-class PlanStore:
+class PlanHistoryReader:
+    """Rebuild exact Plan history using a caller-owned transaction.
+
+    The reader owns no engine, opens no connection and exposes no write method.
+    The production :class:`PlanStore` adds admission, locking and publication
+    while sharing this exact historical replay.
+    """
+
     environment = "TEST"
     definition = DEFINITION
 
     def __init__(
         self,
-        engine: Engine,
         cas: LocalCAS,
         environment: str,
         candidates: CandidateReader,
         markets: MarketReader,
-        states: StateReader,
-        policies: ConstraintPolicyReader,
+        states: HistoricalStateReader,
+        policies: ConstraintPolicyHistoryReader,
         redactor: SecretRedactor,
-        planning: PlanningReader | None = None,
+        planning: PlanningSnapshotReader | None = None,
         execution_policies: Any = None,
     ) -> None:
         if environment != "TEST":
             raise ValueError("PC&R supports adopted SYNTHETIC TEST only")
-        with engine.connect() as c:
-            if tuple(c.execute(text("SELECT current_database(),current_user")).one()) != (
-                "ai_investment_test",
-                "ts_test",
-            ):
-                raise ValueError("PC&R database identity mismatch")
-        self.engine, self.cas = engine, cas
+        self.cas = cas
         self.candidates, self.markets, self.states, self.policies = (
             candidates,
             markets,
@@ -85,14 +87,16 @@ class PlanStore:
         admission: bool = False,
         historical: bool = False,
     ) -> dict[str, Any]:
-        self.fence(c, command.state_ref.model_dump())
+        self._fence_resolution(c, command, historical=historical, admission=admission)
         candidate = self.candidates.read_candidate(
             c, command.candidate_ref.model_dump(), historical=historical
         )
         market = self.markets.read_snapshot(c, command.market_ref.model_dump())
         state = self.states.read(c, command.state_ref.model_dump())
         policy = (
-            self.policies.freeze_portfolio(c, command.policy_snapshot_ref.model_dump())
+            cast(ConstraintPolicyReader, self.policies).freeze_portfolio(
+                c, command.policy_snapshot_ref.model_dump()
+            )
             if admission
             else self.policies.read_portfolio(
                 c, command.policy_snapshot_ref.model_dump(), historical=historical
@@ -143,6 +147,228 @@ class PlanStore:
             )
         construct(command, frozen)
         return frozen
+
+    def _fence_resolution(
+        self, c: Connection, command: ConstructionCommand, *, historical: bool, admission: bool
+    ) -> None:
+        if not historical or admission:
+            raise ValueError("PlanHistoryReader requires exact historical replay")
+
+    def _load(
+        self,
+        c: Connection,
+        inputs: dict[str, Any],
+        *,
+        historical: bool = False,
+    ) -> tuple[str, dict[str, Any]]:
+        if set(inputs) != {"input_snapshot_ref"}:
+            raise ValueError("Exact PC&R input snapshot required")
+        ref = VersionRef.model_validate(inputs["input_snapshot_ref"])
+        if ref.version != "1":
+            raise ValueError("Exact PC&R input snapshot version required")
+        row = (
+            c.execute(text("SELECT * FROM pcr.snapshots WHERE id=:id"), {"id": ref.object_id})
+            .mappings()
+            .one()
+        )
+        raw = self.cas.read(row["content_key"])
+        frozen = json.loads(raw)
+        command = parse(frozen["command"])
+        if (
+            hashlib.sha256(raw).hexdigest() != row["content_hash"]
+            or row["plan_id"] != command.plan_id
+            or encoded(self._resolve(c, command, historical=historical)) != raw
+        ):
+            raise IntegrityError("PC&R exact input snapshot mismatch")
+        return ref.object_id, frozen
+
+    def _content(
+        self,
+        snapshot: str,
+        frozen: dict[str, Any],
+        run: str,
+        request: str,
+        attempt: str,
+        generated: datetime,
+    ) -> dict[str, Any]:
+        command = parse(frozen["command"])
+        if isinstance(command, ReplanningCommand):
+            generated = generated.astimezone(UTC)
+        version = str(command.expected_base_version.plan_version + 1)
+        target = construct(command, frozen)
+        target_ref = {"object_id": command.plan_id + ":target", "version": "1"}
+        risk_ref = {"object_id": command.plan_id + ":risk", "version": "1"}
+        evaluation_ref = {"object_id": command.plan_id + ":evaluation", "version": "1"}
+        plan_ref = {"object_id": command.plan_id, "version": version}
+        scope = {
+            "owner": "pcr",
+            "scope_ref": {"object_id": command.plan_id + ":scope", "version": "1"},
+            "instrument": target["instrument"],
+            "direction": "BUY",
+            "shares": target["shares"],
+        }
+        action = {
+            "owner": "pcr",
+            "action_ref": {"object_id": command.plan_id + ":action", "version": "1"},
+            "plan_ref": plan_ref,
+            "scope": scope,
+            "economic_target": target,
+        }
+        return {
+            "owner": "pcr",
+            "contract_version": "pcr.plan@2"
+            if isinstance(command, ReplanningCommand)
+            else "pcr.plan@1",
+            "applicability": "SYNTHETIC_TEST_ONLY",
+            "plan_ref": plan_ref,
+            "method": command.method,
+            "expected_base_version": command.expected_base_version.model_dump(),
+            "state_ref": command.state_ref.model_dump(),
+            "candidate_ref": command.candidate_ref.model_dump(),
+            "market_ref": command.market_ref.model_dump(),
+            "policy": frozen["policy"],
+            "input_snapshot_ref": {"object_id": snapshot, "version": "1"},
+            "target": {
+                "target_ref": target_ref,
+                "input_snapshot_ref": {"object_id": snapshot, "version": "1"},
+                "economic_target": target,
+            },
+            "risk_assessment": {
+                "assessment_ref": risk_ref,
+                "target_ref": target_ref,
+                "policy_snapshot_ref": command.policy_snapshot_ref.model_dump(),
+                "decision": target["constraint_check"],
+            },
+            "construction_evaluation": {
+                "evaluation_ref": evaluation_ref,
+                "assessment_ref": risk_ref,
+                "outcome": "PASS",
+            },
+            "actions": [action],
+            "declaration": command.declaration.model_dump(),
+            "upstream_status": frozen["candidate"]["upstream_status"],
+            "real_investment_eligibility": "UNKNOWN",
+            "investment_value": "UNKNOWN",
+            "execution_authority": False,
+            "workflow_run_id": run,
+            "request_id": request,
+            "attempt_id": attempt,
+            "generated_at": generated.isoformat(),
+        }
+
+    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
+        c = cast(Connection, transaction)
+        exact = VersionRef.model_validate(ref)
+        row = (
+            c.execute(
+                text("SELECT * FROM pcr.plans WHERE id=:id AND version=:v"),
+                {"id": exact.object_id, "v": int(exact.version)},
+            )
+            .mappings()
+            .one()
+        )
+        snapshot, frozen = self._load(
+            c,
+            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
+            historical=True,
+        )
+        expected = self._content(
+            snapshot,
+            frozen,
+            row["run_id"],
+            row["request_id"],
+            row["attempt_id"],
+            row["generated_at"],
+        )
+        command = parse(frozen["command"])
+        if (
+            row["content"] != expected
+            or expected["plan_ref"] != ref
+            or row["portfolio_run_id"] != command.state_ref.object_id
+            or row["base_state_version"] != command.state_ref.version
+        ):
+            raise IntegrityError("Plan exact replay mismatch")
+        for table, item, identity in (
+            ("targets", expected["target"], command.plan_id + ":target"),
+            ("assessments", expected["risk_assessment"], command.plan_id + ":risk"),
+            ("evaluations", expected["construction_evaluation"], command.plan_id + ":evaluation"),
+            ("actions", expected["actions"][0], command.plan_id + ":action"),
+        ):
+            if (
+                c.scalar(text(f"SELECT content FROM pcr.{table} WHERE id=:id"), {"id": identity})
+                != item
+            ):
+                raise IntegrityError("Incomplete Plan construction DAG/actions")
+        receipt = (
+            c.execute(
+                text("""SELECT pub.*,q.specification,a.request_id AS attempt_request
+            FROM pcr.publications pub JOIN pcr.outbox o ON o.id=pub.id AND o.plan_id=pub.plan_id
+            JOIN workflow.requests q ON q.id=:request AND q.completion_id=pub.completion_id
+            JOIN workflow.attempts a ON a.id=pub.attempt_id
+            WHERE pub.plan_id=:plan"""),
+                {"request": row["request_id"], "plan": row["id"]},
+            )
+            .mappings()
+            .one()
+        )
+        if (
+            receipt["completion_id"] != row["completion_id"]
+            or receipt["attempt_id"] != row["attempt_id"]
+            or receipt["attempt_request"] != row["request_id"]
+            or receipt["published_at"] != row["generated_at"]
+            or receipt["specification"]["inputs"]
+            != {"input_snapshot_ref": {"object_id": snapshot, "version": "1"}}
+            or parse(receipt["specification"]["admission_specification"]["inputs"]).model_dump(
+                mode="json"
+            )
+            != command.model_dump(mode="json")
+        ):
+            raise IntegrityError("Plan publication provenance mismatch")
+        return expected
+
+
+class PlanStore(PlanHistoryReader):
+    """Production PC&R writer sharing the exact history read path."""
+
+    states: StateReader
+    planning: PlanningReader | None
+
+    def __init__(
+        self,
+        engine: Engine,
+        cas: LocalCAS,
+        environment: str,
+        candidates: CandidateReader,
+        markets: MarketReader,
+        states: StateReader,
+        policies: ConstraintPolicyReader,
+        redactor: SecretRedactor,
+        planning: PlanningReader | None = None,
+        execution_policies: Any = None,
+    ) -> None:
+        super().__init__(
+            cas,
+            environment,
+            candidates,
+            markets,
+            states,
+            policies,
+            redactor,
+            planning,
+            execution_policies,
+        )
+        with engine.connect() as c:
+            if tuple(c.execute(text("SELECT current_database(),current_user")).one()) != (
+                "ai_investment_test",
+                "ts_test",
+            ):
+                raise ValueError("PC&R database identity mismatch")
+        self.engine = engine
+
+    def _fence_resolution(
+        self, c: Connection, command: ConstructionCommand, *, historical: bool, admission: bool
+    ) -> None:
+        self.fence(c, command.state_ref.model_dump())
 
     def fence(
         self, transaction: object, ref: dict[str, Any], *, plan_ref: dict[str, Any] | None = None
@@ -235,34 +461,6 @@ class PlanStore:
         )
         return {"input_snapshot_ref": {"object_id": identity, "version": "1"}}
 
-    def _load(
-        self,
-        c: Connection,
-        inputs: dict[str, Any],
-        *,
-        historical: bool = False,
-    ) -> tuple[str, dict[str, Any]]:
-        if set(inputs) != {"input_snapshot_ref"}:
-            raise ValueError("Exact PC&R input snapshot required")
-        ref = VersionRef.model_validate(inputs["input_snapshot_ref"])
-        if ref.version != "1":
-            raise ValueError("Exact PC&R input snapshot version required")
-        row = (
-            c.execute(text("SELECT * FROM pcr.snapshots WHERE id=:id"), {"id": ref.object_id})
-            .mappings()
-            .one()
-        )
-        raw = self.cas.read(row["content_key"])
-        frozen = json.loads(raw)
-        command = parse(frozen["command"])
-        if (
-            hashlib.sha256(raw).hexdigest() != row["content_hash"]
-            or row["plan_id"] != command.plan_id
-            or encoded(self._resolve(c, command, historical=historical)) != raw
-        ):
-            raise IntegrityError("PC&R exact input snapshot mismatch")
-        return ref.object_id, frozen
-
     def validate(self, transaction: object, inputs: dict[str, Any]) -> None:
         c = cast(Connection, transaction)
         ref = inputs.get("input_snapshot_ref", {})
@@ -285,80 +483,6 @@ class PlanStore:
         else:
             self._expected(c, command)
             self._time(c, command, frozen)
-
-    def _content(
-        self,
-        snapshot: str,
-        frozen: dict[str, Any],
-        run: str,
-        request: str,
-        attempt: str,
-        generated: datetime,
-    ) -> dict[str, Any]:
-        command = parse(frozen["command"])
-        if isinstance(command, ReplanningCommand):
-            generated = generated.astimezone(UTC)
-        version = str(command.expected_base_version.plan_version + 1)
-        target = construct(command, frozen)
-        target_ref = {"object_id": command.plan_id + ":target", "version": "1"}
-        risk_ref = {"object_id": command.plan_id + ":risk", "version": "1"}
-        evaluation_ref = {"object_id": command.plan_id + ":evaluation", "version": "1"}
-        plan_ref = {"object_id": command.plan_id, "version": version}
-        scope = {
-            "owner": "pcr",
-            "scope_ref": {"object_id": command.plan_id + ":scope", "version": "1"},
-            "instrument": target["instrument"],
-            "direction": "BUY",
-            "shares": target["shares"],
-        }
-        action = {
-            "owner": "pcr",
-            "action_ref": {"object_id": command.plan_id + ":action", "version": "1"},
-            "plan_ref": plan_ref,
-            "scope": scope,
-            "economic_target": target,
-        }
-        return {
-            "owner": "pcr",
-            "contract_version": "pcr.plan@2"
-            if isinstance(command, ReplanningCommand)
-            else "pcr.plan@1",
-            "applicability": "SYNTHETIC_TEST_ONLY",
-            "plan_ref": plan_ref,
-            "method": command.method,
-            "expected_base_version": command.expected_base_version.model_dump(),
-            "state_ref": command.state_ref.model_dump(),
-            "candidate_ref": command.candidate_ref.model_dump(),
-            "market_ref": command.market_ref.model_dump(),
-            "policy": frozen["policy"],
-            "input_snapshot_ref": {"object_id": snapshot, "version": "1"},
-            "target": {
-                "target_ref": target_ref,
-                "input_snapshot_ref": {"object_id": snapshot, "version": "1"},
-                "economic_target": target,
-            },
-            "risk_assessment": {
-                "assessment_ref": risk_ref,
-                "target_ref": target_ref,
-                "policy_snapshot_ref": command.policy_snapshot_ref.model_dump(),
-                "decision": target["constraint_check"],
-            },
-            "construction_evaluation": {
-                "evaluation_ref": evaluation_ref,
-                "assessment_ref": risk_ref,
-                "outcome": "PASS",
-            },
-            "actions": [action],
-            "declaration": command.declaration.model_dump(),
-            "upstream_status": frozen["candidate"]["upstream_status"],
-            "real_investment_eligibility": "UNKNOWN",
-            "investment_value": "UNKNOWN",
-            "execution_authority": False,
-            "workflow_run_id": run,
-            "request_id": request,
-            "attempt_id": attempt,
-            "generated_at": generated.isoformat(),
-        }
 
     def publish(
         self,
@@ -483,76 +607,6 @@ class PlanStore:
             return None
         self.read(c, {"object_id": row["id"], "version": str(row["version"])})
         return str(row["id"])
-
-    def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]:
-        c = cast(Connection, transaction)
-        exact = VersionRef.model_validate(ref)
-        row = (
-            c.execute(
-                text("SELECT * FROM pcr.plans WHERE id=:id AND version=:v"),
-                {"id": exact.object_id, "v": int(exact.version)},
-            )
-            .mappings()
-            .one()
-        )
-        snapshot, frozen = self._load(
-            c,
-            {"input_snapshot_ref": {"object_id": row["snapshot_id"], "version": "1"}},
-            historical=True,
-        )
-        expected = self._content(
-            snapshot,
-            frozen,
-            row["run_id"],
-            row["request_id"],
-            row["attempt_id"],
-            row["generated_at"],
-        )
-        command = parse(frozen["command"])
-        if (
-            row["content"] != expected
-            or expected["plan_ref"] != ref
-            or row["portfolio_run_id"] != command.state_ref.object_id
-            or row["base_state_version"] != command.state_ref.version
-        ):
-            raise IntegrityError("Plan exact replay mismatch")
-        for table, item, identity in (
-            ("targets", expected["target"], command.plan_id + ":target"),
-            ("assessments", expected["risk_assessment"], command.plan_id + ":risk"),
-            ("evaluations", expected["construction_evaluation"], command.plan_id + ":evaluation"),
-            ("actions", expected["actions"][0], command.plan_id + ":action"),
-        ):
-            if (
-                c.scalar(text(f"SELECT content FROM pcr.{table} WHERE id=:id"), {"id": identity})
-                != item
-            ):
-                raise IntegrityError("Incomplete Plan construction DAG/actions")
-        receipt = (
-            c.execute(
-                text("""SELECT pub.*,q.specification,a.request_id AS attempt_request
-            FROM pcr.publications pub JOIN pcr.outbox o ON o.id=pub.id AND o.plan_id=pub.plan_id
-            JOIN workflow.requests q ON q.id=:request AND q.completion_id=pub.completion_id
-            JOIN workflow.attempts a ON a.id=pub.attempt_id
-            WHERE pub.plan_id=:plan"""),
-                {"request": row["request_id"], "plan": row["id"]},
-            )
-            .mappings()
-            .one()
-        )
-        if (
-            receipt["completion_id"] != row["completion_id"]
-            or receipt["attempt_id"] != row["attempt_id"]
-            or receipt["attempt_request"] != row["request_id"]
-            or receipt["published_at"] != row["generated_at"]
-            or receipt["specification"]["inputs"]
-            != {"input_snapshot_ref": {"object_id": snapshot, "version": "1"}}
-            or parse(receipt["specification"]["admission_specification"]["inputs"]).model_dump(
-                mode="json"
-            )
-            != command.model_dump(mode="json")
-        ):
-            raise IntegrityError("Plan publication provenance mismatch")
-        return expected
 
     def approval_input(
         self, transaction: object, ref: dict[str, Any], *, historical: bool = False

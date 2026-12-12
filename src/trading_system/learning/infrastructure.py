@@ -24,6 +24,17 @@ def encoded(value: Any) -> bytes:
     return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
 
 
+def decode_horizon_bytes(raw: bytes) -> tuple[dict[str, Any], EvaluationHorizon]:
+    """Decode one frozen horizon artifact with the Learning Owner's canonical rules."""
+    receipt: dict[str, Any] = json.loads(raw)
+    if receipt["kind"] != "T22_HORIZON_ARTIFACT":
+        raise ValueError("Not a horizon declaration")
+    horizon = EvaluationHorizon.model_validate_json(encoded(receipt["horizon"]))
+    if instant(receipt["declared_at"]) > horizon.start_at:
+        raise ValueError("Retrospective declaration cannot become prospective evidence")
+    return receipt, horizon
+
+
 class ExactReader(Protocol):
     def read(self, transaction: object, ref: dict[str, Any]) -> dict[str, Any]: ...
 
@@ -154,12 +165,7 @@ class ReviewArtifacts:
         }
 
     def read_horizon(self, key: str) -> EvaluationHorizon:
-        receipt = json.loads(self.cas.read(key))
-        if receipt["kind"] != "T22_HORIZON_ARTIFACT":
-            raise ValueError("Not a horizon declaration")
-        horizon = EvaluationHorizon.model_validate_json(encoded(receipt["horizon"]))
-        if instant(receipt["declared_at"]) > horizon.start_at:
-            raise ValueError("Retrospective declaration cannot become prospective evidence")
+        _, horizon = decode_horizon_bytes(self.cas.read(key))
         return horizon
 
     def review(self, transaction: object, command: ReviewCommand) -> str:

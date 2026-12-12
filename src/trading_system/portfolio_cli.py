@@ -3,14 +3,27 @@
 import argparse
 import json
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from threading import Event
 from time import perf_counter
+from typing import Any
 from uuid import uuid4
 
+from sqlalchemy import Connection
+
+from trading_system.maintenance_evidence import (
+    EvidenceMaintenanceProfile,
+    advance_managed_owner,
+    evidence_write_permit,
+    run_managed_owner,
+)
 from trading_system.platform.clock import SystemClock
 from trading_system.platform.config import load_settings
-from trading_system.platform.database import open_engine, verify_database
+from trading_system.platform.database import open_engine, verify_database, verify_database_identity
+from trading_system.platform.maintenance_io import MaintenanceFiles
+from trading_system.platform.maintenance_lifecycle import ActiveSession
 from trading_system.platform.observability import StructuredLogger, TraceContext
 from trading_system.platform.secrets import EnvironmentSecrets, SecretRedactor
 from trading_system.portfolio.contracts import DEFINITION, OPERATION
@@ -23,6 +36,9 @@ from trading_system.workflow.infrastructure import PostgresRuntime
 def portfolio_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     submission = args.command == "portfolio-genesis"
     readonly = args.command in {"portfolio-status", "portfolio-rebuild"}
+    profile_path = getattr(args, "maintenance_profile", None)
+    if profile_path and readonly:
+        parser.error("Portfolio status and rebuild are read-only and refuse maintenance admission")
     if submission and any(
         value is None
         for value in (
@@ -50,48 +66,79 @@ def portfolio_command(args: argparse.Namespace, parser: argparse.ArgumentParser)
         redactor = SecretRedactor((secrets.get("TS_DB_PASSWORD"),))
         logger = StructuredLogger(sys.stderr, clock, redactor)
         engine = open_engine(settings, secrets)
-        with engine.connect() as c:
-            verify_database(c, settings)
-        capability = PortfolioStore(engine, settings.environment.value)
-        store = PostgresRuntime(
-            engine,
-            settings.environment.value,
-            definitions=frozenset({DEFINITION}),
-            capabilities={OPERATION: capability},
+        profile = (
+            EvidenceMaintenanceProfile.model_validate_json(Path(profile_path).read_bytes())
+            if profile_path
+            else None
         )
-        if submission:
-            run = store.admit_operation(
-                args.key,
-                DEFINITION,
-                OPERATION,
-                json.loads(Path(args.command_file).read_bytes()),
-                ExecutionPolicy(
-                    args.max_attempts,
-                    args.elapsed_seconds,
-                    args.lease_seconds,
-                    args.backoff_seconds,
-                ),
-                clock.now(),
+        with engine.connect() as connection:
+            if profile is None:
+                verify_database(connection, settings)
+            else:
+                verify_database_identity(connection, settings)
+
+        def execute(
+            session: ActiveSession | None = None, files: MaintenanceFiles | None = None
+        ) -> dict[str, Any]:
+            nonlocal run, runtime
+
+            @contextmanager
+            def transaction() -> Iterator[Connection]:
+                if profile is None or session is None:
+                    raise ValueError("Managed Portfolio transaction needs a verified session")
+                with evidence_write_permit(engine, profile, session) as permit:
+                    yield permit.connection
+
+            capability = PortfolioStore(engine, settings.environment.value)
+            store = PostgresRuntime(
+                engine,
+                settings.environment.value,
+                definitions=frozenset({DEFINITION}),
+                capabilities={OPERATION: capability},
+                write_transaction=transaction if profile is not None else None,
             )
-        if store.status(run)["definition"] != DEFINITION:
-            raise ValueError("Exact Portfolio Genesis workflow required")
-        if not readonly:
-            runtime = Runtime(store)
-            for _ in range(args.limit):
-                if runtime.tick(run, clock.now(), Event()) is None:
-                    break
-        status = store.status(run)
-        print(
-            json.dumps(
-                {
-                    **status,
-                    "artifacts": capability.inspect(run),
-                    "ledger_rebuild_verified": status["state"] == "SUCCEEDED",
-                },
-                default=str,
+            if submission:
+                run = store.admit_operation(
+                    args.key,
+                    DEFINITION,
+                    OPERATION,
+                    json.loads(Path(args.command_file).read_bytes()),
+                    ExecutionPolicy(
+                        args.max_attempts,
+                        args.elapsed_seconds,
+                        args.lease_seconds,
+                        args.backoff_seconds,
+                    ),
+                    clock.now(),
+                )
+            if run is None or store.status(run)["definition"] != DEFINITION:
+                raise ValueError("Exact Portfolio Genesis workflow required")
+            if not readonly:
+                runtime = Runtime(store)
+                if profile is not None:
+                    status = advance_managed_owner(runtime, store, run, clock, args.limit)
+                else:
+                    for _ in range(args.limit):
+                        if runtime.tick(run, clock.now(), Event()) is None:
+                            break
+                    status = store.status(run)
+            else:
+                status = store.status(run)
+            return {
+                **status,
+                "artifacts": capability.inspect(run),
+                "ledger_rebuild_verified": status["state"] == "SUCCEEDED",
+            }
+
+        output = (
+            execute()
+            if profile is None
+            else run_managed_owner(
+                engine, settings, secrets, profile, DEFINITION, OPERATION, execute
             )
         )
-        return 0 if status["state"] == "SUCCEEDED" else 2
+        print(json.dumps(output, default=str))
+        return 0 if output["state"] == "SUCCEEDED" else 2
     except Exception as exc:
         claim = runtime.active_claim if runtime is not None else None
         context = TraceContext(
