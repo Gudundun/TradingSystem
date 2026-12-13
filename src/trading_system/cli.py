@@ -89,6 +89,11 @@ def main() -> int:
             "market-submit",
             "market-status",
             "market-resume",
+            "market-feed-bootstrap",
+            "market-feed-sync",
+            "market-feed-query",
+            "market-feed-snapshot",
+            "market-feed-calendar",
             "financial-submit",
             "financial-status",
             "financial-resume",
@@ -133,6 +138,14 @@ def main() -> int:
     parser.add_argument("--owner-kind", choices=["source", "target"])
     parser.add_argument("--pg-bin")
     parser.add_argument("--port", type=int)
+    parser.add_argument("--symbols")
+    parser.add_argument("--symbol")
+    parser.add_argument("--start-date")
+    parser.add_argument("--end-date")
+    parser.add_argument("--tdx-dir")
+    parser.add_argument("--adjust", choices=["UNADJUSTED", "QFQ", "HFQ"])
+    parser.add_argument("--as-of")
+    parser.add_argument("--no-cross-check", action="store_true")
     args = parser.parse_args()
     if args.maintenance_profile and args.command not in {
         "evidence-submit",
@@ -189,6 +202,10 @@ def main() -> int:
         from trading_system.model_cli import model_command
 
         return model_command(args, parser)
+    if args.command.startswith("market-feed-"):
+        from trading_system.market_feed_cli import market_feed_command
+
+        return market_feed_command(args, parser)
     if args.command.startswith("market-"):
         from trading_system.market_cli import market_command
 

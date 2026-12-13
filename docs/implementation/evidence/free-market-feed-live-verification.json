@@ -1,0 +1,329 @@
+{
+  "verified_at": "2026-12-06T13:18:57+08:00",
+  "python": "3.14.7 (main, Aug  7 2026, 02:26:22) [MSC v.1944 64 bit (AMD64)]",
+  "tdx_dir": "D:\\new_tdx",
+  "tdx_inventory": {
+    "total_symbols": 9629,
+    "bj_sample": "899050.BJ",
+    "bj_sample_sep2026_bars": 20
+  },
+  "live_calendar": {
+    "ms": 1131.8,
+    "total_days": 95,
+    "open_days": 63,
+    "oct_1_national_day_status": "CLOSED",
+    "dec_4_status": "OPEN"
+  },
+  "live_tencent_daily": {
+    "ms": 156.6,
+    "rows": 4,
+    "last": {
+      "contract_version": "de.market-feed.daily-bar@1",
+      "symbol": "002594.SZ",
+      "exchange": "SZ",
+      "instrument_type": "STOCK",
+      "trade_date": "2026-12-04",
+      "market_at": "2026-12-04T15:00:00+08:00",
+      "timezone": "Asia/Shanghai",
+      "status": "TRADED",
+      "status_reason": null,
+      "is_st": null,
+      "price_basis": "UNADJUSTED",
+      "currency": "CNY",
+      "price_unit": "CNY_PER_SHARE",
+      "volume_unit": "SHARE",
+      "amount_unit": "CNY",
+      "open": "73.200",
+      "high": "73.930",
+      "low": "72.020",
+      "close": "72.200",
+      "pre_close": null,
+      "volume": "34075800.000",
+      "amount": null,
+      "turnover_pct": null,
+      "provider": "tencent_kline",
+      "source_locator": "https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=sz002594,day,2026-12-01,2026-12-04,60",
+      "fetched_at": "2026-12-06T13:18:58.886714+08:00",
+      "raw_cas_key": null,
+      "quality_flag": "SINGLE_SOURCE",
+      "quality_note": "Tencent kline volume normalized from lots (x100); amount omitted"
+    }
+  },
+  "live_bootstrap": {
+    "ms": 11067.0,
+    "symbols_succeeded": [
+      "002594.SZ",
+      "600519.SH",
+      "510300.SH",
+      "159915.SZ",
+      "000300.SH"
+    ],
+    "symbols_failed": {},
+    "bars_inserted": 315,
+    "bars_deduplicated": 0,
+    "bars_revised": 0,
+    "conflicts_recorded": 160,
+    "factors_inserted": 40,
+    "fallback_events": [],
+    "missing_days_detected_counts": {
+      "002594.SZ": 43,
+      "600519.SH": 43,
+      "510300.SH": 43,
+      "159915.SZ": 43,
+      "000300.SH": 43
+    }
+  },
+  "live_idempotent_rerun": {
+    "ms": 2034.7,
+    "missing_days_detected_counts": {
+      "002594.SZ": 0,
+      "600519.SH": 0,
+      "510300.SH": 0,
+      "159915.SZ": 0,
+      "000300.SH": 0
+    },
+    "bars_inserted": 0,
+    "bars_revised": 0
+  },
+  "live_research_reader": {
+    "002594.SZ": {
+      "freshness": "COMPLETE",
+      "bar_count": 63,
+      "missing_count": 0,
+      "conflict_count": 0,
+      "warning_count": 0,
+      "first_date": "2026-09-01",
+      "last_date": "2026-12-04",
+      "last_close_unadj": "72.2000",
+      "last_close_qfq": "72.2000",
+      "last_vol_shares": "34075815",
+      "last_provider": "baostock",
+      "last_quality": "VERIFIED"
+    },
+    "600519.SH": {
+      "freshness": "COMPLETE",
+      "bar_count": 63,
+      "missing_count": 0,
+      "conflict_count": 0,
+      "warning_count": 0,
+      "first_date": "2026-09-01",
+      "last_date": "2026-12-04",
+      "last_close_unadj": "1513.0000",
+      "last_close_qfq": "1513.0000",
+      "last_vol_shares": "5751546",
+      "last_provider": "baostock",
+      "last_quality": "VERIFIED"
+    },
+    "510300.SH": {
+      "freshness": "COMPLETE",
+      "bar_count": 63,
+      "missing_count": 0,
+      "conflict_count": 0,
+      "warning_count": 0,
+      "first_date": "2026-09-01",
+      "last_date": "2026-12-04",
+      "last_close_unadj": "4.0800",
+      "last_close_qfq": "4.0800",
+      "last_vol_shares": "3880006573",
+      "last_provider": "baostock",
+      "last_quality": "VERIFIED"
+    },
+    "159915.SZ": {
+      "freshness": "COMPLETE",
+      "bar_count": 63,
+      "missing_count": 0,
+      "conflict_count": 0,
+      "warning_count": 0,
+      "first_date": "2026-09-01",
+      "last_date": "2026-12-04",
+      "last_close_unadj": "2.3700",
+      "last_close_qfq": "2.3700",
+      "last_vol_shares": "7808589577",
+      "last_provider": "baostock",
+      "last_quality": "VERIFIED"
+    },
+    "000300.SH": {
+      "freshness": "COMPLETE",
+      "bar_count": 63,
+      "missing_count": 0,
+      "conflict_count": 0,
+      "warning_count": 160,
+      "first_date": "2026-09-01",
+      "last_date": "2026-12-04",
+      "last_close_unadj": "4005.7912",
+      "last_close_qfq": "4005.7912",
+      "last_vol_shares": "20337275900",
+      "last_provider": "baostock",
+      "last_quality": "VERIFIED"
+    }
+  },
+  "t05_bridge": {
+    "projected": true,
+    "symbol": "002594.SZ",
+    "close": "72.2000",
+    "volume_unit": "SHARE",
+    "price_basis": "UNADJUSTED"
+  },
+  "live_snapshots": {
+    "ms": 168.8,
+    "count": 5,
+    "items": [
+      {
+        "symbol": "002594.SZ",
+        "name": "比亚迪",
+        "last_price": "72.20",
+        "volume_shares": "34075800",
+        "quote_at": "2026-12-04T16:14:18+08:00"
+      },
+      {
+        "symbol": "600519.SH",
+        "name": "贵州茅台",
+        "last_price": "1513.00",
+        "volume_shares": "5751500",
+        "quote_at": "2026-12-04T16:14:53+08:00"
+      },
+      {
+        "symbol": "510300.SH",
+        "name": "沪深300ETF华泰柏瑞",
+        "last_price": "4.080",
+        "volume_shares": "3880006600",
+        "quote_at": "2026-12-04T16:14:50+08:00"
+      },
+      {
+        "symbol": "159915.SZ",
+        "name": "创业板ETF易方达",
+        "last_price": "2.370",
+        "volume_shares": "7808589600",
+        "quote_at": "2026-12-04T16:14:09+08:00"
+      },
+      {
+        "symbol": "000300.SH",
+        "name": "沪深300",
+        "last_price": "4005.79",
+        "volume_shares": "20337275900",
+        "quote_at": "2026-12-04T16:14:09+08:00"
+      }
+    ]
+  },
+  "live_5m_light_verification": {
+    "baostock_5m_rows": 48,
+    "baostock_5m_ms": 460.7,
+    "baostock_5m_last": {
+      "contract_version": "de.market-feed.intraday-bar@1",
+      "bar_minutes": 5,
+      "symbol": "002594.SZ",
+      "exchange": "SZ",
+      "instrument_type": "STOCK",
+      "trade_date": "2026-12-04",
+      "bar_end_at": "2026-12-04T15:00:00+08:00",
+      "timezone": "Asia/Shanghai",
+      "price_basis": "UNADJUSTED",
+      "currency": "CNY",
+      "price_unit": "CNY_PER_SHARE",
+      "volume_unit": "SHARE",
+      "amount_unit": "CNY",
+      "open": "72.4000",
+      "high": "72.4900",
+      "low": "72.2000",
+      "close": "72.2000",
+      "volume": "1038300",
+      "amount": "75120388.2200",
+      "provider": "baostock",
+      "source_locator": "baostock:history-5m:sz.002594:2026-12-04:2026-12-04",
+      "fetched_at": "2026-12-06T13:19:12.786249+08:00",
+      "raw_cas_key": null
+    },
+    "sina_5m_rows": 48,
+    "sina_5m_ms": 179.4,
+    "stored_5m_rows": 48
+  },
+  "live_cli_checks": {
+    "query_rc": 0,
+    "query_count": 4,
+    "snapshot_rc": 0,
+    "snapshot_count": 2
+  },
+  "tdx_readonly_verified": {
+    "byd_unchanged": true,
+    "etf_unchanged": true
+  },
+  "recorded_conflicts_summary": {
+    "total": 160,
+    "hard_conflicts": 0,
+    "warnings": 160,
+    "sample": [
+      {
+        "contract_version": "de.market-feed.conflict@1",
+        "symbol": "000300.SH",
+        "trade_date": "2026-12-04",
+        "field_name": "close",
+        "primary_provider": "baostock",
+        "primary_value": "4005.7912",
+        "secondary_provider": "akshare_sina",
+        "secondary_value": "4005.791",
+        "tolerance": "abs<=0.001",
+        "severity": "WARNING",
+        "reason": "INDEX_OHLC_ROUNDING_WITHIN_TOLERANCE_CLOSE",
+        "detected_at": "2026-12-06T13:19:09.915558+08:00",
+        "raw_cas_keys": [
+          "sha256/89/89632f8bf099867bdb13037021b885f07919dc5681b2d8171c031d3868306a91",
+          "sha256/07/079a4be92b3f04ff24bba5ee0547bd2f0bfa047fc17e95297bb778d3a905c608"
+        ]
+      },
+      {
+        "contract_version": "de.market-feed.conflict@1",
+        "symbol": "000300.SH",
+        "trade_date": "2026-12-04",
+        "field_name": "low",
+        "primary_provider": "baostock",
+        "primary_value": "3992.6874",
+        "secondary_provider": "akshare_sina",
+        "secondary_value": "3992.687",
+        "tolerance": "abs<=0.001",
+        "severity": "WARNING",
+        "reason": "INDEX_OHLC_ROUNDING_WITHIN_TOLERANCE_LOW",
+        "detected_at": "2026-12-06T13:19:09.915558+08:00",
+        "raw_cas_keys": [
+          "sha256/89/89632f8bf099867bdb13037021b885f07919dc5681b2d8171c031d3868306a91",
+          "sha256/07/079a4be92b3f04ff24bba5ee0547bd2f0bfa047fc17e95297bb778d3a905c608"
+        ]
+      },
+      {
+        "contract_version": "de.market-feed.conflict@1",
+        "symbol": "000300.SH",
+        "trade_date": "2026-12-04",
+        "field_name": "high",
+        "primary_provider": "baostock",
+        "primary_value": "4085.9684",
+        "secondary_provider": "akshare_sina",
+        "secondary_value": "4085.968",
+        "tolerance": "abs<=0.001",
+        "severity": "WARNING",
+        "reason": "INDEX_OHLC_ROUNDING_WITHIN_TOLERANCE_HIGH",
+        "detected_at": "2026-12-06T13:19:09.915558+08:00",
+        "raw_cas_keys": [
+          "sha256/89/89632f8bf099867bdb13037021b885f07919dc5681b2d8171c031d3868306a91",
+          "sha256/07/079a4be92b3f04ff24bba5ee0547bd2f0bfa047fc17e95297bb778d3a905c608"
+        ]
+      },
+      {
+        "contract_version": "de.market-feed.conflict@1",
+        "symbol": "000300.SH",
+        "trade_date": "2026-12-04",
+        "field_name": "open",
+        "primary_provider": "baostock",
+        "primary_value": "4085.9684",
+        "secondary_provider": "akshare_sina",
+        "secondary_value": "4085.968",
+        "tolerance": "abs<=0.001",
+        "severity": "WARNING",
+        "reason": "INDEX_OHLC_ROUNDING_WITHIN_TOLERANCE_OPEN",
+        "detected_at": "2026-12-06T13:19:09.915558+08:00",
+        "raw_cas_keys": [
+          "sha256/89/89632f8bf099867bdb13037021b885f07919dc5681b2d8171c031d3868306a91",
+          "sha256/07/079a4be92b3f04ff24bba5ee0547bd2f0bfa047fc17e95297bb778d3a905c608"
+        ]
+      }
+    ]
+  }
+}
