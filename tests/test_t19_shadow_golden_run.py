@@ -1,0 +1,441 @@
+"""Tests for T19 PROD+SHADOW+HUMAN four-gate golden run engine, store, and CLI."""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+import sys
+from datetime import UTC, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from trading_system import cli
+from trading_system.de import real_pdf_extraction
+from trading_system.model.openai_adapter import ChatCompletionResult, OpenAICompatibleProvider
+from trading_system.platform.cas import LocalCAS
+from trading_system.t19_shadow.contracts import MarketPriceEvidence
+from trading_system.t19_shadow.engine import T19ShadowEngine
+from trading_system.t19_shadow.store import T19ShadowStore
+
+_FAKE_PDF_BYTES = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
+_SAMPLE_Q3_PAGES = [
+    "\n".join(
+        [
+            "比亚迪股份有限公司 2026 年第三季度报告",
+            "证券代码：002594 证券简称：比亚迪 公告编号：2026-045",
+            "2026 年第三季度报告",
+            "3.第三季度财务会计报告是否经过审计",
+            "□是 否",
+        ]
+    ),
+    "\n".join(
+        [
+            "一、主要财务数据",
+            "（一） 主要会计数据和财务指标",
+            "本报告期 本报告期比上年同期增减 年初至报告期末 年初至报告期末比上年同期增减",
+            "营业收入（元） 221,488,251,000.00 13.59% 566,303,672,000.00 0.01%",
+            "归属于上市公司股东的净",
+            "利润（元） 10,019,570,000.00 28.08% 22,344,978,000.00 -4.24%",
+            "归属于上市公司股东的扣",
+            "除非经常性损益的净利润",
+            "（元）",
+            "8,630,450,000.00 25.25% 21,003,793,000.00 2.51%",
+            "经营活动产生的现金流量",
+            "净额（元） — — 54,469,572,000.00 33.36%",
+            "基本每股收益（元/股） 1.10 29.41% 2.45 -4.30%",
+            "本报告期末 上年度末 本报告期末比上年度末增减",
+            "总资产（元） 948,941,409,000.00 883,729,883,000.00 7.38%",
+            "归属于上市公司股东的所",
+            "有者权益（元） 266,053,519,000.00 246,274,606,000.00 8.03%",
+        ]
+    ),
+]
+
+
+class _StubLLMProvider(OpenAICompatibleProvider):
+    def __init__(self, payload: dict[str, Any]) -> None:
+        super().__init__()
+        self._payload = payload
+
+    def generate_chat(
+        self,
+        system_prompt: str,
+        user_prompt: str,
+        *,
+        model: str | None = None,
+        temperature: float = 0.1,
+        max_tokens: int = 2048,
+        json_mode: bool = False,
+    ) -> ChatCompletionResult:
+        return ChatCompletionResult(
+            ok=True,
+            requested_model=model or "workbuddy/deepseek-v4.1-flash",
+            actual_provider="magpie-local",
+            actual_model="workbuddy/deepseek-v4.1-flash",
+            base_url="http://127.0.0.1:3425/v1",
+            content=json.dumps(self._payload, ensure_ascii=False),
+            finish_reason="stop",
+            truncated=False,
+            input_tokens=420,
+            output_tokens=210,
+            cached_tokens=64,
+            failure=None,
+            raw_response_sha256="a" * 64,
+            latency_ms=125,
+        )
+
+
+def _fixed_price(_symbol: str) -> MarketPriceEvidence:
+    return MarketPriceEvidence(
+        symbol="002594.SZ",
+        price_cny="98.50",
+        price_date="2026-12-13",
+        source="stub_quote",
+        observed_at=datetime(2026, 12, 13, 6, 30, tzinfo=UTC),
+    )
+
+
+def _good_llm_payload() -> dict[str, Any]:
+    return {
+        "thesis_headline": "比亚迪2026Q3单季盈利提速，现金流充沛",
+        "summary": (
+            "2026Q3单季营收2214.88亿元同比+13.59%，归母净利润100.20亿元同比+28.08%，"
+            "前三季经营现金流544.70亿元同比+33.36%。"
+        ),
+        "stance": "BULLISH",
+        "suggested_action": "BUY",
+        "bullish_points": ["单季归母净利同比增长28.08%", "前三季经营现金流同比增长33.36%"],
+        "risk_points": ["三季报未经审计", "行业价格竞争可能压缩毛利率"],
+        "claims": [
+            {
+                "metric_key": "revenue",
+                "statement": "Q3单季营收2214.88亿元",
+                "cited_value": "221,488,251,000.00",
+            },
+            {
+                "metric_key": "net_profit",
+                "statement": "Q3单季归母净利润100.20亿元",
+                "cited_value": "10,019,570,000.00",
+            },
+            {
+                "metric_key": "operating_cashflow",
+                "statement": "前三季经营现金流544.70亿元",
+                "cited_value": "54,469,572,000.00",
+            },
+        ],
+    }
+
+
+def _make_engine(tmp_path: Path) -> tuple[T19ShadowEngine, T19ShadowStore, Path]:
+    pdf_path = tmp_path / "BYD_2026Q3.pdf"
+    pdf_path.write_bytes(_FAKE_PDF_BYTES)
+    store = T19ShadowStore(
+        tmp_path / "t19_shadow" / "t19_shadow.sqlite",
+        LocalCAS(tmp_path / "objects"),
+    )
+    engine = T19ShadowEngine(
+        store,
+        environment="PROD",
+        price_resolver=_fixed_price,
+        clock=lambda: datetime(2026, 12, 13, 7, 0, tzinfo=UTC),
+    )
+    return engine, store, pdf_path
+
+
+def test_full_four_gate_prod_shadow_manual_golden_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    engine, store, pdf_path = _make_engine(tmp_path)
+
+    run = engine.start_run(pdf_path, symbol="002594.SZ", initial_cash_cny=Decimal("200000.00"))
+    assert run.status == "AWAITING_GATE_1"
+    assert run.mode.environment == "PROD"
+    assert run.mode.portfolio_mode == "SHADOW"
+    assert run.mode.execution_mode == "SHADOW"
+    assert run.mode.approval_path == "HUMAN"
+    assert run.gate1 is not None
+    assert run.gate1.announcement_no == "2026-045"
+    assert run.gate1.report_period == "2026Q3"
+
+    # Out-of-order approval must fail closed.
+    with pytest.raises(ValueError, match="Out-of-order"):
+        engine.submit_gate_decision(
+            run.run_id,
+            gate="GATE_2_RESEARCH",
+            verdict="APPROVE",
+            reviewer="tanghulu",
+        )
+
+    # Gate 1 -> triggers Gate 2 Research via Magpie/OpenAI adapter.
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_1_EVIDENCE",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        notes="已核对营收与归母净利润原文无误",
+        llm_provider=_StubLLMProvider(_good_llm_payload()),
+    )
+    assert run.status == "AWAITING_GATE_2"
+    assert run.gate2 is not None
+    assert run.gate2.citation_check_passed is True
+    assert run.gate2.actual_model == "workbuddy/deepseek-v4.1-flash"
+    assert run.gate2.cost_source == "UNKNOWN"
+    assert len(run.gate2.claims) == 3
+
+    # Gate 2 -> triggers Gate 3 deterministic shadow decision/plan.
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_2_RESEARCH",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        notes="论点与引用核对一致",
+    )
+    assert run.status == "AWAITING_GATE_3"
+    assert run.gate3 is not None
+    assert run.gate3.executable is False
+    assert run.gate3.action == "BUY"
+    # 15% of 200,000 = 30,000; 98.50 * 100 = 9,850 -> 3 lots = 300 shares
+    assert run.gate3.target_shares == 300
+    assert run.gate3.estimated_notional_cny == "29550.00"
+    assert run.gate3.risk_outcome == "PASS"
+
+    # Gate 3 -> triggers Gate 4 shadow fill & ledger booking.
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_3_DECISION_PLAN",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        notes="同意300股影子建仓计划",
+    )
+    assert run.status == "AWAITING_GATE_4"
+    assert run.gate4 is not None
+    assert run.gate4.broker_connected is False
+    assert run.gate4.side == "BUY"
+    assert run.gate4.filled_shares == 300
+    assert run.gate4.gross_amount_cny == "29550.00"
+    assert run.gate4.commission_cny == "7.39"
+    assert run.gate4.stamp_duty_cny == "0.00"
+    assert run.gate4.cash_after_cny == "170442.61"
+    assert run.gate4.equity_after_cny == "199992.61"
+
+    # Gate 4 -> seals PROD_SHADOW_MANUAL_PASSED.
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_4_ACTION_LEDGER",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        notes="影子账本资金与持仓核对准确",
+    )
+    assert run.status == "PROD_SHADOW_MANUAL_PASSED"
+    assert run.final_receipt_sha256 is not None
+    assert len(run.decisions) == 4
+
+    # Store must enforce append-only immutability via triggers.
+    conn = sqlite3.connect(store.db_path)
+    try:
+        for sql in (
+            "UPDATE t19_runs SET symbol = '000001.SZ'",
+            "DELETE FROM t19_runs",
+            "UPDATE t19_gate_artifacts SET payload_json = '{}'",
+            "DELETE FROM t19_gate_decisions",
+        ):
+            with pytest.raises(sqlite3.IntegrityError):
+                conn.execute(sql)
+    finally:
+        conn.close()
+
+
+def test_human_reject_halts_run_immediately(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    engine, _store, pdf_path = _make_engine(tmp_path)
+
+    run = engine.start_run(pdf_path)
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_1_EVIDENCE",
+        verdict="REJECT",
+        reviewer="tanghulu",
+        notes="需要换另一份公告",
+    )
+    assert run.status == "REJECTED"
+    assert run.gate2 is None
+    with pytest.raises(ValueError, match="terminal"):
+        engine.submit_gate_decision(
+            run.run_id,
+            gate="GATE_2_RESEARCH",
+            verdict="APPROVE",
+            reviewer="tanghulu",
+        )
+
+
+def test_gate1_remains_retryable_when_llm_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    engine, store, pdf_path = _make_engine(tmp_path)
+
+    class _FailingLLMProvider(OpenAICompatibleProvider):
+        def generate_chat(
+            self,
+            system_prompt: str,
+            user_prompt: str,
+            *,
+            model: str | None = None,
+            temperature: float = 0.1,
+            max_tokens: int = 8192,
+            json_mode: bool = False,
+        ) -> ChatCompletionResult:
+            return ChatCompletionResult(
+                ok=False,
+                requested_model=model or "workbuddy/deepseek-v4.1-flash",
+                actual_provider="magpie-local",
+                actual_model=None,
+                base_url="http://127.0.0.1:3425/v1",
+                content=None,
+                finish_reason=None,
+                truncated=False,
+                input_tokens=None,
+                output_tokens=None,
+                cached_tokens=None,
+                failure="PROVIDER_TIMEOUT",
+                raw_response_sha256=None,
+                latency_ms=50,
+            )
+
+    run = engine.start_run(pdf_path)
+    with pytest.raises(RuntimeError, match="PROVIDER_TIMEOUT"):
+        engine.submit_gate_decision(
+            run.run_id,
+            gate="GATE_1_EVIDENCE",
+            verdict="APPROVE",
+            reviewer="tanghulu",
+            llm_provider=_FailingLLMProvider(),
+        )
+    # Run must remain cleanly in AWAITING_GATE_1 with zero stranded decisions.
+    after_fail = store.get_run(run.run_id)
+    assert after_fail.status == "AWAITING_GATE_1"
+    assert after_fail.decisions == ()
+    assert after_fail.gate2 is None
+
+    # Subsequent retry with working provider succeeds cleanly.
+    retried = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_1_EVIDENCE",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        llm_provider=_StubLLMProvider(_good_llm_payload()),
+    )
+    assert retried.status == "AWAITING_GATE_2"
+    assert retried.gate2 is not None
+
+
+def test_citation_hallucination_flagged_and_low_cash_downgrades_to_watch(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    engine, _store, pdf_path = _make_engine(tmp_path)
+
+    # 15% of 30,000 = 4,500 < 9,850 (1 lot of 100 shares) -> downgrades BUY to WATCH
+    run = engine.start_run(pdf_path, initial_cash_cny=Decimal("30000.00"))
+    bad_payload = _good_llm_payload()
+    bad_payload["claims"] = [
+        {
+            "metric_key": "revenue",
+            "statement": "错误引用",
+            "cited_value": "999,999,999.00",
+        }
+    ]
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_1_EVIDENCE",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        llm_provider=_StubLLMProvider(bad_payload),
+    )
+    assert run.gate2 is not None
+    assert run.gate2.citation_check_passed is False
+    assert run.gate2.citation_warnings
+
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_2_RESEARCH",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+    )
+    assert run.gate3 is not None
+    assert run.gate3.action == "WATCH"
+    assert run.gate3.target_shares == 0
+
+
+def test_cli_start_list_status_roundtrip(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    pdf_path = tmp_path / "BYD_2026Q3.pdf"
+    pdf_path.write_bytes(_FAKE_PDF_BYTES)
+    storage_root = tmp_path / "runtime_data"
+    monkeypatch.setenv("TS_ENVIRONMENT", "PROD")
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "system",
+            "t19-shadow-start",
+            "--pdf",
+            str(pdf_path),
+            "--symbol",
+            "002594.SZ",
+            "--price",
+            "98.50",
+            "--price-date",
+            "2026-12-13",
+            "--storage-root",
+            str(storage_root),
+        ],
+    )
+    assert cli.main() == 0
+    started = json.loads(capsys.readouterr().out)
+    assert started["ok"] is True
+    run_id = started["run"]["run_id"]
+    assert started["run"]["status"] == "AWAITING_GATE_1"
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "system",
+            "t19-shadow-list",
+            "--storage-root",
+            str(storage_root),
+        ],
+    )
+    assert cli.main() == 0
+    listed = json.loads(capsys.readouterr().out)
+    assert listed["ok"] is True
+    assert [r["run_id"] for r in listed["runs"]] == [run_id]
+
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "system",
+            "t19-shadow-status",
+            "--run-id",
+            run_id,
+            "--storage-root",
+            str(storage_root),
+        ],
+    )
+    assert cli.main() == 0
+    fetched = json.loads(capsys.readouterr().out)
+    assert fetched["ok"] is True
+    assert fetched["run"]["run_id"] == run_id

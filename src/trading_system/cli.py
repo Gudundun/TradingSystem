@@ -111,6 +111,10 @@ def main() -> int:
             "recovery-restore",
             "recovery-verify",
             "recovery-status",
+            "t19-shadow-start",
+            "t19-shadow-list",
+            "t19-shadow-status",
+            "t19-shadow-gate",
         ],
     )
     parser.add_argument("--key")
@@ -146,6 +150,24 @@ def main() -> int:
     parser.add_argument("--adjust", choices=["UNADJUSTED", "QFQ", "HFQ"])
     parser.add_argument("--as-of")
     parser.add_argument("--no-cross-check", action="store_true")
+    parser.add_argument("--initial-cash")
+    parser.add_argument("--price")
+    parser.add_argument("--price-date")
+    parser.add_argument("--storage-root")
+    parser.add_argument(
+        "--gate",
+        choices=[
+            "GATE_1_EVIDENCE",
+            "GATE_2_RESEARCH",
+            "GATE_3_DECISION_PLAN",
+            "GATE_4_ACTION_LEDGER",
+        ],
+    )
+    parser.add_argument("--verdict", choices=["APPROVE", "REJECT"])
+    parser.add_argument("--reviewer")
+    parser.add_argument("--notes")
+    parser.add_argument("--llm-base-url")
+    parser.add_argument("--llm-model")
     args = parser.parse_args()
     if args.maintenance_profile and args.command not in {
         "evidence-submit",
@@ -216,6 +238,10 @@ def main() -> int:
         return financial_command(args, parser)
     if args.command.startswith("evidence-"):
         return evidence_command(args, parser)
+    if args.command.startswith("t19-shadow-"):
+        from trading_system.t19_shadow_cli import t19_shadow_command
+
+        return t19_shadow_command(args, parser)
     if args.command.startswith("recovery-"):
         from trading_system.recovery_cli import recovery_command
 
