@@ -138,6 +138,24 @@ def extract_json_object(content: str) -> dict[str, Any]:
     return payload
 
 
+class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Refuse every 3xx redirect so a local endpoint cannot forward keys/prompts remotely."""
+
+    def redirect_request(
+        self,
+        req: urllib.request.Request,
+        fp: Any,
+        code: int,
+        msg: str,
+        headers: Any,
+        newurl: str,
+    ) -> urllib.request.Request | None:
+        raise _RequestFailure(f"PROVIDER_HTTP_ERROR: HTTP {code} redirect refused")
+
+
+_NO_REDIRECT_OPENER = urllib.request.build_opener(_NoRedirectHandler())
+
+
 class _RequestFailure(Exception):
     """Internal transport failure carrying one closed-set failure code."""
 
@@ -365,7 +383,9 @@ class OpenAICompatibleProvider:
 
     def _open(self, request: urllib.request.Request) -> tuple[int, bytes]:
         try:
-            with urllib.request.urlopen(request, timeout=self._config.timeout_seconds) as response:
+            with _NO_REDIRECT_OPENER.open(
+                request, timeout=self._config.timeout_seconds
+            ) as response:
                 return response.status, _read_body(response)
         except urllib.error.HTTPError as error:
             try:

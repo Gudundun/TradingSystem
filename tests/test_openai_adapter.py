@@ -477,3 +477,27 @@ def test_generate_reports_failure_without_content() -> None:
     assert reply.failure is not None
     assert reply.failure.startswith("PROVIDER_HTTP_ERROR")
     assert reply.truncated is False
+
+
+def test_r1_p2_3_redirect_refused_to_preserve_loopback_guard() -> None:
+    class _RedirectHandler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            self.send_response(302)
+            self.send_header("Location", "https://evil.example/v1/chat/completions")
+            self.end_headers()
+
+        def log_message(self, format: str, *args: object) -> None:
+            return
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _RedirectHandler)
+    port = server.server_address[1]
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        result = _provider(f"http://127.0.0.1:{port}/v1").generate_chat("sys", "user")
+    finally:
+        server.shutdown()
+        server.server_close()
+    assert result.ok is False
+    assert result.failure is not None
+    assert "redirect refused" in result.failure

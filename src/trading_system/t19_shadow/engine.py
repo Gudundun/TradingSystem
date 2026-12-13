@@ -12,13 +12,15 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Literal, cast
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from trading_system.de.market_feed.tencent_adapter import TencentQuoteAdapter
+from trading_system.de.market_feed_contracts import parse_symbol
 from trading_system.de.real_pdf_extraction import (
     QuarterlyExtractionResult,
     extract_quarterly_pdf,
@@ -51,6 +53,7 @@ _MIN_COMMISSION_CNY = Decimal("5.00")
 _MAX_SINGLE_POSITION_PCT = Decimal("15.00")
 _TWO_PLACES = Decimal("0.01")
 _FOUR_PLACES = Decimal("0.0001")
+_SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 
 _RESEARCH_SYSTEM_PROMPT = (
     "你是一位严谨的 A 股基本面研究分析师，正在参与 TradingSystem T19 人工四关影子演练"
@@ -213,19 +216,48 @@ class T19ShadowEngine:
                 f"Gate 1 PDF extraction failed validation: {', '.join(extraction.errors)}"
             )
 
+        parsed_symbol = parse_symbol(symbol)
+        identity = extraction.identity
+        if parsed_symbol.code != identity.security_code:
+            raise ValueError(
+                f"Symbol mismatch: requested {parsed_symbol.canonical} "
+                f"does not match PDF security_code {identity.security_code}"
+            )
+
         now = self.clock()
+        today_shanghai = now.astimezone(_SHANGHAI_TZ).date()
         if market_price_cny is not None:
             if market_price_cny <= 0:
                 raise ValueError("market_price_cny must be positive")
+            if market_price_date is not None:
+                try:
+                    parsed_price_date = date.fromisoformat(market_price_date.strip())
+                except ValueError as exc:
+                    raise ValueError(
+                        f"Invalid market_price_date (expected YYYY-MM-DD): {market_price_date!r}"
+                    ) from exc
+                if parsed_price_date > today_shanghai:
+                    raise ValueError(
+                        f"Future market_price_date refused: {parsed_price_date.isoformat()} "
+                        f"> {today_shanghai.isoformat()}"
+                    )
+                resolved_price_date = parsed_price_date.isoformat()
+            else:
+                resolved_price_date = today_shanghai.isoformat()
             price_evidence = MarketPriceEvidence(
-                symbol=symbol,
+                symbol=parsed_symbol.canonical,
                 price_cny=str(_quant2(market_price_cny)),
-                price_date=market_price_date or now.date().isoformat(),
+                price_date=resolved_price_date,
                 source=market_price_source,
                 observed_at=now,
             )
         else:
-            price_evidence = self.price_resolver(symbol)
+            price_evidence = self.price_resolver(parsed_symbol.canonical)
+            if parse_symbol(price_evidence.symbol).canonical != parsed_symbol.canonical:
+                raise ValueError(
+                    f"Resolved price symbol {price_evidence.symbol} does not match "
+                    f"{parsed_symbol.canonical}"
+                )
 
         pdf_sha256 = hashlib.sha256(content).hexdigest()
         pdf_cas_key = self.store.cas.put_bytes(content)
@@ -237,22 +269,8 @@ class T19ShadowEngine:
             execution_mode="SHADOW",
             approval_path="HUMAN",
         )
-        identity = extraction.identity
-        self.store.create_run(
-            run_id=run_id,
-            created_at=now,
-            mode=mode,
-            symbol=symbol,
-            initial_cash_cny=str(_quant2(initial_cash_cny)),
-            report_period=identity.report_period,
-            announcement_no=identity.announcement_no,
-            pdf_filename=resolved_pdf.name,
-            pdf_sha256=pdf_sha256,
-            pdf_cas_key=pdf_cas_key,
-        )
-
         gate1 = Gate1EvidencePayload(
-            symbol=symbol,
+            symbol=parsed_symbol.canonical,
             pdf_filename=resolved_pdf.name,
             pdf_sha256=pdf_sha256,
             pdf_cas_key=pdf_cas_key,
@@ -273,12 +291,19 @@ class T19ShadowEngine:
             market_price=price_evidence,
             pit_cutoff_at=now,
         )
-        self.store.put_gate_artifact(
-            artifact_id=f"art-{uuid4().hex[:12]}",
+        self.store.create_run_with_gate1(
             run_id=run_id,
-            gate="GATE_1_EVIDENCE",
             created_at=now,
-            payload=gate1.model_dump(mode="json"),
+            mode=mode,
+            symbol=parsed_symbol.canonical,
+            initial_cash_cny=str(_quant2(initial_cash_cny)),
+            report_period=identity.report_period,
+            announcement_no=identity.announcement_no,
+            pdf_filename=resolved_pdf.name,
+            pdf_sha256=pdf_sha256,
+            pdf_cas_key=pdf_cas_key,
+            artifact_id=f"art-{uuid4().hex[:12]}",
+            gate1_payload=gate1.model_dump(mode="json"),
         )
         return self.store.get_run(run_id)
 
@@ -448,7 +473,9 @@ class T19ShadowEngine:
                 metric = gate1.metrics[metric_key]
                 candidates = _metric_candidate_values(metric)
                 norm_cited = _normalize_numeric_token(cited_value)
-                if norm_cited and candidates and norm_cited not in candidates:
+                if not norm_cited:
+                    warnings.append(f"Metric {metric_key} cited_value is empty")
+                elif candidates and norm_cited not in candidates:
                     warnings.append(
                         f"Metric {metric_key} cited_value {cited_value!r} not in exact Gate 1 cells"
                     )

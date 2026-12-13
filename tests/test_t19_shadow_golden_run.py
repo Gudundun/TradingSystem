@@ -439,3 +439,51 @@ def test_cli_start_list_status_roundtrip(
     fetched = json.loads(capsys.readouterr().out)
     assert fetched["ok"] is True
     assert fetched["run"]["run_id"] == run_id
+
+
+def test_r1_p1_symbol_mismatch_with_pdf_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    engine, _store, pdf_path = _make_engine(tmp_path)
+    with pytest.raises(ValueError, match="Symbol mismatch"):
+        engine.start_run(pdf_path, symbol="600519.SH")
+
+
+def test_r1_p2_1_empty_cited_value_triggers_warning(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    engine, _store, pdf_path = _make_engine(tmp_path)
+    run = engine.start_run(pdf_path)
+    payload = _good_llm_payload()
+    payload["claims"] = [{"metric_key": "revenue", "statement": "空引用", "cited_value": ""}]
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_1_EVIDENCE",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        llm_provider=_StubLLMProvider(payload),
+    )
+    assert run.gate2 is not None
+    assert run.gate2.citation_check_passed is False
+    assert any("empty" in w for w in run.gate2.citation_warnings)
+
+
+def test_r1_p2_2_future_or_invalid_price_date_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    engine, _store, pdf_path = _make_engine(tmp_path)
+    with pytest.raises(ValueError, match="Future market_price_date"):
+        engine.start_run(
+            pdf_path,
+            market_price_cny=Decimal("98.50"),
+            market_price_date="2026-12-15",
+        )
+    with pytest.raises(ValueError, match="Invalid market_price_date"):
+        engine.start_run(
+            pdf_path,
+            market_price_cny=Decimal("98.50"),
+            market_price_date="2026/12/13",
+        )

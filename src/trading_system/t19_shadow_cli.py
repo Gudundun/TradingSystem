@@ -77,15 +77,17 @@ def t19_shadow_command(args: argparse.Namespace, parser: argparse.ArgumentParser
         if args.command == "t19-shadow-gate":
             if not args.run_id or not args.gate or not args.verdict or not args.reviewer:
                 parser.error("t19-shadow-gate requires --run-id, --gate, --verdict, and --reviewer")
-            base_cfg = OpenAICompatibleConfig.from_env()
-            llm_cfg = OpenAICompatibleConfig(
-                base_url=args.llm_base_url or base_cfg.base_url,
-                model=args.llm_model or base_cfg.model,
-                provider_name=base_cfg.provider_name,
-                timeout_seconds=base_cfg.timeout_seconds,
-                allow_remote=base_cfg.allow_remote,
-                api_key_env=base_cfg.api_key_env,
-            )
+            llm_cfg: OpenAICompatibleConfig | None = None
+            if args.gate == "GATE_1_EVIDENCE" and args.verdict == "APPROVE":
+                base_cfg = OpenAICompatibleConfig.from_env()
+                llm_cfg = OpenAICompatibleConfig(
+                    base_url=args.llm_base_url or base_cfg.base_url,
+                    model=args.llm_model or base_cfg.model,
+                    provider_name=base_cfg.provider_name,
+                    timeout_seconds=base_cfg.timeout_seconds,
+                    allow_remote=base_cfg.allow_remote,
+                    api_key_env=base_cfg.api_key_env,
+                )
             snapshot = engine.submit_gate_decision(
                 args.run_id,
                 gate=cast(GateName, args.gate),

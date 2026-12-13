@@ -158,6 +158,71 @@ class T19ShadowStore:
         finally:
             conn.close()
 
+    def create_run_with_gate1(
+        self,
+        *,
+        run_id: str,
+        created_at: datetime,
+        mode: T19Mode,
+        symbol: str,
+        initial_cash_cny: str,
+        report_period: str,
+        announcement_no: str,
+        pdf_filename: str,
+        pdf_sha256: str,
+        pdf_cas_key: str,
+        artifact_id: str,
+        gate1_payload: dict[str, Any],
+    ) -> tuple[str, str]:
+        """Atomically persist the run header and Gate 1 artifact in a single transaction."""
+        encoded = canonical_json(gate1_payload)
+        digest = sha256_text(encoded)
+        cas_key = self.cas.put_bytes(encoded.encode("utf-8"))
+        ts = utc_iso(created_at)
+        with self._connect() as conn:
+            conn.execute(
+                """
+                INSERT INTO t19_runs (
+                    run_id, created_at, environment, portfolio_mode, execution_mode,
+                    approval_path, symbol, initial_cash_cny, report_period,
+                    announcement_no, pdf_filename, pdf_sha256, pdf_cas_key
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run_id,
+                    ts,
+                    mode.environment,
+                    mode.portfolio_mode,
+                    mode.execution_mode,
+                    mode.approval_path,
+                    symbol,
+                    initial_cash_cny,
+                    report_period,
+                    announcement_no,
+                    pdf_filename,
+                    pdf_sha256,
+                    pdf_cas_key,
+                ),
+            )
+            conn.execute(
+                """
+                INSERT INTO t19_gate_artifacts (
+                    artifact_id, run_id, gate, created_at,
+                    payload_cas_key, payload_sha256, payload_json
+                ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    artifact_id,
+                    run_id,
+                    "GATE_1_EVIDENCE",
+                    ts,
+                    cas_key,
+                    digest,
+                    encoded,
+                ),
+            )
+        return cas_key, digest
+
     def create_run(
         self,
         *,
