@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from datetime import UTC, date, datetime
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from pathlib import Path
@@ -20,7 +20,7 @@ from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from trading_system.de.market_feed.tencent_adapter import TencentQuoteAdapter
-from trading_system.de.market_feed_contracts import parse_symbol
+from trading_system.de.market_feed_contracts import FeedDailyBar, parse_symbol
 from trading_system.de.real_pdf_extraction import (
     QuarterlyExtractionResult,
     extract_quarterly_pdf,
@@ -44,9 +44,21 @@ from trading_system.t19_shadow.contracts import (
     T19Mode,
     T19ShadowRunSnapshot,
 )
+from trading_system.t19_shadow.governance_plan import (
+    IPSGovernanceConfig,
+    PortfolioPositionContext,
+    TradeAction,
+    build_formal_gate3_bundle,
+)
 from trading_system.t19_shadow.store import T19ShadowStore, canonical_json
+from trading_system.t19_shadow.valuation import (
+    ValuationPolicyAnchors,
+    compute_multi_scenario_valuation,
+    default_history_resolver,
+)
 
 PriceResolver = Callable[[str], MarketPriceEvidence]
+HistoryResolver = Callable[[str, date], tuple[Sequence[FeedDailyBar], str]]
 
 _COMMISSION_RATE = Decimal("0.00025")
 _MIN_COMMISSION_CNY = Decimal("5.00")
@@ -184,7 +196,11 @@ def _legacy_headers_and_cells(
     )
 
 
-def _build_research_user_prompt(gate1: Gate1EvidencePayload) -> str:
+def _build_research_user_prompt(
+    gate1: Gate1EvidencePayload,
+    *,
+    valuation: dict[str, Any] | None = None,
+) -> str:
     compact_metrics: dict[str, Any] = {}
     for key, metric in gate1.metrics.items():
         headers = metric.get("column_headers")
@@ -205,7 +221,7 @@ def _build_research_user_prompt(gate1: Gate1EvidencePayload) -> str:
             "columns": columns,
             "page": metric.get("page"),
         }
-    payload = {
+    payload: dict[str, Any] = {
         "symbol": gate1.symbol,
         "security_name": gate1.security_name,
         "report_period": gate1.report_period,
@@ -219,9 +235,18 @@ def _build_research_user_prompt(gate1: Gate1EvidencePayload) -> str:
         "pit_cutoff_at": gate1.pit_cutoff_at.isoformat(),
         "metrics": compact_metrics,
     }
+    if valuation is not None:
+        payload["deterministic_valuation_context"] = {
+            "valuation_zone": valuation.get("valuation_zone"),
+            "safety_margin_vs_base_pct": valuation.get("safety_margin_vs_base_pct"),
+            "multiples": valuation.get("multiples"),
+            "price_context": valuation.get("price_context"),
+            "scenarios": valuation.get("scenarios"),
+            "data_caveats": valuation.get("data_caveats"),
+        }
     return (
-        "以下为 Gate 1 人工已核验通过的真实财务证据与行情快照，"
-        "请严格基于此 JSON 输出研究结论 JSON：\n"
+        "以下为 Gate 1 人工已核验通过的真实财务证据、行情快照与确定性多情景估值参考，"
+        "请严格基于此 JSON 输出研究结论 JSON（claims 仅引用 metrics 中的原始财报数字）：\n"
         + json.dumps(payload, ensure_ascii=False, indent=2)
     )
 
@@ -235,11 +260,17 @@ class T19ShadowEngine:
         *,
         environment: Literal["PROD", "TEST", "DEV"] = "PROD",
         price_resolver: PriceResolver | None = None,
+        history_resolver: HistoryResolver | None = None,
+        valuation_anchors: ValuationPolicyAnchors | None = None,
+        ips_config: IPSGovernanceConfig | None = None,
         clock: Callable[[], datetime] = _now_utc,
     ) -> None:
         self.store = store
         self.environment = environment
         self.price_resolver = price_resolver or default_live_price_resolver
+        self.history_resolver = history_resolver or default_history_resolver
+        self.valuation_anchors = valuation_anchors
+        self.ips_config = ips_config
         self.clock = clock
 
     def start_run(
@@ -369,11 +400,31 @@ class T19ShadowEngine:
         notes: str = "",
         llm_provider: OpenAICompatibleProvider | None = None,
         llm_config: OpenAICompatibleConfig | None = None,
+        override_action: TradeAction | None = None,
+        override_shares: int | None = None,
     ) -> T19ShadowRunSnapshot:
         """Record an explicit human verdict for the current gate and advance if approved."""
         clean_reviewer = reviewer.strip()
         if not clean_reviewer:
             raise ValueError("reviewer must be non-empty")
+
+        has_override = override_action is not None or override_shares is not None
+        if has_override and (gate != "GATE_3_DECISION_PLAN" or verdict != "APPROVE"):
+            raise ValueError(
+                "Human plan override is only valid when APPROVING GATE_3_DECISION_PLAN"
+            )
+        resolved_override_action: TradeAction | None = override_action
+        resolved_override_shares: int | None = override_shares
+        if has_override:
+            if resolved_override_action is None:
+                raise ValueError("override_action must be provided alongside override_shares")
+            if resolved_override_shares is None:
+                if resolved_override_action in {"HOLD", "WATCH"}:
+                    resolved_override_shares = 0
+                else:
+                    raise ValueError(
+                        "override_shares must be explicitly provided when override_action is BUY"
+                    )
 
         snapshot = self.store.get_run(run_id)
         expected_gate_by_status: dict[str, GateName] = {
@@ -393,13 +444,14 @@ class T19ShadowEngine:
             raise ValueError(f"Missing artifact for {gate} on run {run_id}")
 
         now = self.clock()
+        clean_notes = notes.strip()
         decision = GateDecisionRecord(
             event_id=f"dec-{uuid4().hex[:12]}",
             run_id=run_id,
             gate=gate,
             verdict=verdict,
             reviewer=clean_reviewer,
-            notes=notes.strip(),
+            notes=clean_notes,
             decided_at=now,
             artifact_sha256=artifact_sha,
         )
@@ -440,11 +492,63 @@ class T19ShadowEngine:
         elif gate == "GATE_3_DECISION_PLAN":
             if snapshot.gate3 is None:
                 raise ValueError("Gate 3 artifact missing")
+            effective_gate3 = snapshot.gate3
+            human_override_dict: dict[str, Any] | None = None
+            if has_override:
+                if snapshot.gate1 is None or snapshot.gate2 is None:
+                    raise ValueError("Gate 1/2 artifacts missing for override revalidation")
+                revalidated = build_formal_gate3_bundle(
+                    snapshot.gate1,
+                    snapshot.gate2,
+                    PortfolioPositionContext(
+                        cash_cny=_parse_decimal(snapshot.initial_cash_cny, "initial_cash_cny")
+                    ),
+                    valuation=snapshot.gate2.valuation,
+                    config=self.ips_config,
+                    as_of_date=now.astimezone(_SHANGHAI_TZ).date(),
+                    override_action=resolved_override_action,
+                    override_shares=resolved_override_shares,
+                    override_reason=clean_notes or "Gate 3 explicit human override",
+                )
+                if revalidated.overall_governance_outcome != "PASS":
+                    failed_rules = [
+                        f"{c.family}.{c.rule_id}: {c.detail}"
+                        for c in revalidated.family_checks
+                        if c.outcome == "FAIL"
+                    ]
+                    raise ValueError(
+                        "Gate 3 human override rejected by IPS governance: "
+                        + "; ".join(failed_rules or ["POLICY_VIOLATION"])
+                    )
+                effective_gate3 = snapshot.gate3.model_copy(
+                    update={
+                        "action": revalidated.selected_action,
+                        "target_shares": revalidated.target_shares,
+                        "estimated_notional_cny": revalidated.estimated_notional_cny,
+                        "estimated_commission_cny": revalidated.estimated_commission_cny,
+                        "cash_after_estimate_cny": revalidated.cash_after_estimate_cny,
+                        "position_weight_pct": revalidated.post_single_weight_pct,
+                        "risk_outcome": revalidated.overall_governance_outcome,
+                    }
+                )
+                if revalidated.human_override is not None:
+                    human_override_dict = revalidated.human_override.model_dump(mode="json")
+                override_tag = (
+                    f"[HUMAN_OVERRIDE action={revalidated.selected_action} "
+                    f"shares={revalidated.target_shares}]"
+                )
+                merged_notes = f"{override_tag} {clean_notes}".strip()[:2000]
+                decision = decision.model_copy(update={"notes": merged_notes})
+            elif snapshot.gate3.risk_outcome != "PASS":
+                raise ValueError(
+                    "Cannot approve Gate 3 with risk_outcome=REJECT without a passing override"
+                )
             gate4 = self._run_gate4_action_ledger(
-                snapshot.gate3,
+                effective_gate3,
                 approved_gate3_event_id=decision.event_id,
                 gate3_artifact_sha=artifact_sha,
                 booked_at=self.clock(),
+                human_override=human_override_dict,
             )
             self.store.put_decision_and_artifact(
                 decision,
@@ -464,7 +568,23 @@ class T19ShadowEngine:
         gate1_artifact_sha: str,
         provider: OpenAICompatibleProvider,
     ) -> Gate2ResearchPayload:
-        user_prompt = _build_research_user_prompt(gate1)
+        try:
+            price_as_of = date.fromisoformat(gate1.market_price.price_date)
+        except ValueError:
+            price_as_of = self.clock().astimezone(_SHANGHAI_TZ).date()
+        try:
+            bars, history_source = self.history_resolver(gate1.symbol, price_as_of)
+        except Exception as exc:
+            bars, history_source = (), f"unavailable:{type(exc).__name__}"
+        valuation_payload = compute_multi_scenario_valuation(
+            gate1,
+            bars,
+            anchors=self.valuation_anchors,
+            history_source=history_source,
+        )
+        valuation_dict = valuation_payload.model_dump(mode="json")
+
+        user_prompt = _build_research_user_prompt(gate1, valuation=valuation_dict)
         prompt_blob = canonical_json(
             {"system": _RESEARCH_SYSTEM_PROMPT, "user": user_prompt}
         ).encode("utf-8")
@@ -571,6 +691,7 @@ class T19ShadowEngine:
             prompt_cas_key=prompt_cas_key,
             response_cas_key=response_cas_key,
             gate1_artifact_sha256=gate1_artifact_sha,
+            valuation=valuation_dict,
         )
 
     def _run_gate3_decision_plan(
@@ -580,73 +701,51 @@ class T19ShadowEngine:
         initial_cash: Decimal,
         gate2_artifact_sha: str,
     ) -> Gate3DecisionPlanPayload:
+        as_of_date = self.clock().astimezone(_SHANGHAI_TZ).date()
+        effective_cfg = self.ips_config or IPSGovernanceConfig()
+        bundle = build_formal_gate3_bundle(
+            gate1,
+            gate2,
+            PortfolioPositionContext(cash_cny=initial_cash),
+            valuation=gate2.valuation,
+            config=effective_cfg,
+            as_of_date=as_of_date,
+        )
+        checks = tuple(
+            f"{c.family}.{c.rule_id} [{c.outcome}]: {c.detail}" for c in bundle.family_checks
+        )
         price = _parse_decimal(gate1.market_price.price_cny, "market_price.price_cny")
-        checks: list[str] = [
-            "SHADOW_ONLY: portfolio_mode=SHADOW, execution_mode=SHADOW, executable=False",
-            f"CASH_POSITIVE: initial_cash={_quant2(initial_cash)} CNY",
-            f"PRICE_VERIFIED: {gate1.symbol} @ {_quant2(price)} CNY ({gate1.market_price.source})",
-        ]
-
-        action: Literal["BUY", "HOLD", "WATCH"] = gate2.suggested_action
-        target_shares = 0
-        if action == "BUY":
-            max_budget = initial_cash * (_MAX_SINGLE_POSITION_PCT / Decimal("100"))
-            lot_cost = price * Decimal("100")
-            lots = int(max_budget // lot_cost)
-            if lots <= 0:
-                action = "WATCH"
-                checks.append(
-                    f"LOT_CAP_DOWNGRADE: 15% cap ({_quant2(max_budget)} CNY) < 1 lot "
-                    f"({_quant2(lot_cost)} CNY); downgraded to WATCH"
-                )
-            else:
-                target_shares = lots * 100
-                checks.append(
-                    f"POSITION_CAP_OK: {target_shares} shares ({lots} lots) "
-                    f"within {_MAX_SINGLE_POSITION_PCT}% limit"
-                )
-        else:
-            checks.append(f"NON_BUY_ACTION: action={action}, target_shares=0")
-
-        notional = _quant2(price * Decimal(target_shares))
-        commission = (
-            max(_MIN_COMMISSION_CNY, _quant2(notional * _COMMISSION_RATE))
-            if target_shares > 0
-            else Decimal("0.00")
+        invalidation_primary = (
+            bundle.invalidation_triggers[0]
+            if bundle.invalidation_triggers
+            else "下一期季报核心盈利或现金流显著恶化时，研究论点失效"
         )
-        cash_after = _quant2(initial_cash - notional - commission)
-        weight_pct = (
-            _quant2((notional / initial_cash) * Decimal("100"))
-            if initial_cash > 0
-            else Decimal("0.00")
-        )
-        risk_outcome: Literal["PASS", "REJECT"] = "PASS" if cash_after >= 0 else "REJECT"
-        if risk_outcome == "PASS":
-            checks.append(f"CASH_SUFFICIENT: cash_after_estimate={cash_after} CNY")
-        else:
-            checks.append(f"CASH_INSUFFICIENT: cash_after_estimate={cash_after} CNY")
-
-        stop_price = _quant2(price * Decimal("0.92"))
         return Gate3DecisionPlanPayload(
             symbol=gate1.symbol,
-            action=action,
-            target_shares=target_shares,
+            action=bundle.selected_action,
+            target_shares=bundle.target_shares,
             reference_price_cny=str(_quant2(price)),
-            estimated_notional_cny=str(notional),
-            estimated_commission_cny=str(commission),
+            estimated_notional_cny=bundle.estimated_notional_cny,
+            estimated_commission_cny=bundle.estimated_commission_cny,
             cash_before_cny=str(_quant2(initial_cash)),
-            cash_after_estimate_cny=str(cash_after),
-            position_weight_pct=str(weight_pct),
-            max_position_pct=str(_MAX_SINGLE_POSITION_PCT),
-            risk_outcome=risk_outcome,
-            risk_checks=tuple(checks),
-            stop_loss_rule=f"影子风控复评线：参考价回撤 8%（约 {stop_price} 元）触发人工重评",
-            invalidation_condition="下一期季报归母净利润同比转负或经营现金流显著恶化时，研究论点失效",
+            cash_after_estimate_cny=bundle.cash_after_estimate_cny,
+            position_weight_pct=bundle.post_single_weight_pct,
+            max_position_pct=str(_quant2(effective_cfg.max_single_position_pct)),
+            risk_outcome=bundle.overall_governance_outcome,
+            risk_checks=checks,
+            stop_loss_rule=(
+                f"影子风控复评线：{bundle.price_zones.review_stop_cny} 元"
+                f"（依据：{bundle.price_zones.basis}）"
+            ),
+            invalidation_condition=invalidation_primary,
             rationale=(
                 f"基于 Gate 2 已人工核验研究结论（{gate2.stance} / {gate2.thesis_headline}），"
-                "按单标的 15% 上限与 A 股 100 股整数倍约束生成影子演练计划。"
+                f"经 V1 四类 IPS 政策评估（信念 {bundle.conviction} / "
+                f"置信度 {bundle.confidence}），"
+                f"选定动作 {bundle.selected_action}（目标 {bundle.target_shares} 股）。"
             ),
             gate2_artifact_sha256=gate2_artifact_sha,
+            governance_bundle=bundle.model_dump(mode="json"),
         )
 
     def _run_gate4_action_ledger(
@@ -656,6 +755,7 @@ class T19ShadowEngine:
         approved_gate3_event_id: str,
         gate3_artifact_sha: str,
         booked_at: datetime,
+        human_override: dict[str, Any] | None = None,
     ) -> Gate4ActionLedgerPayload:
         cash_before = _parse_decimal(gate3.cash_before_cny, "cash_before_cny")
         fill_price = _parse_decimal(gate3.reference_price_cny, "reference_price_cny")
@@ -703,4 +803,5 @@ class T19ShadowEngine:
             equity_after_cny=str(equity_after),
             booked_at=booked_at,
             gate3_artifact_sha256=gate3_artifact_sha,
+            human_override=human_override,
         )

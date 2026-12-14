@@ -115,6 +115,7 @@ def main() -> int:
             "t19-shadow-list",
             "t19-shadow-status",
             "t19-shadow-gate",
+            "t19-prod-preflight",
         ],
     )
     parser.add_argument("--key")
@@ -168,6 +169,10 @@ def main() -> int:
     parser.add_argument("--notes")
     parser.add_argument("--llm-base-url")
     parser.add_argument("--llm-model")
+    parser.add_argument("--override-action", choices=["BUY", "HOLD", "WATCH"])
+    parser.add_argument("--override-shares", type=int)
+    parser.add_argument("--db-host")
+    parser.add_argument("--probe-live", action="store_true")
     args = parser.parse_args()
     if args.maintenance_profile and args.command not in {
         "evidence-submit",
@@ -238,7 +243,7 @@ def main() -> int:
         return financial_command(args, parser)
     if args.command.startswith("evidence-"):
         return evidence_command(args, parser)
-    if args.command.startswith("t19-shadow-"):
+    if args.command.startswith(("t19-shadow-", "t19-prod-")):
         from trading_system.t19_shadow_cli import t19_shadow_command
 
         return t19_shadow_command(args, parser)

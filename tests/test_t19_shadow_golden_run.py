@@ -18,6 +18,7 @@ from trading_system.model.openai_adapter import ChatCompletionResult, OpenAIComp
 from trading_system.platform.cas import LocalCAS
 from trading_system.t19_shadow.contracts import MarketPriceEvidence
 from trading_system.t19_shadow.engine import T19ShadowEngine
+from trading_system.t19_shadow.governance_plan import IPSGovernanceConfig
 from trading_system.t19_shadow.store import T19ShadowStore
 
 _FAKE_PDF_BYTES = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
@@ -129,7 +130,11 @@ def _good_llm_payload() -> dict[str, Any]:
     }
 
 
-def _make_engine(tmp_path: Path) -> tuple[T19ShadowEngine, T19ShadowStore, Path]:
+def _make_engine(
+    tmp_path: Path,
+    *,
+    ips_config: IPSGovernanceConfig | None = None,
+) -> tuple[T19ShadowEngine, T19ShadowStore, Path]:
     pdf_path = tmp_path / "BYD_2026Q3.pdf"
     pdf_path.write_bytes(_FAKE_PDF_BYTES)
     store = T19ShadowStore(
@@ -140,6 +145,10 @@ def _make_engine(tmp_path: Path) -> tuple[T19ShadowEngine, T19ShadowStore, Path]
         store,
         environment="PROD",
         price_resolver=_fixed_price,
+        history_resolver=lambda _s, _d: ((), "stub_offline"),
+        ips_config=ips_config
+        if ips_config is not None
+        else IPSGovernanceConfig(forbid_buy_when_expensive=False),
         clock=lambda: datetime(2026, 12, 13, 7, 0, tzinfo=UTC),
     )
     return engine, store, pdf_path
@@ -524,3 +533,105 @@ def test_research_system_prompt_enforces_time_horizon_qualifiers() -> None:
     assert "期末" in _RESEARCH_SYSTEM_PROMPT
     assert "严禁跨口径并列时省略主语" in _RESEARCH_SYSTEM_PROMPT
     assert "UNDISCLOSED" in _RESEARCH_SYSTEM_PROMPT
+
+
+def test_formal_v1_valuation_governance_and_human_override_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    # Default IPSGovernanceConfig has forbid_buy_when_expensive=True
+    engine, _store, pdf_path = _make_engine(tmp_path, ips_config=IPSGovernanceConfig())
+
+    run = engine.start_run(pdf_path, symbol="002594.SZ", initial_cash_cny=Decimal("200000.00"))
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_1_EVIDENCE",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        llm_provider=_StubLLMProvider(_good_llm_payload()),
+    )
+    assert run.gate2 is not None
+    assert run.gate2.valuation is not None
+    assert run.gate2.valuation["valuation_zone"] == "EXPENSIVE"
+    assert len(run.gate2.valuation["scenarios"]) == 3
+
+    # Gate 2 -> Gate 3: default IPS downgrades EXPENSIVE BUY to WATCH
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_2_RESEARCH",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+    )
+    assert run.gate3 is not None
+    assert run.gate3.action == "WATCH"
+    assert run.gate3.target_shares == 0
+    assert run.gate3.governance_bundle is not None
+    assert len(run.gate3.governance_bundle["family_checks"]) >= 8
+    assert len(run.gate3.governance_bundle["alternatives"]) == 3
+
+    # Invalid human override (non-100 lot or exceeding 15% cap) fails closed
+    with pytest.raises(ValueError, match="IPS governance"):
+        engine.submit_gate_decision(
+            run.run_id,
+            gate="GATE_3_DECISION_PLAN",
+            verdict="APPROVE",
+            reviewer="tanghulu",
+            override_action="BUY",
+            override_shares=150,
+            notes="非整手尝试",
+        )
+    with pytest.raises(ValueError, match="IPS governance"):
+        engine.submit_gate_decision(
+            run.run_id,
+            gate="GATE_3_DECISION_PLAN",
+            verdict="APPROVE",
+            reviewer="tanghulu",
+            override_action="BUY",
+            override_shares=500,
+            notes="超15%上限尝试",
+        )
+
+    # Valid human override within 15% cap (200 shares * 98.50 = 19,700 = 9.85%)
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_3_DECISION_PLAN",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        override_action="BUY",
+        override_shares=200,
+        notes="人工按成长股估值覆写首仓200股",
+    )
+    assert run.status == "AWAITING_GATE_4"
+    assert run.gate4 is not None
+    assert run.gate4.side == "BUY"
+    assert run.gate4.filled_shares == 200
+    assert run.gate4.human_override is not None
+    assert run.gate4.human_override["final_shares"] == 200
+    assert "[HUMAN_OVERRIDE action=BUY shares=200]" in run.decisions[-1].notes
+
+
+def test_cli_t19_prod_preflight_offline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    storage_root = tmp_path / "prod_storage"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "system",
+            "t19-prod-preflight",
+            "--storage-root",
+            str(storage_root),
+            "--db-host",
+            "127.0.0.1",
+            "--port",
+            "63373",
+        ],
+    )
+    assert cli.main() == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is True
+    assert out["report"]["schema_version"] == "t19.prod-preflight@1"
+    assert out["report"]["fail_count"] == 0

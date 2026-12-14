@@ -13,6 +13,8 @@ from trading_system.platform.cas import LocalCAS
 from trading_system.platform.config import load_settings
 from trading_system.t19_shadow.contracts import GateName, GateVerdict
 from trading_system.t19_shadow.engine import T19ShadowEngine
+from trading_system.t19_shadow.governance_plan import TradeAction
+from trading_system.t19_shadow.preflight import run_t19_prod_preflight
 from trading_system.t19_shadow.store import T19ShadowStore
 
 
@@ -32,6 +34,27 @@ def _build_engine(args: argparse.Namespace) -> T19ShadowEngine:
 
 def t19_shadow_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     try:
+        if args.command == "t19-prod-preflight":
+            base_cfg = OpenAICompatibleConfig.from_env()
+            report = run_t19_prod_preflight(
+                storage_root=Path(str(args.storage_root)) if args.storage_root else None,
+                db_host=args.db_host or "127.0.0.1",
+                db_port=args.port or 55432,
+                base_url=args.llm_base_url or base_cfg.base_url,
+                model=args.llm_model or base_cfg.model,
+                probe_live=bool(args.probe_live),
+                tdx_root=Path(str(args.tdx_dir)) if args.tdx_dir else None,
+                quote_symbol=args.symbol or "002594.SZ",
+                pdf_path=Path(str(args.pdf)) if args.pdf else None,
+            )
+            print(
+                json.dumps(
+                    {"ok": report.fail_count == 0, "report": report.model_dump(mode="json")},
+                    ensure_ascii=False,
+                )
+            )
+            return 0 if report.fail_count == 0 else 2
+
         engine = _build_engine(args)
         if args.command == "t19-shadow-start":
             if not args.pdf:
@@ -88,6 +111,9 @@ def t19_shadow_command(args: argparse.Namespace, parser: argparse.ArgumentParser
                     allow_remote=base_cfg.allow_remote,
                     api_key_env=base_cfg.api_key_env,
                 )
+            override_action = (
+                cast(TradeAction, args.override_action) if args.override_action else None
+            )
             snapshot = engine.submit_gate_decision(
                 args.run_id,
                 gate=cast(GateName, args.gate),
@@ -95,6 +121,8 @@ def t19_shadow_command(args: argparse.Namespace, parser: argparse.ArgumentParser
                 reviewer=args.reviewer,
                 notes=args.notes or "",
                 llm_config=llm_cfg,
+                override_action=override_action,
+                override_shares=args.override_shares,
             )
             print(
                 json.dumps(

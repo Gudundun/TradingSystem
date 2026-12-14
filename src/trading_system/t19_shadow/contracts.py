@@ -124,6 +124,7 @@ class Gate2ResearchPayload(_Frozen):
     prompt_cas_key: str
     response_cas_key: str
     gate1_artifact_sha256: str
+    valuation: dict[str, Any] | None = None
 
 
 class Gate3DecisionPlanPayload(_Frozen):
@@ -149,6 +150,7 @@ class Gate3DecisionPlanPayload(_Frozen):
     invalidation_condition: str
     rationale: str
     gate2_artifact_sha256: str
+    governance_bundle: dict[str, Any] | None = None
 
 
 class Gate4ActionLedgerPayload(_Frozen):
@@ -176,6 +178,7 @@ class Gate4ActionLedgerPayload(_Frozen):
     equity_after_cny: str
     booked_at: datetime
     gate3_artifact_sha256: str
+    human_override: dict[str, Any] | None = None
 
     @field_validator("booked_at")
     @classmethod
