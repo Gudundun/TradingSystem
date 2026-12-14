@@ -514,3 +514,13 @@ def test_research_prompt_populates_columns_for_both_new_and_legacy_gate1(
     assert "221488251000.00" in legacy_prompt
     assert "948941409000.00" in legacy_prompt
     assert "本报告期末比上年度末增减" in legacy_prompt
+
+
+def test_research_system_prompt_enforces_time_horizon_qualifiers() -> None:
+    from trading_system.t19_shadow.engine import _RESEARCH_SYSTEM_PROMPT
+
+    assert "单季" in _RESEARCH_SYSTEM_PROMPT
+    assert "累计" in _RESEARCH_SYSTEM_PROMPT
+    assert "期末" in _RESEARCH_SYSTEM_PROMPT
+    assert "严禁跨口径并列时省略主语" in _RESEARCH_SYSTEM_PROMPT
+    assert "UNDISCLOSED" in _RESEARCH_SYSTEM_PROMPT
