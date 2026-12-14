@@ -8,7 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal, InvalidOperation, localcontext
 from fractions import Fraction
 from typing import Any, Literal, NamedTuple
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from trading_system.de.market_feed.tencent_adapter import TencentDailyAdapter
 from trading_system.de.market_feed_contracts import FeedDailyBar
@@ -52,6 +52,57 @@ class ValuationPolicyAnchors(_FrozenModel):
     pb_weight: Decimal = Decimal("0.40")
     undervalued_margin_pct: Decimal = Decimal("15.00")
     expensive_premium_pct: Decimal = Decimal("15.00")
+
+    @field_validator(
+        "bear_pe",
+        "base_pe",
+        "bull_pe",
+        "bear_pb",
+        "base_pb",
+        "bull_pb",
+        "pe_weight",
+        "pb_weight",
+        "undervalued_margin_pct",
+        "expensive_premium_pct",
+        mode="before",
+    )
+    @classmethod
+    def _reject_inexact(cls, value: object) -> object:
+        if isinstance(value, (bool, float)):
+            raise ValueError("Exact Decimal or numeric string required; float/bool not allowed")
+        return value
+
+    @model_validator(mode="after")
+    def _validate_financial_bounds(self) -> ValuationPolicyAnchors:
+        all_fields = (
+            ("bear_pe", self.bear_pe),
+            ("base_pe", self.base_pe),
+            ("bull_pe", self.bull_pe),
+            ("bear_pb", self.bear_pb),
+            ("base_pb", self.base_pb),
+            ("bull_pb", self.bull_pb),
+            ("pe_weight", self.pe_weight),
+            ("pb_weight", self.pb_weight),
+            ("undervalued_margin_pct", self.undervalued_margin_pct),
+            ("expensive_premium_pct", self.expensive_premium_pct),
+        )
+        for name, val in all_fields:
+            if not val.is_finite():
+                raise ValueError(f"{name} must be finite")
+        for name, val in all_fields[:6]:
+            if val <= 0:
+                raise ValueError(f"{name} must be positive")
+        if not (self.bear_pe <= self.base_pe <= self.bull_pe):
+            raise ValueError("PE anchors must satisfy bear_pe <= base_pe <= bull_pe")
+        if not (self.bear_pb <= self.base_pb <= self.bull_pb):
+            raise ValueError("PB anchors must satisfy bear_pb <= base_pb <= bull_pb")
+        if self.pe_weight < 0 or self.pb_weight < 0:
+            raise ValueError("pe_weight and pb_weight must be non-negative")
+        if self.pe_weight + self.pb_weight != Decimal("1"):
+            raise ValueError("pe_weight + pb_weight must equal 1")
+        if self.undervalued_margin_pct < 0 or self.expensive_premium_pct < 0:
+            raise ValueError("undervalued_margin_pct and expensive_premium_pct must be >= 0")
+        return self
 
 
 class HistoricalPriceContext(_FrozenModel):
@@ -373,24 +424,35 @@ def compute_historical_price_context(
         )
 
     closes = [row[1] for row in window]
-    high_52w = max(row[2] for row in window)
-    low_52w = min(row[3] for row in window)
+    cutoff_52w = as_of_date - timedelta(days=365)
+    window_52w = [row for row in window if row[0] > cutoff_52w]
     reference_fraction = Fraction(reference_price)
-    high_fraction = Fraction(high_52w)
-    low_fraction = Fraction(low_52w)
-
-    if high_fraction == low_fraction:
-        if reference_fraction < low_fraction:
-            percentile = Fraction(0)
-        elif reference_fraction > high_fraction:
-            percentile = Fraction(100)
+    if window_52w:
+        high_52w = max(row[2] for row in window_52w)
+        low_52w = min(row[3] for row in window_52w)
+        high_fraction = Fraction(high_52w)
+        low_fraction = Fraction(low_52w)
+        if high_fraction == low_fraction:
+            if reference_fraction < low_fraction:
+                percentile = Fraction(0)
+            elif reference_fraction > high_fraction:
+                percentile = Fraction(100)
+            else:
+                percentile = Fraction(50)
         else:
-            percentile = Fraction(50)
+            percentile = (reference_fraction - low_fraction) / (high_fraction - low_fraction) * 100
+            percentile = min(max(percentile, Fraction(0)), Fraction(100))
+        drawdown = (reference_fraction - high_fraction) / high_fraction * 100
+        high_52w_str: str | None = _format_decimal(high_52w)
+        low_52w_str: str | None = _format_decimal(low_52w)
+        percentile_str: str | None = _format_fraction(percentile)
+        drawdown_str: str | None = _format_fraction(drawdown)
     else:
-        percentile = (reference_fraction - low_fraction) / (high_fraction - low_fraction) * 100
-        percentile = min(max(percentile, Fraction(0)), Fraction(100))
+        high_52w_str = None
+        low_52w_str = None
+        percentile_str = None
+        drawdown_str = None
 
-    drawdown = (reference_fraction - high_fraction) / high_fraction * 100
     ma20 = _moving_average(closes, 20)
     ma60 = _moving_average(closes, 60)
     ma250 = _moving_average(closes, 250)
@@ -399,10 +461,10 @@ def compute_historical_price_context(
         bars_count=len(window),
         lookback_start_date=window[0][0].isoformat(),
         lookback_end_date=window[-1][0].isoformat(),
-        high_52w_cny=_format_decimal(high_52w),
-        low_52w_cny=_format_decimal(low_52w),
-        price_percentile_52w=_format_fraction(percentile),
-        drawdown_from_high_pct=_format_fraction(drawdown),
+        high_52w_cny=high_52w_str,
+        low_52w_cny=low_52w_str,
+        price_percentile_52w=percentile_str,
+        drawdown_from_high_pct=drawdown_str,
         ma20_cny=None if ma20 is None else _format_fraction(ma20),
         ma60_cny=None if ma60 is None else _format_fraction(ma60),
         ma250_cny=None if ma250 is None else _format_fraction(ma250),

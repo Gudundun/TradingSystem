@@ -35,13 +35,20 @@ def _build_engine(args: argparse.Namespace) -> T19ShadowEngine:
 def t19_shadow_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
     try:
         if args.command == "t19-prod-preflight":
-            base_cfg = OpenAICompatibleConfig.from_env()
+            if args.llm_base_url and args.llm_model:
+                base_url = str(args.llm_base_url)
+                model_name = str(args.llm_model)
+            else:
+                base_cfg = OpenAICompatibleConfig.from_env()
+                base_url = str(args.llm_base_url) if args.llm_base_url else base_cfg.base_url
+                model_name = str(args.llm_model) if args.llm_model else base_cfg.model
+            db_port = args.port if args.port is not None else 55432
             report = run_t19_prod_preflight(
                 storage_root=Path(str(args.storage_root)) if args.storage_root else None,
-                db_host=args.db_host or "127.0.0.1",
-                db_port=args.port or 55432,
-                base_url=args.llm_base_url or base_cfg.base_url,
-                model=args.llm_model or base_cfg.model,
+                db_host=args.db_host if args.db_host is not None else "127.0.0.1",
+                db_port=db_port,
+                base_url=base_url,
+                model=model_name,
                 probe_live=bool(args.probe_live),
                 tdx_root=Path(str(args.tdx_dir)) if args.tdx_dir else None,
                 quote_symbol=args.symbol or "002594.SZ",

@@ -50,7 +50,7 @@ from trading_system.t19_shadow.governance_plan import (
     TradeAction,
     build_formal_gate3_bundle,
 )
-from trading_system.t19_shadow.store import T19ShadowStore, canonical_json
+from trading_system.t19_shadow.store import T19ShadowStore, canonical_json, sha256_text
 from trading_system.t19_shadow.valuation import (
     ValuationPolicyAnchors,
     compute_multi_scenario_valuation,
@@ -341,6 +341,18 @@ class T19ShadowEngine:
                     f"Resolved price symbol {price_evidence.symbol} does not match "
                     f"{parsed_symbol.canonical}"
                 )
+            try:
+                resolved_quote_date = date.fromisoformat(price_evidence.price_date.strip())
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid resolved price_date (expected YYYY-MM-DD): "
+                    f"{price_evidence.price_date!r}"
+                ) from exc
+            if resolved_quote_date > today_shanghai:
+                raise ValueError(
+                    f"Future resolved price_date refused: {resolved_quote_date.isoformat()} "
+                    f"> {today_shanghai.isoformat()}"
+                )
 
         pdf_sha256 = hashlib.sha256(content).hexdigest()
         pdf_cas_key = self.store.cas.put_bytes(content)
@@ -495,6 +507,10 @@ class T19ShadowEngine:
             effective_gate3 = snapshot.gate3
             human_override_dict: dict[str, Any] | None = None
             if has_override:
+                if not clean_notes:
+                    raise ValueError(
+                        "Gate 3 human plan override requires a non-empty audit reason in notes"
+                    )
                 if snapshot.gate1 is None or snapshot.gate2 is None:
                     raise ValueError("Gate 1/2 artifacts missing for override revalidation")
                 revalidated = build_formal_gate3_bundle(
@@ -508,7 +524,7 @@ class T19ShadowEngine:
                     as_of_date=now.astimezone(_SHANGHAI_TZ).date(),
                     override_action=resolved_override_action,
                     override_shares=resolved_override_shares,
-                    override_reason=clean_notes or "Gate 3 explicit human override",
+                    override_reason=clean_notes,
                 )
                 if revalidated.overall_governance_outcome != "PASS":
                     failed_rules = [
@@ -531,11 +547,30 @@ class T19ShadowEngine:
                         "risk_outcome": revalidated.overall_governance_outcome,
                     }
                 )
+                override_bundle_payload = {
+                    "schema_version": "t19.gate3-override-effective@1",
+                    "original_gate3_artifact_sha256": artifact_sha,
+                    "reviewer": clean_reviewer,
+                    "decided_at": now.isoformat(),
+                    "effective_bundle": revalidated.model_dump(mode="json"),
+                }
+                override_encoded = canonical_json(override_bundle_payload)
+                override_sha256 = sha256_text(override_encoded)
+                override_cas_key = self.store.cas.put_bytes(override_encoded.encode("utf-8"))
                 if revalidated.human_override is not None:
-                    human_override_dict = revalidated.human_override.model_dump(mode="json")
+                    human_override_dict = {
+                        **revalidated.human_override.model_dump(mode="json"),
+                        "original_gate3_artifact_sha256": artifact_sha,
+                        "effective_plan_cas_key": override_cas_key,
+                        "effective_plan_sha256": override_sha256,
+                        "overall_governance_outcome": revalidated.overall_governance_outcome,
+                        "family_checks": [
+                            c.model_dump(mode="json") for c in revalidated.family_checks
+                        ],
+                    }
                 override_tag = (
                     f"[HUMAN_OVERRIDE action={revalidated.selected_action} "
-                    f"shares={revalidated.target_shares}]"
+                    f"shares={revalidated.target_shares} sha256={override_sha256[:12]}]"
                 )
                 merged_notes = f"{override_tag} {clean_notes}".strip()[:2000]
                 decision = decision.model_copy(update={"notes": merged_notes})
@@ -568,10 +603,13 @@ class T19ShadowEngine:
         gate1_artifact_sha: str,
         provider: OpenAICompatibleProvider,
     ) -> Gate2ResearchPayload:
+        now_shanghai_date = self.clock().astimezone(_SHANGHAI_TZ).date()
+        pit_cutoff_date = gate1.pit_cutoff_at.astimezone(_SHANGHAI_TZ).date()
         try:
-            price_as_of = date.fromisoformat(gate1.market_price.price_date)
+            parsed_price_date = date.fromisoformat(gate1.market_price.price_date.strip())
         except ValueError:
-            price_as_of = self.clock().astimezone(_SHANGHAI_TZ).date()
+            parsed_price_date = now_shanghai_date
+        price_as_of = min(parsed_price_date, now_shanghai_date, pit_cutoff_date)
         try:
             bars, history_source = self.history_resolver(gate1.symbol, price_as_of)
         except Exception as exc:
@@ -665,6 +703,7 @@ class T19ShadowEngine:
             warnings.append("No Gate 1 metric claims verified in model output")
 
         return Gate2ResearchPayload(
+            schema_version="t19.gate2-research@2",
             symbol=gate1.symbol,
             report_period=gate1.report_period,
             thesis_headline=str(
@@ -721,6 +760,7 @@ class T19ShadowEngine:
             else "下一期季报核心盈利或现金流显著恶化时，研究论点失效"
         )
         return Gate3DecisionPlanPayload(
+            schema_version="t19.gate3-decision-plan@2",
             symbol=gate1.symbol,
             action=bundle.selected_action,
             target_shares=bundle.target_shares,
@@ -757,16 +797,33 @@ class T19ShadowEngine:
         booked_at: datetime,
         human_override: dict[str, Any] | None = None,
     ) -> Gate4ActionLedgerPayload:
+        effective_cfg = self.ips_config or IPSGovernanceConfig()
         cash_before = _parse_decimal(gate3.cash_before_cny, "cash_before_cny")
         fill_price = _parse_decimal(gate3.reference_price_cny, "reference_price_cny")
+        expected_notional = _parse_decimal(gate3.estimated_notional_cny, "estimated_notional_cny")
+        expected_commission = _parse_decimal(
+            gate3.estimated_commission_cny, "estimated_commission_cny"
+        )
         if gate3.action == "BUY" and gate3.target_shares > 0 and gate3.risk_outcome == "PASS":
             side: Literal["BUY", "NO_TRADE"] = "BUY"
             filled_shares = gate3.target_shares
             gross = _quant2(fill_price * Decimal(filled_shares))
-            commission = max(_MIN_COMMISSION_CNY, _quant2(gross * _COMMISSION_RATE))
+            commission = _quant2(
+                max(
+                    effective_cfg.min_commission_cny,
+                    _quant2(gross * effective_cfg.commission_rate),
+                )
+            )
+            if gross != expected_notional or commission != expected_commission:
+                raise ValueError(
+                    f"Gate 4 accounting mismatch: gross={gross} vs {expected_notional}, "
+                    f"commission={commission} vs {expected_commission}"
+                )
             stamp_duty = Decimal("0.00")
             total_cost = _quant2(gross + commission + stamp_duty)
             cash_after = _quant2(cash_before - total_cost)
+            if cash_after < 0:
+                raise ValueError(f"Gate 4 negative cash refused: {cash_after} CNY")
             avg_cost: str | None = str(
                 (total_cost / Decimal(filled_shares)).quantize(_FOUR_PLACES, rounding=ROUND_HALF_UP)
             )
@@ -782,7 +839,13 @@ class T19ShadowEngine:
             avg_cost = None
             equity_after = _quant2(cash_before)
 
+        schema_ver: Literal["t19.gate4-action-ledger@1", "t19.gate4-action-ledger@2"] = (
+            "t19.gate4-action-ledger@2"
+            if human_override is not None
+            else "t19.gate4-action-ledger@1"
+        )
         return Gate4ActionLedgerPayload(
+            schema_version=schema_ver,
             shadow_order_id=f"shord-{uuid4().hex[:12]}",
             shadow_fill_id=f"shfill-{uuid4().hex[:12]}",
             ledger_event_id=f"shled-{uuid4().hex[:12]}",

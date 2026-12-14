@@ -45,6 +45,7 @@ DEFAULT_TDX_ROOT = Path(r"D:\new_tdx")
 DEFAULT_QUOTE_SYMBOL = "002594.SZ"
 DEFAULT_PROBE_TIMEOUT_SECONDS = 3.0
 MAX_MODELS_RESPONSE_BYTES = 1_048_576
+MAX_PDF_BYTES = 50 * 1024 * 1024
 
 _T19_TABLES = ("t19_runs", "t19_gate_artifacts", "t19_gate_decisions")
 _INVALID_LITERAL = object()
@@ -650,8 +651,10 @@ def _check_magpie_loopback_health(
             },
         )
 
+    parsed_origin = urllib.parse.urlsplit(config.base_url)
+    origin_url = f"{parsed_origin.scheme}://{parsed_origin.netloc}"
     evidence: dict[str, Any] = {
-        "base_url": config.base_url,
+        "endpoint_origin": origin_url,
         "host": config.host,
         "model": model,
         "probe_live": probe_live,
@@ -826,14 +829,45 @@ def _check_input_pdf_verified(
             evidence={"pdf_path": None},
         )
 
-    evidence: dict[str, Any] = {"pdf_path": str(pdf_path)}
-    if not pdf_path.is_file():
+    raw_pdf_str = str(pdf_path)
+    evidence: dict[str, Any] = {"pdf_filename": pdf_path.name}
+    if raw_pdf_str.startswith(("\\\\", "//")):
         return PreflightCheckItem(
             check_id="INPUT_PDF_VERIFIED",
             title="Input quarterly PDF passes deterministic extraction",
             status="FAIL",
             required=True,
-            detail="Input PDF does not exist or is not a regular file",
+            detail="UNC/network PDF paths are refused",
+            evidence=evidence,
+        )
+    if pdf_path.is_symlink() or not pdf_path.is_file():
+        return PreflightCheckItem(
+            check_id="INPUT_PDF_VERIFIED",
+            title="Input quarterly PDF passes deterministic extraction",
+            status="FAIL",
+            required=True,
+            detail="Input PDF does not exist or is not a regular local file",
+            evidence=evidence,
+        )
+    try:
+        file_size = pdf_path.stat().st_size
+    except OSError:
+        return PreflightCheckItem(
+            check_id="INPUT_PDF_VERIFIED",
+            title="Input quarterly PDF passes deterministic extraction",
+            status="FAIL",
+            required=True,
+            detail="Input PDF metadata could not be read",
+            evidence=evidence,
+        )
+    evidence["file_size_bytes"] = file_size
+    if file_size <= 0 or file_size > MAX_PDF_BYTES:
+        return PreflightCheckItem(
+            check_id="INPUT_PDF_VERIFIED",
+            title="Input quarterly PDF passes deterministic extraction",
+            status="FAIL",
+            required=True,
+            detail=f"Input PDF size ({file_size} bytes) exceeds allowed limit",
             evidence=evidence,
         )
     try:

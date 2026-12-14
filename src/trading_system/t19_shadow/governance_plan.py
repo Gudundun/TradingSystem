@@ -446,10 +446,14 @@ def _max_buy_shares(
         notional = _q2(price * shares)
         commission = _commission(notional, config)
         cash_after = cash - notional - commission
+        post_equity = total_equity - commission
         if (
-            existing_value + notional <= cap_single
-            and other_value + existing_value + notional <= cap_risk
-            and cash_after >= cash_floor
+            post_equity > 0
+            and (existing_value + notional) * _HUNDRED
+            <= config.max_single_position_pct * post_equity
+            and (other_value + existing_value + notional) * _HUNDRED
+            <= config.max_total_risk_asset_pct * post_equity
+            and cash_after * _HUNDRED >= config.min_cash_buffer_pct * post_equity
             and cash_after >= 0
         ):
             return shares
@@ -1163,6 +1167,9 @@ def _build_bundle(
     evaluation_shares: int
     human_override: HumanOverrideRecord | None
     if override_requested:
+        clean_override_reason = override_reason.strip()
+        if not clean_override_reason:
+            raise ValueError("override_reason must be non-empty when applying a human override")
         evaluation_action = override_action if override_action is not None else original_action
         if override_shares is not None:
             evaluation_shares = override_shares
@@ -1178,7 +1185,7 @@ def _build_bundle(
             original_shares=original_shares,
             final_action=evaluation_action,
             final_shares=evaluation_shares,
-            reason=override_reason.strip(),
+            reason=clean_override_reason,
         )
     else:
         evaluation_action = original_action
@@ -1189,9 +1196,10 @@ def _build_bundle(
     notional = _q2(price * trade_shares)
     commission = _commission(notional, config) if trade_shares > 0 else Decimal("0.00")
     cash_after = cash - notional - commission
-    post_single_weight = _pct(existing_value + notional, total_equity)
-    post_total_risk = _pct(other_value + existing_value + notional, total_equity)
-    post_cash_buffer = _pct(cash_after, total_equity)
+    post_total_equity = total_equity - commission
+    post_single_weight = _pct(existing_value + notional, post_total_equity)
+    post_total_risk = _pct(other_value + existing_value + notional, post_total_equity)
+    post_cash_buffer = _pct(cash_after, post_total_equity)
 
     auto_citation_downgraded = (
         not override_requested and gate2.suggested_action == "BUY" and citation_blocked
@@ -1207,16 +1215,18 @@ def _build_bundle(
         _check_scope_eligibility(gate1, config),
         _check_scope_min_price(price, config),
         _check_scope_quote_freshness(gate1, eval_date, config),
-        _check_portfolio_single(existing_value, notional, total_equity, post_single_weight, config),
+        _check_portfolio_single(
+            existing_value, notional, post_total_equity, post_single_weight, config
+        ),
         _check_portfolio_total_risk(
             other_value,
             existing_value,
             notional,
-            total_equity,
+            post_total_equity,
             post_total_risk,
             config,
         ),
-        _check_portfolio_cash_buffer(cash_after, total_equity, post_cash_buffer, config),
+        _check_portfolio_cash_buffer(cash_after, post_total_equity, post_cash_buffer, config),
         _check_approval_lock(),
         _check_approval_citation(
             gate2,
