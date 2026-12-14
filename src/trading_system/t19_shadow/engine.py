@@ -146,17 +146,54 @@ def _metric_candidate_values(metric_dict: dict[str, Any]) -> set[str]:
     return candidates
 
 
+def _legacy_headers_and_cells(
+    key: str, metric: dict[str, Any], layout: str
+) -> tuple[list[str], list[Any]]:
+    is_balance = key in {"total_assets", "equity"} or "上年度末" in str(
+        metric.get("period_label", "")
+    )
+    if is_balance:
+        return (
+            ["本报告期末", "上年度末", "本报告期末比上年度末增减"],
+            [metric.get("current"), metric.get("prior_or_yoy"), metric.get("ytd_yoy")],
+        )
+    if layout == "Q3_FOUR_COL":
+        return (
+            [
+                "本报告期",
+                "本报告期比上年同期增减",
+                "年初至报告期末",
+                "年初至报告期末比上年同期增减",
+            ],
+            [
+                metric.get("current"),
+                metric.get("prior_or_yoy"),
+                metric.get("ytd"),
+                metric.get("ytd_yoy"),
+            ],
+        )
+    return (
+        ["本报告期", "上年同期", "本报告期比上年同期增减"],
+        [metric.get("current"), metric.get("prior_or_yoy"), metric.get("ytd_yoy")],
+    )
+
+
 def _build_research_user_prompt(gate1: Gate1EvidencePayload) -> str:
     compact_metrics: dict[str, Any] = {}
     for key, metric in gate1.metrics.items():
         headers = metric.get("column_headers")
         cells = metric.get("cells")
-        columns: dict[str, Any] | None = None
-        if isinstance(headers, list) and isinstance(cells, list) and len(headers) == len(cells):
-            columns = {str(h): c for h, c in zip(headers, cells, strict=True)}
+        if not (
+            isinstance(headers, list) and isinstance(cells, list) and len(headers) == len(cells)
+        ):
+            headers, cells = _legacy_headers_and_cells(key, metric, gate1.layout)
+        columns = {str(h): c for h, c in zip(headers, cells, strict=True)}
+        section = metric.get("section") or (
+            "BALANCE_SHEET" if key in {"total_assets", "equity"} else "FLOW"
+        )
         compact_metrics[key] = {
             "label": metric.get("label"),
-            "section": metric.get("section"),
+            "section": section,
             "unit": metric.get("unit"),
             "column_headers": headers,
             "columns": columns,

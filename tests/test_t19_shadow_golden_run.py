@@ -487,3 +487,30 @@ def test_r1_p2_2_future_or_invalid_price_date_refused(
             market_price_cny=Decimal("98.50"),
             market_price_date="2026/12/13",
         )
+
+
+def test_research_prompt_populates_columns_for_both_new_and_legacy_gate1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from trading_system.t19_shadow.engine import _build_research_user_prompt
+
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    engine, _store, pdf_path = _make_engine(tmp_path)
+    run = engine.start_run(pdf_path)
+    assert run.gate1 is not None
+
+    # New Gate 1 artifact has explicit column_headers + cells
+    new_prompt = _build_research_user_prompt(run.gate1)
+    assert "221488251000.00" in new_prompt
+    assert "本报告期末比上年度末增减" in new_prompt
+
+    # Legacy Gate 1 artifact (without column_headers/cells) still populates full columns
+    legacy_metrics = {
+        k: {fk: fv for fk, fv in v.items() if fk not in {"section", "column_headers", "cells"}}
+        for k, v in run.gate1.metrics.items()
+    }
+    legacy_gate1 = run.gate1.model_copy(update={"metrics": legacy_metrics})
+    legacy_prompt = _build_research_user_prompt(legacy_gate1)
+    assert "221488251000.00" in legacy_prompt
+    assert "948941409000.00" in legacy_prompt
+    assert "本报告期末比上年度末增减" in legacy_prompt
