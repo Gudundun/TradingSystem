@@ -487,6 +487,40 @@ def test_real_q1_byd_pdf() -> None:
         "1.48",
     )
     assert _values(result.metrics["basic_eps"]) == ("0.4480", "1.0391", "-56.89")
+    assert result.balance_header is not None
+    assert "本报告期末" in result.balance_header
+    assert result.metrics["revenue"].section == "FLOW"
+    assert result.metrics["revenue"].column_headers == (
+        "本报告期",
+        "上年同期",
+        "本报告期比上年同期增减",
+    )
+    assert result.metrics["total_assets"].section == "BALANCE_SHEET"
+    assert result.metrics["total_assets"].column_headers == (
+        "本报告期末",
+        "上年度末",
+        "本报告期末比上年度末增减",
+    )
+    assert tuple(c.value for c in result.metrics["total_assets"].cells) == (
+        "902076965000.00",
+        "883729883000.00",
+        "2.08",
+    )
     pages = read_pdf_pages(content)
     for metric in result.metrics.values():
         assert pages[metric.page - 1][metric.start : metric.end] == metric.quote
+
+
+def test_balance_sheet_metrics_fail_closed_without_header_switch(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    sample = _q3_pages()
+    pages = [
+        sample[0],
+        "\n".join(line for line in sample[1].splitlines() if "本报告期末" not in line),
+    ]
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _raw: pages)
+    result = extract_quarterly_pdf(b"%PDF-no-balance-header")
+    assert result.validation == "FAIL"
+    assert "total_assets:SECTION_HEADER_MISMATCH" in result.errors
+    assert "equity:SECTION_HEADER_MISMATCH" in result.errors

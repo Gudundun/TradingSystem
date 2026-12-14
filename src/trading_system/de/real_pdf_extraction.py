@@ -20,6 +20,24 @@ EXTRACTOR_VERSION: Final = "cn-quarterly-pdf@1"
 CellState = Literal["VALUE", "UNDISCLOSED", "NOT_APPLICABLE", "FAILED"]
 CurrencySource = Literal["EXPLICIT_RMB_CNY", "DEFAULT_A_SHARE_CNY_UNVERIFIED"]
 Layout = Literal["Q1_THREE_COL", "Q3_FOUR_COL", "UNKNOWN"]
+MetricSection = Literal["FLOW", "BALANCE_SHEET"]
+
+_Q3_FLOW_HEADERS: Final[tuple[str, ...]] = (
+    "本报告期",
+    "本报告期比上年同期增减",
+    "年初至报告期末",
+    "年初至报告期末比上年同期增减",
+)
+_Q1_FLOW_HEADERS: Final[tuple[str, ...]] = (
+    "本报告期",
+    "上年同期",
+    "本报告期比上年同期增减",
+)
+_BALANCE_SHEET_HEADERS: Final[tuple[str, ...]] = (
+    "本报告期末",
+    "上年度末",
+    "本报告期末比上年度末增减",
+)
 
 
 class _FrozenModel(BaseModel):
@@ -36,7 +54,10 @@ class QuarterlyMetric(_FrozenModel):
     key: str
     label: str
     unit: str | None
+    section: MetricSection
     period_label: str
+    column_headers: tuple[str, ...]
+    cells: tuple[QuarterlyMetricCell, ...]
     current: QuarterlyMetricCell
     prior_or_yoy: QuarterlyMetricCell
     ytd: QuarterlyMetricCell | None = None
@@ -69,6 +90,7 @@ class QuarterlyExtractionResult(_FrozenModel):
     currency: str
     currency_source: CurrencySource
     period_header: str | None
+    balance_header: str | None = None
     layout: Layout
     metrics: dict[str, QuarterlyMetric]
 
@@ -254,10 +276,12 @@ def _is_value_token(token: str) -> bool:
     return token in _PLACEHOLDER_STATES or any(character.isdigit() for character in token)
 
 
+def _is_balance_header(compact: str) -> bool:
+    return "本报告期末" in compact and "上年度末" in compact
+
+
 def _is_column_header(compact: str) -> bool:
-    return ("本报告期末" in compact and "上年度末" in compact) or (
-        "本报告期" in compact and "年初至报告期末" in compact
-    )
+    return _is_balance_header(compact) or ("本报告期" in compact and "年初至报告期末" in compact)
 
 
 def _parse_cell(token: str) -> tuple[QuarterlyMetricCell, str | None]:
@@ -282,12 +306,17 @@ def _build_metric(
     label: str,
     values: list[str],
     layout: Layout,
+    active_section: MetricSection,
+    active_headers: tuple[str, ...],
     page_number: int,
     start: int,
     end: int,
     quote: str,
 ) -> tuple[QuarterlyMetric | None, list[str]]:
-    if key in _BALANCE_METRICS:
+    expected_section: MetricSection = "BALANCE_SHEET" if key in _BALANCE_METRICS else "FLOW"
+    if active_section != expected_section:
+        return None, [f"{key}:SECTION_HEADER_MISMATCH"]
+    if active_section == "BALANCE_SHEET":
         expected = 3
         period_label = "本报告期末/上年度末"
         percent_indexes = frozenset({2})
@@ -301,7 +330,7 @@ def _build_metric(
         percent_indexes = frozenset({2})
     else:
         return None, [f"{key}:PERIOD_HEADER"]
-    if len(values) != expected:
+    if len(values) != expected or len(active_headers) != expected:
         return None, [f"{key}:COLUMN_COUNT"]
     cells: list[QuarterlyMetricCell] = []
     errors: list[str] = []
@@ -322,7 +351,10 @@ def _build_metric(
         key=key,
         label=canonical,
         unit=unit,
+        section=active_section,
         period_label=period_label,
+        column_headers=active_headers,
+        cells=tuple(cells),
         current=cells[0],
         prior_or_yoy=cells[1],
         ytd=cells[2] if expected == 4 else None,
@@ -340,7 +372,7 @@ def _parse_metrics(
     header_line: int,
     page_number: int,
     layout: Layout,
-) -> tuple[dict[str, QuarterlyMetric], set[str], list[str]]:
+) -> tuple[dict[str, QuarterlyMetric], set[str], str | None, list[str]]:
     lines = page.splitlines(keepends=True)
     offsets: list[int] = []
     offset = 0
@@ -352,6 +384,11 @@ def _parse_metrics(
     errors: list[str] = []
     pending: list[str] = []
     pending_start: int | None = None
+    active_section: MetricSection = "FLOW"
+    active_headers: tuple[str, ...] = (
+        _Q3_FLOW_HEADERS if layout == "Q3_FOUR_COL" else _Q1_FLOW_HEADERS
+    )
+    balance_header: str | None = None
     for index in range(header_line + 1, len(lines)):
         raw_line = lines[index]
         stripped = raw_line.strip()
@@ -365,6 +402,13 @@ def _parse_metrics(
                 errors.append("PERIOD_TABLE_UNRECOGNIZED")
             pending = []
             pending_start = None
+            if _is_balance_header(compact):
+                active_section = "BALANCE_SHEET"
+                active_headers = _BALANCE_SHEET_HEADERS
+                balance_header = stripped
+            else:
+                active_section = "FLOW"
+                active_headers = _Q3_FLOW_HEADERS if layout == "Q3_FOUR_COL" else _Q1_FLOW_HEADERS
             continue
         tokens = stripped.split()
         first_value = next(
@@ -399,6 +443,8 @@ def _parse_metrics(
             label=full_label,
             values=values,
             layout=layout,
+            active_section=active_section,
+            active_headers=active_headers,
             page_number=page_number,
             start=start,
             end=end,
@@ -407,7 +453,7 @@ def _parse_metrics(
         errors.extend(cell_errors)
         if built is not None:
             metrics[key] = built
-    return metrics, found, errors
+    return metrics, found, balance_header, errors
 
 
 def _currency(joined: str) -> tuple[str, CurrencySource]:
@@ -432,11 +478,12 @@ def extract_quarterly_pdf(content: bytes) -> QuarterlyExtractionResult:
     errors.extend(audit_errors)
     layout, period_header, header_position = _detect_layout(pages)
     metrics: dict[str, QuarterlyMetric] = {}
+    balance_header: str | None = None
     if header_position is None:
         errors.append("PERIOD_HEADER")
     else:
         page_number, header_line = header_position
-        metrics, found, metric_errors = _parse_metrics(
+        metrics, found, balance_header, metric_errors = _parse_metrics(
             pages[page_number - 1], header_line, page_number, layout
         )
         errors.extend(metric_errors)
@@ -457,6 +504,7 @@ def extract_quarterly_pdf(content: bytes) -> QuarterlyExtractionResult:
         currency=currency,
         currency_source=currency_source,
         period_header=period_header,
+        balance_header=balance_header,
         layout=layout,
         metrics=metrics,
     )

@@ -118,8 +118,13 @@ def _normalize_numeric_token(text: str) -> str:
 
 def _metric_candidate_values(metric_dict: dict[str, Any]) -> set[str]:
     candidates: set[str] = set()
-    for slot in ("current", "prior_or_yoy", "ytd", "ytd_yoy"):
-        cell = metric_dict.get(slot)
+    raw_cells: list[Any] = [
+        metric_dict.get(slot) for slot in ("current", "prior_or_yoy", "ytd", "ytd_yoy")
+    ]
+    explicit_cells = metric_dict.get("cells")
+    if isinstance(explicit_cells, list):
+        raw_cells.extend(explicit_cells)
+    for cell in raw_cells:
         if isinstance(cell, dict):
             for field in ("value", "raw"):
                 val = cell.get(field)
@@ -144,13 +149,17 @@ def _metric_candidate_values(metric_dict: dict[str, Any]) -> set[str]:
 def _build_research_user_prompt(gate1: Gate1EvidencePayload) -> str:
     compact_metrics: dict[str, Any] = {}
     for key, metric in gate1.metrics.items():
+        headers = metric.get("column_headers")
+        cells = metric.get("cells")
+        columns: dict[str, Any] | None = None
+        if isinstance(headers, list) and isinstance(cells, list) and len(headers) == len(cells):
+            columns = {str(h): c for h, c in zip(headers, cells, strict=True)}
         compact_metrics[key] = {
             "label": metric.get("label"),
+            "section": metric.get("section"),
             "unit": metric.get("unit"),
-            "current": metric.get("current"),
-            "prior_or_yoy": metric.get("prior_or_yoy"),
-            "ytd": metric.get("ytd"),
-            "ytd_yoy": metric.get("ytd_yoy"),
+            "column_headers": headers,
+            "columns": columns,
             "page": metric.get("page"),
         }
     payload = {
