@@ -18,6 +18,7 @@ from trading_system.model.openai_adapter import ChatCompletionResult, OpenAIComp
 from trading_system.platform.cas import LocalCAS
 from trading_system.t19_shadow.contracts import MarketPriceEvidence
 from trading_system.t19_shadow.engine import T19ShadowEngine
+from trading_system.t19_shadow.governance_plan import IPSGovernanceConfig
 from trading_system.t19_shadow.store import T19ShadowStore
 
 _FAKE_PDF_BYTES = b"%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF\n"
@@ -129,7 +130,11 @@ def _good_llm_payload() -> dict[str, Any]:
     }
 
 
-def _make_engine(tmp_path: Path) -> tuple[T19ShadowEngine, T19ShadowStore, Path]:
+def _make_engine(
+    tmp_path: Path,
+    *,
+    ips_config: IPSGovernanceConfig | None = None,
+) -> tuple[T19ShadowEngine, T19ShadowStore, Path]:
     pdf_path = tmp_path / "BYD_2026Q3.pdf"
     pdf_path.write_bytes(_FAKE_PDF_BYTES)
     store = T19ShadowStore(
@@ -140,6 +145,10 @@ def _make_engine(tmp_path: Path) -> tuple[T19ShadowEngine, T19ShadowStore, Path]
         store,
         environment="PROD",
         price_resolver=_fixed_price,
+        history_resolver=lambda _s, _d: ((), "stub_offline"),
+        ips_config=ips_config
+        if ips_config is not None
+        else IPSGovernanceConfig(forbid_buy_when_expensive=False),
         clock=lambda: datetime(2026, 12, 13, 7, 0, tzinfo=UTC),
     )
     return engine, store, pdf_path
@@ -524,3 +533,311 @@ def test_research_system_prompt_enforces_time_horizon_qualifiers() -> None:
     assert "期末" in _RESEARCH_SYSTEM_PROMPT
     assert "严禁跨口径并列时省略主语" in _RESEARCH_SYSTEM_PROMPT
     assert "UNDISCLOSED" in _RESEARCH_SYSTEM_PROMPT
+
+
+def test_formal_v1_valuation_governance_and_human_override_roundtrip(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+    # Default IPSGovernanceConfig has forbid_buy_when_expensive=True
+    engine, _store, pdf_path = _make_engine(tmp_path, ips_config=IPSGovernanceConfig())
+
+    run = engine.start_run(pdf_path, symbol="002594.SZ", initial_cash_cny=Decimal("200000.00"))
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_1_EVIDENCE",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        llm_provider=_StubLLMProvider(_good_llm_payload()),
+    )
+    assert run.gate2 is not None
+    assert run.gate2.valuation is not None
+    assert run.gate2.valuation["valuation_zone"] == "EXPENSIVE"
+    assert len(run.gate2.valuation["scenarios"]) == 3
+
+    # Gate 2 -> Gate 3: default IPS downgrades EXPENSIVE BUY to WATCH
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_2_RESEARCH",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+    )
+    assert run.gate3 is not None
+    assert run.gate3.action == "WATCH"
+    assert run.gate3.target_shares == 0
+    assert run.gate3.governance_bundle is not None
+    assert len(run.gate3.governance_bundle["family_checks"]) >= 8
+    assert len(run.gate3.governance_bundle["alternatives"]) == 3
+
+    # Invalid human override (non-100 lot or exceeding 15% cap) fails closed
+    with pytest.raises(ValueError, match="IPS governance"):
+        engine.submit_gate_decision(
+            run.run_id,
+            gate="GATE_3_DECISION_PLAN",
+            verdict="APPROVE",
+            reviewer="tanghulu",
+            override_action="BUY",
+            override_shares=150,
+            notes="非整手尝试",
+        )
+    with pytest.raises(ValueError, match="IPS governance"):
+        engine.submit_gate_decision(
+            run.run_id,
+            gate="GATE_3_DECISION_PLAN",
+            verdict="APPROVE",
+            reviewer="tanghulu",
+            override_action="BUY",
+            override_shares=500,
+            notes="超15%上限尝试",
+        )
+
+    # Valid human override within 15% cap (200 shares * 98.50 = 19,700 = 9.85%)
+    run = engine.submit_gate_decision(
+        run.run_id,
+        gate="GATE_3_DECISION_PLAN",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        override_action="BUY",
+        override_shares=200,
+        notes="人工按成长股估值覆写首仓200股",
+    )
+    assert run.status == "AWAITING_GATE_4"
+    assert run.gate4 is not None
+    assert run.gate4.schema_version == "t19.gate4-action-ledger@2"
+    assert run.gate4.side == "BUY"
+    assert run.gate4.filled_shares == 200
+    assert run.gate4.human_override is not None
+    assert run.gate4.human_override["final_shares"] == 200
+    assert run.gate4.human_override["effective_plan_sha256"]
+    assert run.gate4.human_override["effective_plan_cas_key"]
+    assert len(run.gate4.human_override["family_checks"]) >= 8
+    assert "[HUMAN_OVERRIDE action=BUY shares=200 sha256=" in run.decisions[-1].notes
+    # Verify immutable CAS blob for the override effective plan exists and matches SHA-256
+    cas_bytes = _store.cas.read(run.gate4.human_override["effective_plan_cas_key"])
+    assert b"t19.gate3-override-effective@1" in cas_bytes
+
+
+def test_r1_fixes_v1_schema_immutability_post_commission_equity_and_pit_guards(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from datetime import date
+
+    from trading_system.de.market_feed_contracts import FeedDailyBar
+    from trading_system.t19_shadow.contracts import Gate2ResearchPayload
+    from trading_system.t19_shadow.governance_plan import (
+        PortfolioPositionContext,
+        build_formal_gate3_bundle,
+    )
+    from trading_system.t19_shadow.preflight import run_t19_prod_preflight
+    from trading_system.t19_shadow.store import canonical_json, sha256_text
+    from trading_system.t19_shadow.valuation import (
+        ValuationPolicyAnchors,
+        compute_historical_price_context,
+    )
+
+    monkeypatch.setattr(real_pdf_extraction, "read_pdf_pages", lambda _b: list(_SAMPLE_Q3_PAGES))
+
+    # P1-1: Legacy @1 payload roundtrips identically without leaking @2 keys, and @1 rejects @2
+    legacy_gate2_dict = {
+        "schema_version": "t19.gate2-research@1",
+        "symbol": "002594.SZ",
+        "report_period": "2026Q3",
+        "thesis_headline": "旧版标题",
+        "summary": "旧版摘要",
+        "stance": "NEUTRAL",
+        "suggested_action": "WATCH",
+        "bullish_points": ["依据1"],
+        "risk_points": ["风险1"],
+        "claims": [],
+        "citation_check_passed": True,
+        "citation_warnings": [],
+        "requested_model": "m",
+        "actual_provider": "p",
+        "actual_model": "m",
+        "base_url": "http://127.0.0.1:3425/v1",
+        "input_tokens": 10,
+        "output_tokens": 10,
+        "cached_tokens": 0,
+        "cost_source": "UNKNOWN",
+        "latency_ms": 100,
+        "prompt_cas_key": "sha256/aa/" + "a" * 64,
+        "response_cas_key": "sha256/bb/" + "b" * 64,
+        "gate1_artifact_sha256": "c" * 64,
+    }
+    legacy_canonical = canonical_json(legacy_gate2_dict)
+    parsed_v1 = Gate2ResearchPayload.model_validate(legacy_gate2_dict)
+    assert canonical_json(parsed_v1.model_dump(mode="json")) == legacy_canonical
+    assert sha256_text(canonical_json(parsed_v1.model_dump(mode="json"))) == sha256_text(
+        legacy_canonical
+    )
+    with pytest.raises(ValueError, match="forbids valuation"):
+        Gate2ResearchPayload.model_validate({**legacy_gate2_dict, "valuation": {"x": 1}})
+
+    # P2-4: ValuationPolicyAnchors rejects unordered/non-unit weights
+    with pytest.raises(ValueError, match="bear_pe <= base_pe <= bull_pe"):
+        ValuationPolicyAnchors(bear_pe=Decimal("20"), base_pe=Decimal("15"), bull_pe=Decimal("25"))
+    with pytest.raises(ValueError, match="pe_weight \\+ pb_weight must equal 1"):
+        ValuationPolicyAnchors(pe_weight=Decimal("0.7"), pb_weight=Decimal("0.5"))
+
+    # P2-3: 52W window strictly excludes bars older than 365 calendar days
+    old_bar = FeedDailyBar(
+        symbol="002594.SZ",
+        exchange="SZ",
+        instrument_type="STOCK",
+        trade_date=date(2024, 1, 10),
+        market_at=datetime(2024, 1, 10, 7, 0, tzinfo=UTC),
+        open=Decimal("500.00"),
+        high=Decimal("500.00"),
+        low=Decimal("500.00"),
+        close=Decimal("500.00"),
+        volume=1000,
+        amount=Decimal("500000"),
+        status="TRADED",
+        provider="tencent_kline",
+        source_locator="stub:old",
+        fetched_at=datetime(2026, 12, 13, 6, 0, tzinfo=UTC),
+    )
+    recent_bar = FeedDailyBar(
+        symbol="002594.SZ",
+        exchange="SZ",
+        instrument_type="STOCK",
+        trade_date=date(2026, 12, 10),
+        market_at=datetime(2026, 12, 10, 7, 0, tzinfo=UTC),
+        open=Decimal("80.00"),
+        high=Decimal("82.00"),
+        low=Decimal("76.00"),
+        close=Decimal("78.00"),
+        volume=1000,
+        amount=Decimal("78000"),
+        status="TRADED",
+        provider="tencent_kline",
+        source_locator="stub:recent",
+        fetched_at=datetime(2026, 12, 13, 6, 0, tzinfo=UTC),
+    )
+    ctx = compute_historical_price_context(
+        [old_bar, recent_bar], Decimal("78.00"), date(2026, 12, 13), source="stub"
+    )
+    assert ctx.high_52w_cny == "82.00"
+    assert ctx.low_52w_cny == "76.00"
+
+    # P2-1 & P2-5: Post-commission equity boundary (30k cash, 45*100=4500 + 5 comm > 15%)
+    # and empty override reason refused
+    engine, _store, pdf_path = _make_engine(tmp_path)
+    run = engine.start_run(
+        pdf_path,
+        symbol="002594.SZ",
+        initial_cash_cny=Decimal("30000.00"),
+        market_price_cny=Decimal("45.00"),
+        market_price_date="2026-12-13",
+    )
+    assert run.gate1 is not None
+    with pytest.raises(ValueError, match="override_reason must be non-empty"):
+        build_formal_gate3_bundle(
+            run.gate1,
+            parsed_v1,
+            PortfolioPositionContext(cash_cny=Decimal("30000.00")),
+            as_of_date=date(2026, 12, 13),
+            override_action="BUY",
+            override_shares=100,
+            override_reason="   ",
+        )
+    edge_bundle = build_formal_gate3_bundle(
+        run.gate1,
+        parsed_v1,
+        PortfolioPositionContext(cash_cny=Decimal("30000.00")),
+        as_of_date=date(2026, 12, 13),
+        override_action="BUY",
+        override_shares=100,
+        override_reason="测试恰好触顶边界",
+    )
+    assert edge_bundle.overall_governance_outcome == "REJECT"
+
+    # P1-4: Custom zero-commission IPS config flows consistently through Gate 3 -> Gate 4
+    zero_fee_cfg = IPSGovernanceConfig(
+        commission_rate=Decimal("0"),
+        min_commission_cny=Decimal("0"),
+        forbid_buy_when_expensive=False,
+    )
+    z_dir = tmp_path / "z"
+    z_dir.mkdir()
+    engine_zero, _store_z, pdf_z = _make_engine(z_dir, ips_config=zero_fee_cfg)
+    run_z = engine_zero.start_run(pdf_z, symbol="002594.SZ", initial_cash_cny=Decimal("200000.00"))
+    run_z = engine_zero.submit_gate_decision(
+        run_z.run_id,
+        gate="GATE_1_EVIDENCE",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+        llm_provider=_StubLLMProvider(_good_llm_payload()),
+    )
+    run_z = engine_zero.submit_gate_decision(
+        run_z.run_id,
+        gate="GATE_2_RESEARCH",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+    )
+    run_z = engine_zero.submit_gate_decision(
+        run_z.run_id,
+        gate="GATE_3_DECISION_PLAN",
+        verdict="APPROVE",
+        reviewer="tanghulu",
+    )
+    assert run_z.gate4 is not None
+    assert run_z.gate4.commission_cny == "0.00"
+
+    # P2-2: Future date from price_resolver is refused at start_run
+    future_engine = T19ShadowEngine(
+        _store_z,
+        environment="PROD",
+        price_resolver=lambda _s: MarketPriceEvidence(
+            symbol="002594.SZ",
+            price_cny="77.15",
+            price_date="2026-12-20",
+            source="stub_future",
+            observed_at=datetime(2026, 12, 13, 6, 30, tzinfo=UTC),
+        ),
+        history_resolver=lambda _s, _d: ((), "stub"),
+        clock=lambda: datetime(2026, 12, 13, 7, 0, tzinfo=UTC),
+    )
+    with pytest.raises(ValueError, match="Future resolved price_date refused"):
+        future_engine.start_run(pdf_z, symbol="002594.SZ")
+
+    # P1-2 & P3-2: Preflight refuses UNC paths and redacts base_url path to origin only
+    report = run_t19_prod_preflight(
+        storage_root=tmp_path / "pf",
+        db_host="127.0.0.1",
+        db_port=63373,
+        base_url="http://127.0.0.1:3425/secret-token-path/v1",
+        pdf_path=Path(r"\\evil-host\share\leak.pdf"),
+        probe_live=False,
+    )
+    by_id = {c.check_id: c for c in report.checks}
+    assert by_id["INPUT_PDF_VERIFIED"].status == "FAIL"
+    assert "secret-token-path" not in json.dumps(by_id["MAGPIE_LOOPBACK_HEALTH"].evidence)
+    assert by_id["MAGPIE_LOOPBACK_HEALTH"].evidence["endpoint_origin"] == "http://127.0.0.1:3425"
+
+
+def test_cli_t19_prod_preflight_offline(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    storage_root = tmp_path / "prod_storage"
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        [
+            "system",
+            "t19-prod-preflight",
+            "--storage-root",
+            str(storage_root),
+            "--db-host",
+            "127.0.0.1",
+            "--port",
+            "63373",
+        ],
+    )
+    assert cli.main() == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["ok"] is True
+    assert out["report"]["schema_version"] == "t19.prod-preflight@1"
+    assert out["report"]["fail_count"] == 0

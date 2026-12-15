@@ -5,7 +5,14 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_serializer,
+    model_validator,
+)
 
 GateName = Literal[
     "GATE_1_EVIDENCE",
@@ -100,7 +107,7 @@ class ResearchClaim(_Frozen):
 
 
 class Gate2ResearchPayload(_Frozen):
-    schema_version: Literal["t19.gate2-research@1"] = "t19.gate2-research@1"
+    schema_version: Literal["t19.gate2-research@1", "t19.gate2-research@2"] = "t19.gate2-research@1"
     symbol: str
     report_period: str
     thesis_headline: str
@@ -124,10 +131,26 @@ class Gate2ResearchPayload(_Frozen):
     prompt_cas_key: str
     response_cas_key: str
     gate1_artifact_sha256: str
+    valuation: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _v1_contract_forbids_v2_fields(self) -> Gate2ResearchPayload:
+        if self.schema_version == "t19.gate2-research@1" and self.valuation is not None:
+            raise ValueError("t19.gate2-research@1 forbids valuation; use t19.gate2-research@2")
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize_preserving_v1(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.schema_version == "t19.gate2-research@1":
+            data.pop("valuation", None)
+        return data
 
 
 class Gate3DecisionPlanPayload(_Frozen):
-    schema_version: Literal["t19.gate3-decision-plan@1"] = "t19.gate3-decision-plan@1"
+    schema_version: Literal["t19.gate3-decision-plan@1", "t19.gate3-decision-plan@2"] = (
+        "t19.gate3-decision-plan@1"
+    )
     executable: Literal[False] = False
     human_approval_required: Literal[True] = True
     portfolio_mode: Literal["SHADOW"] = "SHADOW"
@@ -149,10 +172,31 @@ class Gate3DecisionPlanPayload(_Frozen):
     invalidation_condition: str
     rationale: str
     gate2_artifact_sha256: str
+    governance_bundle: dict[str, Any] | None = None
+
+    @model_validator(mode="after")
+    def _v1_contract_forbids_v2_fields(self) -> Gate3DecisionPlanPayload:
+        if (
+            self.schema_version == "t19.gate3-decision-plan@1"
+            and self.governance_bundle is not None
+        ):
+            raise ValueError(
+                "t19.gate3-decision-plan@1 forbids governance_bundle; use t19.gate3-decision-plan@2"
+            )
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize_preserving_v1(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.schema_version == "t19.gate3-decision-plan@1":
+            data.pop("governance_bundle", None)
+        return data
 
 
 class Gate4ActionLedgerPayload(_Frozen):
-    schema_version: Literal["t19.gate4-action-ledger@1"] = "t19.gate4-action-ledger@1"
+    schema_version: Literal["t19.gate4-action-ledger@1", "t19.gate4-action-ledger@2"] = (
+        "t19.gate4-action-ledger@1"
+    )
     portfolio_mode: Literal["SHADOW"] = "SHADOW"
     execution_mode: Literal["SHADOW"] = "SHADOW"
     broker_connected: Literal[False] = False
@@ -176,6 +220,7 @@ class Gate4ActionLedgerPayload(_Frozen):
     equity_after_cny: str
     booked_at: datetime
     gate3_artifact_sha256: str
+    human_override: dict[str, Any] | None = None
 
     @field_validator("booked_at")
     @classmethod
@@ -183,6 +228,21 @@ class Gate4ActionLedgerPayload(_Frozen):
         if value.utcoffset() is None:
             raise ValueError("booked_at must be timezone-aware")
         return value
+
+    @model_validator(mode="after")
+    def _v1_contract_forbids_v2_fields(self) -> Gate4ActionLedgerPayload:
+        if self.schema_version == "t19.gate4-action-ledger@1" and self.human_override is not None:
+            raise ValueError(
+                "t19.gate4-action-ledger@1 forbids human_override; use t19.gate4-action-ledger@2"
+            )
+        return self
+
+    @model_serializer(mode="wrap")
+    def _serialize_preserving_v1(self, handler: Any) -> dict[str, Any]:
+        data: dict[str, Any] = handler(self)
+        if self.schema_version == "t19.gate4-action-ledger@1":
+            data.pop("human_override", None)
+        return data
 
 
 class GateDecisionRecord(_Frozen):
