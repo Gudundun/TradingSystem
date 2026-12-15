@@ -133,7 +133,9 @@ def _assert_cluster_paths_not_linked(cluster_root: Path) -> None:
 
 
 def _creation_flags() -> int:
-    return subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    if sys.platform == "win32":
+        return subprocess.CREATE_NO_WINDOW
+    return 0
 
 
 def _child_environment(extra: Mapping[str, str]) -> dict[str, str]:
