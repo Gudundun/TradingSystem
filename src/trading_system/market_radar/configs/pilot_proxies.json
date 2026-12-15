@@ -1,0 +1,355 @@
+{
+  "schema": "idea006.pilot-proxies@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "proxy_status": "CURATED_PROXY_NOT_FULL_PIT",
+  "curated_at": "2026-12-14",
+  "frozen_before_run": true,
+  "notice": "手工挑选并事前冻结的代表股观测表：不是完整历史成分，不是严格 PIT，不能替代板块总体广度；原引擎对非 PIT 广度的拒绝护栏保持不变（ABOVE_MA20 / DIFFUSION5 仍为 UNKNOWN）。",
+  "selection_basis": "本地 D:\\new_tdx 存在且 2021-08-02 至 2026-09-29 覆盖完整（1252 条）；按常见行业认知与业务位置事前分为前排（2~3 只）与后排（4~5 只），未按未来收益或回测结果挑选。",
+  "csrc_snapshot_note": "csrc_2024 来自 shared_data/pit_research.sqlite 的 2024-01-02 行业快照（SNAPSHOT_ONLY_NOT_STRICT_PIT），仅作代表股业务归属的参考，不代表严格 PIT 成员资格。",
+  "sectors": [
+    {
+      "industry": "半导体",
+      "theme": "科技成长",
+      "etf": "512480.SH",
+      "etf_name": "半导体ETF",
+      "tdx_level1": "881318.SH",
+      "tdx_level1_name": "电子",
+      "tdx_block": "880491.SH",
+      "tdx_block_name": "半导体",
+      "proxy_status": "CURATED_PROXY_NOT_FULL_PIT",
+      "front": [
+        {
+          "code": "002371.SZ",
+          "name": "北方华创",
+          "csrc_2024": "C35专用设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "603501.SH",
+          "name": "韦尔股份（豪威集团）",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "688256.SH",
+          "name": "寒武纪",
+          "csrc_2024": "I65软件和信息技术服务业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        }
+      ],
+      "tail": [
+        {
+          "code": "603986.SH",
+          "name": "兆易创新",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "688008.SH",
+          "name": "澜起科技",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "002156.SZ",
+          "name": "通富微电",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "300661.SZ",
+          "name": "圣邦股份",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "603893.SH",
+          "name": "瑞芯微",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        }
+      ],
+      "price_series": "880491.SH",
+      "price_series_role": "PRIMARY_PRICE_AND_VOLUME_SERIES",
+      "etf_reference": "512480.SH",
+      "etf_reference_role": "TRADABLE_ETF_REFERENCE_ONLY_NOT_USED_IN_CALCULATION",
+      "etf_reference_note": "TDX 不复权 ETF 存在拆分假暴跌；仅作可交易参考，不参与主价格/量能/阶段/预警/情景计算。"
+    },
+    {
+      "industry": "银行",
+      "theme": "金融防守",
+      "etf": "512800.SH",
+      "etf_name": "银行ETF",
+      "tdx_level1": "881385.SH",
+      "tdx_level1_name": "银行",
+      "tdx_block": "880471.SH",
+      "tdx_block_name": "银行",
+      "proxy_status": "CURATED_PROXY_NOT_FULL_PIT",
+      "front": [
+        {
+          "code": "600036.SH",
+          "name": "招商银行",
+          "csrc_2024": "J66货币金融服务",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "601398.SH",
+          "name": "工商银行",
+          "csrc_2024": "J66货币金融服务",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "601288.SH",
+          "name": "农业银行",
+          "csrc_2024": "J66货币金融服务",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        }
+      ],
+      "tail": [
+        {
+          "code": "601166.SH",
+          "name": "兴业银行",
+          "csrc_2024": "J66货币金融服务",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "600000.SH",
+          "name": "浦发银行",
+          "csrc_2024": "J66货币金融服务",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "600016.SH",
+          "name": "民生银行",
+          "csrc_2024": "J66货币金融服务",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "601818.SH",
+          "name": "光大银行",
+          "csrc_2024": "J66货币金融服务",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "600015.SH",
+          "name": "华夏银行",
+          "csrc_2024": "J66货币金融服务",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        }
+      ],
+      "price_series": "880471.SH",
+      "price_series_role": "PRIMARY_PRICE_AND_VOLUME_SERIES",
+      "etf_reference": "512800.SH",
+      "etf_reference_role": "TRADABLE_ETF_REFERENCE_ONLY_NOT_USED_IN_CALCULATION",
+      "etf_reference_note": "TDX 不复权 ETF 存在拆分假暴跌；仅作可交易参考，不参与主价格/量能/阶段/预警/情景计算。"
+    },
+    {
+      "industry": "化工",
+      "theme": "强周期代表",
+      "etf": "159870.SZ",
+      "etf_name": "化工ETF",
+      "tdx_level1": "881015.SH",
+      "tdx_level1_name": "化工",
+      "tdx_block": "880335.SH",
+      "tdx_block_name": "化工",
+      "proxy_status": "CURATED_PROXY_NOT_FULL_PIT",
+      "front": [
+        {
+          "code": "600309.SH",
+          "name": "万华化学",
+          "csrc_2024": "C26化学原料和化学制品制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "600426.SH",
+          "name": "华鲁恒升",
+          "csrc_2024": "C26化学原料和化学制品制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "600486.SH",
+          "name": "扬农化工",
+          "csrc_2024": "C26化学原料和化学制品制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        }
+      ],
+      "tail": [
+        {
+          "code": "600346.SH",
+          "name": "恒力石化",
+          "csrc_2024": "C26化学原料和化学制品制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "002493.SZ",
+          "name": "荣盛石化",
+          "csrc_2024": "C26化学原料和化学制品制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "601233.SH",
+          "name": "桐昆股份",
+          "csrc_2024": "C28化学纤维制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "002648.SZ",
+          "name": "卫星化学",
+          "csrc_2024": "C26化学原料和化学制品制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "600989.SH",
+          "name": "宝丰能源",
+          "csrc_2024": "C26化学原料和化学制品制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        }
+      ],
+      "price_series": "880335.SH",
+      "price_series_role": "PRIMARY_PRICE_AND_VOLUME_SERIES",
+      "etf_reference": "159870.SZ",
+      "etf_reference_role": "TRADABLE_ETF_REFERENCE_ONLY_NOT_USED_IN_CALCULATION",
+      "etf_reference_note": "TDX 不复权 ETF 存在拆分假暴跌；仅作可交易参考，不参与主价格/量能/阶段/预警/情景计算。"
+    },
+    {
+      "industry": "通信",
+      "theme": "AI 算力与通信",
+      "etf": "515880.SH",
+      "etf_name": "通信ETF",
+      "tdx_level1": "881337.SH",
+      "tdx_level1_name": "通信",
+      "tdx_block": "880490.SH",
+      "tdx_block_name": "通信设备",
+      "tdx_block_secondary": "880452.SH",
+      "tdx_block_secondary_name": "电信运营",
+      "proxy_status": "CURATED_PROXY_NOT_FULL_PIT",
+      "front": [
+        {
+          "code": "300308.SZ",
+          "name": "中际旭创",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "601138.SH",
+          "name": "工业富联",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "300502.SZ",
+          "name": "新易盛",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        }
+      ],
+      "tail": [
+        {
+          "code": "002463.SZ",
+          "name": "沪电股份",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "300394.SZ",
+          "name": "天孚通信",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "000063.SZ",
+          "name": "中兴通讯",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "002281.SZ",
+          "name": "光迅科技",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        },
+        {
+          "code": "600498.SH",
+          "name": "烽火通信",
+          "csrc_2024": "C39计算机、通信和其他电子设备制造业",
+          "coverage_records": 1252,
+          "first": "2021-08-02",
+          "last": "2026-09-29"
+        }
+      ],
+      "price_series": "880490.SH",
+      "price_series_role": "PRIMARY_PRICE_AND_VOLUME_SERIES",
+      "etf_reference": "515880.SH",
+      "etf_reference_role": "TRADABLE_ETF_REFERENCE_ONLY_NOT_USED_IN_CALCULATION",
+      "etf_reference_note": "TDX 不复权 ETF 存在拆分假暴跌；仅作可交易参考，不参与主价格/量能/阶段/预警/情景计算。"
+    }
+  ],
+  "price_series_policy": "主价格/量能/生命周期/TOP_STAGNATION/三情景使用 880 板块指数（无拆分跳空）；ETF 代码仅作可交易参考，不参与计算。",
+  "proxy_unadjusted_drop_label": "UNADJUSTED_TDX_PROXY"
+}

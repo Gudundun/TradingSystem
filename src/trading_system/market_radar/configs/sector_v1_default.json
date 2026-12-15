@@ -1,0 +1,102 @@
+{
+  "schema": "idea006.v1-config@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "notice": "V1 初版可调参数，未校准、未通过真实历史确认性验证；所有阈值仅用于研究原型与复盘可视化，不构成投资规则。",
+  "run": {
+    "start_date": "2024-01-01",
+    "end_date": "2026-09-29",
+    "benchmark": "000300.SH"
+  },
+  "engine": {
+    "windows": {
+      "ret_short_w": 5,
+      "ret_long_w": 20,
+      "ret_60_w": 60,
+      "ma_w": 20,
+      "dd_w": 20,
+      "dd_long_w": 60,
+      "diffusion_lag": 5,
+      "breakout_lookback": 20,
+      "restart_lookback": 60
+    },
+    "thresholds": {
+      "theta_rs": 0.03,
+      "theta_rs_exit": -0.03,
+      "theta_rs_weak": -0.02,
+      "theta_rs_improve": 0.01,
+      "theta_spread": 0.04,
+      "theta_gap": 0.05,
+      "theta_acc": 0.06,
+      "theta_v": 1.2,
+      "theta_v_extreme": 1.8,
+      "theta_v_contract": 0.8,
+      "theta_conc": 0.35,
+      "theta_b": 0.55,
+      "theta_b_low": 0.35,
+      "theta_pb": 0.08,
+      "theta_r5_up": 0.02,
+      "delta_low": 0.02,
+      "leader_k": 3,
+      "topk_k": 5,
+      "k_confirm": 3,
+      "min_coverage": 0.8,
+      "valid_until_days": 5
+    }
+  },
+  "radar": {
+    "top_n": 6,
+    "window_days": 20,
+    "mainline_days_min": 10,
+    "sideline_days_min": 1,
+    "sideline_days_max": 9,
+    "short_pulse_days_max": 4,
+    "rs60_min": 0.0,
+    "share_window": 120,
+    "share_percentile_min": 0.6,
+    "amount_rel_min": 1.15,
+    "top5_n": 5,
+    "top5_window": 5
+  },
+  "top_stagnation": {
+    "lookback_days": 60,
+    "gain_from_low_min": 0.2,
+    "prior_amount_window": 20,
+    "volume_ratio_min": 1.8,
+    "daily_return_max": 0.008,
+    "first_peak_min_days": 5,
+    "first_peak_max_days": 25,
+    "second_peak_band": 0.02,
+    "second_peak_volume_ratio_max": 0.85,
+    "pullback_min": 0.02,
+    "second_peak_recent_days": 3,
+    "ma_short": 5,
+    "ma_mid": 10
+  },
+  "tail_ebb": {
+    "ma_window": 20,
+    "ret_window": 20,
+    "short_ret_window": 5,
+    "tail_below_ma20_share_min": 0.6,
+    "tail_underperform_5d_min": 0.05,
+    "front_above_ma20_share_min": 0.5
+  },
+  "scenarios": {
+    "ma_short": 5,
+    "ma_mid": 10,
+    "ma_long": 20,
+    "ma_long2": 60,
+    "confirm_days": 3
+  },
+  "pricing": {
+    "primary_series": "TDX_BLOCK_INDEX_880",
+    "etf_reference_only": true,
+    "reason": "TDX 本地不复权 ETF 存在 1拆2 / 1拆3 假暴跌（515880.SH 2026-02-03 -65.7%、2026-07-06 -52.1%；512480.SH 2026-07-03 -50.7%；512800.SH 2025-07-07 -49.7%）；880 行业板块指数无拆分跳空。主价格/量能/阶段/预警/情景统一使用 880 指数；ETF 仅作可交易参考。"
+  },
+  "audit": {
+    "proxy_unadjusted_drop_threshold": -0.22,
+    "proxy_unadjusted_drop_label": "UNADJUSTED_TDX_PROXY"
+  }
+}
