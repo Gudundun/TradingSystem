@@ -103,7 +103,12 @@ def t19_shadow_command(args: argparse.Namespace, parser: argparse.ArgumentParser
                 )
             cluster_dir = _resolve_pg_cluster_dir(args)
             port = args.port if args.port is not None else DEFAULT_PROD_SHADOW_PORT
-            summary = provision_prod_shadow_cluster(cluster_dir, port=port, environment="PROD")
+            summary = provision_prod_shadow_cluster(
+                cluster_dir,
+                port=port,
+                environment="PROD",
+                confirm_prod_shadow_provision=True,
+            )
             print(json.dumps({"ok": True, "cluster": summary}, ensure_ascii=False))
             return 0
 

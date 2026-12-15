@@ -35,6 +35,7 @@ from trading_system.platform.cas import LocalCAS
 from trading_system.platform.config import Settings
 from trading_system.platform.database import verify_database_identity
 from trading_system.platform.recovery import pg_bin
+from trading_system.t19_shadow import pg_store as pg_store_module
 from trading_system.t19_shadow.contracts import (
     GateDecisionRecord,
     MarketPriceEvidence,
@@ -109,7 +110,11 @@ def test_postgres_store_rejects_non_loopback_host(tmp_path: Path) -> None:
 def test_provision_and_store_reject_reserved_ports(tmp_path: Path, port: int) -> None:
     cluster_root = tmp_path / f"reserved-{port}"
     with pytest.raises(ValueError, match="reserved"):
-        provision_prod_shadow_cluster(cluster_root, port=port)
+        provision_prod_shadow_cluster(
+            cluster_root,
+            port=port,
+            confirm_prod_shadow_provision=True,
+        )
     assert not cluster_root.exists()
 
     settings = Settings.model_construct(
@@ -125,19 +130,65 @@ def test_provision_and_store_reject_reserved_ports(tmp_path: Path, port: int) ->
 @pytest.mark.parametrize("port", [0, 70000, True])
 def test_provision_rejects_invalid_ports(tmp_path: Path, port: int) -> None:
     with pytest.raises(ValueError, match="port"):
-        provision_prod_shadow_cluster(tmp_path / "bad-port", port=port)
+        provision_prod_shadow_cluster(
+            tmp_path / "bad-port",
+            port=port,
+            confirm_prod_shadow_provision=True,
+        )
 
 
 def test_provision_rejects_relative_and_in_repo_cluster_roots(tmp_path: Path) -> None:
     relative = Path("relative_pg_cluster")
     with pytest.raises(ValueError, match="absolute"):
-        provision_prod_shadow_cluster(relative, port=63399)
+        provision_prod_shadow_cluster(
+            relative,
+            port=63399,
+            confirm_prod_shadow_provision=True,
+        )
     assert not relative.exists()
 
     in_repo = REPO_ROOT / "tmp_pg_cluster_rejected"
     with pytest.raises(ValueError, match="outside"):
-        provision_prod_shadow_cluster(in_repo, port=63399)
+        provision_prod_shadow_cluster(
+            in_repo,
+            port=63399,
+            confirm_prod_shadow_provision=True,
+        )
     assert not in_repo.exists()
+
+    with pytest.raises(ValueError, match="outside"):
+        provision_prod_shadow_cluster(
+            in_repo,
+            port=63399,
+            repo_root=tmp_path,
+            confirm_prod_shadow_provision=True,
+        )
+    assert not in_repo.exists()
+
+
+def test_provision_requires_explicit_confirmation(tmp_path: Path) -> None:
+    cluster_root = tmp_path / "unconfirmed_cluster"
+    with pytest.raises(ValueError, match="confirm"):
+        provision_prod_shadow_cluster(cluster_root, port=63399)
+    with pytest.raises(ValueError, match="confirm"):
+        provision_prod_shadow_cluster(
+            cluster_root,
+            port=63399,
+            confirm_prod_shadow_provision=False,
+        )
+    assert not cluster_root.exists()
+
+
+def test_provision_validates_custom_migration_repo(tmp_path: Path) -> None:
+    invalid_repo = tmp_path / "invalid_repo"
+    invalid_repo.mkdir()
+    with pytest.raises(ValueError, match="Alembic repository"):
+        provision_prod_shadow_cluster(
+            tmp_path / "invalid_repo_cluster",
+            port=63399,
+            repo_root=invalid_repo,
+            confirm_prod_shadow_provision=True,
+        )
 
 
 def test_provision_rejects_linked_and_nonempty_cluster_roots(
@@ -147,16 +198,99 @@ def test_provision_rejects_linked_and_nonempty_cluster_roots(
     target = tmp_path / "linked_cluster"
     monkeypatch.setattr(Path, "is_junction", lambda self: self == target)
     with pytest.raises(ValueError, match="symlink or junction"):
-        provision_prod_shadow_cluster(target, port=63399)
+        provision_prod_shadow_cluster(
+            target,
+            port=63399,
+            confirm_prod_shadow_provision=True,
+        )
 
     occupied = tmp_path / "occupied_cluster"
-    data_dir = occupied / "data"
+    occupied.mkdir()
+    root_marker = occupied / "keep-root.txt"
+    root_marker.write_text("existing-root", encoding="utf-8")
+    with pytest.raises(ValueError, match="non-empty"):
+        provision_prod_shadow_cluster(
+            occupied,
+            port=63399,
+            confirm_prod_shadow_provision=True,
+        )
+    assert root_marker.read_text(encoding="utf-8") == "existing-root"
+
+    occupied_data = tmp_path / "occupied_data_cluster"
+    data_dir = occupied_data / "data"
     data_dir.mkdir(parents=True)
     marker = data_dir / "keep.txt"
     marker.write_text("existing-data", encoding="utf-8")
     with pytest.raises(ValueError, match="non-empty"):
-        provision_prod_shadow_cluster(occupied, port=63399)
+        provision_prod_shadow_cluster(
+            occupied_data,
+            port=63399,
+            confirm_prod_shadow_provision=True,
+        )
     assert marker.read_text(encoding="utf-8") == "existing-data"
+
+
+def test_write_secret_file_refuses_existing_file(tmp_path: Path) -> None:
+    secret_file = tmp_path / ".admin-password"
+    secret_file.write_text("keep-existing", encoding="utf-8")
+    with pytest.raises(FileExistsError):
+        pg_store_module._write_secret_file(secret_file, "replacement")
+    assert secret_file.read_text(encoding="utf-8") == "keep-existing"
+
+
+def test_password_file_size_is_bounded(tmp_path: Path) -> None:
+    port = _free_high_port()
+    settings = _settings(tmp_path, port=port)
+    oversized = tmp_path / "oversized-password"
+    oversized.write_bytes(b"x" * 4097)
+    with pytest.raises(ValueError, match="too large"):
+        PostgresT19ShadowStore(settings, password_file=oversized)
+
+
+@pytest.mark.parametrize(
+    "bad_rule",
+    [
+        "host all all 127.0.0.1/32 trust",
+        "host all all 0.0.0.0/0 scram-sha-256",
+        "host all all 10.0.0.5/32 scram-sha-256",
+    ],
+)
+def test_start_rejects_tampered_pg_hba(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    bad_rule: str,
+) -> None:
+    cluster_root = tmp_path / "cluster"
+    data_dir = cluster_root / "data"
+    data_dir.mkdir(parents=True)
+    (data_dir / "PG_VERSION").write_text("18\n", encoding="utf-8")
+    (data_dir / "pg_hba.conf").write_text(
+        "host all all 127.0.0.1/32 scram-sha-256\n" + bad_rule + "\n",
+        encoding="utf-8",
+    )
+    meta = {
+        "host": "127.0.0.1",
+        "port": 63399,
+        "database": "ai_investment_test",
+        "app_user": "ts_test",
+        "environment": "TEST",
+        "alembic_head": "0026_scheduler",
+        "t19_tables": ["t19_runs", "t19_gate_artifacts", "t19_gate_decisions"],
+        "provisioned_at": "2026-12-15T00:00:00+00:00",
+    }
+    (cluster_root / "cluster-meta.json").write_text(
+        json.dumps(meta, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    fake_bin = tmp_path / "pg_bin"
+    fake_bin.mkdir()
+    executable = ".exe" if sys.platform == "win32" else ""
+    for name in ("initdb", "pg_ctl", "psql"):
+        (fake_bin / f"{name}{executable}").write_text("", encoding="utf-8")
+    monkeypatch.setattr(pg_store_module, "pg_bin", lambda: fake_bin)
+    monkeypatch.setattr(pg_store_module, "_pg_ctl_status", lambda *_args: False)
+    with pytest.raises(ValueError, match="pg_hba"):
+        start_prod_shadow_cluster(cluster_root)
 
 
 def test_postgres_store_password_guards_and_no_secret_leak(tmp_path: Path) -> None:
@@ -353,6 +487,7 @@ def test_real_pg18_full_four_gate_parity_and_append_only(
             cluster_root,
             port=port,
             environment="TEST",
+            confirm_prod_shadow_provision=True,
         )
         admin_password = (cluster_root / ".admin-password").read_text(encoding="utf-8").strip()
         app_password = (cluster_root / ".app-password").read_text(encoding="utf-8").strip()
@@ -399,6 +534,15 @@ def test_real_pg18_full_four_gate_parity_and_append_only(
         assert stopped_status["running"] is False
         assert stopped_status["database_reachable"] is False
         _assert_port_closed(port)
+        hba_path = cluster_root / "data" / "pg_hba.conf"
+        original_hba = hba_path.read_text(encoding="utf-8")
+        hba_path.write_text(
+            original_hba + "host all all 0.0.0.0/0 trust\n",
+            encoding="utf-8",
+        )
+        with pytest.raises(ValueError, match="pg_hba"):
+            start_prod_shadow_cluster(cluster_root)
+        hba_path.write_text(original_hba, encoding="utf-8")
         restarted = start_prod_shadow_cluster(cluster_root)
         assert restarted["running"] is True
         assert prod_shadow_cluster_status(cluster_root)["database_reachable"] is True
@@ -440,6 +584,23 @@ def test_real_pg18_full_four_gate_parity_and_append_only(
                     sql_connection.scalar(text("SELECT version_num FROM public.alembic_version"))
                     == "0026_scheduler"
                 )
+                owners = {
+                    str(row[0]): str(row[1])
+                    for row in sql_connection.execute(
+                        text(
+                            "SELECT c.relname, pg_get_userbyid(c.relowner) "
+                            "FROM pg_class c "
+                            "JOIN pg_namespace n ON n.oid = c.relnamespace "
+                            "WHERE n.nspname = 'public' AND c.relname = ANY(:tables)"
+                        ),
+                        {"tables": list(pg_store_module.T19_TABLES)},
+                    ).all()
+                }
+                assert owners == {
+                    "t19_runs": "postgres",
+                    "t19_gate_artifacts": "postgres",
+                    "t19_gate_decisions": "postgres",
+                }
         finally:
             verify_engine.dispose()
 
@@ -518,21 +679,21 @@ def test_real_pg18_full_four_gate_parity_and_append_only(
             options="-c timezone=UTC",
         ) as connection:
             mutations = (
-                ("UPDATE t19_runs SET symbol = '000001.SZ' WHERE run_id = %s", "t19_runs"),
+                ("UPDATE t19_runs SET symbol = '000001.SZ' WHERE run_id = %s", (run_id,)),
                 (
                     "DELETE FROM t19_gate_artifacts WHERE run_id = %s",
-                    "t19_gate_artifacts",
+                    (run_id,),
                 ),
+                ("TRUNCATE t19_runs", ()),
                 (
-                    "UPDATE t19_gate_decisions SET notes = 'tampered' WHERE run_id = %s",
-                    "t19_gate_decisions",
+                    "DROP TRIGGER trg_t19_runs_no_mutation ON t19_runs",
+                    (),
                 ),
             )
-            for statement, table in mutations:
-                with pytest.raises(pg_errors.CheckViolation) as caught:
-                    connection.execute(statement, (run_id,))
-                assert caught.value.sqlstate == "23514"
-                assert f"{table} is append-only" in str(caught.value)
+            for statement, params in mutations:
+                with pytest.raises(pg_errors.InsufficientPrivilege) as caught:
+                    connection.execute(statement, params)
+                assert caught.value.sqlstate == "42501"
             assert connection.execute(
                 "SELECT count(*) FROM t19_runs WHERE run_id = %s", (run_id,)
             ).fetchone() == (1,)
@@ -545,6 +706,39 @@ def test_real_pg18_full_four_gate_parity_and_append_only(
             assert connection.execute(
                 "SELECT symbol FROM t19_runs WHERE run_id = %s", (run_id,)
             ).fetchone() == ("002594.SZ",)
+
+        with psycopg.connect(
+            host="127.0.0.1",
+            port=port,
+            user="postgres",
+            password=admin_password,
+            dbname="ai_investment_test",
+            autocommit=True,
+            connect_timeout=10,
+            options="-c timezone=UTC",
+        ) as admin_connection:
+            owner_mutations = (
+                ("UPDATE t19_runs SET symbol = '000001.SZ' WHERE run_id = %s", run_id, "t19_runs"),
+                (
+                    "DELETE FROM t19_gate_artifacts WHERE run_id = %s",
+                    run_id,
+                    "t19_gate_artifacts",
+                ),
+                (
+                    "UPDATE t19_gate_decisions SET notes = 'tampered' WHERE run_id = %s",
+                    run_id,
+                    "t19_gate_decisions",
+                ),
+                ("TRUNCATE t19_gate_artifacts", None, "t19_gate_artifacts"),
+            )
+            for statement, parameter, table in owner_mutations:
+                with pytest.raises(pg_errors.CheckViolation) as owner_caught:
+                    if parameter is None:
+                        admin_connection.execute(statement)
+                    else:
+                        admin_connection.execute(statement, (parameter,))
+                assert owner_caught.value.sqlstate == "23514"
+                assert f"{table} is append-only" in str(owner_caught.value)
 
         final_status = prod_shadow_cluster_status(cluster_root)
         assert final_status["database_reachable"] is True
