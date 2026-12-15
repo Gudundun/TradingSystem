@@ -1,0 +1,144 @@
+{
+  "schema": "idea006.v1-1-config@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "calibration_status": "V1_1_CANDIDATE_UNCALIBRATED",
+  "supersedes": "configs/v1_default.json",
+  "compatibility": "BACKWARD_COMPATIBLE_WITH_v1_default; new keys only, existing keys unchanged",
+  "notice": "V1.1 代理池调优：把 8 股代理池的集中度口径与全市场口径拆开。全市场 topk_k=5 / theta_conc=0.35 保持不变；代理池新增 proxy_topk_k=3 / proxy_theta_conc=0.55。所有参数仍未校准，仅研究原型。",
+  "changes_vs_v1_default": {
+    "added": {
+      "proxy_topk_k": 3,
+      "proxy_theta_conc": 0.55
+    },
+    "unchanged": {
+      "topk_k": 5,
+      "theta_conc": 0.35
+    },
+    "reason": "8 只代表股中 Top-5 集中度等权下数学上必然 >= 62.5%，旧口径 theta_conc=0.35 恒为 TRUE，导致代理层“高潮”失真。改为 Top-3 且阈值 0.55：等权 8 只时 Top-3 约为 37.5%，只有真实成交额倾斜时才会触发。",
+    "mathematical_note": "8 只等权股 Top-3 集中度 = 3/8 = 0.375 < 0.55；必须存在真实资金倾斜才可能超过 0.55。"
+  },
+  "run": {
+    "start_date": "2024-01-01",
+    "end_date": "2026-09-29",
+    "extension_end_date": "2026-12-14",
+    "benchmark": "000300.SH"
+  },
+  "engine": {
+    "windows": {
+      "ret_short_w": 5,
+      "ret_long_w": 20,
+      "ret_60_w": 60,
+      "ma_w": 20,
+      "dd_w": 20,
+      "dd_long_w": 60,
+      "diffusion_lag": 5,
+      "breakout_lookback": 20,
+      "restart_lookback": 60
+    },
+    "thresholds": {
+      "theta_rs": 0.03,
+      "theta_rs_exit": -0.03,
+      "theta_rs_weak": -0.02,
+      "theta_rs_improve": 0.01,
+      "theta_spread": 0.04,
+      "theta_gap": 0.05,
+      "theta_acc": 0.06,
+      "theta_v": 1.20,
+      "theta_v_extreme": 1.80,
+      "theta_v_contract": 0.80,
+      "theta_conc": 0.35,
+      "theta_b": 0.55,
+      "theta_b_low": 0.35,
+      "theta_pb": 0.08,
+      "theta_r5_up": 0.02,
+      "delta_low": 0.02,
+      "leader_k": 3,
+      "topk_k": 5,
+      "proxy_topk_k": 3,
+      "proxy_theta_conc": 0.55,
+      "k_confirm": 3,
+      "min_coverage": 0.80,
+      "valid_until_days": 5
+    }
+  },
+  "radar": {
+    "top_n": 6,
+    "window_days": 20,
+    "mainline_days_min": 10,
+    "sideline_days_min": 1,
+    "sideline_days_max": 9,
+    "short_pulse_days_max": 4,
+    "rs60_min": 0.0,
+    "share_window": 120,
+    "share_percentile_min": 0.60,
+    "amount_rel_min": 1.15,
+    "top5_n": 5,
+    "top5_window": 5
+  },
+  "top_stagnation": {
+    "lookback_days": 60,
+    "gain_from_low_min": 0.20,
+    "prior_amount_window": 20,
+    "volume_ratio_min": 1.80,
+    "daily_return_max": 0.008,
+    "first_peak_min_days": 5,
+    "first_peak_max_days": 25,
+    "second_peak_band": 0.02,
+    "second_peak_volume_ratio_max": 0.85,
+    "pullback_min": 0.02,
+    "second_peak_recent_days": 3,
+    "ma_short": 5,
+    "ma_mid": 10
+  },
+  "tail_ebb": {
+    "ma_window": 20,
+    "ret_window": 20,
+    "short_ret_window": 5,
+    "tail_below_ma20_share_min": 0.60,
+    "tail_underperform_5d_min": 0.05,
+    "front_above_ma20_share_min": 0.50
+  },
+  "scenarios": {
+    "ma_short": 5,
+    "ma_mid": 10,
+    "ma_long": 20,
+    "ma_long2": 60,
+    "confirm_days": 3
+  },
+  "pricing": {
+    "primary_series": "TDX_BLOCK_INDEX_880",
+    "etf_reference_only": false,
+    "extension_primary_series": "TENCENT_HFQ_ETF",
+    "proxy_price_series": "TENCENT_HFQ",
+    "reason": "历史主分析期（2024-01-02..2026-09-29）4 板块主价格继续使用本地无拆分 880 板块指数；32 只代理股收盘价/涨跌幅升级为腾讯 hfqday 后复权（清零除权假跳空）。延展期（2026-09-30..2026-12-14）本地 TDX 无数据，改用腾讯 hfqday 的 4 只 ETF 相对 000300 的走势；该段无成交额，AMOUNT_REL 与代理集中度标 UNKNOWN / TENCENT_NO_AMOUNT。"
+  },
+  "extension": {
+    "start_date": "2026-09-30",
+    "end_date": "2026-12-14",
+    "price_source": "tencent_hfq_etf_vs_000300",
+    "amount_status": "UNKNOWN",
+    "amount_reason": "TENCENT_NO_AMOUNT",
+    "claim_scope": "PRICE_AND_PROXY_ONLY",
+    "proxy_price_source": "tencent_hfq",
+    "benchmark_source": "tencent_day"
+  },
+  "audit": {
+    "proxy_unadjusted_drop_threshold": -0.22,
+    "proxy_unadjusted_drop_label": "UNADJUSTED_TDX_PROXY",
+    "hfq_drop_label": "TENCENT_HFQ",
+    "hfq_drop_threshold": -0.22
+  },
+  "tencent": {
+    "endpoint": "https://web.ifzq.gtimg.cn/appstock/app/fqkline/get",
+    "segments": [
+      ["2023-06-01", "2024-12-31"],
+      ["2025-01-01", "2026-12-15"]
+    ],
+    "min_interval_seconds": 0.25,
+    "max_count": 640,
+    "cache_path": "outputs/tencent_hfq_cache.json"
+  }
+}
