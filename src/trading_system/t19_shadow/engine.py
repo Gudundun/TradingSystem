@@ -50,6 +50,7 @@ from trading_system.t19_shadow.governance_plan import (
     TradeAction,
     build_formal_gate3_bundle,
 )
+from trading_system.t19_shadow.preflight import T19StoreProtocol
 from trading_system.t19_shadow.store import T19ShadowStore, canonical_json, sha256_text
 from trading_system.t19_shadow.valuation import (
     ValuationPolicyAnchors,
@@ -256,7 +257,7 @@ class T19ShadowEngine:
 
     def __init__(
         self,
-        store: T19ShadowStore,
+        store: T19StoreProtocol,
         *,
         environment: Literal["PROD", "TEST", "DEV"] = "PROD",
         price_resolver: PriceResolver | None = None,
@@ -265,7 +266,7 @@ class T19ShadowEngine:
         ips_config: IPSGovernanceConfig | None = None,
         clock: Callable[[], datetime] = _now_utc,
     ) -> None:
-        self.store = store
+        self.store: T19ShadowStore = cast(T19ShadowStore, store)
         self.environment = environment
         self.price_resolver = price_resolver or default_live_price_resolver
         self.history_resolver = history_resolver or default_history_resolver

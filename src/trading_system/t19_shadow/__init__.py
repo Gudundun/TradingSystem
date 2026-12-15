@@ -27,6 +27,16 @@ from trading_system.t19_shadow.governance_plan import (
     PortfolioPositionContext,
     build_formal_gate3_bundle,
 )
+from trading_system.t19_shadow.pg_store import (
+    DEFAULT_PROD_SHADOW_PORT,
+    RESERVED_TEST_PORTS,
+    PostgresT19ShadowStore,
+    open_pg_store_from_cluster,
+    prod_shadow_cluster_status,
+    provision_prod_shadow_cluster,
+    start_prod_shadow_cluster,
+    stop_prod_shadow_cluster,
+)
 from trading_system.t19_shadow.preflight import (
     POSTGRES_T19_SCHEMA_DDL,
     T19ProdPreflightReport,
@@ -40,6 +50,7 @@ from trading_system.t19_shadow.valuation import (
 )
 
 __all__ = [
+    "DEFAULT_PROD_SHADOW_PORT",
     "GATE_ORDER",
     "POSTGRES_T19_SCHEMA_DDL",
     "FormalGate3DecisionBundle",
@@ -53,6 +64,8 @@ __all__ = [
     "IPSGovernanceConfig",
     "MultiScenarioValuationPayload",
     "PortfolioPositionContext",
+    "PostgresT19ShadowStore",
+    "RESERVED_TEST_PORTS",
     "RunStatus",
     "T19Mode",
     "T19ProdPreflightReport",
@@ -61,5 +74,10 @@ __all__ = [
     "ValuationPolicyAnchors",
     "build_formal_gate3_bundle",
     "compute_multi_scenario_valuation",
+    "open_pg_store_from_cluster",
+    "prod_shadow_cluster_status",
+    "provision_prod_shadow_cluster",
     "run_t19_prod_preflight",
+    "start_prod_shadow_cluster",
+    "stop_prod_shadow_cluster",
 ]
