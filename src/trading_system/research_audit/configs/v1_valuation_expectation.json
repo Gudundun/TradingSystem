@@ -1,0 +1,101 @@
+{
+  "schema": "idea005.valuation-expectation-config@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "formal_proof": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "description": "IDEA-005 Milestone 2 external parameters for the reverse-valuation workbench. Every number is a research candidate, not approved policy.",
+  "cutoff": "2026-12-15T00:00:00",
+  "two_stage": {
+    "model_id": "TWO_STAGE_EPS_FCFE@0.1",
+    "horizon_years": 5,
+    "k_grid": [0.05, 0.06, 0.07, 0.08, 0.09, 0.1, 0.11, 0.12, 0.13, 0.14, 0.15, 0.16, 0.17, 0.18, 0.19],
+    "g5_grid": [
+      -0.15, -0.1375, -0.125, -0.1125, -0.1, -0.0875, -0.075, -0.0625, -0.05,
+      -0.0375, -0.025, -0.0125, 0.0, 0.0125, 0.025, 0.0375, 0.05, 0.0625, 0.075,
+      0.0875, 0.1, 0.1125, 0.125, 0.1375, 0.15, 0.1625, 0.175, 0.1875, 0.2,
+      0.2125, 0.225, 0.2375, 0.25, 0.2625, 0.275, 0.2875, 0.3, 0.3125, 0.325,
+      0.3375, 0.35, 0.3625, 0.375, 0.3875, 0.4, 0.4125, 0.425, 0.4375, 0.45,
+      0.4625, 0.475, 0.4875, 0.5, 0.5125, 0.525, 0.5375, 0.55, 0.5625, 0.575,
+      0.5875, 0.6, 0.6125, 0.625, 0.6375, 0.65, 0.6625, 0.675, 0.6875, 0.7,
+      0.7125, 0.725, 0.7375, 0.75, 0.7625, 0.775, 0.7875, 0.8, 0.8125, 0.825,
+      0.8375, 0.85, 0.8625, 0.875, 0.8875, 0.9
+    ],
+    "g_term_grid": [0.02, 0.03, 0.04],
+    "conversion_grid": [0.6, 0.8, 0.9, 1.0],
+    "rel_tol": 0.02,
+    "primary": {
+      "k": 0.09,
+      "conversion": 0.9,
+      "g_term": 0.03
+    },
+    "g5_max_solve": 0.9,
+    "independent_growth": {
+      "method": "CAGR",
+      "min_years": 2
+    }
+  },
+  "pb_roe": {
+    "model_id": "PB_ROE_REVERSE@0.1",
+    "formula": "PB = (ROE - g) / (k - g)",
+    "k_grid": [0.05, 0.06, 0.07, 0.08, 0.09, 0.1, 0.11, 0.12, 0.13, 0.14, 0.15, 0.16, 0.17],
+    "g_grid": [0.0, 0.005, 0.01, 0.015, 0.02, 0.025, 0.03, 0.035, 0.04, 0.045, 0.05, 0.055, 0.06],
+    "plausible_roe_band": [0.03, 0.25],
+    "primary": {
+      "k": 0.09,
+      "g": 0.03
+    }
+  },
+  "sue": {
+    "metric_id": "SUE_SEASONAL",
+    "history_k": 8,
+    "min_history": 4,
+    "min_abs_eps": 0.01,
+    "max_quarters": 10
+  },
+  "event": {
+    "window_start": -1,
+    "window_end": 5,
+    "max_events": 8,
+    "min_events": 1,
+    "index_symbol": "000300.SH",
+    "benchmark_note": "market-adjusted cumulative excess return vs CSI300; not beta-adjusted"
+  },
+  "scenarios": {
+    "pessimistic": {
+      "k": 0.12,
+      "conversion": 0.6,
+      "g_term": 0.02
+    },
+    "neutral": {
+      "k": 0.09,
+      "conversion": 0.9,
+      "g_term": 0.03
+    },
+    "optimistic": {
+      "k": 0.08,
+      "conversion": 1.0,
+      "g_term": 0.04
+    }
+  },
+  "guards": {
+    "max_daily_gap_abs": 0.22,
+    "share_base_break_ratio": 0.1,
+    "pb_rel_tol": 0.02,
+    "min_ttm_eps_abs": 0.01,
+    "require_unadjusted_price_for_multiple": true
+  },
+  "data_contract": {
+    "price_basis_snapshot": "UNADJUSTED",
+    "price_basis_returns": "HFQ",
+    "rule": "never mix HFQ prices with unadjusted EPS/BPS to compute PE/PB",
+    "notice_date_precision": "DATE",
+    "notice_date_mapping": "DATE_CONSERVATIVE_NEXT_TRADING_DAY"
+  },
+  "unknowns": [
+    "historical analyst consensus vintages are unavailable for free; Branch A stays NOT_TESTABLE",
+    "cash-conversion and terminal-growth assumptions are uncalibrated",
+    "the two-stage model is a research scaffold, not a fair-value verdict"
+  ]
+}
