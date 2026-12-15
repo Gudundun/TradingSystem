@@ -1,0 +1,45 @@
+{
+  "schema": "idea001.accounting-checks@0.1",
+  "version": "v1_accounting_checks",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "notice": "五条硬勾稽的容差与告警阈值均为研究候选，未用样本外结果校准。",
+  "checks": {
+    "BALANCE_IDENTITY": {
+      "tolerance_abs_cny": 1000,
+      "tolerance_rel_of_total_assets": 0.0001,
+      "tolerance_rule": "max(abs, rel * 资产总计)",
+      "statuses": ["PASS", "FAIL", "SKIPPED_MISSING"]
+    },
+    "NET_PROFIT_IDENTITY_AND_MINORITY": {
+      "tolerance_abs_cny": 1000,
+      "tolerance_rel_of_net_profit": 0.0001,
+      "minority_loss_flag": "equity_parent_net_profit > net_profit",
+      "statuses": ["PASS", "WARN_MINORITY_LOSS", "FAIL", "SKIPPED_MISSING"]
+    },
+    "CASH_VS_CASH_EQUIV": {
+      "restricted_gap_ratio": 0.20,
+      "bank_status": "NOT_APPLICABLE_BANK",
+      "statuses": ["PASS", "WARN_RESTRICTED_CASH_GAP", "SKIPPED_MISSING", "NOT_APPLICABLE_BANK"]
+    },
+    "OCF_VS_NET_PROFIT_DIVERGENCE": {
+      "window": 3,
+      "ratio_threshold": 0.5,
+      "min_breaches": 2,
+      "bank_status": "NOT_APPLICABLE_BANK",
+      "statuses": ["PASS", "WARN_CASH_PROFIT_DIVERGENCE", "SKIPPED_MISSING", "NOT_APPLICABLE_BANK"]
+    },
+    "SINGLE_QUARTER_ANOMALY": {
+      "yoy_cliff_threshold": -0.50,
+      "statuses": [
+        "PASS",
+        "WARN_QUARTER_NEGATIVE_REV",
+        "WARN_QUARTER_CLIFF",
+        "QUARTERS_NOT_CONSECUTIVE",
+        "SKIPPED_MISSING"
+      ]
+    }
+  }
+}
