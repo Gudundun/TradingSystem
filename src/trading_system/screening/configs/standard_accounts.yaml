@@ -1,0 +1,613 @@
+# IDEA-001 Milestone 3 - 外置标准科目映射
+# 只读参考，不注册到正式 Contract Catalog。
+# aliases 一律使用东财 F10 真实字段名；cn_name 为中文科目名。
+# 顺序即优先级：同一科目多个 alias 时取第一个非空值。
+schema: idea001.standard-accounts@0.1
+version: v1_standard_accounts
+status: PROPOSED
+authority: false
+investment_value: UNKNOWN
+calibration_status: V1_CANDIDATE_UNCALIBRATED
+
+# 东财数据集 -> 报表类型。MAINFINADATA 是混合主指标表，只取扣非。
+datasets:
+  RPT_F10_FINANCE_GBALANCE: {statement: BALANCE_SHEET, template: non_financial}
+  RPT_F10_FINANCE_GINCOME: {statement: INCOME_STATEMENT, template: non_financial}
+  RPT_F10_FINANCE_GCASHFLOW: {statement: CASH_FLOW_STATEMENT, template: non_financial}
+  RPT_F10_FINANCE_BBALANCE: {statement: BALANCE_SHEET, template: bank}
+  RPT_F10_FINANCE_BINCOME: {statement: INCOME_STATEMENT, template: bank}
+  RPT_F10_FINANCE_BCASHFLOW: {statement: CASH_FLOW_STATEMENT, template: bank}
+  RPT_F10_FINANCE_MAINFINADATA: {statement: INCOME_STATEMENT, template: any}
+
+# 原始行里不属于财务科目的元数据列，不参与 UNMAPPED 审计。
+metadata_columns:
+  - SECUCODE
+  - SECURITY_CODE
+  - SECURITY_NAME_ABBR
+  - ORG_CODE
+  - ORG_TYPE
+  - REPORT_DATE
+  - REPORT_TYPE
+  - REPORT_DATE_NAME
+  - SECURITY_TYPE_CODE
+  - NOTICE_DATE
+  - UPDATE_DATE
+  - CURRENCY
+  - OPINION_TYPE
+  - DATATYPE
+  - TYPE
+
+templates:
+  non_financial:
+    label: 非金融一般企业
+    accounts:
+      # ---------------- 资产负债表 ----------------
+      - account: monetary_funds
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 货币资金
+        unit: CNY
+        required: true
+        aliases: [MONETARYFUNDS]
+        confidence: HIGH
+      - account: trading_financial_assets
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 交易性金融资产
+        unit: CNY
+        required: false
+        aliases: [TRADE_FINASSET, FVTPL_FINASSET]
+        confidence: HIGH
+      - account: notes_and_accounts_receivable
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 应收票据及应收账款
+        unit: CNY
+        required: true
+        aliases: [NOTE_ACCOUNTS_RECE, NOTE_RECE, ACCOUNTS_RECE]
+        note: 新准则合并列优先；旧准则拆分为应收票据/应收账款。
+        confidence: HIGH
+      - account: inventory
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 存货
+        unit: CNY
+        required: true
+        aliases: [INVENTORY]
+        confidence: HIGH
+      - account: contract_assets
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 合同资产
+        unit: CNY
+        required: false
+        aliases: [CONTRACT_ASSET]
+        confidence: HIGH
+      - account: total_current_assets
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 流动资产合计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_CURRENT_ASSETS]
+        confidence: HIGH
+      - account: long_term_equity_investment
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 长期股权投资
+        unit: CNY
+        required: false
+        aliases: [LONG_EQUITY_INVEST]
+        confidence: HIGH
+      - account: fixed_assets
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 固定资产
+        unit: CNY
+        required: true
+        aliases: [FIXED_ASSET]
+        confidence: HIGH
+      - account: construction_in_progress
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 在建工程
+        unit: CNY
+        required: false
+        aliases: [CIP]
+        confidence: HIGH
+      - account: intangible_assets
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 无形资产
+        unit: CNY
+        required: false
+        aliases: [INTANGIBLE_ASSET]
+        confidence: HIGH
+      - account: goodwill
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 商誉
+        unit: CNY
+        required: false
+        aliases: [GOODWILL]
+        confidence: HIGH
+      - account: total_noncurrent_assets
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 非流动资产合计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_NONCURRENT_ASSETS]
+        confidence: HIGH
+      - account: total_assets
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 资产总计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_ASSETS]
+        confidence: HIGH
+      - account: short_term_borrowings
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 短期借款
+        unit: CNY
+        required: false
+        aliases: [SHORT_LOAN]
+        confidence: HIGH
+      - account: notes_and_accounts_payable
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 应付票据及应付账款
+        unit: CNY
+        required: false
+        aliases: [NOTE_ACCOUNTS_PAYABLE, NOTE_PAYABLE, ACCOUNTS_PAYABLE]
+        note: 新准则合并列优先；旧准则拆分为应付票据/应付账款。
+        confidence: HIGH
+      - account: contract_liabilities
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 合同负债
+        unit: CNY
+        required: false
+        aliases: [CONTRACT_LIAB]
+        confidence: HIGH
+      - account: noncurrent_liabilities_due_within_one_year
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 一年内到期的非流动负债
+        unit: CNY
+        required: false
+        aliases: [NONCURRENT_LIAB_1YEAR]
+        confidence: HIGH
+      - account: total_current_liabilities
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 流动负债合计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_CURRENT_LIAB]
+        confidence: HIGH
+      - account: long_term_borrowings
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 长期借款
+        unit: CNY
+        required: false
+        aliases: [LONG_LOAN]
+        confidence: HIGH
+      - account: bonds_payable
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 应付债券
+        unit: CNY
+        required: false
+        aliases: [BOND_PAYABLE]
+        confidence: HIGH
+      - account: total_noncurrent_liabilities
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 非流动负债合计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_NONCURRENT_LIAB]
+        confidence: HIGH
+      - account: total_liabilities
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 负债合计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_LIABILITIES]
+        confidence: HIGH
+      - account: equity_parent
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 归属于母公司所有者权益合计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_PARENT_EQUITY]
+        confidence: HIGH
+      - account: minority_equity
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 少数股东权益
+        unit: CNY
+        required: false
+        aliases: [MINORITY_EQUITY]
+        confidence: HIGH
+      - account: equity_total
+        dataset: RPT_F10_FINANCE_GBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 所有者权益合计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_EQUITY]
+        confidence: HIGH
+      # ---------------- 利润表 ----------------
+      - account: total_operating_revenue
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 营业总收入
+        unit: CNY
+        required: true
+        aliases: [TOTAL_OPERATE_INCOME]
+        confidence: HIGH
+      - account: operating_revenue
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 营业收入
+        unit: CNY
+        required: true
+        aliases: [OPERATE_INCOME]
+        confidence: HIGH
+      - account: operating_cost
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 营业成本
+        unit: CNY
+        required: true
+        aliases: [OPERATE_COST]
+        confidence: HIGH
+      - account: selling_expense
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 销售费用
+        unit: CNY
+        required: false
+        aliases: [SALE_EXPENSE]
+        confidence: HIGH
+      - account: administrative_expense
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 管理费用
+        unit: CNY
+        required: false
+        aliases: [MANAGE_EXPENSE]
+        confidence: HIGH
+      - account: rnd_expense
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 研发费用
+        unit: CNY
+        required: false
+        aliases: [RESEARCH_EXPENSE]
+        confidence: HIGH
+      - account: finance_expense
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 财务费用
+        unit: CNY
+        required: false
+        aliases: [FINANCE_EXPENSE]
+        confidence: HIGH
+      - account: credit_impairment_loss
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 信用减值损失
+        unit: CNY
+        required: false
+        aliases: [CREDIT_IMPAIRMENT_LOSS]
+        note: 东财以正数表示损失；与报表列示符号可能相反。
+        confidence: MEDIUM
+      - account: asset_impairment_loss
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 资产减值损失
+        unit: CNY
+        required: false
+        aliases: [ASSET_IMPAIRMENT_LOSS]
+        note: 东财以正数表示损失；与报表列示符号可能相反。
+        confidence: MEDIUM
+      - account: operating_profit
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 营业利润
+        unit: CNY
+        required: true
+        aliases: [OPERATE_PROFIT]
+        confidence: HIGH
+      - account: total_profit
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 利润总额
+        unit: CNY
+        required: true
+        aliases: [TOTAL_PROFIT]
+        confidence: HIGH
+      - account: income_tax
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 所得税费用
+        unit: CNY
+        required: false
+        aliases: [INCOME_TAX]
+        confidence: HIGH
+      - account: net_profit
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 净利润
+        unit: CNY
+        required: true
+        aliases: [NETPROFIT]
+        confidence: HIGH
+      - account: net_profit_parent
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 归母净利润
+        unit: CNY
+        required: true
+        aliases: [PARENT_NETPROFIT]
+        confidence: HIGH
+      - account: minority_interest
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 少数股东损益
+        unit: CNY
+        required: false
+        aliases: [MINORITY_INTEREST]
+        confidence: HIGH
+      - account: net_profit_adjusted
+        dataset: RPT_F10_FINANCE_MAINFINADATA
+        statement: INCOME_STATEMENT
+        cn_name: 扣非归母净利润
+        unit: CNY
+        required: true
+        aliases: [KCFJCXSYJLR]
+        confidence: HIGH
+      - account: eps_basic
+        dataset: RPT_F10_FINANCE_GINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 基本每股收益
+        unit: CNY_PER_SHARE
+        required: true
+        aliases: [BASIC_EPS]
+        confidence: HIGH
+      # ---------------- 现金流量表 ----------------
+      - account: operating_cashflow
+        dataset: RPT_F10_FINANCE_GCASHFLOW
+        statement: CASH_FLOW_STATEMENT
+        cn_name: 经营活动产生的现金流量净额
+        unit: CNY
+        required: true
+        aliases: [NETCASH_OPERATE]
+        confidence: HIGH
+      - account: capex
+        dataset: RPT_F10_FINANCE_GCASHFLOW
+        statement: CASH_FLOW_STATEMENT
+        cn_name: 购建固定/无形/其他长期资产支付的现金
+        unit: CNY
+        required: false
+        aliases: [CONSTRUCT_LONG_ASSET]
+        confidence: HIGH
+      - account: investing_cashflow
+        dataset: RPT_F10_FINANCE_GCASHFLOW
+        statement: CASH_FLOW_STATEMENT
+        cn_name: 投资活动产生的现金流量净额
+        unit: CNY
+        required: false
+        aliases: [NETCASH_INVEST]
+        confidence: HIGH
+      - account: financing_cashflow
+        dataset: RPT_F10_FINANCE_GCASHFLOW
+        statement: CASH_FLOW_STATEMENT
+        cn_name: 筹资活动产生的现金流量净额
+        unit: CNY
+        required: false
+        aliases: [NETCASH_FINANCE]
+        confidence: HIGH
+      - account: ending_cash_equivalents
+        dataset: RPT_F10_FINANCE_GCASHFLOW
+        statement: CASH_FLOW_STATEMENT
+        cn_name: 期末现金及现金等价物余额
+        unit: CNY
+        required: true
+        aliases: [END_CCE]
+        confidence: HIGH
+
+  bank:
+    label: 银行专用模板
+    accounts:
+      - account: total_assets
+        dataset: RPT_F10_FINANCE_BBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 资产总计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_ASSETS]
+        confidence: HIGH
+      - account: loans_advances
+        dataset: RPT_F10_FINANCE_BBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 发放贷款及垫款
+        unit: CNY
+        required: true
+        aliases: [LOAN_ADVANCE]
+        confidence: HIGH
+      - account: total_liabilities
+        dataset: RPT_F10_FINANCE_BBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 负债合计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_LIABILITIES]
+        confidence: HIGH
+      - account: customer_deposits
+        dataset: RPT_F10_FINANCE_BBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 吸收存款
+        unit: CNY
+        required: true
+        aliases: [ACCEPT_DEPOSIT]
+        confidence: HIGH
+      - account: equity_parent
+        dataset: RPT_F10_FINANCE_BBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 归属于母公司所有者权益合计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_PARENT_EQUITY]
+        confidence: HIGH
+      - account: minority_equity
+        dataset: RPT_F10_FINANCE_BBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 少数股东权益
+        unit: CNY
+        required: false
+        aliases: [MINORITY_EQUITY]
+        confidence: HIGH
+      - account: equity_total
+        dataset: RPT_F10_FINANCE_BBALANCE
+        statement: BALANCE_SHEET
+        cn_name: 所有者权益合计
+        unit: CNY
+        required: true
+        aliases: [TOTAL_EQUITY]
+        confidence: HIGH
+      - account: operating_revenue
+        dataset: RPT_F10_FINANCE_BINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 营业收入
+        unit: CNY
+        required: true
+        aliases: [OPERATE_INCOME]
+        confidence: HIGH
+      - account: net_interest_income
+        dataset: RPT_F10_FINANCE_BINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 利息净收入
+        unit: CNY
+        required: true
+        aliases: [INTEREST_NI]
+        confidence: HIGH
+      - account: fee_commission_net_income
+        dataset: RPT_F10_FINANCE_BINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 手续费及佣金净收入
+        unit: CNY
+        required: true
+        aliases: [FEE_COMMISSION_NI]
+        confidence: HIGH
+      - account: credit_impairment_loss
+        dataset: RPT_F10_FINANCE_BINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 信用减值损失
+        unit: CNY
+        required: true
+        aliases: [CREDIT_IMPAIRMENT_LOSS]
+        confidence: MEDIUM
+      - account: operating_profit
+        dataset: RPT_F10_FINANCE_BINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 营业利润
+        unit: CNY
+        required: true
+        aliases: [OPERATE_PROFIT]
+        confidence: HIGH
+      - account: net_profit
+        dataset: RPT_F10_FINANCE_BINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 净利润
+        unit: CNY
+        required: true
+        aliases: [NETPROFIT]
+        confidence: HIGH
+      - account: net_profit_parent
+        dataset: RPT_F10_FINANCE_BINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 归母净利润
+        unit: CNY
+        required: true
+        aliases: [PARENT_NETPROFIT]
+        confidence: HIGH
+      - account: minority_interest
+        dataset: RPT_F10_FINANCE_BINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 少数股东损益
+        unit: CNY
+        required: false
+        aliases: [MINORITY_INTEREST]
+        confidence: HIGH
+      - account: net_profit_adjusted
+        dataset: RPT_F10_FINANCE_MAINFINADATA
+        statement: INCOME_STATEMENT
+        cn_name: 扣非归母净利润
+        unit: CNY
+        required: true
+        aliases: [KCFJCXSYJLR]
+        confidence: HIGH
+      - account: eps_basic
+        dataset: RPT_F10_FINANCE_BINCOME
+        statement: INCOME_STATEMENT
+        cn_name: 基本每股收益
+        unit: CNY_PER_SHARE
+        required: true
+        aliases: [BASIC_EPS]
+        confidence: HIGH
+      - account: operating_cashflow
+        dataset: RPT_F10_FINANCE_BCASHFLOW
+        statement: CASH_FLOW_STATEMENT
+        cn_name: 经营活动产生的现金流量净额
+        unit: CNY
+        required: true
+        aliases: [NETCASH_OPERATE]
+        confidence: HIGH
+      - account: ending_cash_equivalents
+        dataset: RPT_F10_FINANCE_BCASHFLOW
+        statement: CASH_FLOW_STATEMENT
+        cn_name: 期末现金及现金等价物余额
+        unit: CNY
+        required: true
+        aliases: [END_CCE]
+        confidence: HIGH
+
+# 辅助比率科目：来自 MAINFINADATA，两套模板共用；不参与三表勾稽。
+supplementary:
+  - account: roe_weighted
+    dataset: RPT_F10_FINANCE_MAINFINADATA
+    statement: RATIO
+    cn_name: 加权平均净资产收益率
+    unit: PERCENT
+    aliases: [ROEJQ]
+    confidence: HIGH
+  - account: gross_margin
+    dataset: RPT_F10_FINANCE_MAINFINADATA
+    statement: RATIO
+    cn_name: 销售毛利率
+    unit: PERCENT
+    aliases: [XSMLL]
+    confidence: HIGH
+  - account: debt_ratio
+    dataset: RPT_F10_FINANCE_MAINFINADATA
+    statement: RATIO
+    cn_name: 资产负债率
+    unit: PERCENT
+    aliases: [ZCFZL]
+    confidence: HIGH
+  - account: cash_per_share
+    dataset: RPT_F10_FINANCE_MAINFINADATA
+    statement: RATIO
+    cn_name: 每股经营现金流
+    unit: CNY_PER_SHARE
+    aliases: [MGJYXJJE]
+    confidence: HIGH

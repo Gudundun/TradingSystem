@@ -1,0 +1,87 @@
+{
+  "schema": "idea001.stock-filter-config@0.1",
+  "version": "v1_stock_filter",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "frozen_before_run": false,
+  "notice": "所有阈值均为研究候选，未用任何样本外收益校准；不得当作正式投资规则。修改任何数值都必须升版本并保留旧文件。",
+  "cutoff_policy": {
+    "pit_rule": "NOTICE_DATE <= cutoff",
+    "date_only_same_day": "SAME_DAY_DATE_PRECISION_CONSERVATIVE_EXCLUDE",
+    "date_only_note": "东财 NOTICE_DATE 只有日期精度；若 NOTICE_DATE 的日期等于 cutoff 日期，按保守规则排除，避免盘中穿越。",
+    "cutoff": "2026-12-15"
+  },
+  "quality_thresholds": {
+    "revenue_yoy_min": 0.0,
+    "adjusted_net_profit_yoy_min": 0.0,
+    "single_quarter_revenue_yoy_acceleration_min": 0.0,
+    "single_quarter_profit_yoy_acceleration_min": 0.0,
+    "earnings_cash_quality_min": 0.8,
+    "gross_margin_min": 0.10,
+    "roe_min": 0.05,
+    "debt_ratio_max": 0.70
+  },
+  "risk_thresholds": {
+    "debt_ratio_risk_flag_above": 0.85,
+    "earnings_cash_quality_risk_flag_below": 0.3,
+    "gross_margin_risk_flag_below": 0.0,
+    "revenue_yoy_risk_flag_below": -0.30,
+    "adjusted_net_profit_yoy_risk_flag_below": -0.50,
+    "pullback_risk_flag_below": -0.45
+  },
+  "bank_exempt_industries": ["银行", "非银金融", "保险", "证券"],
+  "bank_exempt_metrics": [
+    "debt_ratio",
+    "earnings_cash_quality",
+    "gross_margin"
+  ],
+  "bank_exempt_note": "银行/非银的资产负债率、毛利率、经营现金流/EPS 与制造业不可比；这些指标标记 BANK_EXEMPT，不参与红牌判定。ROE 与营收/净利同比仍可比，继续评估。",
+  "price_volume_thresholds": {
+    "rs20_min": 0.0,
+    "rs60_min": 0.0,
+    "close_above_ma20_required": true,
+    "pullback_60d_max_drawdown_warn": -0.25,
+    "hfq_split_gap_threshold": -0.22,
+    "hfq_split_gap_note": "HFQ 序列相邻交易日跌幅小于 -22% 视为除权/拆分假跳空，计数必须为 0；出现即标记 PRICE_SERIES_SUSPECT，不进入量价结论。",
+    "ma_windows": [20, 60],
+    "rs_windows": [20, 60]
+  },
+  "status_rules": {
+    "RISK_FLAG": "任一 risk_thresholds 触发，或 HFQ 假跳空计数 > 0",
+    "WATCH_NEEDS_CHECK": "未触发红牌，但任一质量阈值未达标或关键指标缺失",
+    "CANDIDATE_PASS": "全部质量与量价条件达标，且无缺失、无红牌"
+  },
+  "single_quarter_rules": {
+    "allowed_chains": {
+      "Q1": "直接使用一季报累计（Q1 即单季）",
+      "Q2": "H1 - Q1",
+      "Q3": "9M - H1",
+      "Q4": "FY - 9M"
+    },
+    "require_consecutive_periods": true,
+    "missing_prior_status": "QUARTERS_NOT_CONSECUTIVE",
+    "same_field_required": true,
+    "note": "只允许同一报告年度内的连续报告期相减；缺期、跨年或口径不明一律拒算。"
+  },
+  "evidence_policy": {
+    "required_fields": ["disclosed_at", "source", "source_url", "retrieved_at", "evidence_level"],
+    "evidence_levels": [
+      "OFFICIAL_PDF_TRACED_AND_EM_F10_VERIFIED",
+      "EM_F10_PUBLIC_API_PIT_NOTICE_DATE",
+      "IDEA006_CACHE_PRICE_ONLY",
+      "FUNDAMENTAL_PENDING"
+    ],
+    "investment_value": "UNKNOWN",
+    "authority": false
+  },
+  "pilot_stocks": [
+    {"code": "002594.SZ", "name": "比亚迪", "industry": "汽车", "theme": "整车新能源制造", "evidence_level": "OFFICIAL_PDF_TRACED_AND_EM_F10_VERIFIED"},
+    {"code": "002371.SZ", "name": "北方华创", "industry": "半导体", "theme": "半导体设备成长制造", "evidence_level": "EM_F10_PUBLIC_API_PIT_NOTICE_DATE"},
+    {"code": "600036.SH", "name": "招商银行", "industry": "银行", "theme": "银行", "evidence_level": "EM_F10_PUBLIC_API_PIT_NOTICE_DATE"},
+    {"code": "002463.SZ", "name": "沪电股份", "industry": "通信", "theme": "AI 算力通信 PCB", "evidence_level": "EM_F10_PUBLIC_API_PIT_NOTICE_DATE"},
+    {"code": "002048.SZ", "name": "宁波华翔", "industry": "汽车", "theme": "汽车零部件/中小盘制造", "evidence_level": "EM_F10_PUBLIC_API_PIT_NOTICE_DATE"}
+  ]
+}
