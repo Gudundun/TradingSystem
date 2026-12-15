@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from decimal import Decimal
 from pathlib import Path
 from typing import Literal, cast
@@ -14,8 +15,34 @@ from trading_system.platform.config import load_settings
 from trading_system.t19_shadow.contracts import GateName, GateVerdict
 from trading_system.t19_shadow.engine import T19ShadowEngine
 from trading_system.t19_shadow.governance_plan import TradeAction
+from trading_system.t19_shadow.pg_store import (
+    DEFAULT_PROD_SHADOW_PORT,
+    PostgresT19ShadowStore,
+    open_pg_store_from_cluster,
+    prod_shadow_cluster_status,
+    provision_prod_shadow_cluster,
+    start_prod_shadow_cluster,
+    stop_prod_shadow_cluster,
+)
 from trading_system.t19_shadow.preflight import run_t19_prod_preflight
 from trading_system.t19_shadow.store import T19ShadowStore
+
+
+def _resolve_store_backend(args: argparse.Namespace) -> Literal["sqlite", "postgres"]:
+    raw = getattr(args, "store_backend", None) or os.environ.get("TS_T19_STORE_BACKEND")
+    value = (raw or "sqlite").strip().lower()
+    if value == "sqlite":
+        return "sqlite"
+    if value == "postgres":
+        return "postgres"
+    raise ValueError("Unsupported T19 store backend")
+
+
+def _resolve_pg_cluster_dir(args: argparse.Namespace) -> Path:
+    raw = getattr(args, "pg_cluster_dir", None) or os.environ.get("TS_T19_PG_CLUSTER_DIR")
+    if not raw:
+        raise ValueError("PostgreSQL T19 store requires --pg-cluster-dir or TS_T19_PG_CLUSTER_DIR")
+    return Path(str(raw))
 
 
 def _build_engine(args: argparse.Namespace) -> T19ShadowEngine:
@@ -23,6 +50,12 @@ def _build_engine(args: argparse.Namespace) -> T19ShadowEngine:
         settings = load_settings(storage_root=Path(str(args.storage_root)))
     else:
         settings = load_settings()
+    if _resolve_store_backend(args) == "postgres":
+        pg_store = open_pg_store_from_cluster(
+            _resolve_pg_cluster_dir(args),
+            settings.storage_root,
+        )
+        return T19ShadowEngine(pg_store, environment=pg_store.settings.environment.value)
     env_value: Literal["PROD", "TEST", "DEV"] = settings.environment.value
     store_root = settings.storage_path / "t19_shadow"
     store = T19ShadowStore(
@@ -33,6 +66,7 @@ def _build_engine(args: argparse.Namespace) -> T19ShadowEngine:
 
 
 def t19_shadow_command(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int:
+    engine: T19ShadowEngine | None = None
     try:
         if args.command == "t19-prod-preflight":
             if args.llm_base_url and args.llm_model:
@@ -61,6 +95,32 @@ def t19_shadow_command(args: argparse.Namespace, parser: argparse.ArgumentParser
                 )
             )
             return 0 if report.fail_count == 0 else 2
+
+        if args.command == "t19-prod-pg-provision":
+            if not bool(getattr(args, "confirm_prod_shadow_provision", False)):
+                raise PermissionError(
+                    "t19-prod-pg-provision requires --confirm-prod-shadow-provision"
+                )
+            cluster_dir = _resolve_pg_cluster_dir(args)
+            port = args.port if args.port is not None else DEFAULT_PROD_SHADOW_PORT
+            summary = provision_prod_shadow_cluster(cluster_dir, port=port, environment="PROD")
+            print(json.dumps({"ok": True, "cluster": summary}, ensure_ascii=False))
+            return 0
+
+        if args.command == "t19-prod-pg-start":
+            summary = start_prod_shadow_cluster(_resolve_pg_cluster_dir(args))
+            print(json.dumps({"ok": True, "cluster": summary}, ensure_ascii=False))
+            return 0
+
+        if args.command == "t19-prod-pg-stop":
+            summary = stop_prod_shadow_cluster(_resolve_pg_cluster_dir(args))
+            print(json.dumps({"ok": True, "cluster": summary}, ensure_ascii=False))
+            return 0
+
+        if args.command == "t19-prod-pg-status":
+            summary = prod_shadow_cluster_status(_resolve_pg_cluster_dir(args))
+            print(json.dumps({"ok": True, "cluster": summary}, ensure_ascii=False))
+            return 0
 
         engine = _build_engine(args)
         if args.command == "t19-shadow-start":
@@ -151,4 +211,7 @@ def t19_shadow_command(args: argparse.Namespace, parser: argparse.ArgumentParser
             )
         )
         return 1
+    finally:
+        if engine is not None and isinstance(engine.store, PostgresT19ShadowStore):
+            engine.store.close()
     return 1

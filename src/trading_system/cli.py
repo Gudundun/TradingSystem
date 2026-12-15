@@ -116,6 +116,10 @@ def main() -> int:
             "t19-shadow-status",
             "t19-shadow-gate",
             "t19-prod-preflight",
+            "t19-prod-pg-provision",
+            "t19-prod-pg-start",
+            "t19-prod-pg-stop",
+            "t19-prod-pg-status",
         ],
     )
     parser.add_argument("--key")
@@ -173,6 +177,9 @@ def main() -> int:
     parser.add_argument("--override-shares", type=int)
     parser.add_argument("--db-host")
     parser.add_argument("--probe-live", action="store_true")
+    parser.add_argument("--store-backend", choices=["sqlite", "postgres"])
+    parser.add_argument("--pg-cluster-dir")
+    parser.add_argument("--confirm-prod-shadow-provision", action="store_true")
     args = parser.parse_args()
     if args.maintenance_profile and args.command not in {
         "evidence-submit",
