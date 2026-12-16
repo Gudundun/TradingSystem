@@ -177,12 +177,15 @@ def _build_evidence_ref(
     if not ref_id:
         ref_id = f"{dimension_id}:ev:{index + 1}"
 
-    source_id = _first_text(
-        raw,
-        ("source_id", "source", "url"),
-        path,
-        allow_non_string_scalar=False,
-    ) or ref_id
+    source_id = (
+        _first_text(
+            raw,
+            ("source_id", "source", "url"),
+            path,
+            allow_non_string_scalar=False,
+        )
+        or ref_id
+    )
     raw_family = _first_text(raw, ("source_family", "family", "source_type"), path)
     source_family = raw_family
     if not source_family:
@@ -198,9 +201,8 @@ def _build_evidence_ref(
     disclosed_at, default_precision = _parse_disclosed_at(disclosed_value, path)
     precision = _parse_precision(raw.get("precision"), default_precision, path)
     fact_kind = _optional_text(raw, "fact_kind", path) or "UNKNOWN"
-    quoted_location = (
-        _optional_text(raw, "quoted_location", path)
-        or _optional_text(raw, "location", path)
+    quoted_location = _optional_text(raw, "quoted_location", path) or _optional_text(
+        raw, "location", path
     )
     content = (
         _optional_text(raw, "content", path)
@@ -329,9 +331,7 @@ def audit_diagnosis_card(
             weak_source_warnings.append(warning)
 
         if item["status"] == UNKNOWN:
-            impact = (
-                Ordinal.HIGH if dimension.weight >= mean_weight - 1e-9 else Ordinal.MEDIUM
-            )
+            impact = Ordinal.HIGH if dimension.weight >= mean_weight - 1e-9 else Ordinal.MEDIUM
             evidence_requests.append(
                 EvidenceRequest(
                     request_id=f"unknown_dimension:{dimension_id}",
@@ -343,8 +343,7 @@ def audit_diagnosis_card(
                     impact=impact,
                     cost=Ordinal.MEDIUM,
                     rationale=(
-                        f"该维度权重 {dimension.weight:g}%，当前状态为 UNKNOWN，"
-                        "未计入评分。"
+                        f"该维度权重 {dimension.weight:g}%，当前状态为 UNKNOWN，未计入评分。"
                     ),
                 )
             )
@@ -371,9 +370,7 @@ def audit_diagnosis_card(
             )
         )
         if not ref_ids:
-            impact = (
-                Ordinal.HIGH if dimension.weight >= mean_weight - 1e-9 else Ordinal.MEDIUM
-            )
+            impact = Ordinal.HIGH if dimension.weight >= mean_weight - 1e-9 else Ordinal.MEDIUM
             evidence_requests.append(
                 EvidenceRequest(
                     request_id=f"evidence_for:{dimension_id}",
@@ -384,15 +381,11 @@ def audit_diagnosis_card(
                     target_claim_ids=(claim_id,),
                     impact=impact,
                     cost=Ordinal.LOW,
-                    rationale=(
-                        "高分断言缺少 EvidenceRef，需避免 UNSUPPORTED_ASSERTION。"
-                    ),
+                    rationale=("高分断言缺少 EvidenceRef，需避免 UNSUPPORTED_ASSERTION。"),
                 )
             )
         elif warning is not None:
-            impact = (
-                Ordinal.HIGH if dimension.weight >= mean_weight - 1e-9 else Ordinal.MEDIUM
-            )
+            impact = Ordinal.HIGH if dimension.weight >= mean_weight - 1e-9 else Ordinal.MEDIUM
             evidence_requests.append(
                 EvidenceRequest(
                     request_id=f"official_corroboration:{dimension_id}",
@@ -480,17 +473,14 @@ def audit_diagnosis_card(
                 target_claim_ids=("thesis_affirmative",),
                 impact=Ordinal.HIGH,
                 cost=Ordinal.MEDIUM,
-                rationale=cast(str, evaluation["source_note"])
-                or "示范卡片尚未核验。",
+                rationale=cast(str, evaluation["source_note"]) or "示范卡片尚未核验。",
             )
         )
 
     cutoff: date = as_of_date if as_of_date is not None else date.max
     graph = ArgumentGraph(
         claims=tuple(claims),
-        evidence=tuple(
-            evidence_by_id[ref_id] for ref_id in sorted(evidence_by_id)
-        ),
+        evidence=tuple(evidence_by_id[ref_id] for ref_id in sorted(evidence_by_id)),
         edges=tuple(edges),
         evidence_requests=tuple(evidence_requests),
     )
@@ -595,19 +585,13 @@ def audit_diagnosis_card(
         {
             "node_count": graph_payload.get("node_count", 0),
             "edge_count": graph_payload.get("edge_count", 0),
-            "attack_edge_count": sum(
-                1 for edge in graph.edges if edge.kind == EdgeType.ATTACK
-            ),
+            "attack_edge_count": sum(1 for edge in graph.edges if edge.kind == EdgeType.ATTACK),
             "status_counts": status_counts,
         }
     )
 
-    evidence_request_payload = cast(
-        list[dict[str, Any]], payload["evidence_requests"]
-    )
-    single_or_weak_source_warnings = [
-        dict(warning) for warning in weak_source_warnings
-    ]
+    evidence_request_payload = cast(list[dict[str, Any]], payload["evidence_requests"])
+    single_or_weak_source_warnings = [dict(warning) for warning in weak_source_warnings]
     report: dict[str, Any] = {
         **_governance_top_level(),
         "governance": _governance(),
@@ -617,9 +601,7 @@ def audit_diagnosis_card(
         "name": name,
         "as_of_date": as_of_date.isoformat() if as_of_date is not None else None,
         "pit_check": (
-            "APPLIED_EXPLICIT_AS_OF_DATE"
-            if as_of_date is not None
-            else "NOT_APPLIED_NO_AS_OF_DATE"
+            "APPLIED_EXPLICIT_AS_OF_DATE" if as_of_date is not None else "NOT_APPLIED_NO_AS_OF_DATE"
         ),
         "verdict": verdict,
         "verdict_label": verdict_labels[verdict],

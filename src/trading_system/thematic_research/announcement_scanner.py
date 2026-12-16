@@ -76,9 +76,7 @@ def scan_announcements(
 
         matched_rules = []
         for rule in rubric.announcement_rules:
-            if any(
-                term.casefold() in title_folded for term in rule.exclude_keywords
-            ):
+            if any(term.casefold() in title_folded for term in rule.exclude_keywords):
                 continue
             if any(keyword.casefold() in title_folded for keyword in rule.keywords):
                 matched_rules.append(rule)
@@ -144,9 +142,7 @@ def scan_announcements(
         "total_scanned": len(announcements),
         "matched_count": len(highlights),
         "counts_by_tone": counts_by_tone,
-        "counts_by_category": {
-            key: counts_by_category[key] for key in sorted(counts_by_category)
-        },
+        "counts_by_category": {key: counts_by_category[key] for key in sorted(counts_by_category)},
         "highlights": highlights,
         "red_flag_hints": red_flag_hints,
     }

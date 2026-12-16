@@ -197,9 +197,7 @@ def make_card(
         "segment": "测试环节",
         "hard_metrics": {},
         "dimension_scores": (
-            dimension_scores
-            if dimension_scores is not None
-            else full_scores(rubric, 1.0)
+            dimension_scores if dimension_scores is not None else full_scores(rubric, 1.0)
         ),
         "red_flags_triggered": [],
         "catalysts": ["测试催化"],
@@ -300,9 +298,7 @@ def test_humanoid_template_is_faithful_to_attachment() -> None:
     assert [item.weight for item in rubric.dimensions] == [30.0, 25.0, 20.0, 15.0, 10.0]
     assert len(rubric.red_flags) == 4
     assert all(flag.severity == "VETO_CAP_C" for flag in rubric.red_flags)
-    assert [
-        (rule.category, rule.tone) for rule in rubric.announcement_rules
-    ] == [
+    assert [(rule.category, rule.tone) for rule in rubric.announcement_rules] == [
         ("capex_overseas", "green"),
         ("shareholder_positive", "green"),
         ("shareholder_cashout", "red"),
@@ -1102,9 +1098,7 @@ def test_audit_amber_with_one_unsupported_high_dimension() -> None:
     assert result["verdict"] == "AMBER"
     assert "capex_capacity" in result["unsupported_dimensions"]
     requests = cast(list[dict[str, Any]], result["evidence_requests"])
-    assert any(
-        request["request_id"] == "evidence_for:capex_capacity" for request in requests
-    )
+    assert any(request["request_id"] == "evidence_for:capex_capacity" for request in requests)
     assert result["graph_metrics"]["unsupported_assertion_count"] >= 1
 
 
@@ -1127,9 +1121,7 @@ def test_audit_red_on_pit_future_disclosure() -> None:
     rubric = humanoid_rubric()
     card = audited_card(rubric)
     scores = cast(dict[str, dict[str, Any]], card["dimension_scores"])
-    scores["capex_capacity"]["evidence_refs"] = [
-        evidence_ref("capex_capacity", when="2026-02-01")
-    ]
+    scores["capex_capacity"]["evidence_refs"] = [evidence_ref("capex_capacity", when="2026-02-01")]
     result = audit_diagnosis_card(rubric, card, as_of_date=date(2026, 1, 15))
     assert result["verdict"] == "RED"
     assert result["graph_metrics"]["pit_violation_count"] == 1
@@ -1262,4 +1254,3 @@ def test_biotech_audit_green_uses_custom_template_rules() -> None:
     assert result["verdict"] == "GREEN"
     assert result["rubric_id"] == "biotech_pipeline"
     assert result["graph_metrics"]["facts_total"] == 4
-

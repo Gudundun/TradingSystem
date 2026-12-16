@@ -26,9 +26,7 @@ CALIBRATION_V1_CANDIDATE = "V1_CANDIDATE_UNCALIBRATED"
 SEED_VERIFICATION_STATUS = "SEED_EXAMPLE_NEEDS_VERIFY"
 
 VALID_RED_FLAG_SEVERITIES = frozenset({"VETO_CAP_C", "VETO_CAP_A", "WARN"})
-VALID_VALUATION_MODES = frozenset(
-    {"core_business_pe", "peg", "pb_roe", "dividend_yield", "custom"}
-)
+VALID_VALUATION_MODES = frozenset({"core_business_pe", "peg", "pb_roe", "dividend_yield", "custom"})
 VALID_ANNOUNCEMENT_TONES = frozenset({"green", "red", "blue"})
 
 _RUBRIC_ID_PATTERN = re.compile(r"^[a-z0-9_-]+$")
@@ -111,8 +109,7 @@ def _object_sequence(raw: Mapping[str, Any], key: str, path: str) -> tuple[Mappi
     if isinstance(value, (str, bytes)) or not isinstance(value, Sequence):
         raise ValueError(f"{path}.{key} must be an array of objects")
     return tuple(
-        _require_mapping(item, f"{path}.{key}[{index}]")
-        for index, item in enumerate(value)
+        _require_mapping(item, f"{path}.{key}[{index}]") for index, item in enumerate(value)
     )
 
 
@@ -480,25 +477,15 @@ def validate_rubric_dict(raw: Mapping[str, Any]) -> RubricPack:
         allowed = ", ".join(sorted(VALID_VALUATION_MODES))
         raise ValueError(f"rubric.valuation_anchor.mode must be one of: {allowed}")
     safe_pe_max = _optional_number(anchor_raw, "safe_pe_max", "rubric.valuation_anchor")
-    moderate_pe_max = _optional_number(
-        anchor_raw, "moderate_pe_max", "rubric.valuation_anchor"
-    )
+    moderate_pe_max = _optional_number(anchor_raw, "moderate_pe_max", "rubric.valuation_anchor")
     if safe_pe_max is not None and safe_pe_max <= 0:
         raise ValueError("rubric.valuation_anchor.safe_pe_max must be positive")
     if moderate_pe_max is not None and moderate_pe_max <= 0:
         raise ValueError("rubric.valuation_anchor.moderate_pe_max must be positive")
-    if (
-        safe_pe_max is not None
-        and moderate_pe_max is not None
-        and safe_pe_max > moderate_pe_max
-    ):
-        raise ValueError(
-            "rubric.valuation_anchor.safe_pe_max must not exceed moderate_pe_max"
-        )
+    if safe_pe_max is not None and moderate_pe_max is not None and safe_pe_max > moderate_pe_max:
+        raise ValueError("rubric.valuation_anchor.safe_pe_max must not exceed moderate_pe_max")
     if anchor_mode == "core_business_pe" and (safe_pe_max is None or moderate_pe_max is None):
-        raise ValueError(
-            "core_business_pe requires safe_pe_max and moderate_pe_max"
-        )
+        raise ValueError("core_business_pe requires safe_pe_max and moderate_pe_max")
     valuation_anchor = ValuationAnchorSpec(
         mode=anchor_mode,
         safe_pe_max=safe_pe_max,
@@ -530,21 +517,15 @@ def validate_rubric_dict(raw: Mapping[str, Any]) -> RubricPack:
         dimensions.append(dimension)
     weight_total = math.fsum(dimension.weight for dimension in dimensions)
     if abs(weight_total - 100.0) > 1e-6:
-        raise ValueError(
-            f"rubric.dimensions weights must sum to 100.0 (got {weight_total:g})"
-        )
+        raise ValueError(f"rubric.dimensions weights must sum to 100.0 (got {weight_total:g})")
 
     rating_raw = _optional_object(data, "rating_bands", "rubric")
     if rating_raw:
         rating_bands = RatingBands(
             s_min=_require_number(rating_raw, "s_min", "rubric.rating_bands"),
             a_min=_require_number(rating_raw, "a_min", "rubric.rating_bands"),
-            s_label=_optional_str(
-                rating_raw, "s_label", "rubric.rating_bands", "S级 - 核心压舱石"
-            ),
-            a_label=_optional_str(
-                rating_raw, "a_label", "rubric.rating_bands", "A级 - 弹性跟随"
-            ),
+            s_label=_optional_str(rating_raw, "s_label", "rubric.rating_bands", "S级 - 核心压舱石"),
+            a_label=_optional_str(rating_raw, "a_label", "rubric.rating_bands", "A级 - 弹性跟随"),
             c_label=_optional_str(
                 rating_raw, "c_label", "rubric.rating_bands", "C级 - 高危/低确定性"
             ),
@@ -552,9 +533,7 @@ def validate_rubric_dict(raw: Mapping[str, Any]) -> RubricPack:
     else:
         rating_bands = RatingBands(s_min=80.0, a_min=60.0)
     if not (0.0 <= rating_bands.a_min < rating_bands.s_min <= 100.0):
-        raise ValueError(
-            "rubric.rating_bands must satisfy 0 <= a_min < s_min <= 100"
-        )
+        raise ValueError("rubric.rating_bands must satisfy 0 <= a_min < s_min <= 100")
 
     red_flags: list[RedFlagDef] = []
     red_flag_ids: set[str] = set()
@@ -568,9 +547,7 @@ def validate_rubric_dict(raw: Mapping[str, Any]) -> RubricPack:
             warning_signs=_string_tuple(item, "warning_signs", path, allow_empty=True),
         )
         if red_flag.severity not in VALID_RED_FLAG_SEVERITIES:
-            raise ValueError(
-                f"{path}.severity must be one of {sorted(VALID_RED_FLAG_SEVERITIES)}"
-            )
+            raise ValueError(f"{path}.severity must be one of {sorted(VALID_RED_FLAG_SEVERITIES)}")
         if red_flag.id in red_flag_ids:
             raise ValueError(f"Duplicate red flag id: {red_flag.id!r}")
         red_flag_ids.add(red_flag.id)
@@ -586,14 +563,10 @@ def validate_rubric_dict(raw: Mapping[str, Any]) -> RubricPack:
             tone=_require_str(item, "tone", path),
             description=_require_str(item, "description", path),
             keywords=_string_tuple(item, "keywords", path, allow_empty=False),
-            exclude_keywords=_string_tuple(
-                item, "exclude_keywords", path, allow_empty=True
-            ),
+            exclude_keywords=_string_tuple(item, "exclude_keywords", path, allow_empty=True),
         )
         if rule.tone not in VALID_ANNOUNCEMENT_TONES:
-            raise ValueError(
-                f"{path}.tone must be one of {sorted(VALID_ANNOUNCEMENT_TONES)}"
-            )
+            raise ValueError(f"{path}.tone must be one of {sorted(VALID_ANNOUNCEMENT_TONES)}")
         if rule.id in rule_ids:
             raise ValueError(f"Duplicate announcement rule id: {rule.id!r}")
         rule_ids.add(rule.id)
@@ -625,9 +598,7 @@ def validate_rubric_dict(raw: Mapping[str, Any]) -> RubricPack:
         if card.get("is_seed_example") is not True:
             raise ValueError(f"{path}.is_seed_example must be true")
         if card.get("verification_status") != SEED_VERIFICATION_STATUS:
-            raise ValueError(
-                f"{path}.verification_status must be {SEED_VERIFICATION_STATUS!r}"
-            )
+            raise ValueError(f"{path}.verification_status must be {SEED_VERIFICATION_STATUS!r}")
         seed_cards.append(cast(Mapping[str, Any], copy.deepcopy(dict(card))))
 
     return RubricPack(

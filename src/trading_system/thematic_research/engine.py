@@ -104,8 +104,7 @@ def _validate_card_metadata(rubric: RubricPack, card: Mapping[str, Any]) -> None
             raise ValueError("card.rubric_id must be a string")
         if card_rubric_id and card_rubric_id != rubric.rubric_id:
             raise ValueError(
-                f"card.rubric_id {card_rubric_id!r} does not match "
-                f"rubric {rubric.rubric_id!r}"
+                f"card.rubric_id {card_rubric_id!r} does not match rubric {rubric.rubric_id!r}"
             )
     camp_id = _optional_text(card, "camp_id", "card")
     if camp_id:
@@ -137,8 +136,7 @@ def _score_dimension(
             status = raw_status
         else:
             raise ValueError(
-                f"card.dimension_scores.{dimension.id}.status must be "
-                "'SCORED' or 'UNKNOWN'"
+                f"card.dimension_scores.{dimension.id}.status must be 'SCORED' or 'UNKNOWN'"
             )
 
         raw_score = entry.get("score")
@@ -150,9 +148,7 @@ def _score_dimension(
                 )
             parsed_score = float(raw_score)
             if not math.isfinite(parsed_score):
-                raise ValueError(
-                    f"card.dimension_scores.{dimension.id}.score must be finite"
-                )
+                raise ValueError(f"card.dimension_scores.{dimension.id}.score must be finite")
             if parsed_score < 0.0 or parsed_score > dimension.weight:
                 raise ValueError(
                     f"card.dimension_scores.{dimension.id}.score must be between "
@@ -171,9 +167,7 @@ def _score_dimension(
         if raw_refs is None:
             raw_refs = []
         if isinstance(raw_refs, (str, bytes)) or not isinstance(raw_refs, Sequence):
-            raise ValueError(
-                f"card.dimension_scores.{dimension.id}.evidence_refs must be an array"
-            )
+            raise ValueError(f"card.dimension_scores.{dimension.id}.evidence_refs must be an array")
         evidence_refs: list[dict[str, Any]] = []
         for index, ref_value in enumerate(raw_refs):
             ref = _as_mapping(
@@ -260,17 +254,14 @@ def _valuation_cushion(
         result["cushion_status"] = "CUSTOM_OR_MANUAL"
         result["cushion_label"] = "按模板自定义口径人工核验"
         result["explanation"] = (
-            f"估值锚模式为 {anchor.mode!r}，引擎不套用主业 PE 公式，"
-            "请按模板口径人工核验。"
+            f"估值锚模式为 {anchor.mode!r}，引擎不套用主业 PE 公式，请按模板口径人工核验。"
         )
         return result
 
     if core_business_net_profit_yi is not None and core_business_net_profit_yi <= 0.0:
         result["cushion_status"] = "CORE_LOSS_MAKING"
         result["cushion_label"] = "主业亏损/失血"
-        result["explanation"] = (
-            "主业净利润不为正，主业 PE 不适用；存在主业失血风险，需人工核查。"
-        )
+        result["explanation"] = "主业净利润不为正，主业 PE 不适用；存在主业失血风险，需人工核查。"
         return result
 
     if (
@@ -279,9 +270,7 @@ def _valuation_cushion(
         or market_cap_yi <= 0.0
         or core_business_net_profit_yi <= 0.0
     ):
-        result["explanation"] = (
-            "缺少有效的总市值或主业净利润，无法计算主业 PE，保持 UNKNOWN。"
-        )
+        result["explanation"] = "缺少有效的总市值或主业净利润，无法计算主业 PE，保持 UNKNOWN。"
         return result
 
     safe_pe_max = anchor.safe_pe_max
@@ -353,8 +342,7 @@ def evaluate_stock_card(rubric: RubricPack, card: Mapping[str, Any]) -> dict[str
     if hard_metrics_raw is None:
         hard_metrics_raw = {}
     hard_metrics = {
-        str(key): value
-        for key, value in _as_mapping(hard_metrics_raw, "card.hard_metrics").items()
+        str(key): value for key, value in _as_mapping(hard_metrics_raw, "card.hard_metrics").items()
     }
 
     dimension_scores_raw = card_map.get("dimension_scores", {})
@@ -395,14 +383,10 @@ def evaluate_stock_card(rubric: RubricPack, card: Mapping[str, Any]) -> dict[str
         for flag_id in recognized
     ]
     veto_c_ids = [
-        flag_id
-        for flag_id in recognized
-        if red_flag_map[flag_id].severity == "VETO_CAP_C"
+        flag_id for flag_id in recognized if red_flag_map[flag_id].severity == "VETO_CAP_C"
     ]
     veto_a_ids = [
-        flag_id
-        for flag_id in recognized
-        if red_flag_map[flag_id].severity == "VETO_CAP_A"
+        flag_id for flag_id in recognized if red_flag_map[flag_id].severity == "VETO_CAP_A"
     ]
 
     high_risk_veto = False
@@ -464,8 +448,7 @@ def evaluate_stock_card(rubric: RubricPack, card: Mapping[str, Any]) -> dict[str
         "conservative_score": conservative_score,
         "conservative_score_is_lower_bound": True,
         "conservative_score_note": (
-            "保守下界仅汇总已核查维度实得分，用于下界参考；"
-            "不代表未核查维度为 0 分。"
+            "保守下界仅汇总已核查维度实得分，用于下界参考；不代表未核查维度为 0 分。"
         ),
         "base_rating": base_rating,
         "final_rating": final_rating,
@@ -574,11 +557,7 @@ def export_card_markdown(
 ) -> str:
     """Render a governance-marked Markdown diagnosis card."""
 
-    report = (
-        evaluate_stock_card(rubric, card)
-        if evaluation is None
-        else evaluation
-    )
+    report = evaluate_stock_card(rubric, card) if evaluation is None else evaluation
     code = cast(str, report["code"])
     name = cast(str, report["name"]) or "UNKNOWN"
     camp_id = cast(str, report["camp_id"])
@@ -649,8 +628,7 @@ def export_card_markdown(
         weight = float(item["weight"])
         if item["status"] == UNKNOWN:
             dimension_line = (
-                f"- {item['name']}（{weight:g}%）：UNKNOWN / {weight:g}"
-                "（未核查，不折算为 0 分）"
+                f"- {item['name']}（{weight:g}%）：UNKNOWN / {weight:g}（未核查，不折算为 0 分）"
             )
         else:
             score = float(item["score"])
@@ -689,9 +667,7 @@ def export_card_markdown(
     if report.get("high_risk_veto"):
         veto_reasons = report.get("veto_reasons")
         veto_reason_text = (
-            ", ".join(str(item) for item in veto_reasons)
-            if isinstance(veto_reasons, list)
-            else ""
+            ", ".join(str(item) for item in veto_reasons) if isinstance(veto_reasons, list) else ""
         )
         lines.append(
             f"- **否决状态**：已触发高危否决，最终评级为 "
@@ -712,8 +688,10 @@ def export_card_markdown(
     catalyst_text = "；".join(catalysts) if catalysts else "未提供（UNKNOWN）"
     risk_text = "；".join(risks) if risks else "未提供（UNKNOWN）"
     action_stance = report.get("action_stance")
-    action_text = action_stance if isinstance(action_stance, str) and action_stance else (
-        "待人工确认（引擎不生成投资指令）"
+    action_text = (
+        action_stance
+        if isinstance(action_stance, str) and action_stance
+        else ("待人工确认（引擎不生成投资指令）")
     )
     lines.extend(
         [
@@ -723,10 +701,7 @@ def export_card_markdown(
             f"- **最大风险**：{risk_text}",
             "",
             "#### 5. 操作结论",
-            (
-                f"- **SOP 分组**：{report.get('sop_bucket')}"
-                f"（{report.get('sop_bucket_label')}）"
-            ),
+            (f"- **SOP 分组**：{report.get('sop_bucket')}（{report.get('sop_bucket_label')}）"),
             f"- **当前操作结论**：{action_text}",
         ]
     )
