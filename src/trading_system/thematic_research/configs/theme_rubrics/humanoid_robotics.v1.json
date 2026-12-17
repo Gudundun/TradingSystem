@@ -1,0 +1,816 @@
+{
+  "schema": "thematic.rubric@1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "rubric_id": "humanoid_robotics",
+  "ui_theme_id": "robotics",
+  "name": "人形机器人主题投研诊断模板",
+  "version": "1.0",
+  "industry_archetype": "0_to_1_hardware",
+  "applicable_stage": "行业 0→1 量产前夜（主题预期向业绩兑现过渡期）",
+  "source_note": "根据 2026-12-16 投研对话示范框架整理；仅用于离线结构化研究与证据核验，不构成投资建议。",
+  "pricing_anchors": [
+    {
+      "id": "brain_terminal_hardware_current",
+      "title": "大脑定终局，硬件定当期",
+      "statement": "资本市场对通用人形机器人的高估值核心来自通用 AI 泛化能力（以特斯拉、Figure 为代表）；A 股供应链主要赚取硬件标准定型与降本放量的制造红利。"
+    },
+    {
+      "id": "real_investment_not_revenue_share",
+      "title": "营收占比低不是原罪，无实质投入才是",
+      "statement": "0→1 阶段机器人业务收入占比低并不自动构成风险；应优先核查资产负债表中的资本开支、现金流量表中的建厂/研发投入以及客户定点证据。"
+    },
+    {
+      "id": "dual_mainline_pricing",
+      "title": "特链与国产链双主线定价逻辑",
+      "statement": "特链映射看全球行业标准、远期百万台空间与海外建厂进度；国产链看当期真实出货、工业复购和本土降本速度，两条主线不可混用同一估值锚。"
+    }
+  ],
+  "anti_cocoon_metrics": [
+    {
+      "id": "robot_hours",
+      "name": "真实付费工时（Robot-hours）",
+      "description": "以客户真实付费使用的机器人工作时长，而非发布会演示、意向订单或免费试点，检验商业化含金量。",
+      "verification_method": "按客户、场景和期间拆分，核对合同、验收单、回款与可复核工时记录；公开披露只能作为线索。"
+    },
+    {
+      "id": "dexterous_autonomy",
+      "name": "灵巧手与长程任务自主纠错率",
+      "description": "检验灵巧手能力、多步骤长程任务的自主完成度以及人工接管/纠错频率，而非单次剪辑演示。",
+      "verification_method": "核对测试协议、任务成功率、人工接管频次和现场记录，区分遥控、预设脚本与端到端自主执行。"
+    },
+    {
+      "id": "edge_compute_cost",
+      "name": "非遥控状态端侧算力与成本平衡",
+      "description": "检验机器人脱离遥控后，端侧算力、续航、散热、可靠性与整机 BOM 成本能否形成可规模化单位经济性。",
+      "verification_method": "核对非遥控模式下的 BOM、算力配置、续航/散热数据、量产成本和终端售价，不接受仅凭遥控演示外推。"
+    }
+  ],
+  "global_benchmarks": [
+    {
+      "id": "tesla_optimus",
+      "name": "特斯拉 Optimus",
+      "country": "美国",
+      "positioning": "通用人形机器人与规模化制造体系，强调端到端智能和自产供应链。",
+      "strengths": [
+        "整车级量产工程与供应链降本经验",
+        "算力、数据与真实场景反馈闭环潜力"
+      ],
+      "bottlenecks": [
+        "量产节奏与真实付费应用仍需持续验证",
+        "灵巧手、长程自主性和可靠性边界需跟踪"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "figure_ai",
+      "name": "Figure AI",
+      "country": "美国",
+      "positioning": "通用人形机器人与具身基础模型，突出端到端模型迭代和场景演示。",
+      "strengths": [
+        "端到端具身模型与快速迭代能力",
+        "面向通用场景的产品叙事和产业合作能力"
+      ],
+      "bottlenecks": [
+        "真实付费工时和规模化交付证据仍待验证",
+        "整机成本、可靠性与长期维护经济性需核验"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "boston_dynamics_atlas",
+      "name": "波士顿动力 Atlas",
+      "country": "美国",
+      "positioning": "高性能运动控制与工业场景研究平台，强调运动能力和工程可靠性。",
+      "strengths": [
+        "复杂运动控制与动态平衡工程积累",
+        "面向工业任务的可靠性和硬件迭代能力"
+      ],
+      "bottlenecks": [
+        "商业化规模、成本结构和通用任务泛化仍需验证",
+        "从演示能力到可复制付费场景的转化速度不确定"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "unitree_robotics",
+      "name": "宇树科技 Unitree",
+      "country": "中国",
+      "positioning": "高性价比国产整机，覆盖科研、教育和工业场景渗透。",
+      "strengths": [
+        "整机迭代速度、成本控制与出货响应能力",
+        "国产供应链协同和产品价格带覆盖能力"
+      ],
+      "bottlenecks": [
+        "长程自主、灵巧手可靠性与工业复购仍需核验",
+        "低价放量与利润质量、售后成本之间的平衡"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "ubtech_robotics",
+      "name": "优必选 UBTECH",
+      "country": "中国",
+      "positioning": "工业、商用与教育服务场景落地，具备整机交付和场景资源基础。",
+      "strengths": [
+        "多场景客户资源与整机交付经验",
+        "在工业和服务场景的先发项目积累"
+      ],
+      "bottlenecks": [
+        "盈利能力、规模复购和通用大脑能力需持续观察",
+        "项目制交付向标准化产品放量的转换效率"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "agibot",
+      "name": "智元机器人 Agibot",
+      "country": "中国",
+      "positioning": "国产通用人形机器人与数据、场景生态并行推进。",
+      "strengths": [
+        "产品迭代、场景合作与量产推进速度",
+        "围绕机器人和数据生态的产业协同能力"
+      ],
+      "bottlenecks": [
+        "真实付费工时、供应链稳定性和规模交付需核验",
+        "商业模式与盈利路径尚需更长周期验证"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    }
+  ],
+  "camps": [
+    {
+      "id": "tesla_core",
+      "name": "特链核心",
+      "description": "与特斯拉 Optimus 硬件标准、总成或高壁垒核心环节高度绑定，具备量产工程和客户协同证据的观察对象。",
+      "action_bias": "优先深度研究与官方证据交叉核验；研究优先级不等于交易建议。"
+    },
+    {
+      "id": "tesla_expected",
+      "name": "特链硬核预期",
+      "description": "位于丝杠、灵巧手、传感器、电机或其他关键硬件环节，但量产、定点或收入兑现仍需验证。",
+      "action_bias": "围绕客户节点、资本开支和量产时间表持续核验。"
+    },
+    {
+      "id": "domestic_shipping",
+      "name": "国产真出货",
+      "description": "与宇树、智元、优必选、华为等国产主机厂存在真实交付、代工或复购证据的观察对象。",
+      "action_bias": "优先核查季度出货、订单回款、毛利率和工业复购。"
+    },
+    {
+      "id": "sub_theme_speculative",
+      "name": "细分题材/游资偏好",
+      "description": "电子皮肤、柔性传感器、结构件等小盘或高弹性细分题材，估值与交易拥挤度可能主要由情绪驱动。",
+      "action_bias": "重点区分真实收入投入与纯情绪催化，避免把题材弹性当产业确定性。"
+    },
+    {
+      "id": "high_risk_chips",
+      "name": "并购跨界/高危筹码",
+      "description": "高溢价跨界并购、题材频繁更名、高位大额减持或治理风险突出的观察对象。",
+      "action_bias": "先排雷再研究；触发模板红旗时进入高风险回避区。"
+    }
+  ],
+  "hard_metric_fields": [
+    {
+      "key": "capex_evidence",
+      "label": "资本开支与产能证据",
+      "description": "是否公告机器人专用产线、海外基地或扩产项目，以及投资额、建设期和当前进度。",
+      "unit": "亿元/项目进度/公告编号",
+      "verification_hint": "核对 CNINFO 公告原文、募投项目、在建工程、资本开支和资本化研发投入。"
+    },
+    {
+      "key": "shareholder_actions",
+      "label": "大股东与筹码动向",
+      "description": "近 6 个月实控人、大股东和高管的增持、减持、解禁、定增、股权激励或回购行为。",
+      "unit": "近 6 个月",
+      "verification_hint": "区分真实增持/回购与不减持承诺、终止计划或被动稀释，并核对金额与价格区间。"
+    },
+    {
+      "key": "core_business_profit_basis",
+      "label": "主业利润口径与估值基准",
+      "description": "用于计算主业安全垫的传统业务净利润口径、季节性和一次性项目影响。",
+      "unit": "亿元",
+      "verification_hint": "使用最新定期报告，区分扣非/归母、单季/滚动四季及非经常性损益；缺失时保持 UNKNOWN。"
+    }
+  ],
+  "valuation_anchor": {
+    "mode": "core_business_pe",
+    "safe_pe_max": 30.0,
+    "moderate_pe_max": 45.0,
+    "description": "以传统主业可验证净利润计算的隐含 PE 作为安全垫锚：不高于 30 倍为安全垫较厚，30-45 倍为温和溢价，高于 45 倍为高溢价风险；主业亏损时不计算 PE。"
+  },
+  "dimensions": [
+    {
+      "id": "capex_capacity",
+      "name": "资本开支与产能硬证据",
+      "weight": 30.0,
+      "description": "核查重资产投入、专用产线、海外建厂、设备到位和资本化研发等实质投入。",
+      "high_standard": "明确公告重资产投向机器人专用产线，尤其配合大客户在海外（泰国/墨西哥）建厂或扩产。",
+      "medium_standard": "设立机器人全资子公司，有小额研发设备投入，处于送样或小批量验证阶段。",
+      "low_standard": "仅在互动易回复产品理论上可应用或正在接触客户，无实质资本开支投入。"
+    },
+    {
+      "id": "supply_chain_moat",
+      "name": "供应链卡位与技术同源性",
+      "weight": 25.0,
+      "description": "评估原有精密制造/Tier 1 能力向机器人高壁垒核心环节迁移的可验证程度。",
+      "high_standard": "原为特斯拉或头部车企 Tier 1 核心供应商，产品属于总成、行星滚柱丝杠、灵巧手、六维力传感器或空心杯电机等高壁垒环节。",
+      "medium_standard": "具备精密制造背景，切入结构件、外壳、PEEK 材料或代工组装等中低壁垒环节。",
+      "low_standard": "主业与精密制造关联弱，主要通过高溢价跨界并购小厂蹭热点。"
+    },
+    {
+      "id": "commercialization",
+      "name": "商业化进度与出货真实性",
+      "weight": 20.0,
+      "description": "核验定点、审厂、批量交付、确认收入和真实付费使用，而非仅看框架协议。",
+      "high_standard": "已进入核心大厂定点或审厂通过，或已实现百台/千台级真实批量交付并确认营收。",
+      "medium_standard": "处于 B 样/C 样测试阶段，有明确量产时间表，但收入和批量化仍待兑现。",
+      "low_standard": "仅有战略合作框架协议（MOU），无订单金额、无交付节点。"
+    },
+    {
+      "id": "chips_shareholder",
+      "name": "筹码结构与大股东行为",
+      "weight": 15.0,
+      "description": "核查实控人、大股东、高管和机构行为，以及频繁更名、募投变更等治理线索。",
+      "high_standard": "实控人或高管增持、股权激励绑定机器人业务，或通过定增募资扩产。",
+      "medium_standard": "筹码以公募、外资等机构为主，无明显大额减持，但盘子偏重。",
+      "low_standard": "股价大涨后实控人或大股东密集大额套现，或频繁变更募投项目名称。"
+    },
+    {
+      "id": "core_safety_cushion",
+      "name": "主业安全垫与估值弹性",
+      "weight": 10.0,
+      "description": "以传统主业盈利和估值作为下行保护，区分白送的机器人看涨期权与纯筹码博弈。",
+      "high_standard": "传统主业稳健增长，按主业利润计算 PE 处于合理区间，机器人业务相当于额外的看涨期权。",
+      "medium_standard": "主业略有承压但未亏损，市值包含一定机器人估值溢价。",
+      "low_standard": "主业连年亏损或严重内卷，市值主要靠机器人概念支撑，接近纯筹码博弈。"
+    }
+  ],
+  "rating_bands": {
+    "s_min": 80.0,
+    "a_min": 60.0,
+    "s_label": "S级 - 核心压舱石",
+    "a_label": "A级 - 弹性跟随/国产真出货",
+    "c_label": "C级 - 游资题材/高危雷区"
+  },
+  "red_flags": [
+    {
+      "id": "high_level_cashout",
+      "name": "高位巨额套现",
+      "severity": "VETO_CAP_C",
+      "description": "股价大幅上涨后，实控人或一致行动人在半年内大额减持套现，金额显著超过公司年度净利润承载能力。",
+      "warning_signs": [
+        "股价翻倍后出现密集减持计划或进展公告",
+        "减持金额相对公司全年净利润异常偏高",
+        "核心股东与高管同步减持"
+      ]
+    },
+    {
+      "id": "wordplay_disclosure",
+      "name": "“文字游戏”式披露",
+      "severity": "VETO_CAP_C",
+      "description": "公告把“人形机器人部件”悄然改为“工业通用丝杠/普通自动化零件”，或频繁更名、变更募投项目以弱化或切换叙事。",
+      "warning_signs": [
+        "产品、业务或募投项目名称反复变更",
+        "互动易口径与正式公告口径明显不一致",
+        "缺少订单、客户或收入但持续使用强主题措辞"
+      ]
+    },
+    {
+      "id": "high_premium_cross_ma",
+      "name": "高溢价跨界并购",
+      "severity": "VETO_CAP_C",
+      "description": "传统主业陷入瓶颈后，突然以数倍高溢价收购营收规模很小的初创或跨界标的，并随即放大机器人叙事。",
+      "warning_signs": [
+        "高估值倍数收购收入体量很小的标的",
+        "并购与主业技术同源性不足",
+        "并购公告前后股价异常大涨或配合减持"
+      ]
+    },
+    {
+      "id": "core_bleeding_davis_double_kill",
+      "name": "主业失血 + 戴维斯双杀风险",
+      "severity": "VETO_CAP_C",
+      "description": "高估值状态下传统主业单季净利润突然同比转负，可能同时触发盈利下修和估值收缩。",
+      "warning_signs": [
+        "主业单季净利润同比转负或亏损扩大",
+        "机器人高估值与主业盈利下行背离",
+        "经营现金流与应收账款同步恶化"
+      ]
+    }
+  ],
+  "announcement_rules": [
+    {
+      "id": "capex_overseas",
+      "category": "capex_overseas",
+      "tone": "green",
+      "description": "海外建厂、机器人专用产线、扩产或产业化项目公告",
+      "keywords": [
+        "海外生产基地",
+        "海外工厂",
+        "泰国工厂",
+        "墨西哥工厂",
+        "海外扩产",
+        "产能扩建",
+        "产业化项目",
+        "募投项目",
+        "专用产线",
+        "生产线建设"
+      ],
+      "exclude_keywords": [
+        "终止",
+        "取消",
+        "延期",
+        "不涉及"
+      ]
+    },
+    {
+      "id": "shareholder_positive",
+      "category": "shareholder_positive",
+      "tone": "green",
+      "description": "股东增持、回购、员工持股、股权激励或定增扩产等正向行为",
+      "keywords": [
+        "增持股份",
+        "增持计划",
+        "股份回购",
+        "回购股份",
+        "员工持股计划",
+        "股权激励",
+        "向特定对象发行股票",
+        "向特定对象发行A股股票",
+        "定增"
+      ],
+      "exclude_keywords": [
+        "不增持",
+        "终止增持",
+        "不回购",
+        "终止回购"
+      ]
+    },
+    {
+      "id": "shareholder_cashout",
+      "category": "shareholder_cashout",
+      "tone": "red",
+      "description": "大股东或高管减持计划、减持进展或清仓式减持",
+      "keywords": [
+        "减持计划",
+        "拟减持",
+        "减持股份",
+        "集中竞价减持",
+        "大宗交易减持",
+        "清仓式减持",
+        "减持进展",
+        "减持公告"
+      ],
+      "exclude_keywords": [
+        "不减持",
+        "终止减持",
+        "提前终止减持",
+        "增持"
+      ]
+    },
+    {
+      "id": "wordplay_or_ma",
+      "category": "wordplay_or_ma",
+      "tone": "red",
+      "description": "业务/募投项目名称变更、高溢价跨界收购或重大资产购买",
+      "keywords": [
+        "产品名称变更",
+        "业务名称变更",
+        "募投项目变更",
+        "变更募集资金投向",
+        "募投项目名称变更",
+        "变更募投项目名称",
+        "跨界收购",
+        "高溢价收购",
+        "收购股权",
+        "重大资产购买"
+      ],
+      "exclude_keywords": [
+        "终止收购",
+        "不构成重大资产重组"
+      ]
+    },
+    {
+      "id": "earnings_validation",
+      "category": "earnings_validation",
+      "tone": "blue",
+      "description": "业绩预告/快报、定期报告、经营数据、订单或中标等验证型公告",
+      "keywords": [
+        "业绩预告",
+        "业绩快报",
+        "年度报告",
+        "半年度报告",
+        "季度报告",
+        "月度经营数据",
+        "经营情况公告",
+        "订单公告",
+        "定点公告",
+        "中标公告"
+      ],
+      "exclude_keywords": []
+    }
+  ],
+  "sop_phases": [
+    {
+      "id": "launch_1_3d",
+      "name": "启动初期",
+      "timing": "前 1-3 个交易日",
+      "objective": "辨别谁在买、炒哪条线，并快速筛查硬核标的。",
+      "actions": [
+        "定性催化源是特斯拉链还是国产链（宇树/智元/华为等）。",
+        "在对应阵营中调取评分不低于 75 分且覆盖率达标的标的池，优先核验主业安全垫与海外建厂/扩产公告。",
+        "警惕小市值、无资本开支、纯靠电子皮肤或灵巧手概念连板的情绪标的。"
+      ]
+    },
+    {
+      "id": "divergence_1_2w",
+      "name": "分化震荡期",
+      "timing": "启动后 1-2 周",
+      "objective": "淘汰伪题材，观察回调承接与公告一致性。",
+      "actions": [
+        "观察回调承接力度，区分机构承接与纯情绪 A 字回落。",
+        "核查互动易、公告与研报纪要，剔除上涨期间急于减持或澄清无相关收入的公司。",
+        "复核高分维度是否有官方证据，弱来源不得替代正式公告。"
+      ]
+    },
+    {
+      "id": "validation_earnings_node",
+      "name": "财报/节点验证期",
+      "timing": "财报披露与量产节点窗口",
+      "objective": "检验主业安全垫与量产兑现，必要时切换研究方向。",
+      "actions": [
+        "紧盯主业财报；若主业滑坡，重新计算安全垫并等待估值消化。",
+        "跟踪大客户量产节点；若节奏再次推迟，降低纯预期品种研究优先级。",
+        "将高估值纯预期与有真实季度出货/复购证据的国产链标的分别列出，等待官方数据复核。"
+      ]
+    }
+  ],
+  "seed_cards": [
+    {
+      "code": "002050",
+      "name": "三花智控",
+      "rubric_id": "humanoid_robotics",
+      "updated_at": "2026-12-16",
+      "camp_id": "tesla_core",
+      "segment": "执行器总成（示范口径）",
+      "hard_metrics": {
+        "capex_evidence": "示范初稿：关注执行器总成产能与海外基地公告，待 CNINFO 核验投资额和进度。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月减持、增持、回购、定增和解禁记录。",
+        "core_business_profit_basis": "示范初稿：主业承压与估值回归需用最新定期报告重算；当前不填数值。"
+      },
+      "dimension_scores": {
+        "capex_capacity": {
+          "score": 24.0,
+          "status": "SCORED",
+          "note": "执行器总成产能与海外布局为示范初稿判断，待 CNINFO 公告核验。",
+          "evidence_refs": []
+        },
+        "supply_chain_moat": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "汽车热管理 Tier 1 技术同源性与总成卡位为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "commercialization": {
+          "score": 14.0,
+          "status": "SCORED",
+          "note": "定点、批量交付和收入确认节奏待核验。",
+          "evidence_refs": []
+        },
+        "chips_shareholder": {
+          "score": 9.0,
+          "status": "SCORED",
+          "note": "筹码结构和大股东行为待逐条检查公告。",
+          "evidence_refs": []
+        },
+        "core_safety_cushion": {
+          "score": 5.0,
+          "status": "SCORED",
+          "note": "示范初稿说明主业承压与估值回归，需关注主业单季转负风险。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "执行器总成定点或量产进展（待 CNINFO 核验）",
+        "海外产能落地与客户放量（待核验）"
+      ],
+      "risks": [
+        "主业单季利润转负引发业绩与估值双杀风险（待核验）",
+        "机器人业务收入占比与放量节奏存在不确定性"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-16 投研对话示范初稿，请结合右侧实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "603009",
+      "name": "北特科技",
+      "rubric_id": "humanoid_robotics",
+      "updated_at": "2026-12-16",
+      "camp_id": "tesla_expected",
+      "segment": "行星滚柱丝杠（示范口径）",
+      "hard_metrics": {
+        "capex_evidence": "示范初稿：泰国丝杠基地属于重资产 CapEx 线索，需核对公告、投资额、建设期和设备到位。",
+        "shareholder_actions": "示范初稿：近 6 个月股东行为待核验。",
+        "core_business_profit_basis": "示范初稿：主业利润口径与安全垫待用最新财报重算。"
+      },
+      "dimension_scores": {
+        "capex_capacity": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "泰国丝杠基地重资产投入为示范初稿判断，待公告核验。",
+          "evidence_refs": []
+        },
+        "supply_chain_moat": {
+          "score": 20.0,
+          "status": "SCORED",
+          "note": "精密制造向行星滚柱丝杠延伸的技术同源性待核验。",
+          "evidence_refs": []
+        },
+        "commercialization": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "客户验证、送样与批量交付节点待核验。",
+          "evidence_refs": []
+        },
+        "chips_shareholder": {
+          "score": 9.0,
+          "status": "SCORED",
+          "note": "筹码与股东行为待核验。",
+          "evidence_refs": []
+        },
+        "core_safety_cushion": {
+          "score": 5.0,
+          "status": "SCORED",
+          "note": "主业利润与估值弹性待测算。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "泰国丝杠基地建设与设备到位节奏（待核验）",
+        "丝杠送样或定点进展（待核验）"
+      ],
+      "risks": [
+        "重资产投入与客户验证不及预期",
+        "主业安全垫与估值消化压力"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-16 投研对话示范初稿，请结合右侧实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "002048",
+      "name": "宁波华翔",
+      "rubric_id": "humanoid_robotics",
+      "updated_at": "2026-12-16",
+      "camp_id": "domestic_shipping",
+      "segment": "智元远征系列代工 + PEEK 产线（示范口径）",
+      "hard_metrics": {
+        "capex_evidence": "示范初稿：智元远征系列代工与 PEEK 产线线索，需核对正式公告和产线进度。",
+        "shareholder_actions": "示范初稿：股东行为待核验。",
+        "core_business_profit_basis": "示范初稿：主业利润与代工毛利率待用定期报告核验。"
+      },
+      "dimension_scores": {
+        "capex_capacity": {
+          "score": 20.0,
+          "status": "SCORED",
+          "note": "PEEK 产线与机器人代工产能为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "supply_chain_moat": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "汽车零部件制造同源性与材料布局待核验。",
+          "evidence_refs": []
+        },
+        "commercialization": {
+          "score": 18.0,
+          "status": "SCORED",
+          "note": "智元远征系列代工与真实出货为示范初稿判断，待交付和复购数据核验。",
+          "evidence_refs": []
+        },
+        "chips_shareholder": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "筹码与股东行为待核验。",
+          "evidence_refs": []
+        },
+        "core_safety_cushion": {
+          "score": 6.0,
+          "status": "SCORED",
+          "note": "主业安全垫待最新财报测算。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "智元远征系列交付或复购（待核验）",
+        "PEEK 产线良率与产能利用率（待核验）"
+      ],
+      "risks": [
+        "代工毛利率与客户集中度风险",
+        "新产线爬坡不及预期"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-16 投研对话示范初稿，请结合右侧实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "603179",
+      "name": "新泉股份",
+      "rubric_id": "humanoid_robotics",
+      "updated_at": "2026-12-16",
+      "camp_id": "tesla_expected",
+      "segment": "汽车内饰延伸 + 常州智能机器人子公司（示范口径）",
+      "hard_metrics": {
+        "capex_evidence": "示范初稿：常州智能机器人子公司属于早期投入线索，需核对注册资本、设备投入和实际进展。",
+        "shareholder_actions": "示范初稿：股东行为待核验。",
+        "core_business_profit_basis": "示范初稿：汽车内饰主业利润口径待定期报告核验。"
+      },
+      "dimension_scores": {
+        "capex_capacity": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "常州机器人子公司为早期小额投入线索，规模化 CapEx 待核验。",
+          "evidence_refs": []
+        },
+        "supply_chain_moat": {
+          "score": 16.0,
+          "status": "SCORED",
+          "note": "汽车内饰制造向机器人部件延伸的技术同源性待核验。",
+          "evidence_refs": []
+        },
+        "commercialization": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "尚处早期，订单、交付和收入证据待补充。",
+          "evidence_refs": []
+        },
+        "chips_shareholder": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "筹码与股东行为待核验。",
+          "evidence_refs": []
+        },
+        "core_safety_cushion": {
+          "score": 6.0,
+          "status": "SCORED",
+          "note": "汽车主业安全垫待定期报告测算。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "常州智能机器人子公司实质投入与样件进展（待核验）",
+        "汽车客户资源向机器人业务迁移（待核验）"
+      ],
+      "risks": [
+        "机器人业务尚处早期，规模化证据不足",
+        "汽车客户周期与估值压力"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-16 投研对话示范初稿，请结合右侧实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "603119",
+      "name": "浙江荣泰",
+      "rubric_id": "humanoid_robotics",
+      "updated_at": "2026-12-16",
+      "camp_id": "high_risk_chips",
+      "segment": "云母材料主业 + 收购狄兹精密跨界（示范口径）",
+      "hard_metrics": {
+        "capex_evidence": "示范初稿：跨界收购与机器人部件投入需核对公告金额、估值和资金来源。",
+        "shareholder_actions": "示范初稿：高位减持、解禁与募投项目名称变更线索需逐条核验。",
+        "core_business_profit_basis": "示范初稿：云母主业利润与并购后商誉/整合影响待核验。"
+      },
+      "dimension_scores": {
+        "capex_capacity": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "并购跨界与研发投入属于示范初稿，机器人专用产能证据待核验。",
+          "evidence_refs": []
+        },
+        "supply_chain_moat": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "收购狄兹精密后的技术同源性和卡位待核验。",
+          "evidence_refs": []
+        },
+        "commercialization": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "机器人业务订单与真实交付证据待核验。",
+          "evidence_refs": []
+        },
+        "chips_shareholder": {
+          "score": 3.0,
+          "status": "SCORED",
+          "note": "示范初稿提示高位减持和项目名称变更，治理与筹码风险突出。",
+          "evidence_refs": []
+        },
+        "core_safety_cushion": {
+          "score": 3.0,
+          "status": "SCORED",
+          "note": "跨界并购与估值溢价削弱主业安全垫，待财报核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [
+        "high_premium_cross_ma",
+        "high_level_cashout"
+      ],
+      "catalysts": [
+        "跨界并购整合进展（待核验）",
+        "机器人零部件送样或客户验证（待核验）"
+      ],
+      "risks": [
+        "高溢价跨界并购的商誉减值和整合风险",
+        "高位减持与项目名称变更引发治理和筹码风险"
+      ],
+      "action_stance": "高风险待排雷（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-16 投研对话示范初稿，请结合右侧实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "605488",
+      "name": "福莱新材",
+      "rubric_id": "humanoid_robotics",
+      "updated_at": "2026-12-16",
+      "camp_id": "sub_theme_speculative",
+      "segment": "柔性传感器/电子皮肤（示范口径）",
+      "hard_metrics": {
+        "capex_evidence": "示范初稿：柔性传感器与电子皮肤投入需核对专用产线、研发项目和资本化金额。",
+        "shareholder_actions": "示范初稿：近 6 个月减持、解禁、回购或定增行为待核验。",
+        "core_business_profit_basis": "示范初稿：主业利润体量与材料业务安全垫待定期报告核验。"
+      },
+      "dimension_scores": {
+        "capex_capacity": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "机器人大额专用产线证据不足，待核验实际 CapEx。",
+          "evidence_refs": []
+        },
+        "supply_chain_moat": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "柔性材料技术向传感器/电子皮肤延伸为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "commercialization": {
+          "score": 7.0,
+          "status": "SCORED",
+          "note": "送样、收入确认和批量交付证据待核验。",
+          "evidence_refs": []
+        },
+        "chips_shareholder": {
+          "score": 6.0,
+          "status": "SCORED",
+          "note": "小盘题材波动与筹码结构待核验。",
+          "evidence_refs": []
+        },
+        "core_safety_cushion": {
+          "score": 4.0,
+          "status": "SCORED",
+          "note": "主业安全垫与估值弹性待核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "柔性传感器送样与客户验证（待核验）",
+        "电子皮肤主题催化（不构成基本面证据）"
+      ],
+      "risks": [
+        "收入与利润兑现度低",
+        "小盘题材交易拥挤与高波动"
+      ],
+      "action_stance": "观察题材兑现（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-16 投研对话示范初稿，请结合右侧实时 CNINFO 官方公告逐条核验后更新"
+    }
+  ]
+}
