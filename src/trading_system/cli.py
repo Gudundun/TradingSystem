@@ -120,6 +120,13 @@ def main() -> int:
             "t19-prod-pg-start",
             "t19-prod-pg-stop",
             "t19-prod-pg-status",
+            "t23-shadow-provision",
+            "t23-shadow-register",
+            "t23-shadow-status",
+            "t23-shadow-tick",
+            "t23-shadow-pause",
+            "t23-shadow-resume",
+            "t23-shadow-export-task-scripts",
         ],
     )
     parser.add_argument("--key")
@@ -180,6 +187,18 @@ def main() -> int:
     parser.add_argument("--store-backend", choices=["sqlite", "postgres"])
     parser.add_argument("--pg-cluster-dir")
     parser.add_argument("--confirm-prod-shadow-provision", action="store_true")
+    parser.add_argument("--schedule-id")
+    parser.add_argument("--due-time")
+    parser.add_argument(
+        "--catch-up-policy",
+        choices=["RUN_LATEST", "RUN_ALL", "SKIP", "RECONCILE"],
+    )
+    parser.add_argument("--catch-up-days", type=int)
+    parser.add_argument("--operator")
+    parser.add_argument("--reason")
+    parser.add_argument("--manual", action="store_true")
+    parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument("--output-dir")
     args = parser.parse_args()
     if args.maintenance_profile and args.command not in {
         "evidence-submit",
@@ -254,6 +273,10 @@ def main() -> int:
         from trading_system.t19_shadow_cli import t19_shadow_command
 
         return t19_shadow_command(args, parser)
+    if args.command.startswith("t23-shadow-"):
+        from trading_system.t23_shadow_cli import t23_shadow_command
+
+        return t23_shadow_command(args, parser)
     if args.command.startswith("recovery-"):
         from trading_system.recovery_cli import recovery_command
 
