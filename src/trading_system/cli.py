@@ -127,6 +127,7 @@ def main() -> int:
             "t23-shadow-pause",
             "t23-shadow-resume",
             "t23-shadow-export-task-scripts",
+            "t24-v1-acceptance-check",
         ],
     )
     parser.add_argument("--key")
@@ -199,6 +200,7 @@ def main() -> int:
     parser.add_argument("--manual", action="store_true")
     parser.add_argument("--dry-run", action="store_true")
     parser.add_argument("--output-dir")
+    parser.add_argument("--skip-pg-probe", action="store_true")
     args = parser.parse_args()
     if args.maintenance_profile and args.command not in {
         "evidence-submit",
@@ -277,6 +279,10 @@ def main() -> int:
         from trading_system.t23_shadow_cli import t23_shadow_command
 
         return t23_shadow_command(args, parser)
+    if args.command == "t24-v1-acceptance-check":
+        from trading_system.t24_acceptance_cli import t24_acceptance_command
+
+        return t24_acceptance_command(args, parser)
     if args.command.startswith("recovery-"):
         from trading_system.recovery_cli import recovery_command
 

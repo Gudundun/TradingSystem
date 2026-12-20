@@ -1,8 +1,8 @@
 # TradingSystem｜证据驱动投资研究系统
 
-> **2026-12-12 最新状态总览（`main` `4b93715`）**：完整 V1 路线的 **T01–T24 全部核心工程代码、Alembic 迁移链（`0001 → 0026_scheduler`）与 3,714 项自动化测试均已合入 `main`**（含 [PR #49](https://github.com/Gudundun/TradingSystem/pull/49) T18 v2 备份恢复/迁移放行，与 [PR #50](https://github.com/Gudundun/TradingSystem/pull/50) T24 Replay/公司行动守卫及 T19/T23 边界测试；标准 CI `3714 passed, 19 skipped`，DEV health `0026_scheduler` 全绿）。完整盘点与实证记录见 [T18–T24 基础工程合流与当前状态总览（2026-12-12）](docs/implementation/T18-T24-foundation-closeout-20261212.md)。
+> **2026-12-20 最新状态总览（`main` `f751d85`）**：T01–T23 核心工程与 PR #14–#60 已合入主线；本地独立 PG18 只读核验（`0026_scheduler` 单头、12/12 防篡改/防 TRUNCATE 触发器、`ts_prod` 仅 `SELECT`+`INSERT`、零非 SHADOW 记录）及比亚迪 T19/T23 `PROD + SHADOW` 闭环取证均已完成。V1 技术验收矩阵结论为 **`TECHNICAL_MATRIX_PASSED`**，但最终人工签收仍为 **`PENDING_USER_SIGNOFF`**。完整逐项证据、Windows/Linux CI 差异、治理边界与空白人工签收单见 [T24 V1 验收矩阵报告（2026-12-20）](docs/implementation/T24-v1-acceptance-matrix-20261220.md)。
 >
-> **边界声明**：当前已验收范围严格限定于 **SYNTHETIC TEST 与标准 CI**；**PROD 环境部署、真实行情/模型供应商接入、券商实盘接入，以及 T19/T23/T24 正式人工与生产影子验收**均尚未启动，需另行获用户明确审批。
+> **永久边界声明**：V1 仅覆盖 **`PROD + SHADOW`**；`broker_connected = False`、`paper_live_enabled = False`，不包含券商实盘、PAPER/LIVE 自动交易或任何投资收益承诺（`investment_value = "UNKNOWN"`）。AI 不代替用户完成最终签收。
 
 ---
 
