@@ -1,0 +1,69 @@
+{
+  "schema": "idea002.cninfo-rules@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "notice": "本规则仅用于对巨潮公告标题做确定性结构分类与候选修订/撤回提示，不构成经济影响评级、不丢弃任何原始公告、不自动建立跨公告 revision_of 指针。",
+  "action_rules": [
+    {
+      "action": "REGULATORY_INQUIRY_PENALTY",
+      "intake_tier": "CANDIDATE_SUBSTANTIVE",
+      "keywords": ["问询函", "关注函", "监管函", "警示函", "立案", "行政处罚", "纪律处分", "监管措施", "责令改正"]
+    },
+    {
+      "action": "MA_RESTRUCTURING",
+      "intake_tier": "CANDIDATE_SUBSTANTIVE",
+      "keywords": ["重大资产重组", "发行股份购买", "吸收合并", "要约收购", "收购股权", "收购资产", "股权收购", "控制权变更", "控股股东拟发生变更", "无偿划转", "向特定对象发行", "定增", "可转债", "配股", "分拆上市", "发行新H股", "二级资本债券", "金融债券", "公司债券", "永续债"]
+    },
+    {
+      "action": "EARNINGS_FORECAST",
+      "intake_tier": "CANDIDATE_SUBSTANTIVE",
+      "keywords": ["业绩预告", "业绩快报", "盈利预测"]
+    },
+    {
+      "action": "EARNINGS_REPORT",
+      "intake_tier": "CANDIDATE_SUBSTANTIVE",
+      "keywords": ["年度报告", "半年度报告", "第一季度报告", "第三季度报告", "季度报告", "年报摘要", "半年报摘要"]
+    },
+    {
+      "action": "DIVIDEND_DISTRIBUTION",
+      "intake_tier": "CANDIDATE_SUBSTANTIVE",
+      "keywords": ["权益分派", "利润分配", "现金分红", "中期分红", "派息"]
+    },
+    {
+      "action": "SHARE_BUYBACK",
+      "intake_tier": "CANDIDATE_SUBSTANTIVE",
+      "keywords": ["回购股份", "回购公司股份", "股份回购", "股票回购", "回购A股", "集中竞价交易回购", "回购进展", "回购结果"]
+    },
+    {
+      "action": "SHARE_CHANGE_REDUCTION",
+      "intake_tier": "CANDIDATE_SUBSTANTIVE",
+      "keywords": ["减持", "增持", "简式权益变动", "详式权益变动", "股东权益变动", "股份质押", "解除质押", "解除限售", "限售股上市流通", "股权激励", "员工持股计划", "限制性股票"]
+    },
+    {
+      "action": "MAJOR_CONTRACT_ORDER",
+      "intake_tier": "CANDIDATE_SUBSTANTIVE",
+      "keywords": ["中标", "重大合同", "战略合作", "产销快报", "主要经营数据", "经营情况简报", "项目签约"]
+    },
+    {
+      "action": "CAPEX_INVESTMENT",
+      "intake_tier": "CANDIDATE_SUBSTANTIVE",
+      "keywords": ["对外投资", "项目投资", "投资建设", "设立子公司", "增资", "产能", "募集资金", "变更募投"]
+    },
+    {
+      "action": "LITIGATION_ARBITRATION",
+      "intake_tier": "CANDIDATE_SUBSTANTIVE",
+      "keywords": ["诉讼", "仲裁", "违约", "对外担保", "关联交易", "资产减值", "计提减值"]
+    },
+    {
+      "action": "GOVERNANCE_ROUTINE",
+      "intake_tier": "ROUTINE_GOVERNANCE",
+      "keywords": ["董事会", "监事会", "股东大会", "股东会", "独立董事", "法律意见书", "公司章程", "管理制度", "议事规则", "保荐机构", "核查意见", "持续督导", "通知", "会议决议", "自愿性披露", "投资者关系活动", "投资者活动关系", "调研活动", "证券变动月报表", "翌日披露报表"]
+    }
+  ],
+  "default_action": "OTHER_UNCLASSIFIED",
+  "default_intake_tier": "UNCLASSIFIED",
+  "candidate_withdrawal_keywords": ["撤回", "取消", "终止实施", "终止筹划", "终止本次", "撤销"],
+  "candidate_revision_keywords": ["更正", "补充公告", "更新后", "修订稿", "调整方案", "变更部分回购", "变更募投"]
+}
