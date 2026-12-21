@@ -1,0 +1,186 @@
+{
+  "schema": "idea006.industry-supply-ledger@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+  "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+  "notice": "产业供需卡片为种子模板，需人工签认；产业轴永远独立于价格轴，严禁从股价涨跌反推供需阶段。所有判断均为 HUMAN_ASSESSMENT_REQUIRED。",
+  "as_of_default": "2026-12-15",
+  "default_review_ttl_days": 90,
+  "supply_stage_enum": [
+    "SHORTAGE",
+    "APPROACHING_BALANCE",
+    "OVERSUPPLY",
+    "UNKNOWN"
+  ],
+  "lead_policy_modes": {
+    "MONTHS_BEFORE_BALANCE": "按行业自定 warn_months / red_months 与 balance_quarter 计算提前定价倒计时",
+    "BY_INDICATOR_ONLY": "不适用固定月数倒计时的行业（如银行）跳过月数，纯按行业指标评估",
+    "UNKNOWN_PENDING_RESEARCH": "尚未形成研究判断时诚实标 UNKNOWN"
+  },
+  "default_lead_policy": {
+    "mode": "MONTHS_BEFORE_BALANCE",
+    "warn_months": 6,
+    "red_months": 3,
+    "basis_tag": "EMPIRICAL_HEURISTIC_OVERRIDABLE",
+    "rationale": "《趋势天哥投资战略》3.4：股价比基本面提前 3~6 个月；此处取 [6,3] 作为全局可覆盖经验默认值，不是硬规则。"
+  },
+  "conflict_rules": {
+    "inventory_yoy_high": 0.15,
+    "bank_npl_delta_warn": 0.01,
+    "bank_provision_delta_warn": -1.0,
+    "bank_nim_delta_warn": -0.01
+  },
+  "industries": {
+    "通信": {
+      "industry": "通信",
+      "is_pilot": true,
+      "reviewed_at": "2026-12-15",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "SHORTAGE",
+      "supply_stage_label_cn": "供不应求",
+      "supply_stage_reason": "种子模板：AI 算力链光模块/PCB/铜缆需求高景气，供给扩产受交期与良率约束；待人工按最新订单/交期/涨价函复核。",
+      "balance_quarter": "2027-06-30",
+      "balance_quarter_label": "2027H2（原书示例：紧张到 2027 年下半年缓解）",
+      "lead_policy": {
+        "mode": "MONTHS_BEFORE_BALANCE",
+        "warn_months": 6,
+        "red_months": 3,
+        "basis_tag": "INDUSTRY_OVERRIDE",
+        "rationale": "光模块/PCB 订单能见度约 2~4 个季度；按原书 2027 年下半年缓解示例，提前 6/3 个月进入预警/撤退窗。"
+      },
+      "evidence_sources": [
+        {"source_id": "strategy-book-ch3", "title": "《趋势天哥投资战略》结构化整理 §3.1-3.5", "locator": "sources/趋势天哥投资战略_结构化整理.md#L128-L174", "as_of": "2026-12-07", "kind": "BOOK_STRUCTURED_NOTES"},
+        {"source_id": "pilot-proxies", "title": "4 板块 32 只代表股观测表", "locator": "configs/pilot_proxies.json", "as_of": "2026-12-14", "kind": "LOCAL_CONFIG"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-15", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "光模块", "role": "神经", "indicators": ["出货量是否上调", "毛利率是否稳定", "400G→800G→1.6T 升级节奏"], "risk": "高位追涨、海外 CapEx 下修"},
+        {"name": "PCB", "role": "骨架", "indicators": ["涨价函", "交期拉长 2~3 个月", "是否限购", "扩产进度"], "risk": "扩产落地后供需缓解"},
+        {"name": "铜缆", "role": "血管", "indicators": ["是否进入英伟达体系", "224G 高速铜缆认证"], "risk": "技术路线切换"},
+        {"name": "液冷", "role": "血管", "indicators": ["渗透率", "国产订单落地"], "risk": "订单尚未完全落地"},
+        {"name": "电源", "role": "血管", "indicators": ["与阿里/字节等大厂绑定程度", "HVDC/800V 升级"], "risk": "客户集中度"}
+      ],
+      "financial_template": "non_financial"
+    },
+    "半导体": {
+      "industry": "半导体",
+      "is_pilot": true,
+      "reviewed_at": "2026-12-15",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "SHORTAGE",
+      "supply_stage_label_cn": "供不应求",
+      "supply_stage_reason": "种子模板：AI 存储/先进制程/设备需求强，扩产周期长；待人工按大厂扩产进度与库存周期复核。",
+      "balance_quarter": "2027-09-30",
+      "balance_quarter_label": "2027H2~2028H1",
+      "lead_policy": {
+        "mode": "MONTHS_BEFORE_BALANCE",
+        "warn_months": 8,
+        "red_months": 4,
+        "basis_tag": "INDUSTRY_OVERRIDE",
+        "rationale": "存储/半导体设备扩产与验证周期约 12~18 个月，股价提前定价窗口更长，行业自定 [8,4] 个月而非全局 [6,3]。"
+      },
+      "evidence_sources": [
+        {"source_id": "strategy-book-ch3", "title": "《趋势天哥投资战略》结构化整理 §3.2-3.4", "locator": "sources/趋势天哥投资战略_结构化整理.md#L142-L174", "as_of": "2026-12-07", "kind": "BOOK_STRUCTURED_NOTES"},
+        {"source_id": "pilot-proxies", "title": "4 板块 32 只代表股观测表", "locator": "configs/pilot_proxies.json", "as_of": "2026-12-14", "kind": "LOCAL_CONFIG"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-15", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "存储", "role": "周期王", "indicators": ["供需状态", "三星/SK海力士扩产进度", "现货价格"], "risk": "周期股节奏比信仰重要；供需平衡就是撤退信号"},
+        {"name": "半导体设备", "role": "卖铲人", "indicators": ["国产化率", "晶圆厂资本开支", "订单/合同负债"], "risk": "资本开支下修"},
+        {"name": "先进制程/代工", "role": "制造", "indicators": ["产能利用率", "资本开支", "毛利率"], "risk": "外部管制扰动"},
+        {"name": "国产替代", "role": "主题", "indicators": ["政策", "客户验证进度", "收入占比"], "risk": "估值对流动性敏感"}
+      ],
+      "financial_template": "non_financial"
+    },
+    "化工": {
+      "industry": "化工",
+      "is_pilot": true,
+      "reviewed_at": "2026-12-15",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "APPROACHING_BALANCE",
+      "supply_stage_label_cn": "接近供需平衡",
+      "supply_stage_reason": "种子模板：部分子行业新增产能投放、开工率回升，供需趋于平衡；待人工按细分品种景气与开工率复核。",
+      "balance_quarter": "2027-03-31",
+      "balance_quarter_label": "2027Q1",
+      "lead_policy": {
+        "mode": "MONTHS_BEFORE_BALANCE",
+        "warn_months": 4,
+        "red_months": 2,
+        "basis_tag": "INDUSTRY_OVERRIDE",
+        "rationale": "化工产能投放与开工率周期较短，行业自定提前 4/2 个月进入预警/撤退窗。"
+      },
+      "evidence_sources": [
+        {"source_id": "strategy-book-ch3", "title": "《趋势天哥投资战略》结构化整理 §3.3-3.4", "locator": "sources/趋势天哥投资战略_结构化整理.md#L153-L174", "as_of": "2026-12-07", "kind": "BOOK_STRUCTURED_NOTES"},
+        {"source_id": "pilot-proxies", "title": "4 板块 32 只代表股观测表", "locator": "configs/pilot_proxies.json", "as_of": "2026-12-14", "kind": "LOCAL_CONFIG"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-15", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "基础化工", "role": "周期", "indicators": ["景气指数", "开工率", "价差"], "risk": "新增产能投放"},
+        {"name": "化纤", "role": "周期", "indicators": ["开工率", "库存", "价差"], "risk": "需求走弱"},
+        {"name": "农药/化肥", "role": "周期", "indicators": ["出口", "价格", "库存"], "risk": "政策与出口扰动"},
+        {"name": "煤化工", "role": "周期", "indicators": ["煤价", "油价", "价差"], "risk": "成本波动"}
+      ],
+      "financial_template": "non_financial"
+    },
+    "银行": {
+      "industry": "银行",
+      "is_pilot": true,
+      "reviewed_at": "2026-12-15",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "UNKNOWN",
+      "supply_stage_label_cn": "不适用产能供需三段论（按银行指标评估）",
+      "supply_stage_reason": "银行不是产能供需周期行业，不使用 SHORTAGE/OVERSUPPLY 产能三段论；按净息差、不良率、拨备覆盖率与分红评估。",
+      "balance_quarter": null,
+      "balance_quarter_label": null,
+      "lead_policy": {
+        "mode": "BY_INDICATOR_ONLY",
+        "warn_months": null,
+        "red_months": null,
+        "basis_tag": "NOT_APPLICABLE_BY_INDICATOR_ONLY",
+        "rationale": "银行看净息差/不良/拨备/分红，而非产能平衡月数；诚实跳过月数倒计时。",
+        "indicators": ["net_interest_margin", "npl_ratio", "provision_coverage", "dividend"]
+      },
+      "evidence_sources": [
+        {"source_id": "strategy-book-ch3", "title": "《趋势天哥投资战略》结构化整理 §3.3-3.5（银行不适用产能三段论）", "locator": "sources/趋势天哥投资战略_结构化整理.md#L153-L174", "as_of": "2026-12-07", "kind": "BOOK_STRUCTURED_NOTES"},
+        {"source_id": "pilot-proxies", "title": "4 板块 32 只代表股观测表", "locator": "configs/pilot_proxies.json", "as_of": "2026-12-14", "kind": "LOCAL_CONFIG"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-15", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "净息差", "role": "核心盈利", "indicators": ["net_interest_margin", "贷款重定价", "存款成本"], "risk": "息差收窄"},
+        {"name": "资产质量", "role": "风险", "indicators": ["npl_ratio", "关注类贷款", "拨备覆盖率"], "risk": "不良生成上升"},
+        {"name": "分红/资本", "role": "回报", "indicators": ["股息率", "核心一级资本充足率"], "risk": "资本补充摊薄"}
+      ],
+      "financial_template": "bank"
+    }
+  },
+  "reference_examples": [
+    {
+      "industry": "光伏（教学参考，非试点）",
+      "is_pilot": false,
+      "supply_stage": "OVERSUPPLY",
+      "supply_stage_label_cn": "供大于求",
+      "supply_stage_reason": "教学参考：产能过剩、价格战、跌了很久后等待新周期；不参与 4 试点输出。",
+      "balance_quarter": "2026-12-31",
+      "lead_policy": {
+        "mode": "UNKNOWN_PENDING_RESEARCH",
+        "warn_months": null,
+        "red_months": null,
+        "basis_tag": "UNKNOWN_PENDING_RESEARCH",
+        "rationale": "尚未形成研究判断，诚实标 UNKNOWN。"
+      },
+      "reviewed_at": "2026-12-15",
+      "review_ttl_days": 90
+    }
+  ]
+}
