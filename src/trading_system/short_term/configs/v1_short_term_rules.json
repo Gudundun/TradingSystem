@@ -1,0 +1,117 @@
+{
+  "schema": "ts.short_term_rules@1.0",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "live_execution_blocked": true,
+  "sentiment_rules": {
+    "metric_weights": {
+      "seal_rate": 0.20,
+      "broken_rate": 0.20,
+      "limit_ratio": 0.20,
+      "max_streak": 0.15,
+      "prev_limit_up_avg_return_pct": 0.25
+    },
+    "temperature_model": {
+      "max_streak_reference": 7.0,
+      "limit_ratio_reference": 5.0,
+      "premium_floor_pct": -5.0,
+      "premium_ceiling_pct": 7.0,
+      "min_available_weight": 0.60,
+      "min_available_components": 3
+    },
+    "stage_thresholds": {
+      "FREEZE": {
+        "max_temperature": 25.0
+      },
+      "REPAIR": {
+        "min_temperature": 25.0,
+        "max_temperature": 45.0
+      },
+      "FERMENT": {
+        "min_temperature": 45.0,
+        "max_temperature": 72.0
+      },
+      "CLIMAX": {
+        "min_temperature": 72.0
+      },
+      "EBB": {
+        "min_temperature": 30.0,
+        "max_temperature": 85.0,
+        "temperature_drop": 8.0,
+        "seal_rate_drop": 0.12,
+        "min_broken_rate": 0.25
+      }
+    },
+    "stage_labels_cn": {
+      "FREEZE": "冰点",
+      "REPAIR": "修复启动",
+      "FERMENT": "发酵升温",
+      "CLIMAX": "高潮一致",
+      "EBB": "分歧退潮",
+      "UNKNOWN": "数据不足"
+    },
+    "stage_descriptions_cn": {
+      "FREEZE": "封板意愿弱、亏钱效应重，情绪处于低位冰点。",
+      "REPAIR": "跌停与炸板压力缓和，涨停梯队开始修复但一致性仍有限。",
+      "FERMENT": "封板率、连板高度与昨日涨停溢价同步改善，赚钱效应扩散。",
+      "CLIMAX": "高位连板与封板一致性达到高潮，需防范一致后的兑现压力。",
+      "EBB": "情绪温度或封板率较前一日明显回落，炸板与分歧上升。",
+      "UNKNOWN": "关键情绪数据缺失、全零或异常，无法可靠判定周期阶段。"
+    },
+    "timing_guidance_cn": {
+      "FREEZE": "情绪冰点不等于立即抄底。仅对已完成中线研究的候选股分批跟踪，等待个股缩量企稳与结构确认，不追逐补跌反抽。",
+      "REPAIR": "修复启动阶段可用小仓位验证中线候选股的回踩支撑，优先等待个股自身信号共振，避免一次性重仓。",
+      "FERMENT": "发酵升温阶段以持有中线底仓为主，短线加速时不追高，可结合个股压力位与缠论卖点分批管理仓位。",
+      "CLIMAX": "高潮一致阶段重点防范追高和兑现回撤。已有持仓按既定计划分批锁定利润，不因情绪亢奋新开情绪仓。",
+      "EBB": "分歧退潮阶段应收缩风险敞口，减少逆势加仓；等待情绪指标止跌且个股重新站稳关键支撑后再评估。",
+      "UNKNOWN": "情绪数据不足，不以情绪阶段作为加减仓依据，仅按个股自身结构、止损规则和风险预算执行。",
+      "disclaimer_cn": "仅用于已有中线候选股的买卖点辅助参考，不作为独立交易指令。"
+    }
+  },
+  "tdx_indicator_params": {
+    "macd_fast": 12,
+    "macd_slow": 26,
+    "macd_signal": 9,
+    "rsi_short": 6,
+    "rsi_long": 14,
+    "kdj_n": 9,
+    "kdj_m1": 3,
+    "kdj_m2": 3,
+    "boll_n": 20,
+    "boll_k": 2.0,
+    "bias_short": 6,
+    "bias_mid": 12,
+    "bias_long": 24,
+    "atr_n": 14,
+    "vol_ma": 20,
+    "squeeze_bandwidth_pct": 0.08,
+    "limit_lock_eps": 1e-06
+  },
+  "signal_params": {
+    "swing_window": 3,
+    "boll_breakout_lookback": 10,
+    "boll_breakout_volume_ratio": 1.5,
+    "pullback_touch_tolerance": 0.015,
+    "pullback_shrink_ratio": 0.8,
+    "pullback_volume_days": 5,
+    "limit_lock_memory_days": 3,
+    "high_vol_ratio": 1.8,
+    "high_position_lookback": 20,
+    "stagnation_max_gain": 0.02,
+    "long_upper_shadow_min": 0.025,
+    "rsi_oversold": 30.0,
+    "rsi_rebound_delta": 1.0,
+    "bias6_overbought": 8.0,
+    "fvg_lookback": 10,
+    "fvg_tolerance": 0.01
+  },
+  "chan_params": {
+    "min_bi_bars": 5,
+    "strict_bi": true,
+    "divergence_area_ratio": 0.85,
+    "fractal_window": 3,
+    "zhongshu_min_bis": 3
+  }
+}
