@@ -1,0 +1,552 @@
+{
+  "schema": "idea009.discipline-rules@0.1",
+  "config_id": "v1_discipline_rules",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "live_execution_blocked": true,
+  "source_ref": {
+    "title": "《趋势天哥投资战略》结构化整理",
+    "sections": [
+      "1.2-1.3",
+      "7.1-7.4",
+      "8.1-8.3",
+      "10.2"
+    ],
+    "path": "E:/ChatGPT_Projects/TradingSystem_Research/IDEA_Research/sources/趋势天哥投资战略_结构化整理.md",
+    "sha256": "00f1c74e86965081a307914d175f00a096bf568a2d01961a3f7713e7a5fdb61b"
+  },
+  "note": "所有阈值均为候选研究参数，未校准；不构成投资建议或自动交易指令。",
+  "position_rules": {
+    "first_entry_max_pct": 0.2,
+    "add_step_pct": 0.2,
+    "total_position_max_pct": 0.9,
+    "batching_plan": "20% 首仓 → 确认后加 20% → 趋势站稳再加 20%",
+    "no_add_on_loss": true,
+    "idle_in_main_downtrend": true,
+    "use_only_spare_money": true
+  },
+  "chase_acceleration": {
+    "bias_ma20_block_threshold": 0.25,
+    "note": "bias_ma20 = (hfq_close / ma20) - 1；达到或超过阈值视为加速段，不追高。"
+  },
+  "redlines": [
+    {
+      "id": "NO_ST",
+      "name": "不碰 ST",
+      "rule": "代码或名称包含 ST / *ST 时硬拦截",
+      "action": "BLOCK"
+    },
+    {
+      "id": "NO_MID_DOWNTREND_CATCH",
+      "name": "不抄半山腰",
+      "rule": "收盘跌破 MA20 且无横盘/突破确认时拦截",
+      "action": "BLOCK"
+    },
+    {
+      "id": "NO_FULL_POSITION",
+      "name": "不满仓",
+      "rule": "单笔首仓 > 20% 或拟定总仓位 > 90% 时拦截，并给出分批方案",
+      "action": "BLOCK"
+    },
+    {
+      "id": "NO_CHASE_ACCELERATION",
+      "name": "不追高",
+      "rule": "bias_ma20 >= 25% 时拦截",
+      "action": "BLOCK"
+    },
+    {
+      "id": "DISCIPLINE_PLAN_REQUIRED",
+      "name": "不恋战、不贪心（先写好计划）",
+      "rule": "未提供买点类型、止损位或止盈方式时拦截",
+      "action": "BLOCK"
+    },
+    {
+      "id": "NO_LEVERAGE_BORROWED_MONEY",
+      "name": "不加杠杆、不借钱",
+      "rule": "uses_leverage_or_debt == true 时硬拦截",
+      "action": "BLOCK"
+    },
+    {
+      "id": "NO_RUMOR_WITHOUT_CHART",
+      "name": "不听消息",
+      "rule": "仅靠消息理由且图形未配合时拦截",
+      "action": "BLOCK"
+    }
+  ],
+  "reason_audit": {
+    "min_reasons": 3,
+    "min_reason_length": 6,
+    "vague_phrases": [
+      "看好长期",
+      "长期看好",
+      "听说要涨",
+      "感觉会涨",
+      "肯定会涨",
+      "据说",
+      "消息面好",
+      "朋友说",
+      "群里说",
+      "老师推荐",
+      "大V推荐",
+      "要起飞",
+      "稳了",
+      "闭眼买",
+      "无脑买",
+      "赌一把"
+    ],
+    "reason_required_fields": [
+      "text",
+      "evidence_type"
+    ],
+    "evidence_types": [
+      "FUNDAMENTAL",
+      "TECHNICAL",
+      "SECTOR",
+      "CATALYST",
+      "VALUATION",
+      "MARKET"
+    ],
+    "note": "空泛口号、无证据类型或过短理由均记为 REASON_TOO_VAGUE / REASON_INVALID。"
+  },
+  "buy_setups": {
+    "UPTREND_PULLBACK": {
+      "label": "上升趋势线回踩",
+      "stop_rule": "放量跌破趋势线（先减一半，反抽收不回来就清仓）",
+      "stop_anchor": "pattern_stop_price",
+      "fallback_anchor": "ma20",
+      "note": "优先使用 IDEA-012 Ch5 给出的 pattern stop_price；无则用 MA20。"
+    },
+    "DOWNTREND_BREAKOUT": {
+      "label": "下跌趋势线突破",
+      "stop_rule": "趋势线下方",
+      "stop_anchor": "pattern_stop_price",
+      "fallback_anchor": "ma20"
+    },
+    "BIG_YANG_HOLD": {
+      "label": "大阳不破",
+      "stop_rule": "大阳线实体一半下方；跌破大阳起点必须走",
+      "stop_anchor": "big_yang_midpoint",
+      "fallback_anchor": "ma20"
+    },
+    "PLATFORM_BREAKOUT": {
+      "label": "平台突破",
+      "stop_rule": "平台上沿下方",
+      "stop_anchor": "platform_top",
+      "fallback_anchor": "ma20"
+    },
+    "BREAKAWAY_GAP": {
+      "label": "突破缺口",
+      "stop_rule": "缺口下沿（回补即撤）",
+      "stop_anchor": "gap_bottom",
+      "fallback_anchor": "ma20"
+    },
+    "INVERTED_HAMMER_CONFIRM": {
+      "label": "倒锤头确认",
+      "stop_rule": "倒锤头最低点下方",
+      "stop_anchor": "inverted_hammer_low",
+      "fallback_anchor": "ma20"
+    },
+    "BOX_BREAKOUT": {
+      "label": "箱体突破",
+      "stop_rule": "跌回箱体内",
+      "stop_anchor": "box_lower",
+      "fallback_anchor": "ma20"
+    },
+    "MA20_GENERIC": {
+      "label": "通用（20日线）",
+      "stop_rule": "放量跌破 20 日线",
+      "stop_anchor": "ma20",
+      "fallback_anchor": "ma20"
+    }
+  },
+  "take_profit_guardrails": {
+    "TARGET_LADDER": {
+      "label": "目标位分批",
+      "rule": "涨到目标价分批卖出",
+      "target_r_multiples": [
+        1.5,
+        2.0,
+        3.0
+      ]
+    },
+    "MA20_EXIT": {
+      "label": "跌破 20 日线",
+      "rule": "跌破 20 日线就走"
+    },
+    "TRAILING_STOP": {
+      "label": "移动止损上移",
+      "rule": "股价涨，止损线跟着往上抬",
+      "trail_step_pct": 0.05,
+      "max_giveback_pct": 0.1
+    }
+  },
+  "pre_trade_checklist_8": [
+    {
+      "id": "1_market_has_quote",
+      "label": "市场有行情（量能、主线、赚钱效应）"
+    },
+    {
+      "id": "2_not_main_downtrend",
+      "label": "情绪周期不在主跌期"
+    },
+    {
+      "id": "3_mainline_direction",
+      "label": "是主线方向，不是支线"
+    },
+    {
+      "id": "4_three_reasons",
+      "label": "逻辑：说得出 3 个理由"
+    },
+    {
+      "id": "5_six_checklist_ge5",
+      "label": "六项检查清单至少 5 项合格"
+    },
+    {
+      "id": "6_clear_technical_setup",
+      "label": "有明确的技术买点"
+    },
+    {
+      "id": "7_plan_written",
+      "label": "买多少、止损位、止盈位已经写好"
+    },
+    {
+      "id": "8_not_st_mid_high_rumor",
+      "label": "不是 ST、不是半山腰、不是加速段、不是听来的消息"
+    }
+  ],
+  "sell_triggers": [
+    {
+      "id": "S1_VOLUME_BREAK_TREND_MA20",
+      "name": "放量跌破趋势线或 MA20",
+      "three_step_hint": "先减半 → 2 日站回接回 → 否则清仓"
+    },
+    {
+      "id": "S2_HARD_STOP_BREACHED",
+      "name": "收盘跌破买入时锁定的专属止损位"
+    },
+    {
+      "id": "S3_TOP_PATTERN",
+      "name": "近期出现双头/放量滞涨/高位吞没/衰竭缺口/射击之星"
+    },
+    {
+      "id": "S4_TRAILING_OR_TARGET",
+      "name": "触发移动止损回撤或到达目标止盈位"
+    },
+    {
+      "id": "S5_LOGIC_FUNDAMENTAL_BREAK",
+      "name": "逻辑/基本面破位（质量/银行红牌或低 PE 业绩下滑陷阱）"
+    },
+    {
+      "id": "S6_FIVE_DIM_GE3_DOWN",
+      "name": "五维共振 >= 3 维转向下"
+    },
+    {
+      "id": "S7_SECTOR_OR_MARKET_WARNING",
+      "name": "板块 TAIL_EBB_WARNING / TOP_STAGNATION 或大盘放量破位"
+    }
+  ],
+  "top_pattern_ids": [
+    "DOUBLE_TOP_WARN",
+    "EXHAUSTION_GAP_WARN",
+    "SHOOTING_STAR_TOP",
+    "BIG_YANG_FAIL",
+    "BIG_YANG_WARN_1_3",
+    "NEGATIVE_VOL_TOP",
+    "HIGH_VOLUME_STAGNATION",
+    "HIGH_POSITION_ENGULFING"
+  ],
+  "exit_pattern_ids": [
+    "UPTREND_BREAK_CLEAR",
+    "UPTREND_LIMIT_DOWN_EXIT",
+    "BIG_YANG_FAIL"
+  ],
+  "warn_pattern_ids": [
+    "UPTREND_BREAK_HALF",
+    "BIG_YANG_WARN_1_3",
+    "DOUBLE_TOP_WARN",
+    "EXHAUSTION_GAP_WARN",
+    "SHOOTING_STAR_TOP"
+  ],
+  "holdings_audit": {
+    "five_dim_down_exit_count": 3,
+    "near_stop_warn_pct": 0.02,
+    "trailing_stop_pct": 0.08,
+    "target_r_multiple_for_trim": 1.5
+  },
+  "mindset_scenarios": [
+    {
+      "id": "SOLD_TOO_EARLY",
+      "name": "卖飞了",
+      "common_mistakes": [
+        "等它跌回卖出价",
+        "赌气不买",
+        "转身去追别的票报复性操作"
+      ],
+      "prescription": [
+        "承认卖飞",
+        "先歇半天，别带着情绪操作",
+        "忽略原来的卖出价，只看现在：逻辑没变、没走坏、又出现买点 → 买回来",
+        "复盘三问：为什么卖？现在能不能买？下次怎么拿住？",
+        "想换股：新股票要逻辑和买点都有才换，否则空着"
+      ]
+    },
+    {
+      "id": "FEAR_HIGH",
+      "name": "恐高、不敢买",
+      "common_mistakes": [
+        "15 元嫌贵，30 元抢着买（追涨杀跌）"
+      ],
+      "prescription": [
+        "先买一手，算好盈亏比和止损",
+        "看估值：同行比还不贵就不怕；估值离谱就跑",
+        "分批：2 成起，涨了加，跌了止损",
+        "主线票上要有胆量，垃圾票上恐高就对了"
+      ]
+    },
+    {
+      "id": "MISSED_OUT",
+      "name": "踏空了",
+      "common_mistakes": [
+        "赌气不买",
+        "纠结到行情结束",
+        "最后忍不住追进去接盘"
+      ],
+      "prescription": [
+        "踏空就继续空着，等下一波",
+        "复盘这次为什么踏空（没看清还是不敢买）",
+        "宁可踏空也别乱买，不要什么热点都追"
+      ]
+    },
+    {
+      "id": "TRAPPED",
+      "name": "套牢了",
+      "common_mistakes": [
+        "不甘心、等回本",
+        "摊低成本",
+        "“我拿长线”、给自己编理由"
+      ],
+      "prescription": [
+        "检查逻辑和技术，两样都坏了就割",
+        "把走坏的票换成走好的票",
+        "记住不卖也是亏"
+      ]
+    },
+    {
+      "id": "ITCHY_HANDS",
+      "name": "手痒想动",
+      "common_mistakes": [
+        "没行情硬做",
+        "手续费吃掉利润"
+      ],
+      "prescription": [
+        "对照 2.1 的三个标准",
+        "每天最多操作 1 次",
+        "删掉交易软件只留看盘软件",
+        "去敲木鱼"
+      ]
+    },
+    {
+      "id": "STOPPED_THEN_REBOUND",
+      "name": "止损后它涨回去了",
+      "common_mistakes": [
+        "下次不敢止损"
+      ],
+      "prescription": [
+        "执行纪律没有错，市场怎么走是市场的事"
+      ]
+    },
+    {
+      "id": "CONSECUTIVE_ERRORS",
+      "name": "连续做错",
+      "common_mistakes": [
+        "一笔错带出十笔错"
+      ],
+      "prescription": [
+        "每笔单独看，别让上一笔影响下一笔"
+      ]
+    }
+  ],
+  "weekend_review_10min": [
+    {
+      "step": 1,
+      "name": "市场体检",
+      "prompt": "本周有没有行情？量能、主线、赚钱效应三标准各是什么状态？",
+      "minutes": 2
+    },
+    {
+      "step": 2,
+      "name": "情绪周期",
+      "prompt": "当前情绪周期在哪个阶段？下周是否处于主跌/高位震荡？",
+      "minutes": 1
+    },
+    {
+      "step": 3,
+      "name": "持仓巡检",
+      "prompt": "每笔持仓：价格在趋势线和 20 日线上方吗？回踩是否缩量？",
+      "minutes": 2
+    },
+    {
+      "step": 4,
+      "name": "卖出触发复查",
+      "prompt": "7 项卖出触发有没有成立？移动止损是否已经上移？",
+      "minutes": 1
+    },
+    {
+      "step": 5,
+      "name": "错题本",
+      "prompt": "哪笔对、哪笔错、错在哪？是逻辑错、技术错还是纪律错？",
+      "minutes": 2
+    },
+    {
+      "step": 6,
+      "name": "心态处方",
+      "prompt": "本周有没有卖飞/恐高/踏空/套牢/手痒/止损后涨回/连错？对应处方是什么？",
+      "minutes": 1
+    },
+    {
+      "step": 7,
+      "name": "下周计划",
+      "prompt": "下周最多 3 条候选；每条写清买点、止损、止盈和仓位。",
+      "minutes": 1
+    }
+  ],
+  "governance": {
+    "status": "PROPOSED",
+    "authority": false,
+    "investment_value": "UNKNOWN",
+    "param_status": "V1_CANDIDATE_UNCALIBRATED",
+    "live_execution_blocked": true
+  },
+  "confirmation_pattern_ids": [
+    "DOWNTREND_BREAKOUT",
+    "DOWNTREND_CONFIRM",
+    "PLATFORM_BREAKOUT",
+    "BOX_BREAKOUT",
+    "CUP_AND_HANDLE_BREAKOUT",
+    "MA_SQUEEZE_UP"
+  ],
+  "trigger_severity": {
+    "S1_VOLUME_BREAK_TREND_MA20": {
+      "exit_if": [
+        "has_active_uptrend_break_10d",
+        "recent_exit_pattern"
+      ],
+      "trim_if": [
+        "below_ma20",
+        "recent_warn_break"
+      ]
+    },
+    "S2_HARD_STOP_BREACHED": {
+      "exit_if": [
+        "hfq_close<=locked_stop_price_hfq"
+      ]
+    },
+    "S3_TOP_PATTERN": {
+      "exit_if": [
+        "DOUBLE_TOP_WARN",
+        "EXHAUSTION_GAP_WARN",
+        "SHOOTING_STAR_TOP",
+        "BIG_YANG_FAIL",
+        "NEGATIVE_VOL_TOP",
+        "HIGH_VOLUME_STAGNATION",
+        "HIGH_POSITION_ENGULFING"
+      ],
+      "trim_if": [
+        "BIG_YANG_WARN_1_3"
+      ]
+    },
+    "S4_TRAILING_OR_TARGET": {
+      "exit_if": [
+        "trailing_stop_breached"
+      ],
+      "trim_if": [
+        "target_reached"
+      ]
+    },
+    "S5_LOGIC_FUNDAMENTAL_BREAK": {
+      "exit_if": [
+        "bank_risk_flag",
+        "fund_risk",
+        "st_redline"
+      ],
+      "trim_if": [
+        "low_pe_declining_trap",
+        "ch4_flags"
+      ]
+    },
+    "S6_FIVE_DIM_GE3_DOWN": {
+      "exit_if": [
+        "down_count>=3"
+      ]
+    },
+    "S7_SECTOR_OR_MARKET_WARNING": {
+      "exit_if": [
+        "market_breakdown_confirmed"
+      ],
+      "trim_if": [
+        "sector_tail_ebb_warning",
+        "sector_top_stagnation"
+      ]
+    }
+  },
+  "pre_trade_batch_defaults": {
+    "position_pct": 0.2,
+    "proposed_total_position_pct": 0.2,
+    "take_profit_method": "TARGET_LADDER",
+    "uses_leverage_or_debt": false,
+    "news_only": false,
+    "note": "批量红线预检只评估七条红线，不代替逐笔三理由审计与 8 项打钩清单。"
+  },
+  "macro_cycle_guard": {
+    "config_id": "macro_cycle_guard_v1",
+    "status": "V1_CANDIDATE_UNCALIBRATED",
+    "default_total_position_max_pct": 0.9,
+    "overheated_total_position_max_pct": 0.6,
+    "overheated_slow_zones": [
+      "OVERHEATED_ALERT_ZONE"
+    ],
+    "overheated_dual_regimes": [
+      "CYCLE_TOP_RISK_ALERT"
+    ],
+    "deep_value_slow_zones": [
+      "DEEP_VALUE_ZONE"
+    ],
+    "left_value_wait_right_regimes": [
+      "LEFT_VALUE_WAIT_RIGHT"
+    ],
+    "bottom_resonance_regimes": [
+      "CYCLE_BOTTOM_RESONANCE"
+    ],
+    "defensive_fast_biases": [
+      "BEAR_BIAS",
+      "DEFENSIVE",
+      "BEAR"
+    ],
+    "default_cap_note": "慢时钟未触发过热警戒：维持默认总仓位上限 90%。",
+    "overheated_cap_note": "慢时钟/双时钟触发过热或周期顶部风险警戒：建议将总仓位上限由 90% 收紧至 60%；不自动改单，也不削弱原有 Ch 7 技术止损与七条红线。",
+    "left_value_wait_right_note": "慢时钟处于低估区但快时钟仍偏防守/空头：防左侧过早满仓，继续执行右侧红线（放量突破/站上MA20/五维确认）后再分批。",
+    "bottom_resonance_note": "大周期低估 + 右侧确认共振：可按 Ch 7 分批规则（20% 首仓 → 确认加 20% → 趋势站稳再加）逐步参与，仍不追高、不破坏止损。",
+    "warn_code": "MACRO_CYCLE_TOP_CAP_WARN",
+    "note": "慢时钟只做宏观仓位上限提示与风控预警，不自动改单、不替代 Ch 7 技术止损/七条红线；参数未校准。"
+  },
+  "fear_bias_reminders": {
+    "high_bias_threshold": 0.15,
+    "labels": {
+      "FEAR_MISSING_OUT": "恐惧踏空",
+      "FEAR_BEING_TRAPPED": "恐惧套牢",
+      "BALANCED": "平稳",
+      "UNRATED": "未自评"
+    },
+    "reminders": {
+      "FEAR_MISSING_OUT_HIGH": "高位/过热环境下自评恐惧踏空：警惕踏空焦虑驱动追高，先等回踩或突破确认，按 20% 首仓分批。",
+      "FEAR_MISSING_OUT_NORMAL": "自评恐惧踏空：先确认买点、止损与 3 条理由；宁可踏空也别乱买。",
+      "FEAR_BEING_TRAPPED_DEEP_VALUE": "深度价值区自评恐惧套牢：检查是否因恐惧套牢而把好资产情绪化割在低位，区分波动与逻辑破位。",
+      "FEAR_BEING_TRAPPED_NORMAL": "自评恐惧套牢：若硬卖出规则未触发，先用机会成本问题复核——如果现在空仓，还愿意按今日价格买入它吗？",
+      "BALANCED": "情绪自评平稳：继续按规则执行，不因单日波动改变计划。",
+      "UNRATED": "尚未完成情绪自评：下单/复盘前先标注“恐惧踏空”或“恐惧套牢”。",
+      "FEAR_BEING_TRAPPED_RULE_BASED": "自评恐惧套牢，但当前已触发规则化卖出/减半项：这不是情绪化割肉，按规则执行，避免因不甘心而死扛。"
+    }
+  }
+}

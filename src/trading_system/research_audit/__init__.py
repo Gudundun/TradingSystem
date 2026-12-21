@@ -1,4 +1,4 @@
-"""Module 3: Reverse Valuation / Expectation Gap (IDEA-005) and Thesis Audit Gate (IDEA-009).
+"""Module 3: Reverse Valuation / Expectation Gap (IDEA-005) and IDEA-009 audit gates.
 
 Incrementally complements PR #54 static valuation and Gate 2 research with:
 - Module 3A (expectation_engine / expectation_workbench): continuous reverse-valuation
@@ -9,6 +9,8 @@ Incrementally complements PR #54 static valuation and Gate 2 research with:
   audit separating FACT / ASSUMPTION / INFERENCE / QUESTION, blocking unsourced claims,
   circular reasoning, duplicate sources, and PIT violations, ranking Top VOI follow-up
   questions, plus ``audit_gate2_research_proposal`` for Gate 2 -> Gate 3 gating.
+- Module 3C (discipline_gate): pre-trade redlines, eight buy-setup stop conversions,
+  post-close holdings audit, slow-clock position caps, and mindset guardrails.
 
 Governance boundary:
 - status=PROPOSED, authority=False, formal_proof=False, investment_value=UNKNOWN
@@ -16,10 +18,28 @@ Governance boundary:
 """
 
 from trading_system.research_audit import (
+    discipline_gate,
     expectation_engine,
     expectation_workbench,
     thesis_audit_engine,
     thesis_audit_workbench,
+)
+from trading_system.research_audit.discipline_gate import (
+    audit_holdings_post_close,
+    audit_reasons,
+    batch_preline_34,
+    build_macro_cycle_context,
+    build_market_context,
+    build_sector_context,
+    build_workbench,
+    check_redlines,
+    compute_stop_plan,
+    evaluate_fear_bias,
+    evaluate_pre_trade_plan,
+    load_discipline_rules,
+    load_sample_holdings_ledger,
+    render_html,
+    render_markdown,
 )
 from trading_system.research_audit.expectation_workbench import (
     attach_expectation_overlay,
@@ -33,10 +53,26 @@ from trading_system.research_audit.thesis_audit_workbench import (
 __all__ = [
     "adapt_upstream_payloads",
     "attach_expectation_overlay",
+    "audit_holdings_post_close",
     "audit_gate2_research_proposal",
+    "audit_reasons",
+    "batch_preline_34",
+    "build_macro_cycle_context",
+    "build_market_context",
+    "build_sector_context",
+    "build_workbench",
+    "check_redlines",
+    "compute_stop_plan",
+    "discipline_gate",
+    "evaluate_fear_bias",
+    "evaluate_pre_trade_plan",
     "expectation_engine",
     "expectation_workbench",
+    "load_discipline_rules",
     "load_expectation_config",
+    "load_sample_holdings_ledger",
+    "render_html",
+    "render_markdown",
     "thesis_audit_engine",
     "thesis_audit_workbench",
 ]
