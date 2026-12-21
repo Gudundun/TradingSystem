@@ -1,0 +1,76 @@
+{
+  "schema": "idea001.tiange-ch4-rules@0.1",
+  "version": "v3_tiange_ch4_rules",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "source_reference": "sources/趋势天哥投资战略_结构化整理.md (Ch 2.4, Ch 4.1-4.8, Ch 5.14, Ch 10.2)",
+  "notice": "《趋势天哥投资战略》Ch 4 与 Ch 2.4 个股实战层候选规则，全部阈值均为未校准研究候选，严禁作为正式投资指令。",
+  "earnings_gap": {
+    "scan_start_date": "2023-06-01",
+    "pit_mapping_rule": "STRICT_FIRST_TRADE_DATE_GT_NOTICE_DATE",
+    "gap_low_over_prev_high_mult": 1.005,
+    "true_gap_min_adj_np_yoy": 0.30,
+    "fake_gap_max_adj_np_yoy": 0.15,
+    "track_windows": [3, 5, 10],
+    "forward_windows": [10, 20, 60],
+    "diagnostic_label": "IN_SAMPLE_34_STOCKS_UNCALIBRATED"
+  },
+  "valuation_and_earnings_guards": {
+    "peg_min_adj_np_yoy": 0.05,
+    "peg_attractive_below": 1.0,
+    "peg_fair_max": 2.0,
+    "pe_vs_peer_reasonable_max": 1.5,
+    "min_peer_count": 3,
+    "bank_pb_reasonable_max": 1.5,
+    "low_pe_trap_max_pe": 15.0,
+    "low_pe_trap_consecutive_declining_periods": 2,
+    "earnings_trend_up_consecutive_periods": 2,
+    "small_cap_loss_max_mktcap_yi": 50.0,
+    "small_cap_loss_consecutive_periods": 2,
+    "st_name_tokens": ["ST", "*ST", "S*ST", "SST"]
+  },
+  "crash_day_resilience": {
+    "benchmark_code": "000300.SH",
+    "lookback_trading_days": 120,
+    "crash_ret_threshold": -0.015,
+    "min_crash_days": 3,
+    "fallback_worst_n_days": 5,
+    "ma_window": 20
+  },
+  "buy_checklist_and_resonance": {
+    "ch5_lookback_bars": 260,
+    "ch5_recent_signal_days": 15,
+    "trendline_break_lookback_days": 10,
+    "ma20_slope_lookback_days": 5,
+    "vol_ratio_healthy_min": 0.8,
+    "vol_ratio_healthy_max": 2.5,
+    "checklist_ready_min_pass": 6,
+    "checklist_trial_min_pass": 5,
+    "resonance_dim4_proxy_tag": "PROXY_VOL_ONLY_NO_L2_TICK",
+    "resonance_trial_up_min": 3,
+    "resonance_focus_up_min": 4,
+    "resonance_exit_down_min": 3,
+    "negative_ch5_warnings": [
+      "VOL_STAGNATION_TOP",
+      "DOUBLE_TOP_WARN",
+      "DOUBLE_TOP_NECK_BREAK",
+      "EXHAUSTION_GAP_WARN",
+      "SHOOTING_STAR_TOP",
+      "WEEKLY_SHOOTING_STAR",
+      "HIGH_ENGULF_EXIT",
+      "PLATFORM_FAKE_BREAK",
+      "GAP_FILLED_FAIL"
+    ],
+    "uptrend_break_patterns": [
+      "UPTREND_BREAK_HALF",
+      "UPTREND_BREAK_CLEAR",
+      "UPTREND_LIMIT_DOWN_EXIT"
+    ],
+    "uptrend_reclaim_patterns": [
+      "UPTREND_RECLAIM_2D"
+    ]
+  }
+}
