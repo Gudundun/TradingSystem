@@ -1,0 +1,207 @@
+{
+  "schema": "idea006.anchor-events-ledger@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "seed_label": "SEED_EXAMPLE_OVERSEAS_MANUAL",
+  "notice": "通道 B 为手工海外/产业链锚台账（教学/范例），显性标 SEED_EXAMPLE_OVERSEAS_MANUAL；通道 A 为 IDEA-002 34 股真实巨潮公告。两通道严格隔离、不互相覆盖、不重复计数。conclude_alone_allowed=false。",
+  "adapter": {
+    "event_anchor_source": "HYBRID_IDEA002_AND_MANUAL",
+    "idea002_event_set_path": "../IDEA-002/outputs/pilot_event_set_full.json",
+    "cutoff_mode": "END_OF_DAY",
+    "action_direction_map": {
+      "SHARE_BUYBACK": "UNKNOWN",
+      "SHARE_CHANGE_REDUCTION": "UNKNOWN",
+      "EARNINGS_REPORT": "UNKNOWN",
+      "EARNINGS_FORECAST": "UNKNOWN",
+      "CAPEX_INVESTMENT": "UNKNOWN",
+      "MAJOR_CONTRACT_ORDER": "UNKNOWN",
+      "MA_RESTRUCTURING": "UNKNOWN",
+      "DIVIDEND_DISTRIBUTION": "UNKNOWN",
+      "REGULATORY_INQUIRY_PENALTY": "UNKNOWN",
+      "LITIGATION_ARBITRATION": "UNKNOWN",
+      "GOVERNANCE_ROUTINE": "UNKNOWN",
+      "OTHER_UNCLASSIFIED": "UNKNOWN"
+    },
+    "pilot_industries": [
+      "通信",
+      "半导体",
+      "化工",
+      "银行"
+    ],
+    "theme_industry_map": {
+      "ai-compute": "通信",
+      "semiconductor": "半导体",
+      "chemicals-energy": "化工",
+      "dividend-lowvol": "银行",
+      "ev-battery": "汽车"
+    },
+    "bypass_industry_labels": {
+      "汽车": "汽车(未入4板块供需池)"
+    },
+    "recent_substantive_days": 60,
+    "substantive_excluded_actions": [
+      "GOVERNANCE_ROUTINE",
+      "OTHER_UNCLASSIFIED"
+    ]
+  },
+  "events": [
+    {
+      "event_id": "ANCHOR-NVDA-CAPEX-2026-11",
+      "source_schema": "industry.anchor-event@0.1",
+      "occurred_at": "2026-11-20",
+      "first_public_at": "2026-11-21",
+      "time_precision": "DATE",
+      "pit_status": "PIT_OK",
+      "scope": "INDUSTRY",
+      "persistence": "INSTITUTIONAL",
+      "path_clarity": "VERIFIED_BRIDGE",
+      "novelty": "NEW",
+      "change_type": "ORIGINAL",
+      "anchor_entity": "NVDA_CLOUD_CAPEX",
+      "target_industries": [
+        "通信",
+        "半导体"
+      ],
+      "transmission_direction": "BULLISH",
+      "source_family": "OVERSEAS_CLOUD_CAPEX",
+      "summary": "北美云厂/英伟达资本开支上调 → 光模块、PCB、存储需求预期上修（教学示例，待 IDEA-002 正式事件替换）。",
+      "conclude_alone_allowed": false,
+      "seed_label": "SEED_EXAMPLE_OVERSEAS_MANUAL"
+    },
+    {
+      "event_id": "ANCHOR-PCB-PRICE-2026-11",
+      "source_schema": "industry.anchor-event@0.1",
+      "occurred_at": "2026-11-24",
+      "first_public_at": "2026-11-25",
+      "time_precision": "DATE",
+      "pit_status": "PIT_OK",
+      "scope": "INDUSTRY",
+      "persistence": "SINGLE",
+      "path_clarity": "PLAUSIBLE_PATH_ONLY",
+      "novelty": "PARTIAL_NOVEL",
+      "change_type": "ORIGINAL",
+      "anchor_entity": "PCB_PRICE_HIKE_LETTER",
+      "target_industries": [
+        "通信"
+      ],
+      "transmission_direction": "BULLISH",
+      "source_family": "UPSTREAM_PRICE_LETTER",
+      "summary": "PCB 涨价函/交期拉长 2~3 个月 → 上游电子布、CCL、铜箔、设备受益（教学示例）。",
+      "conclude_alone_allowed": false,
+      "seed_label": "SEED_EXAMPLE_OVERSEAS_MANUAL"
+    },
+    {
+      "event_id": "ANCHOR-MEMORY-CAPEX-2026-12",
+      "source_schema": "industry.anchor-event@0.1",
+      "occurred_at": "2026-12-01",
+      "first_public_at": "2026-12-02",
+      "time_precision": "DATE",
+      "pit_status": "PIT_OK",
+      "scope": "INDUSTRY",
+      "persistence": "INSTITUTIONAL",
+      "path_clarity": "PLAUSIBLE_PATH_ONLY",
+      "novelty": "NEW",
+      "change_type": "ORIGINAL",
+      "anchor_entity": "MEMORY_MAJOR_CAPEX",
+      "target_industries": [
+        "半导体"
+      ],
+      "transmission_direction": "BULLISH",
+      "source_family": "OVERSEAS_CAPEX",
+      "summary": "存储大厂资本开支/扩产计划上调 → 半导体设备与材料订单预期改善；同时需跟踪扩产落地后的供需平衡（教学示例）。",
+      "conclude_alone_allowed": false,
+      "seed_label": "SEED_EXAMPLE_OVERSEAS_MANUAL"
+    },
+    {
+      "event_id": "ANCHOR-CHEM-EXPANSION-2026-11",
+      "source_schema": "industry.anchor-event@0.1",
+      "occurred_at": "2026-11-27",
+      "first_public_at": "2026-11-28",
+      "time_precision": "DATE",
+      "pit_status": "PIT_OK",
+      "scope": "INDUSTRY",
+      "persistence": "SINGLE",
+      "path_clarity": "PLAUSIBLE_PATH_ONLY",
+      "novelty": "REPEAT",
+      "change_type": "ORIGINAL",
+      "anchor_entity": "CHEM_CAPACITY_EXPANSION",
+      "target_industries": [
+        "化工"
+      ],
+      "transmission_direction": "BEARISH",
+      "source_family": "DOMESTIC_SUPPLY_EXPANSION",
+      "summary": "化工新增产能投放/开工率回升 → 供给增加，供需趋于平衡（教学示例）。",
+      "conclude_alone_allowed": false,
+      "seed_label": "SEED_EXAMPLE_OVERSEAS_MANUAL"
+    },
+    {
+      "event_id": "ANCHOR-CLOUD-CUT-2026-12",
+      "source_schema": "industry.anchor-event@0.1",
+      "occurred_at": "2026-12-17",
+      "first_public_at": "2026-12-18",
+      "time_precision": "DATE",
+      "pit_status": "PIT_OK",
+      "scope": "INDUSTRY",
+      "persistence": "SINGLE",
+      "path_clarity": "PLAUSIBLE_PATH_ONLY",
+      "novelty": "NEW",
+      "change_type": "ORIGINAL",
+      "anchor_entity": "CLOUD_CAPEX_CUT",
+      "target_industries": [
+        "通信",
+        "半导体"
+      ],
+      "transmission_direction": "BEARISH",
+      "source_family": "OVERSEAS_CLOUD_CAPEX",
+      "summary": "北美云厂资本开支下调/砍单（未来观察示例）：在 as_of=2026-12-15 应标 PIT_BLOCKED 并排除；若未来公开则作为偏空锚。",
+      "conclude_alone_allowed": false,
+      "seed_label": "SEED_EXAMPLE_OVERSEAS_MANUAL"
+    },
+    {
+      "event_id": "ANCHOR-SAME-DAY-DATE-2026-12-15",
+      "source_schema": "industry.anchor-event@0.1",
+      "occurred_at": "2026-12-15",
+      "first_public_at": "2026-12-15",
+      "time_precision": "DATE",
+      "pit_status": "PIT_OK",
+      "scope": "INDUSTRY",
+      "persistence": "SINGLE",
+      "path_clarity": "PLAUSIBLE_PATH_ONLY",
+      "novelty": "NEW",
+      "change_type": "ORIGINAL",
+      "anchor_entity": "SAME_DAY_DATE_TEST",
+      "target_industries": [
+        "通信"
+      ],
+      "transmission_direction": "NEUTRAL",
+      "source_family": "TEST_FIXTURE",
+      "summary": "同日 DATE 精度事件：按 PIT 规则在 as_of=2026-12-15 应标 PIT_BLOCKED 并排除（教学测试）。",
+      "conclude_alone_allowed": false,
+      "seed_label": "SEED_EXAMPLE_OVERSEAS_MANUAL"
+    },
+    {
+      "event_id": "ANCHOR-FUTURE-2026-12-20",
+      "source_schema": "industry.anchor-event@0.1",
+      "occurred_at": "2026-12-20",
+      "first_public_at": "2026-12-20",
+      "time_precision": "DATE",
+      "pit_status": "PIT_OK",
+      "scope": "INDUSTRY",
+      "persistence": "SINGLE",
+      "path_clarity": "PLAUSIBLE_PATH_ONLY",
+      "novelty": "NEW",
+      "change_type": "ORIGINAL",
+      "anchor_entity": "FUTURE_EVENT_TEST",
+      "target_industries": [
+        "半导体"
+      ],
+      "transmission_direction": "BULLISH",
+      "source_family": "TEST_FIXTURE",
+      "summary": "未来事件：在 as_of=2026-12-15 应标 PIT_BLOCKED 并排除（教学测试）。",
+      "conclude_alone_allowed": false,
+      "seed_label": "SEED_EXAMPLE_OVERSEAS_MANUAL"
+    }
+  ]
+}

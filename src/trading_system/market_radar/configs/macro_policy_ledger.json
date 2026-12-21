@@ -1,0 +1,34 @@
+{
+  "ledger_id": "idea007.macro-policy-ledger@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V2_MACRO_CANDIDATE_UNCALIBRATED",
+  "labels": {
+    "ledger_status": "PUBLIC_MILESTONE_LEDGER",
+    "human_signed_off": false,
+    "note": "公开里程碑台账（非逐日完整档案），全部条目待用户/总调度人工复核与签认；不生成政策分数。"
+  },
+  "big4_deposit_rate_history": [
+    {"effective_date": "2015-10-24", "rate_1y": 1.75, "rate_3y": 2.75, "source_note": "国有大行挂牌利率公开里程碑（2015-10-24 央行降息后）", "ledger_label": "PUBLIC_MILESTONE_LEDGER"},
+    {"effective_date": "2022-09-15", "rate_1y": 1.65, "rate_3y": 2.60, "source_note": "国有大行下调人民币存款挂牌利率（公开报道）", "ledger_label": "PUBLIC_MILESTONE_LEDGER"},
+    {"effective_date": "2023-06-08", "rate_1y": 1.65, "rate_3y": 2.45, "source_note": "国有大行下调存款挂牌利率（公开报道）", "ledger_label": "PUBLIC_MILESTONE_LEDGER"},
+    {"effective_date": "2023-09-01", "rate_1y": 1.55, "rate_3y": 2.20, "source_note": "国有大行下调存款挂牌利率（公开报道）", "ledger_label": "PUBLIC_MILESTONE_LEDGER"},
+    {"effective_date": "2023-12-22", "rate_1y": 1.45, "rate_3y": 1.95, "source_note": "国有大行下调存款挂牌利率（公开报道）", "ledger_label": "PUBLIC_MILESTONE_LEDGER"},
+    {"effective_date": "2024-07-25", "rate_1y": 1.35, "rate_3y": 1.75, "source_note": "国有大行下调存款挂牌利率（公开报道）", "ledger_label": "PUBLIC_MILESTONE_LEDGER"},
+    {"effective_date": "2024-10-18", "rate_1y": 1.10, "rate_3y": 1.50, "source_note": "国有大行下调存款挂牌利率（公开报道）", "ledger_label": "PUBLIC_MILESTONE_LEDGER"},
+    {"effective_date": "2025-05-20", "rate_1y": 0.95, "rate_3y": 1.25, "source_note": "国有大行下调存款挂牌利率（公开报道）", "ledger_label": "PUBLIC_MILESTONE_LEDGER"},
+    {"effective_date": "2026-12-16", "rate_1y": null, "rate_3y": null, "source_note": "2026 挂牌利率待人工补录/复核，不猜测", "ledger_label": "PUBLIC_MILESTONE_LEDGER", "review_status": "PENDING_HUMAN_REVIEW"}
+  ],
+  "policy_events": [
+    {"event_id": "POLICY_2008_4TRILLION", "label": "2008 四万亿/国十条/金融30条", "policy_direction": "EASING", "official_ref": "公开报道：2008-11 国务院常务会议/四万亿计划", "announced_at": "2008-11-05", "effective_at": "2008-11-09", "implemented_at": "2008-11-10", "last_reviewed_at": "2008-11-05", "review_ttl_days": 90, "human_signed_off": false, "is_template": false, "note": "历史锚点；日期与表述为公开资料整理，待人工复核"},
+    {"event_id": "POLICY_2013_LIQUIDITY_CRUNCH", "label": "2013 银行间流动性收紧/钱荒", "policy_direction": "TIGHTENING", "official_ref": "公开报道：2013-06 银行间市场流动性紧张", "announced_at": "2013-06-19", "effective_at": "2013-06-19", "implemented_at": null, "last_reviewed_at": "2013-06-19", "review_ttl_days": 90, "human_signed_off": false, "is_template": false, "note": "历史锚点；方向为公开资料整理，待人工复核"},
+    {"event_id": "POLICY_2015_DELEVERAGING", "label": "2015 清理场外配资/去杠杆", "policy_direction": "TIGHTENING", "official_ref": "公开报道：2015-06 证监会清理场外配资", "announced_at": "2015-06-12", "effective_at": "2015-06-12", "implemented_at": null, "last_reviewed_at": "2015-06-12", "review_ttl_days": 90, "human_signed_off": false, "is_template": false, "note": "历史锚点；与 2015-06-12 市场高点同日，严格 PIT 当日不可见"},
+    {"event_id": "POLICY_2019_RRR_CUT", "label": "2019-01-04 央行降准1个百分点", "policy_direction": "EASING", "official_ref": "中国人民银行公告：2019-01-04 下调存款准备金率1个百分点", "announced_at": "2019-01-04", "effective_at": "2019-01-15", "implemented_at": "2019-01-15", "last_reviewed_at": "2019-01-04", "review_ttl_days": 90, "human_signed_off": false, "is_template": false, "note": "历史锚点"},
+    {"event_id": "POLICY_2024_02_STABILIZE", "label": "2024-02 稳定市场/汇金增持等政策组合", "policy_direction": "EASING", "official_ref": "公开报道：2024-02 证监会/汇金稳定市场措施", "announced_at": "2024-02-06", "effective_at": "2024-02-06", "implemented_at": "2024-02-06", "last_reviewed_at": "2024-02-06", "review_ttl_days": 90, "human_signed_off": false, "is_template": false, "note": "历史锚点；严格 PIT 在 2024-02-05 不可见"},
+    {"event_id": "POLICY_2024_04_NEW_NINE", "label": "2024-04-12 新国九条", "policy_direction": "NEUTRAL", "official_ref": "国务院《关于加强监管防范风险推动资本市场高质量发展的若干意见》(2024-04-12)", "announced_at": "2024-04-12", "effective_at": "2024-04-12", "implemented_at": null, "last_reviewed_at": "2024-04-12", "review_ttl_days": 90, "human_signed_off": false, "is_template": false, "note": "结构改革/强监管，非总量宽松，方向标 NEUTRAL"},
+    {"event_id": "POLICY_2024_09_24", "label": "2024-09-24 一揽子增量政策/互换便利/回购增持再贷款", "policy_direction": "EASING", "official_ref": "国务院新闻办 2024-09-24 发布会及一行一局一会公告", "announced_at": "2024-09-24", "effective_at": "2024-09-24", "implemented_at": "2024-09-24", "last_reviewed_at": "2024-09-24", "review_ttl_days": 90, "human_signed_off": false, "is_template": false, "note": "严格 PIT 在 2024-09-24 当日不可见"},
+    {"event_id": "POLICY_2025_05_RRR_CUT", "label": "2025-05-07 降准降息", "policy_direction": "EASING", "official_ref": "公开报道：2025-05-07 央行降准降息", "announced_at": "2025-05-07", "effective_at": "2025-05-15", "implemented_at": "2025-05-15", "last_reviewed_at": "2025-05-07", "review_ttl_days": 90, "human_signed_off": false, "is_template": false, "note": "历史锚点"},
+    {"event_id": "POLICY_2026_SAMPLE_TEMPLATE", "label": "2026 政策立场样例模板", "policy_direction": "UNKNOWN", "official_ref": "TEMPLATE_NOT_OFFICIAL", "announced_at": "2026-08-01", "effective_at": null, "implemented_at": null, "last_reviewed_at": "2026-08-01", "review_ttl_days": 90, "human_signed_off": false, "is_template": true, "note": "样例模板，待用户/总调度人工填写与签认；不得作为事实或政策分数"}
+  ]
+}

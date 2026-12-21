@@ -1,0 +1,74 @@
+{
+  "config_id": "idea007.v2-macro-cycle@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V2_MACRO_CANDIDATE_UNCALIBRATED",
+  "labels": {
+    "status": "PROPOSED",
+    "authority": false,
+    "investment_value": "UNKNOWN",
+    "param_status": "V2_MACRO_CANDIDATE_UNCALIBRATED"
+  },
+  "pit": {
+    "rolling_days": 1260,
+    "min_history_days": 480,
+    "margin_lag_trading_days": 1,
+    "m1m2_effective_day": 16,
+    "pmi_effective_day": 1,
+    "ipo_window_days": 90,
+    "ipo_break_min_sample": 5,
+    "dy_lookback_days": 365,
+    "dy_min_trading_days": 220,
+    "dy_max_trading_days": 270,
+    "policy_review_ttl_days": 90,
+    "min_history_note": "480 交易日≈满 2 年，自蛋卷 2016-12-19 起约 2018-12 后可启动分位，覆盖 2019-01-04"
+  },
+  "m1": {
+    "primary_index": "000300",
+    "comparison_indices": [
+      "000016",
+      "000922"
+    ],
+    "erp_blunting": {
+      "high_odds_pctl": 0.8,
+      "low_yield_pctl": 0.15,
+      "pmi_weak_threshold": 50.0,
+      "m1_m2_weak_threshold": -2.0,
+      "m1_m2_down_months": 2
+    }
+  },
+  "m2": {
+    "margin_hot_pctl": 0.9,
+    "margin_hot_pct": 3.5,
+    "margin_cold_pctl": 0.2,
+    "ipo_window_days": 90,
+    "ipo_break_min_sample": 5,
+    "unknown_pending": {
+      "etf_net_flow_market": "UNKNOWN_PENDING_IDEA008",
+      "buyback_cancel_market": "UNKNOWN_PENDING_IDEA008",
+      "fund_issuance_monthly": "UNKNOWN_PENDING_IDEA008"
+    }
+  },
+  "m3": {
+    "policy_review_ttl_days": 90,
+    "big4_ledger_start": "2015-10-24"
+  },
+  "m4": {
+    "deep_value_erp_pctl": 0.8,
+    "deep_value_pe_pctl": 0.35,
+    "overheated_erp_pctl": 0.15,
+    "overheated_pe_pctl": 0.85,
+    "overheated_leverage_pe_pctl": 0.7,
+    "leverage_hot_pctl": 0.9,
+    "leverage_hot_min_pct": 3.0,
+    "leverage_hot_pct": 3.5,
+    "leverage_hot_note": "系统性杠杆过热须同时满足近5年分位>=0.90且绝对占比>=3.0%（或绝对占比>=3.5%），避免窄幅低杠杆周期内 2.4%-2.7% 误报泡沫或误拦2635级深价值底。"
+  },
+  "dual_clock": {
+    "fast_dashboard_json": "outputs/market_dashboard_2024_2026.json",
+    "fast_tdx_frozen_date": "2026-09-29",
+    "fast_v1_config": "configs/v1_1_tuned.json",
+    "fast_price_max_fill_days": 5
+  }
+}
