@@ -2,7 +2,7 @@
 
 > **技术核验结论：`TECHNICAL_MATRIX_PASSED`（9/9 项 PASS）**
 >
-> **最终人工签收状态：`PENDING_USER_SIGNOFF`（待用户本人签收，AI 未代签）**
+> **最终人工签收状态：`SIGNED_OFF`（已由用户本人 `tanghulu` 于 `2026-12-21` 明确回复「同意签收，隐藏下线」确认 V1 毕业签收；自动化核验器代码层仍永久保持 `PENDING_USER_SIGNOFF` 不代签）**
 >
 > **永久边界声明：`broker_connected = False`、`paper_live_enabled = False`；V1 仅覆盖 `PROD + SHADOW`；不包含券商实盘、PAPER/LIVE 自动交易或任何已证实的投资收益，`investment_value = "UNKNOWN"`。**
 
@@ -163,24 +163,24 @@ D:\TradingSystem_Development\TradingSystem-main\.venv\Scripts\python.exe -c "fro
 - `investment_value = "UNKNOWN"`：不宣称已验证实盘交易能力、收益、胜率或投资价值；
 - 任何超出上述边界的扩展都必须另行获得用户明确授权并重新验收。
 
-## V1 最终人工签收单（PENDING_USER_SIGNOFF）
+## V1 最终人工签收单（SIGNED_OFF · 2026-12-21）
 
-> **当前状态：`PENDING_USER_SIGNOFF`**
+> **当前归档状态：`SIGNED_OFF`（V1 正式毕业）**
 >
-> 以下字段保持空白，等待用户本人填写。AI 只完成技术核验和文档准备，不代替用户签名，也不将技术通过表述为最终毕业。
+> 本签收单由用户本人 `tanghulu` 于 **2026-12-21（+08:00）** 在项目总调度对话中明确回复「同意签收，隐藏下线」后按实归档；`t24_acceptance` 自动化代码运行时仍永久保持 `signoff_status = "PENDING_USER_SIGNOFF"`，不提供任何程序代签通道。
 
-| 人工签收项 | 用户填写 |
+| 人工签收项 | 实录内容 |
 | :--- | :--- |
-| 签收人（仅限用户本人 `tanghulu`） | ________________________________ |
-| 签收日期（Australia/Perth） | ________________________________ |
-| 最终人工决定 | `[ ] 签收（SIGNED_OFF）` / `[ ] 退回整改` |
-| 附加条件或保留意见 | ________________________________ |
-| 人工签名 / 确认回执 | ________________________________ |
+| 签收人（仅限用户本人 `tanghulu`） | `tanghulu` |
+| 签收日期（Asia/Shanghai / Australia/Perth, +08:00） | `2026-12-21` |
+| 最终人工决定 | `[x] 签收（SIGNED_OFF）` / `[ ] 退回整改` |
+| 附加条件或保留意见 | V1 严格保持 `PROD + SHADOW`、`broker_connected = False`、`paper_live_enabled = False`；本地工作台隐藏下线临时「项目进度图」并将「影子审批与调度」长期保留。 |
+| 人工确认依据 | 用户直接回复确认（2026-12-21 08:41 +08:00，原文：「同意签收，隐藏下线」）；对应主线合入基线 `b35fd12`（PR #61）。 |
 
-请用户本人逐项确认（当前均未勾选）：
+用户确认项：
 
-- [ ] 我已阅读并接受上述 9 项技术证据、限制与 Windows/Linux CI 说明。
-- [ ] 我确认真实公司行动以巨潮资讯（CNINFO）权益分派官方公告为准；未支持公司行动保持 fail-closed 自动挂起停手，绝不自动按复权系数改账。
-- [ ] 我确认异常挂起 Fill 仅由本人 `tanghulu` 填写明确理由后手工处置，禁止定时调度或 AI 自动放行。
-- [ ] 我确认 V1 永久边界：`broker_connected = False`、`paper_live_enabled = False`、仅 `PROD + SHADOW`、`investment_value = "UNKNOWN"`。
-- [ ] 我知悉技术矩阵结论 `TECHNICAL_MATRIX_PASSED` 不等同于实盘交易能力或投资收益。
+- [x] 我已阅读并接受上述 9 项技术证据、限制与 Windows/Linux CI 说明。
+- [x] 我确认真实公司行动以巨潮资讯（CNINFO）权益分派官方公告为准；未支持公司行动保持 fail-closed 自动挂起停手，绝不自动按复权系数改账。
+- [x] 我确认异常挂起 Fill 仅由本人 `tanghulu` 填写明确理由后手工处置，禁止定时调度或 AI 自动放行。
+- [x] 我确认 V1 永久边界：`broker_connected = False`、`paper_live_enabled = False`、仅 `PROD + SHADOW`、`investment_value = "UNKNOWN"`。
+- [x] 我知悉技术矩阵结论 `TECHNICAL_MATRIX_PASSED` 不等同于实盘交易能力或投资收益。
