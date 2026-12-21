@@ -1,8 +1,8 @@
 # TradingSystem｜证据驱动投资研究系统
 
-> **2026-12-20 最新状态总览（`main` `f751d85`）**：T01–T23 核心工程与 PR #14–#60 已合入主线；本地独立 PG18 只读核验（`0026_scheduler` 单头、12/12 防篡改/防 TRUNCATE 触发器、`ts_prod` 仅 `SELECT`+`INSERT`、零非 SHADOW 记录）及比亚迪 T19/T23 `PROD + SHADOW` 闭环取证均已完成。V1 技术验收矩阵结论为 **`TECHNICAL_MATRIX_PASSED`**，但最终人工签收仍为 **`PENDING_USER_SIGNOFF`**。完整逐项证据、Windows/Linux CI 差异、治理边界与空白人工签收单见 [T24 V1 验收矩阵报告（2026-12-20）](docs/implementation/T24-v1-acceptance-matrix-20261220.md)。
+> **2026-12-21 最新状态总览（V1 正式毕业签收）**：完整 V1 路线 **T01–T24 全部核心工程与 PR #14–#61 均已合入 `main`**；本地独立 PG18 只读核验（`0026_scheduler` 单头、12/12 防篡改/防 TRUNCATE 触发器、`ts_prod` 仅 `SELECT`+`INSERT`、零非 SHADOW 记录）、比亚迪 T19/T23 `PROD + SHADOW` 闭环取证与 9 项 V1 Acceptance Matrix 技术核验全部通过（`TECHNICAL_MATRIX_PASSED`），并已由用户本人 `tanghulu` 于 **2026-12-21** 完成 **V1 最终人工毕业签收（`SIGNED_OFF`）**。完整逐项证据、治理边界与签收实录见 [T24 V1 验收矩阵报告与签收实录](docs/implementation/T24-v1-acceptance-matrix-20261220.md)。
 >
-> **永久边界声明**：V1 仅覆盖 **`PROD + SHADOW`**；`broker_connected = False`、`paper_live_enabled = False`，不包含券商实盘、PAPER/LIVE 自动交易或任何投资收益承诺（`investment_value = "UNKNOWN"`）。AI 不代替用户完成最终签收。
+> **永久边界声明**：V1 仅覆盖 **`PROD + SHADOW`**；`broker_connected = False`、`paper_live_enabled = False`，不包含券商实盘、PAPER/LIVE 自动交易或任何投资收益承诺（`investment_value = "UNKNOWN"`）。自动化核验器代码层仍永久保持 `PENDING_USER_SIGNOFF`，绝不代签。
 
 ---
 
