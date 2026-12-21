@@ -1,0 +1,49 @@
+{
+  "schema": "idea002.pilot-universe@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "created_at": "2026-12-17",
+  "source_basis": "复用 IDEA-006 pilot_proxies.json（4 行业×8 股=32 股）与 IDEA-001 v1_stock_filter.json（追加比亚迪、宁波华翔 2 股），合计 34 只试点股；仅用于离线研究，非完整历史成分，非严格 PIT 股票池。",
+  "stocks": [
+    {"code": "002371.SZ", "name": "北方华创", "industry": "半导体", "theme_id": "semiconductor", "role": "front"},
+    {"code": "603501.SH", "name": "韦尔股份（豪威集团）", "industry": "半导体", "theme_id": "semiconductor", "role": "front"},
+    {"code": "688256.SH", "name": "寒武纪", "industry": "半导体", "theme_id": "semiconductor", "role": "front"},
+    {"code": "603986.SH", "name": "兆易创新", "industry": "半导体", "theme_id": "semiconductor", "role": "tail"},
+    {"code": "688008.SH", "name": "澜起科技", "industry": "半导体", "theme_id": "semiconductor", "role": "tail"},
+    {"code": "002156.SZ", "name": "通富微电", "industry": "半导体", "theme_id": "semiconductor", "role": "tail"},
+    {"code": "300661.SZ", "name": "圣邦股份", "industry": "半导体", "theme_id": "semiconductor", "role": "tail"},
+    {"code": "603893.SH", "name": "瑞芯微", "industry": "半导体", "theme_id": "semiconductor", "role": "tail"},
+
+    {"code": "600036.SH", "name": "招商银行", "industry": "银行", "theme_id": "dividend-lowvol", "role": "front"},
+    {"code": "601398.SH", "name": "工商银行", "industry": "银行", "theme_id": "dividend-lowvol", "role": "front"},
+    {"code": "601288.SH", "name": "农业银行", "industry": "银行", "theme_id": "dividend-lowvol", "role": "front"},
+    {"code": "601166.SH", "name": "兴业银行", "industry": "银行", "theme_id": "dividend-lowvol", "role": "tail"},
+    {"code": "600000.SH", "name": "浦发银行", "industry": "银行", "theme_id": "dividend-lowvol", "role": "tail"},
+    {"code": "600016.SH", "name": "民生银行", "industry": "银行", "theme_id": "dividend-lowvol", "role": "tail"},
+    {"code": "601818.SH", "name": "光大银行", "industry": "银行", "theme_id": "dividend-lowvol", "role": "tail"},
+    {"code": "600015.SH", "name": "华夏银行", "industry": "银行", "theme_id": "dividend-lowvol", "role": "tail"},
+
+    {"code": "600309.SH", "name": "万华化学", "industry": "化工", "theme_id": "chemicals-energy", "role": "front"},
+    {"code": "600426.SH", "name": "华鲁恒升", "industry": "化工", "theme_id": "chemicals-energy", "role": "front"},
+    {"code": "600486.SH", "name": "扬农化工", "industry": "化工", "theme_id": "chemicals-energy", "role": "front"},
+    {"code": "600346.SH", "name": "恒力石化", "industry": "化工", "theme_id": "chemicals-energy", "role": "tail"},
+    {"code": "002493.SZ", "name": "荣盛石化", "industry": "化工", "theme_id": "chemicals-energy", "role": "tail"},
+    {"code": "601233.SH", "name": "桐昆股份", "industry": "化工", "theme_id": "chemicals-energy", "role": "tail"},
+    {"code": "002648.SZ", "name": "卫星化学", "industry": "化工", "theme_id": "chemicals-energy", "role": "tail"},
+    {"code": "600989.SH", "name": "宝丰能源", "industry": "化工", "theme_id": "chemicals-energy", "role": "tail"},
+
+    {"code": "300308.SZ", "name": "中际旭创", "industry": "通信", "theme_id": "ai-compute", "role": "front"},
+    {"code": "601138.SH", "name": "工业富联", "industry": "通信", "theme_id": "ai-compute", "role": "front"},
+    {"code": "300502.SZ", "name": "新易盛", "industry": "通信", "theme_id": "ai-compute", "role": "front"},
+    {"code": "002463.SZ", "name": "沪电股份", "industry": "通信", "theme_id": "ai-compute", "role": "tail"},
+    {"code": "300394.SZ", "name": "天孚通信", "industry": "通信", "theme_id": "ai-compute", "role": "tail"},
+    {"code": "000063.SZ", "name": "中兴通讯", "industry": "通信", "theme_id": "ai-compute", "role": "tail"},
+    {"code": "002281.SZ", "name": "光迅科技", "industry": "通信", "theme_id": "ai-compute", "role": "tail"},
+    {"code": "600498.SH", "name": "烽火通信", "industry": "通信", "theme_id": "ai-compute", "role": "tail"},
+
+    {"code": "002594.SZ", "name": "比亚迪", "industry": "汽车", "theme_id": "ev-battery", "role": "pilot"},
+    {"code": "002048.SZ", "name": "宁波华翔", "industry": "汽车", "theme_id": "ev-battery", "role": "pilot"}
+  ]
+}
