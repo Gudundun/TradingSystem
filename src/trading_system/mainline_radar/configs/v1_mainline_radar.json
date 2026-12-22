@@ -1,0 +1,254 @@
+{
+  "schema": "ts.mainline_radar_rules@1.0",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "live_execution_blocked": true,
+  "regime_adaptive_params": {
+    "FAVORABLE": {
+      "duration_scale": 1.4,
+      "drawdown_tolerance_scale": 1.2,
+      "volume_expansion_scale": 0.9,
+      "min_persistence_days_scale": 1.0,
+      "max_grade": "MAINLINE_CANDIDATE",
+      "fallback_from_unknown": false
+    },
+    "NEUTRAL": {
+      "duration_scale": 1.0,
+      "drawdown_tolerance_scale": 1.0,
+      "volume_expansion_scale": 1.0,
+      "min_persistence_days_scale": 1.0,
+      "max_grade": "MAINLINE_CANDIDATE",
+      "fallback_from_unknown": false
+    },
+    "DEFENSIVE": {
+      "duration_scale": 0.65,
+      "drawdown_tolerance_scale": 0.8,
+      "volume_expansion_scale": 1.15,
+      "min_persistence_days_scale": 0.8,
+      "max_grade": "ROTATION_BRANCH_CANDIDATE",
+      "fallback_from_unknown": false
+    },
+    "UNKNOWN": {
+      "duration_scale": 1.0,
+      "drawdown_tolerance_scale": 1.0,
+      "volume_expansion_scale": 1.0,
+      "min_persistence_days_scale": 1.0,
+      "max_grade": "MAINLINE_CANDIDATE",
+      "fallback_from_unknown": true
+    }
+  },
+  "tracks": {
+    "SHORT_MEDIUM_THEME": {
+      "rs_window": 5,
+      "rs10_window": 10,
+      "min_rs5": 0.03,
+      "min_outperform_days_5d": 3,
+      "min_amount_rel_5_20": 1.35,
+      "min_cohort_active": 3
+    },
+    "MEDIUM_TREND": {
+      "min_rs20": 0.05,
+      "min_rs60": 0.08,
+      "require_ma20_above_ma60": true,
+      "min_persistence_days": 10,
+      "min_cohort_active": 3
+    },
+    "LONG_CYCLE_INCUBATION": {
+      "max_pos_120d": 0.4,
+      "max_ma_dispersion": 0.045,
+      "min_amount_rel_5_20": 1.18,
+      "max_ret20d": 0.16,
+      "min_cohort_incubation": 3
+    }
+  },
+  "stage_watch_conditions": {
+    "酝酿": {
+      "watch_conditions_cn": [
+        "指数处于近120日低位区间，回撤较充分但未继续破位",
+        "5/10/20/60日均线逐步粘合，量能温和放大或缩量企稳",
+        "板块内低位缩量企稳或试盘的成分股达到集团军门槛"
+      ],
+      "counter_evidence_cn": [
+        "放量跌破近20日平台或创阶段新低",
+        "仅单只个股异动，集团军未同步企稳",
+        "均线发散向下且反弹持续无量"
+      ]
+    },
+    "启动": {
+      "watch_conditions_cn": [
+        "放量突破近20日平台或箱体上沿并站上MA20",
+        "5日相对沪深300超额收益转正并连续跑赢",
+        "板块内放量突破或大涨不低于7%的成分股达到至少3只"
+      ],
+      "counter_evidence_cn": [
+        "突破当日冲高回落并跌回平台内部",
+        "量能不足或次日缩量跌回MA20下方",
+        "仅单只妖股独舞，跟风股与中军不响应"
+      ]
+    },
+    "扩散与主升": {
+      "watch_conditions_cn": [
+        "20日相对收益持续为正，指数收盘站稳MA20",
+        "站上MA20成分股占比提升，5日扩散度保持正值",
+        "龙一领涨且趋势中军放量走强，梯队结构健康"
+      ],
+      "counter_evidence_cn": [
+        "指数跌破MA20且扩散度转负",
+        "龙一高位滞涨、趋势中军掉队",
+        "后排先跌且大跌或跌停成分股明显增加"
+      ]
+    },
+    "高潮": {
+      "watch_conditions_cn": [
+        "5日涨幅与上涨加速度处于阶段高位，接近120日高位",
+        "成交额相对20日基准显著放大",
+        "涨停或准涨停成分股集中出现，情绪一致性升高"
+      ],
+      "counter_evidence_cn": [
+        "放量滞涨、长上影或炸板明显增多",
+        "扩散度开始回落，仅剩龙头独强",
+        "核心股次日大幅低开或断板"
+      ]
+    },
+    "分歧": {
+      "watch_conditions_cn": [
+        "高位出现回撤但尚未确认退潮",
+        "量价背离或成交额由扩张转为收缩",
+        "5日扩散度转弱，龙一与跟风股表现明显分化"
+      ],
+      "counter_evidence_cn": [
+        "缩量回踩MA20后快速反包并重新扩散创新高",
+        "趋势中军稳住且板块扩散度重新转正"
+      ]
+    },
+    "修复二波": {
+      "watch_conditions_cn": [
+        "前期调整或退潮后重新放量站回MA20",
+        "5日相对收益由弱转强",
+        "龙一与趋势中军同步修复，跟风股回流"
+      ],
+      "counter_evidence_cn": [
+        "反抽缩量且无法站稳MA20",
+        "仅龙头脉冲式反弹，集团军不跟随",
+        "再次跌破MA20并创本轮调整新低"
+      ]
+    },
+    "退潮": {
+      "watch_conditions_cn": [
+        "连续跌破MA20达到环境适配后的确认周期，60日高点回撤扩大",
+        "20日相对收益转负，扩散度和站上MA20占比下降",
+        "后排先跌、龙头补跌，成交额萎缩或放量杀跌"
+      ],
+      "counter_evidence_cn": [
+        "缩量止跌后放量重新站回MA20",
+        "相对收益转强、扩散度回升且至少3只成分股共振",
+        "仅单日反抽但未收复MA20"
+      ]
+    }
+  },
+  "role_classification": {
+    "mid_army_min_avg_amount": 300000000.0,
+    "mid_army_avg_amount_days": 5,
+    "mid_army_ma_tolerance": 0.01,
+    "mid_army_steady_share": 0.8,
+    "mid_army_max_count": 2,
+    "laggard_lag_days": 2,
+    "laggard_min_underperformance": 0.03,
+    "laggard_drop_floor": -0.02,
+    "one_word_lock_threshold": 0.095,
+    "one_word_lock_max_range": 0.005,
+    "limit_up_like_threshold": 0.095,
+    "active_breakout_gain_threshold": 0.07,
+    "breakout_volume_ratio": 1.5,
+    "leader_lookback_days": 20,
+    "leader_ret_lookback_days": 5,
+    "leader_min_ret5": 0.03,
+    "leader_min_ret1d": 0.0,
+    "follower_min_ret5": 0.01,
+    "cohort_min_above_ma20_share": 0.35,
+    "incubation_max_amount_rel": 1.5,
+    "incubation_min_amount_rel": 0.8,
+    "incubation_max_abs_ret5": 0.06,
+    "role_status": "PROPOSED",
+    "proxy_note": "VOLUME_PRICE_PROXY_NO_L2",
+    "laggard_warning_cn": "主升涨得慢、主跌跌得快，谨慎回避"
+  },
+  "block_filters": {
+    "allowed_prefixes": [
+      "GN"
+    ],
+    "included_prefixes": [],
+    "excluded_name_tokens": [
+      "昨成交20",
+      "昨高换手",
+      "通达信热",
+      "活跃股",
+      "非周期股",
+      "高市盈率",
+      "低市盈率",
+      "板块趋势",
+      "轮动趋势",
+      "百元股",
+      "融资融券",
+      "沪股通",
+      "深股通",
+      "含H股",
+      "基金重仓",
+      "社保重仓",
+      "MSCI",
+      "富时罗素"
+    ],
+    "min_members": 5,
+    "max_members": 450
+  },
+  "lifecycle_params": {
+    "incubation_max_pos_120d": 0.4,
+    "incubation_max_ret20d": 0.16,
+    "incubation_max_ma_dispersion": 0.045,
+    "incubation_min_amount_rel": 1.0,
+    "start_min_rs5": 0.03,
+    "start_min_amount_rel": 1.35,
+    "start_breakout_lookback": 20,
+    "start_max_pos_120d": 0.82,
+    "main_rise_min_rs20": 0.05,
+    "main_rise_min_above_ma20_share": 0.5,
+    "main_rise_min_diffusion_5d": 0.0,
+    "climax_min_ret5": 0.09,
+    "climax_min_acceleration": 0.015,
+    "climax_min_pos_120d": 0.75,
+    "climax_min_amount_rel": 1.5,
+    "climax_min_limit_up_like": 2,
+    "divergence_min_drawdown": 0.04,
+    "divergence_max_diffusion": 0.0,
+    "divergence_min_high_pos": 0.6,
+    "divergence_amount_contract": 0.85,
+    "ebb_confirm_days": 3,
+    "ebb_min_drawdown": 0.08,
+    "ebb_max_rs20": 0.0,
+    "repair_min_rs5": 0.02,
+    "repair_min_volume_ratio": 1.2,
+    "repair_min_washout_days": 3,
+    "prior_adjustment_lookback": 60
+  },
+  "branch_params": {
+    "direct_gap_min_gap": 0.03,
+    "direct_gap_min_ret1d": 0.04,
+    "direct_gap_base_volume_ratio": 1.5,
+    "false_start_max_days": 4,
+    "false_start_drawdown_base": 0.05,
+    "high_sideways_base_min_days": 5,
+    "high_sideways_base_max_days": 12,
+    "high_sideways_pullback_base": 0.12,
+    "high_sideways_ma20_tolerance": 0.01,
+    "high_sideways_min_amount_rel": 0.8,
+    "one_day_spike_min_ret1d": 0.07,
+    "one_day_spike_lookback_days": 3,
+    "one_day_spike_volume_contract_ratio": 0.65,
+    "one_day_spike_min_followup_drop": 0.03,
+    "wave2_min_washout_base_days": 3,
+    "wave2_base_volume_ratio": 1.2,
+    "wave2_min_rs5": 0.02
+  }
+}
