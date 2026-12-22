@@ -6,8 +6,32 @@ package is pure standard library and keeps all research governance flags:
 ``calibration_status=V1_CANDIDATE_UNCALIBRATED``.
 """
 
-from trading_system.screening import case_library, ch4_screening, tech_patterns
+from trading_system.screening import case_library, case_lifecycle, ch4_screening, tech_patterns
 from trading_system.screening.case_library import PitCaseReader
+from trading_system.screening.case_lifecycle import (
+    ACTION_CN,
+    DEFAULT_LIFECYCLE_CONFIG,
+    DEFAULT_LIFECYCLE_CONFIG_PATH,
+    LIFECYCLE_SCHEMA_SQL,
+    OUTCOME_CN,
+    PROFILE_CN,
+    PROFILE_ORDER,
+    SEVERITY_CN,
+    STATE_CN,
+    TEMPO_CN,
+    VALID_STATES,
+    backfill_decision_evaluations,
+    build_lifecycle_summary,
+    compute_profile_scoreboard,
+    ensure_lifecycle_tables,
+    evaluate_lifecycle_series,
+    infer_tempo_bucket,
+    load_lifecycle_config,
+    record_human_decision,
+    render_lifecycle_monitor_markdown,
+    sample_archived_for_review,
+    sync_default_lifecycle_states,
+)
 from trading_system.screening.ch4_screening import (
     SCHEMA_CH4_RULES,
     compute_crash_day_resilience,
@@ -206,4 +230,27 @@ __all__ = [
     "tech_patterns",
     "validate_candidate_payload",
     "verify_provenance",
+    "ACTION_CN",
+    "DEFAULT_LIFECYCLE_CONFIG",
+    "DEFAULT_LIFECYCLE_CONFIG_PATH",
+    "LIFECYCLE_SCHEMA_SQL",
+    "OUTCOME_CN",
+    "PROFILE_CN",
+    "PROFILE_ORDER",
+    "SEVERITY_CN",
+    "STATE_CN",
+    "TEMPO_CN",
+    "VALID_STATES",
+    "backfill_decision_evaluations",
+    "build_lifecycle_summary",
+    "case_lifecycle",
+    "compute_profile_scoreboard",
+    "ensure_lifecycle_tables",
+    "evaluate_lifecycle_series",
+    "infer_tempo_bucket",
+    "load_lifecycle_config",
+    "record_human_decision",
+    "render_lifecycle_monitor_markdown",
+    "sample_archived_for_review",
+    "sync_default_lifecycle_states",
 ]

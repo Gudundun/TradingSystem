@@ -1,0 +1,230 @@
+{
+  "schema": "idea012.v1-lifecycle-rules@0.1",
+  "version": "v1_0",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "human_decision_required": true,
+  "notice": "全部三档灵敏度阈值、退潮烈度分层与二波唤醒规则均为 V1 候选未校准参数；系统仅输出辅助提醒与历史回测记分牌，所有状态切换均须人工最终决策。",
+  "lifecycle_states": {
+    "ACTIVE_DAILY": "日频跟踪",
+    "COOLDOWN_WEEKLY": "降频周观",
+    "ARCHIVED_FROZEN": "归档封存",
+    "REVIVED_WAVE2": "二波重启",
+    "DISMISSED_NO_VALUE": "彻底废弃"
+  },
+  "ebb_severity_labels": {
+    "NONE": "趋势正常",
+    "MILD_COOLING": "初现降温",
+    "MODERATE_EBB": "明确退潮",
+    "SEVERE_WASH": "深度退潮"
+  },
+  "fast_tempo_rhythms": [
+    "FAST_EVENT_SURGE_2_6W"
+  ],
+  "min_runup_for_giveback": 0.30,
+  "min_runup_for_sim_ebb": 0.15,
+  "break_pattern_ids": [
+    "UPTREND_BREAK_CLEAR",
+    "DOUBLE_TOP_NECK_BREAK",
+    "UPTREND_LIMIT_DOWN_EXIT"
+  ],
+  "break_pattern_lookback_days": 5,
+  "profiles": {
+    "SENSITIVE": {
+      "profile_id": "SENSITIVE",
+      "cn_name": "敏锐预警档",
+      "positioning": "早退防深套",
+      "FAST_TEMPO": {
+        "cooldown": {
+          "min_triggers": 2,
+          "drawdown_from_peak": -0.12,
+          "below_ma10_days": 2,
+          "below_ma20_days": 1,
+          "allow_vol_break_ma20": true,
+          "vol_break_ratio": 1.2,
+          "climax_vol_shrink_ratio": 0.50,
+          "cohort_resonance_share": 0.60
+        },
+        "archive": {
+          "hard_drawdown": -0.22,
+          "hard_drawdown_requires_ma60": false,
+          "hard_below_ma20_days": 5,
+          "hard_below_ma60_days": 2,
+          "hard_no_new_high_days": 20,
+          "hard_giveback_ratio": 0.55,
+          "soft_min_triggers": 2,
+          "soft_vol_shrink_ratio": 0.35,
+          "soft_vol_shrink_days": 10,
+          "soft_cohort_below_ma20_share": 0.75,
+          "soft_cooldown_days": 10
+        }
+      },
+      "TREND_TEMPO": {
+        "cooldown": {
+          "min_triggers": 2,
+          "drawdown_from_peak": -0.15,
+          "below_ma10_days": null,
+          "below_ma20_days": 2,
+          "allow_vol_break_ma20": false,
+          "vol_break_ratio": 1.2,
+          "climax_vol_shrink_ratio": 0.55,
+          "cohort_resonance_share": 0.60
+        },
+        "archive": {
+          "hard_drawdown": -0.25,
+          "hard_drawdown_requires_ma60": false,
+          "hard_below_ma20_days": null,
+          "hard_below_ma60_days": 3,
+          "hard_no_new_high_days": 45,
+          "hard_giveback_ratio": null,
+          "soft_min_triggers": 2,
+          "soft_vol_shrink_ratio": 0.35,
+          "soft_vol_shrink_days": 10,
+          "soft_cohort_below_ma20_share": 0.75,
+          "soft_cooldown_days": 15
+        }
+      }
+    },
+    "BALANCED": {
+      "profile_id": "BALANCED",
+      "cn_name": "标准均衡档",
+      "positioning": "默认推荐",
+      "FAST_TEMPO": {
+        "cooldown": {
+          "min_triggers": 2,
+          "drawdown_from_peak": -0.15,
+          "below_ma10_days": 3,
+          "below_ma20_days": 2,
+          "allow_vol_break_ma20": true,
+          "vol_break_ratio": 1.2,
+          "climax_vol_shrink_ratio": 0.50,
+          "cohort_resonance_share": 0.60
+        },
+        "archive": {
+          "hard_drawdown": -0.30,
+          "hard_drawdown_requires_ma60": false,
+          "hard_below_ma20_days": null,
+          "hard_below_ma60_days": 3,
+          "hard_no_new_high_days": 30,
+          "hard_giveback_ratio": 0.60,
+          "soft_min_triggers": 2,
+          "soft_vol_shrink_ratio": 0.35,
+          "soft_vol_shrink_days": 10,
+          "soft_cohort_below_ma20_share": 0.75,
+          "soft_cooldown_days": 15
+        }
+      },
+      "TREND_TEMPO": {
+        "cooldown": {
+          "min_triggers": 2,
+          "drawdown_from_peak": -0.18,
+          "below_ma10_days": null,
+          "below_ma20_days": 3,
+          "allow_vol_break_ma20": false,
+          "vol_break_ratio": 1.2,
+          "climax_vol_shrink_ratio": 0.55,
+          "cohort_resonance_share": 0.60
+        },
+        "archive": {
+          "hard_drawdown": -0.30,
+          "hard_drawdown_requires_ma60": true,
+          "hard_below_ma20_days": null,
+          "hard_below_ma60_days": 5,
+          "hard_no_new_high_days": 60,
+          "hard_giveback_ratio": null,
+          "soft_min_triggers": 2,
+          "soft_vol_shrink_ratio": 0.35,
+          "soft_vol_shrink_days": 10,
+          "soft_cohort_below_ma20_share": 0.75,
+          "soft_cooldown_days": 20
+        }
+      }
+    },
+    "CONSERVATIVE": {
+      "profile_id": "CONSERVATIVE",
+      "cn_name": "耐心确认档",
+      "positioning": "防洗盘错杀",
+      "FAST_TEMPO": {
+        "cooldown": {
+          "min_triggers": 2,
+          "drawdown_from_peak": -0.20,
+          "below_ma10_days": null,
+          "below_ma20_days": 3,
+          "allow_vol_break_ma20": false,
+          "vol_break_ratio": 1.2,
+          "climax_vol_shrink_ratio": 0.50,
+          "cohort_resonance_share": 0.60
+        },
+        "archive": {
+          "hard_drawdown": -0.35,
+          "hard_drawdown_requires_ma60": true,
+          "hard_below_ma20_days": null,
+          "hard_below_ma60_days": 3,
+          "hard_no_new_high_days": 40,
+          "hard_giveback_ratio": null,
+          "soft_min_triggers": 2,
+          "soft_vol_shrink_ratio": 0.35,
+          "soft_vol_shrink_days": 10,
+          "soft_cohort_below_ma20_share": 0.75,
+          "soft_cooldown_days": 20
+        }
+      },
+      "TREND_TEMPO": {
+        "cooldown": {
+          "min_triggers": 2,
+          "drawdown_from_peak": -0.24,
+          "below_ma10_days": null,
+          "below_ma20_days": 5,
+          "allow_vol_break_ma20": false,
+          "vol_break_ratio": 1.2,
+          "climax_vol_shrink_ratio": 0.55,
+          "cohort_resonance_share": 0.60
+        },
+        "archive": {
+          "hard_drawdown": -0.38,
+          "hard_drawdown_requires_ma60": true,
+          "hard_below_ma20_days": null,
+          "hard_below_ma60_days": 5,
+          "hard_no_new_high_days": 75,
+          "hard_giveback_ratio": null,
+          "soft_min_triggers": 2,
+          "soft_vol_shrink_ratio": 0.35,
+          "soft_vol_shrink_days": 10,
+          "soft_cohort_below_ma20_share": 0.75,
+          "soft_cooldown_days": 25
+        }
+      }
+    }
+  },
+  "wave2_wakeup_radar": {
+    "eligible_states": ["ARCHIVED_FROZEN", "COOLDOWN_WEEKLY"],
+    "excluded_states": ["DISMISSED_NO_VALUE", "ACTIVE_DAILY", "REVIVED_WAVE2"],
+    "min_days_since_peak_fast": 10,
+    "min_days_since_peak_trend": 20,
+    "washout_vol_ratio_max": 0.40,
+    "ma_squeeze_spread_max": 0.05,
+    "above_ma20_confirm_days": 2,
+    "big_restart_ret_min": 0.05,
+    "restart_vol_ratio_min": 1.5,
+    "restart_pattern_ids": [
+      "PLATFORM_BREAKOUT",
+      "DOWNTREND_BREAKOUT",
+      "BIG_YANG_HOLD"
+    ],
+    "restart_pattern_lookback_days": 5,
+    "cohort_strong_min_count": 2,
+    "cohort_strong_window_days": 3,
+    "cohort_strong_vol_ratio_min": 1.3
+  },
+  "post_eval_rules": {
+    "horizons": [20, 60],
+    "missed_wave2_rebound_min": 0.25,
+    "stubborn_hold_drawdown_max": -0.15,
+    "good_exit_max_rebound": 0.05,
+    "min_live_decisions_for_weighting": 10,
+    "insufficient_sample_label": "SAMPLE_TOO_SMALL_EQUAL_WEIGHT_PENDING_LIVE_LOG"
+  }
+}
