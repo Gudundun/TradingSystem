@@ -155,7 +155,7 @@ class SyncTarget:
 @dataclass
 class _TargetOutcome:
     symbol: str
-    kind: Literal["UPDATED", "UP_TO_DATE", "FAILED", "NO_OVERLAP"]
+    kind: Literal["UPDATED", "UP_TO_DATE", "FAILED", "NO_OVERLAP", "EMPTY"]
     new_bars: int = 0
     scale_fallback: bool = False
     error: str | None = None
@@ -1193,7 +1193,7 @@ def _process_single_target(
     try:
         bars = session.fetch(target.market, target.code, 10)
         if not bars:
-            return _TargetOutcome(target.symbol, "FAILED", error="EMPTY_RESPONSE")
+            return _TargetOutcome(target.symbol, "EMPTY")
         latest_fetched = max(bar.date_int for bar in bars)
         if latest_fetched <= existing.date_int:
             return _TargetOutcome(target.symbol, "UP_TO_DATE")
@@ -1292,6 +1292,7 @@ def _empty_counts() -> dict[str, Any]:
         "up_to_date_count": 0,
         "scale_mismatch_count": 0,
         "skipped_no_overlap_count": 0,
+        "skipped_empty_count": 0,
         "failed_count": 0,
         "sample_errors": [],
         "warnings": [],
@@ -1409,14 +1410,22 @@ def sync_tdx_mirror(
     up_to_date_count = sum(1 for outcome in outcomes if outcome.kind == "UP_TO_DATE")
     scale_mismatch_count = sum(1 for outcome in outcomes if outcome.scale_fallback)
     no_overlap_count = sum(1 for outcome in outcomes if outcome.kind == "NO_OVERLAP")
+    empty_count = sum(1 for outcome in outcomes if outcome.kind == "EMPTY")
     failed_count = sum(1 for outcome in outcomes if outcome.kind == "FAILED")
     sample_errors = [
         f"{outcome.symbol}: {outcome.error}" for outcome in outcomes if outcome.error is not None
     ][:10]
     warnings = [
-        f"{outcome.symbol}: T-1 measured scale differs from expected; applied measured scale"
-        for outcome in outcomes
-        if outcome.scale_fallback
+        *[
+            f"{outcome.symbol}: T-1 measured scale differs from expected; applied measured scale"
+            for outcome in outcomes
+            if outcome.scale_fallback
+        ],
+        *[
+            f"{outcome.symbol}: EMPTY_RESPONSE (likely delisted or retired)"
+            for outcome in outcomes
+            if outcome.kind == "EMPTY"
+        ],
     ][:10]
 
     if failed_count and updated_count:
@@ -1427,9 +1436,15 @@ def sync_tdx_mirror(
         reason = "NO_OVERLAP_SKIPPED"
     elif updated_count:
         reason = "SYNCED"
-    else:
+    elif up_to_date_count or not targets:
         reason = "UP_TO_DATE"
-    ok = failed_count == 0 and no_overlap_count == 0
+    else:
+        reason = "EMPTY_RESPONSE"
+    ok = (
+        failed_count == 0
+        and no_overlap_count == 0
+        and (updated_count > 0 or up_to_date_count > 0 or not targets)
+    )
     summary = {
         **base,
         "ok": ok,
@@ -1443,6 +1458,7 @@ def sync_tdx_mirror(
         "up_to_date_count": up_to_date_count,
         "scale_mismatch_count": scale_mismatch_count,
         "skipped_no_overlap_count": no_overlap_count,
+        "skipped_empty_count": empty_count,
         "failed_count": failed_count,
         "sample_errors": sample_errors,
         "warnings": warnings,

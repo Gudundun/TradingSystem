@@ -1182,3 +1182,48 @@ def test_verify_scale_handles_mega_volume_etf_exceeding_uint32() -> None:
     assert rec[0] == 20261222
     assert rec[1:5] == (420, 424, 393, 393)
     assert rec[6] == 73848408
+
+
+def test_sync_treats_delisted_empty_response_as_warning_not_failure(
+    tmp_path: Path,
+) -> None:
+    source = tmp_path / "source"
+    write_day(
+        source / "vipdoc" / "sh" / "lday" / "sh000300.day",
+        [(20261221, 398907, 400747, 398425, 398746, 340187742208.0, 136986600)],
+    )
+    write_day(
+        source / "vipdoc" / "sh" / "lday" / "sh512390.day",
+        [(20261221, 1000, 1010, 990, 1005, 1000000.0, 100000)],
+    )
+    mirror = tmp_path / "mirror"
+
+    def handler(market: int, code: str, start: int, count: int) -> list[TdxFetchedBar]:
+        del start, count
+        if (market, code) == (1, "000300"):
+            return [
+                TdxFetchedBar(
+                    20261221, 3989.07, 4007.47, 3984.25, 3987.46, 1369866.0, 340187742208.0
+                ),
+                TdxFetchedBar(
+                    20261222, 3990.00, 4010.00, 3985.00, 4005.00, 1400000.0, 350000000000.0
+                ),
+            ]
+        return []
+
+    behavior = FakeClientBehavior(handler=handler)
+    factory, _ = make_factory({"10.0.0.1": behavior})
+    result = sync_tdx_mirror(
+        source_tdx_dir=source,
+        mirror_dir=mirror,
+        scope="active",
+        workers=1,
+        hosts=[TdxHost("10.0.0.1", 7709, "h1")],
+        client_factory=factory,
+    )
+    assert result["ok"] is True
+    assert result["reason"] == "SYNCED"
+    assert result["updated_count"] == 1
+    assert result["skipped_empty_count"] == 1
+    assert result["failed_count"] == 0
+    assert any("sh512390: EMPTY_RESPONSE" in w for w in result["warnings"])
