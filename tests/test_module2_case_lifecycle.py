@@ -702,7 +702,8 @@ def test_packaged_default_config_loads_and_enforces_governance_redlines(
     assert lc.DEFAULT_LIFECYCLE_CONFIG_PATH == package_config
     assert lc.DEFAULT_LIFECYCLE_CONFIG == package_config
     assert package_config.is_file()
-    assert hashlib.sha256(package_config.read_bytes()).hexdigest()[:12] == "87c5cd7f6d90"
+    normalized_config_bytes = package_config.read_bytes().replace(b"\r\n", b"\n")
+    assert hashlib.sha256(normalized_config_bytes).hexdigest()[:12] == "87c5cd7f6d90"
 
     cfg = lc.load_lifecycle_config()
     assert cfg["status"] == "PROPOSED"
