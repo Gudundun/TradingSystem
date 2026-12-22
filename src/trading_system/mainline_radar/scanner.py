@@ -7,6 +7,13 @@ from collections.abc import Mapping, Sequence
 from datetime import date
 from typing import Any, cast
 
+from trading_system.mainline_radar.catalyst_filter import (
+    RawNewsItem,
+    compute_catalyst_heat,
+    enrich_scan_with_catalysts,
+    filter_and_map_catalysts,
+    parse_raw_news_items,
+)
 from trading_system.mainline_radar.cohort_roles import evaluate_cohort_and_roles
 from trading_system.mainline_radar.config import (
     AUTHORITY,
@@ -40,6 +47,11 @@ NEWS_CATALYST: dict[str, object] = {
     "status": "PHASE2_PENDING_BLANK",
     "verified": False,
     "note_cn": "二期接入公开快讯与公告过滤器；非公开消息留人工补录",
+}
+NEWS_CATALYST_ACTIVE: dict[str, object] = {
+    "status": "CATALYST_FILTER_ACTIVE",
+    "verified": False,
+    "note_cn": "已接入公开快讯与公告去水化过滤器；逐日按 as_of_date 严格截断，公开线索未经核实。",
 }
 
 TRACK_ORDER = (
@@ -509,6 +521,21 @@ def _evaluate_all_blocks(
     return evaluations
 
 
+def _apply_catalyst_pipeline(
+    records: Sequence[dict[str, Any]],
+    as_of_date: date,
+    blocks: Sequence[TdxBlock],
+    catalyst_items: Sequence[RawNewsItem | Mapping[str, Any]],
+    catalyst_config: Mapping[str, Any] | None,
+) -> list[dict[str, Any]]:
+    raw_items = parse_raw_news_items(catalyst_items)
+    filtered = filter_and_map_catalysts(
+        raw_items, blocks, as_of_date=as_of_date, config=catalyst_config
+    )
+    heat = compute_catalyst_heat(filtered, blocks, as_of_date=as_of_date, config=catalyst_config)
+    return enrich_scan_with_catalysts(records, heat, config=catalyst_config)
+
+
 def scan_mainlines_on_date(
     as_of_date: date,
     blocks: Sequence[TdxBlock],
@@ -521,6 +548,8 @@ def scan_mainlines_on_date(
     branch_registry: BranchRegistry | None = None,
     member_names: Mapping[str, str] | None = None,
     prior_stages_by_block: Mapping[str, Sequence[Sequence[str] | str]] | None = None,
+    catalyst_items: Sequence[RawNewsItem | Mapping[str, Any]] | None = None,
+    catalyst_config: Mapping[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Scan candidate blocks strictly as of ``as_of_date`` and return de-duplicated hits."""
     if regime_context.trade_date != as_of_date:
@@ -542,6 +571,14 @@ def scan_mainlines_on_date(
     )
     hits = [record for record in evaluations if record["is_hit"] is True]
     hits.sort(key=lambda record: (-float(record["score"]), str(record["block_id"])))
+    if catalyst_items is not None:
+        hits = _apply_catalyst_pipeline(
+            hits,
+            as_of_date,
+            _prepare_blocks(blocks, cfg),
+            catalyst_items,
+            catalyst_config,
+        )
     return hits
 
 
@@ -586,12 +623,16 @@ def replay_mainline_history(
     config: Mapping[str, Any] | None = None,
     branch_registry: BranchRegistry | None = None,
     member_names: Mapping[str, str] | None = None,
+    catalyst_items: Sequence[RawNewsItem | Mapping[str, Any]] | None = None,
+    catalyst_config: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Replay dates in strict ascending causality and expose stage/role/branch changes."""
     cfg = resolve_config(config)
     ordered_dates = sorted(set(dates))
     registry = branch_registry if branch_registry is not None else build_default_branch_registry()
     prepared_blocks = _prepare_blocks(blocks, cfg)
+    catalyst_raw = parse_raw_news_items(catalyst_items) if catalyst_items is not None else None
+    catalyst_feed_summary: dict[str, dict[str, Any]] = {}
     history_by_block: dict[str, list[tuple[str, ...]]] = {}
     tracked: set[str] = set()
     first_hits: dict[str, dict[str, object]] = {}
@@ -618,6 +659,25 @@ def replay_mainline_history(
             member_names=member_names,
             prior_stages_by_block=prior_map,
         )
+        if catalyst_raw is not None:
+            filtered = filter_and_map_catalysts(
+                catalyst_raw,
+                prepared_blocks,
+                as_of_date=trade_date,
+                config=catalyst_config,
+            )
+            heat = compute_catalyst_heat(
+                filtered,
+                prepared_blocks,
+                as_of_date=trade_date,
+                config=catalyst_config,
+            )
+            evaluations = enrich_scan_with_catalysts(evaluations, heat, config=catalyst_config)
+            feed_raw = heat.get("feed_summary")
+            if isinstance(feed_raw, Mapping):
+                catalyst_feed_summary[trade_date.isoformat()] = dict(
+                    cast(Mapping[str, Any], feed_raw)
+                )
         day_hits: list[dict[str, object]] = []
         day_blocks: dict[str, object] = {}
         for record in evaluations:
@@ -678,17 +738,22 @@ def replay_mainline_history(
                     }
                 )
             if is_hit:
-                day_hits.append(
-                    {
-                        "block_id": block_id,
-                        "grade": record["grade"],
-                        "track_hits": record["track_hits"],
-                        "score": record["score"],
-                    }
-                )
+                hit_entry: dict[str, object] = {
+                    "block_id": block_id,
+                    "grade": record["grade"],
+                    "track_hits": record["track_hits"],
+                    "score": record["score"],
+                }
+                if catalyst_raw is not None:
+                    hit_entry["dual_resonance"] = record.get("dual_resonance") is True
+                    news_raw = record.get("news_catalyst")
+                    hit_entry["news_catalyst_status"] = (
+                        news_raw.get("status") if isinstance(news_raw, Mapping) else None
+                    )
+                day_hits.append(hit_entry)
             lifecycle_public = dict(lifecycle)
             lifecycle_public["stage_states"] = _json_safe(lifecycle.get("stage_states", {}))
-            day_blocks[block_id] = {
+            block_state: dict[str, object] = {
                 "is_hit": is_hit,
                 "block_name": record.get("block_name"),
                 "grade": record.get("grade"),
@@ -700,6 +765,11 @@ def replay_mainline_history(
                 "cohort_confirmed": cohort.get("cohort_confirmed"),
                 "regime_adaptation": record.get("regime_adaptation"),
             }
+            if catalyst_raw is not None:
+                block_state["news_catalyst"] = record.get("news_catalyst")
+                block_state["dual_resonance"] = record.get("dual_resonance") is True
+                block_state["dual_resonance_label_cn"] = record.get("dual_resonance_label_cn")
+            day_blocks[block_id] = block_state
 
         timeline.append(
             {
@@ -710,6 +780,14 @@ def replay_mainline_history(
             }
         )
 
+    news_catalyst_output: dict[str, object]
+    if catalyst_raw is None:
+        news_catalyst_output = {**NEWS_CATALYST}
+    else:
+        news_catalyst_output = {
+            **NEWS_CATALYST_ACTIVE,
+            "per_date_feed_summary": catalyst_feed_summary,
+        }
     return {
         "schema": SCHEMA,
         "status": STATUS,
@@ -726,7 +804,7 @@ def replay_mainline_history(
         "stage_evolution": stage_evolution,
         "branch_events": branch_events,
         "role_evolution": role_evolution,
-        "news_catalyst": {**NEWS_CATALYST},
+        "news_catalyst": news_catalyst_output,
         "membership_policy": MEMBERSHIP_POLICY_BACKCAST,
         "membership_is_pit": False,
         "governance": _governance(),
