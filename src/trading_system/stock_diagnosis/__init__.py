@@ -49,6 +49,7 @@ from trading_system.stock_diagnosis.f10_fetcher import (
 )
 from trading_system.stock_diagnosis.store import (
     DiagnosisHistoryStore,
+    build_version_calibration_summary,
     compare_diagnosis_dicts,
 )
 from trading_system.stock_diagnosis.v2_evaluators import (
@@ -86,6 +87,7 @@ __all__ = [
     "StockF10Cache",
     "TradePlanInput",
     "build_ai_interpretation_prompt",
+    "build_version_calibration_summary",
     "canonical_json",
     "compare_diagnosis_dicts",
     "compute_deterministic_sha256",

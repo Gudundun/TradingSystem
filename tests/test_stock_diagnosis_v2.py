@@ -1215,7 +1215,7 @@ def test_engine_v2_pool_outside_upgrade_and_l3_mapping() -> None:
         ondemand_f10=f10,
     )
     report = run_stock_diagnosis(bundle).to_dict()
-    assert report["engine_version"] == ENGINE_VERSION == "diag_v2.0"
+    assert report["engine_version"] == ENGINE_VERSION == "diag_v3.0"
     assert report["schema"] == SCHEMA_VERSION
 
     l3 = _layer(report, "L3")

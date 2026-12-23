@@ -12,7 +12,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -253,6 +253,351 @@ def compare_diagnosis_dicts(run_a: Mapping[str, Any], run_b: Mapping[str, Any]) 
     }
 
 
+# --------------------------------------------------------------------------- #
+# V3 index helpers & version calibration summary
+# --------------------------------------------------------------------------- #
+def _extract_layer_statuses(payload: Mapping[str, Any]) -> dict[str, str]:
+    statuses: dict[str, str] = {}
+    existing = payload.get("layer_statuses")
+    if isinstance(existing, Mapping):
+        for layer_id, status in cast(Mapping[str, Any], existing).items():
+            key = str(layer_id).strip()
+            if key:
+                statuses[key] = str(status).strip().upper() if status is not None else "UNKNOWN"
+    layers = payload.get("layers")
+    if isinstance(layers, list | tuple):
+        for item in cast(Sequence[Any], layers):
+            if not isinstance(item, Mapping):
+                continue
+            layer = cast(Mapping[str, Any], item)
+            layer_id = str(layer.get("layer_id") or "").strip()
+            if not layer_id:
+                continue
+            status = layer.get("status")
+            statuses[layer_id] = str(status).strip().upper() if status is not None else "UNKNOWN"
+    return {key: statuses[key] for key in sorted(statuses)}
+
+
+def _as_float(value: Any) -> float | None:
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        return float(value)
+    if isinstance(value, str):
+        text = value.strip().replace("%", "").replace(",", "")
+        if not text:
+            return None
+        try:
+            return float(text)
+        except ValueError:
+            return None
+    return None
+
+
+def _extract_return_metrics(run: Mapping[str, Any]) -> dict[str, float | None]:
+    raw_backfill = run.get("backfill")
+    backfill_map: Mapping[str, Any] = (
+        cast(Mapping[str, Any], raw_backfill) if isinstance(raw_backfill, Mapping) else {}
+    )
+    raw_returns = run.get("returns")
+    returns_map: Mapping[str, Any] = (
+        cast(Mapping[str, Any], raw_returns) if isinstance(raw_returns, Mapping) else {}
+    )
+    sources: tuple[Mapping[str, Any], ...] = (run, backfill_map, returns_map)
+
+    def find(*keys: str) -> Any:
+        for source in sources:
+            for key in keys:
+                if key in source and source[key] is not None:
+                    return source[key]
+        return None
+
+    return {
+        "t5": _as_float(find("t5_return", "T+5", "t_plus_5_return", "return_t5", "ret_t5", "t5")),
+        "t20": _as_float(
+            find("t20_return", "T+20", "t_plus_20_return", "return_t20", "ret_t20", "t20")
+        ),
+        "t60": _as_float(
+            find("t60_return", "T+60", "t_plus_60_return", "return_t60", "ret_t60", "t60")
+        ),
+        "max_drawdown": _as_float(
+            find("max_drawdown", "max_drawdown_pct", "max_dd", "mdd", "drawdown")
+        ),
+    }
+
+
+def _extract_stop_triggered(run: Mapping[str, Any]) -> bool | None:
+    raw_backfill = run.get("backfill")
+    backfill_map: Mapping[str, Any] = (
+        cast(Mapping[str, Any], raw_backfill) if isinstance(raw_backfill, Mapping) else {}
+    )
+    for source in (run, backfill_map):
+        for key in (
+            "stop_loss_triggered",
+            "stop_triggered",
+            "stop_triggered_flag",
+            "stop_loss_hit",
+        ):
+            if key in source and source[key] is not None:
+                value = source[key]
+                if isinstance(value, bool):
+                    return value
+                if isinstance(value, int | float):
+                    return bool(value)
+                if isinstance(value, str):
+                    lowered = value.strip().lower()
+                    if lowered in {"1", "true", "yes", "y"}:
+                        return True
+                    if lowered in {"0", "false", "no", "n"}:
+                        return False
+    return None
+
+
+def _mean(values: Sequence[float]) -> float | None:
+    if not values:
+        return None
+    return round(sum(values) / len(values), 6)
+
+
+def _aggregate_calibration_bucket(runs: Sequence[Mapping[str, Any]]) -> dict[str, Any]:
+    t5_values: list[float] = []
+    t20_values: list[float] = []
+    t60_values: list[float] = []
+    mdd_values: list[float] = []
+    stop_known = 0
+    stop_triggered = 0
+    backfilled_count = 0
+    for run in runs:
+        metrics = _extract_return_metrics(run)
+        t5 = metrics["t5"]
+        t20 = metrics["t20"]
+        t60 = metrics["t60"]
+        mdd = metrics["max_drawdown"]
+        stop_flag = _extract_stop_triggered(run)
+        if t5 is not None:
+            t5_values.append(t5)
+        if t20 is not None:
+            t20_values.append(t20)
+        if t60 is not None:
+            t60_values.append(t60)
+        if mdd is not None:
+            mdd_values.append(mdd)
+        if stop_flag is not None:
+            stop_known += 1
+            if stop_flag:
+                stop_triggered += 1
+        explicit_backfilled = run.get("backfilled")
+        if isinstance(explicit_backfilled, bool):
+            has_backfill = explicit_backfilled
+        else:
+            has_backfill = any(value is not None for value in (t5, t20, t60, mdd, stop_flag))
+        if has_backfill:
+            backfilled_count += 1
+    stop_rate = round(stop_triggered / stop_known, 6) if stop_known > 0 else None
+    return {
+        "run_count": len(runs),
+        "backfilled_count": backfilled_count,
+        "avg_t5_return": _mean(t5_values),
+        "avg_t20_return": _mean(t20_values),
+        "avg_t60_return": _mean(t60_values),
+        "avg_max_drawdown": _mean(mdd_values),
+        "stop_loss_trigger_rate": stop_rate,
+        "stop_loss_known_count": stop_known,
+        "stop_loss_triggered_count": stop_triggered,
+    }
+
+
+def _run_overall_stance(run: Mapping[str, Any]) -> str:
+    direct = run.get("overall_stance")
+    if isinstance(direct, str) and direct.strip():
+        return direct.strip()
+    summary = run.get("summary")
+    if isinstance(summary, Mapping):
+        value = cast(Mapping[str, Any], summary).get("overall_stance")
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return "UNKNOWN"
+
+
+def _run_layer_groups(run: Mapping[str, Any], statuses: Mapping[str, str]) -> list[str]:
+    groups: list[str] = ["ALL"]
+    l2 = statuses.get("L2", "UNKNOWN")
+    l4 = statuses.get("L4", "UNKNOWN")
+    l5 = statuses.get("L5", "UNKNOWN")
+    l6 = statuses.get("L6", "UNKNOWN")
+    l7 = statuses.get("L7", "UNKNOWN")
+    if l6 == "PASS":
+        groups.append("L6=PASS")
+    if l2 == "BLOCK":
+        groups.append("L2=BLOCK")
+    if l6 == "PASS" and l2 == "BLOCK":
+        groups.append("L6=PASS_L2=BLOCK")
+    if l4 == "BLOCK":
+        groups.append("L4=BLOCK")
+    if l5 == "BLOCK":
+        groups.append("L5=BLOCK")
+    if l7 == "BLOCK":
+        groups.append("L7=BLOCK")
+    high_conflict = False
+    raw_conflicts = run.get("conflicts")
+    if isinstance(raw_conflicts, list | tuple):
+        for item in cast(Sequence[Any], raw_conflicts):
+            if (
+                isinstance(item, Mapping)
+                and str(cast(Mapping[str, Any], item).get("severity") or "").upper() == "HIGH"
+            ):
+                high_conflict = True
+                break
+    if high_conflict:
+        groups.append("HIGH_CONFLICT")
+    if l7 == "BLOCK" or any(status == "BLOCK" for status in (l2, l4, l5, l7)):
+        groups.append("CONFLICT_OR_BLOCK_GROUP")
+    return list(dict.fromkeys(groups))
+
+
+def build_version_calibration_summary(
+    runs_with_backfill: Sequence[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """Summarize forward-performance calibration by engine version / stance / layers.
+
+    Every output is advisory research metadata (``status="PROPOSED"``,
+    ``auto_apply=False``); it never mutates thresholds automatically.
+    """
+
+    runs = [dict(run) for run in runs_with_backfill if isinstance(run, Mapping)]
+    by_version: dict[str, list[Mapping[str, Any]]] = {}
+    by_stance: dict[str, list[Mapping[str, Any]]] = {}
+    by_layer_group: dict[str, list[Mapping[str, Any]]] = {}
+    by_version_stance: dict[str, list[Mapping[str, Any]]] = {}
+
+    for run in runs:
+        version = str(run.get("engine_version") or "UNKNOWN").strip() or "UNKNOWN"
+        stance = _run_overall_stance(run)
+        statuses = _extract_layer_statuses(run)
+        by_version.setdefault(version, []).append(run)
+        by_stance.setdefault(stance, []).append(run)
+        by_version_stance.setdefault(f"{version}::{stance}", []).append(run)
+        for group in _run_layer_groups(run, statuses):
+            by_layer_group.setdefault(group, []).append(run)
+
+    version_buckets = {
+        key: _aggregate_calibration_bucket(by_version[key]) for key in sorted(by_version)
+    }
+    stance_buckets = {
+        key: _aggregate_calibration_bucket(by_stance[key]) for key in sorted(by_stance)
+    }
+    layer_buckets = {
+        key: _aggregate_calibration_bucket(by_layer_group[key]) for key in sorted(by_layer_group)
+    }
+    version_stance_buckets = {
+        key: _aggregate_calibration_bucket(by_version_stance[key])
+        for key in sorted(by_version_stance)
+    }
+    overall = _aggregate_calibration_bucket(runs)
+
+    iteration_candidates: list[dict[str, Any]] = []
+
+    def _consider_candidate(
+        *,
+        scope: str,
+        group_key: str,
+        bucket: Mapping[str, Any],
+        suggestion: str,
+    ) -> None:
+        backfilled = int(bucket.get("backfilled_count") or 0)
+        if backfilled <= 0:
+            return
+        avg_t20 = bucket.get("avg_t20_return")
+        avg_t60 = bucket.get("avg_t60_return")
+        stop_rate = bucket.get("stop_loss_trigger_rate")
+        weak = (
+            (isinstance(avg_t20, int | float) and avg_t20 <= 0.0)
+            or (isinstance(avg_t60, int | float) and avg_t60 <= 0.0)
+            or (isinstance(stop_rate, int | float) and stop_rate >= 0.5)
+        )
+        if not weak:
+            return
+        iteration_candidates.append(
+            {
+                "candidate_id": f"RULE_REVIEW::{scope}::{group_key}",
+                "scope": scope,
+                "group_key": group_key,
+                "status": "PROPOSED",
+                "authority": False,
+                "advisory_only": True,
+                "auto_apply": False,
+                "requires_human_review": True,
+                "observed": {
+                    "run_count": bucket.get("run_count"),
+                    "backfilled_count": backfilled,
+                    "avg_t5_return": bucket.get("avg_t5_return"),
+                    "avg_t20_return": avg_t20,
+                    "avg_t60_return": avg_t60,
+                    "avg_max_drawdown": bucket.get("avg_max_drawdown"),
+                    "stop_loss_trigger_rate": stop_rate,
+                },
+                "suggestion": suggestion,
+            }
+        )
+
+    for key, bucket in version_buckets.items():
+        _consider_candidate(
+            scope="ENGINE_VERSION",
+            group_key=key,
+            bucket=bucket,
+            suggestion=(
+                f"引擎版本 {key} 已回填样本的 T+20/T+60 平均收益偏弱或止损触发率偏高，"
+                "建议人工复审该版本规则阈值与分层权重（不自动改阈值）。"
+            ),
+        )
+    for key, bucket in layer_buckets.items():
+        if key == "ALL":
+            continue
+        _consider_candidate(
+            scope="LAYER_STATUS_GROUP",
+            group_key=key,
+            bucket=bucket,
+            suggestion=(
+                f"分层状态组 {key} 已回填样本表现偏弱或止损触发率偏高，"
+                "建议人工复审对应分层/冲突规则的阈值（不自动改阈值）。"
+            ),
+        )
+    for key, bucket in stance_buckets.items():
+        _consider_candidate(
+            scope="OVERALL_STANCE",
+            group_key=key,
+            bucket=bucket,
+            suggestion=(
+                f"综合立场 {key} 已回填样本表现偏弱，建议人工复审立场映射规则（不自动改阈值）。"
+            ),
+        )
+
+    return {
+        "schema": "stock.diagnosis.version_calibration_summary@1",
+        "status": "PROPOSED",
+        "authority": False,
+        "investment_value": "UNKNOWN",
+        "advisory_only": True,
+        "auto_threshold_change_allowed": False,
+        "total_runs": len(runs),
+        "backfilled_runs": overall["backfilled_count"],
+        "unbackfilled_runs": len(runs) - int(overall["backfilled_count"]),
+        "overall": overall,
+        "by_engine_version": version_buckets,
+        "by_overall_stance": stance_buckets,
+        "by_layer_status_group": layer_buckets,
+        "by_engine_version_and_stance": version_stance_buckets,
+        "iteration_candidates": iteration_candidates,
+        "notes": [
+            "Multi-version calibration summary is advisory research metadata only "
+            "(status=PROPOSED).",
+            "T+N returns / max drawdown / stop-loss trigger rate are aggregated only "
+            "from backfilled runs.",
+            "Iteration candidates require human review; no threshold is changed automatically.",
+        ],
+    }
+
+
 class DiagnosisHistoryStore:
     """Append-only local store: ``index.json`` + immutable ``runs`` + ``annotations``."""
 
@@ -350,6 +695,7 @@ class DiagnosisHistoryStore:
             "schema": report.get("schema"),
             "price_basis": report.get("price_basis"),
             "overall_stance": stance,
+            "layer_statuses": _extract_layer_statuses(report),
             "deterministic_sha256": report.get("deterministic_sha256"),
             "created_at": report.get("created_at"),
         }
@@ -458,4 +804,8 @@ class DiagnosisHistoryStore:
         return compare_diagnosis_dicts(run_a, run_b)
 
 
-__all__ = ["DiagnosisHistoryStore", "compare_diagnosis_dicts"]
+__all__ = [
+    "DiagnosisHistoryStore",
+    "build_version_calibration_summary",
+    "compare_diagnosis_dicts",
+]

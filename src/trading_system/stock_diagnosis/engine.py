@@ -14,6 +14,7 @@ from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, cast
 
+from trading_system.market_radar.macro_storyline import evaluate_macro_policy_context
 from trading_system.research_audit.discipline_gate import (
     build_macro_cycle_context,
     evaluate_pre_trade_plan,
@@ -202,6 +203,222 @@ def _detect_asset_type(code: str, provided: AssetType | None, name: str) -> Asse
     if "ETF" in name.upper():
         return "ETF"
     return "STOCK"
+
+
+# --------------------------------------------------------------------------- #
+# V3 macro policy storyline / policy scenario context
+# --------------------------------------------------------------------------- #
+def _policy_industry_hints(bundle: DiagnosisInputBundle) -> tuple[str | None, str | None]:
+    quote = _mapping(bundle.quote_snapshot)
+    industry_raw = _first(quote, "industry", "sector", "industry_name")
+    if industry_raw is None:
+        industry_raw = _first(
+            _mapping(bundle.screening_v4_stock), "industry", "sector", "industry_name"
+        )
+    industry = str(industry_raw).strip() if industry_raw is not None else None
+    pilot_supply_sector: str | None = None
+    profile = _mapping(_mapping(bundle.ondemand_f10).get("company_profile"))
+    if profile:
+        em2016_raw = _first(profile, "em2016", "EM2016")
+        em2016 = str(em2016_raw).strip() if em2016_raw is not None else None
+        mapped_industry, mapped_pilot = map_em2016_to_tdx30(em2016)
+        if mapped_industry is None:
+            fallback_industry = profile.get("tdx30_industry")
+            if isinstance(fallback_industry, str) and fallback_industry.strip():
+                mapped_industry = fallback_industry.strip()
+        if mapped_pilot is None:
+            fallback_pilot = profile.get("pilot_supply_industry")
+            if isinstance(fallback_pilot, str) and fallback_pilot.strip():
+                mapped_pilot = fallback_pilot.strip()
+        if not industry and mapped_industry:
+            industry = mapped_industry
+        pilot_supply_sector = mapped_pilot
+    return industry, pilot_supply_sector
+
+
+def _build_policy_context(
+    bundle: DiagnosisInputBundle, as_of_date: str, code: str
+) -> dict[str, Any] | None:
+    if bundle.macro_policy_storylines is None and bundle.user_policy_anchors is None:
+        return None
+    industry, pilot_supply_sector = _policy_industry_hints(bundle)
+    return evaluate_macro_policy_context(
+        bundle.macro_policy_storylines,
+        as_of_date,
+        code=code,
+        industry=industry,
+        pilot_supply_sector=pilot_supply_sector,
+        extra_anchors=bundle.user_policy_anchors,
+    )
+
+
+def _compact_policy_context(context: Mapping[str, Any]) -> dict[str, Any]:
+    storylines: list[dict[str, Any]] = []
+    for item in cast(list[Any], context.get("storylines") or []):
+        if not isinstance(item, Mapping):
+            continue
+        row = cast(Mapping[str, Any], item)
+        storylines.append(
+            {
+                "storyline_id": row.get("storyline_id"),
+                "title": row.get("title"),
+                "category": row.get("category"),
+                "category_zh": row.get("category_zh"),
+                "regime_stage": row.get("regime_stage"),
+                "regime_stage_zh": row.get("regime_stage_zh"),
+                "transmission_direction": "UNKNOWN",
+                "policy_id": row.get("policy_id"),
+                "policy_state_at_cutoff": row.get("policy_state_at_cutoff"),
+                "declared_state": row.get("declared_state"),
+                "implementation_assessment": row.get("implementation_assessment"),
+                "transition_validation": row.get("transition_validation"),
+                "three_clocks": row.get("three_clocks"),
+                "implementation_gates": row.get("implementation_gates"),
+                "inevitability": row.get("inevitability"),
+                "scenario_branches": row.get("scenario_branches"),
+                "has_pending_enacting_rule": row.get("has_pending_enacting_rule"),
+                "pending_enacting_rule_count": len(
+                    cast(list[Any], row.get("pending_enacting_rules") or [])
+                ),
+                "pit_rejected_versions": row.get("pit_rejected_versions"),
+                "invalid_versions": row.get("invalid_versions"),
+                "target_match": row.get("target_match"),
+            }
+        )
+    policy_scenarios = _mapping(context.get("policy_scenarios"))
+    return {
+        "status": context.get("status", "PROPOSED"),
+        "authority": False,
+        "investment_value": "UNKNOWN",
+        "conclude_alone_allowed": False,
+        "advisory_only": True,
+        "as_of_date": context.get("as_of_date"),
+        "source_available": context.get("source_available"),
+        "source_kind": context.get("source_kind"),
+        "source_path": context.get("source_path"),
+        "source_schema": context.get("source_schema"),
+        "source_coverage_gaps": list(cast(list[Any], context.get("source_coverage_gaps") or [])),
+        "pit_normalization_notes": list(
+            cast(list[Any], context.get("pit_normalization_notes") or [])
+        ),
+        "three_clocks": context.get("three_clocks", {}),
+        "storylines": storylines,
+        "pending_enacting_rule_storylines": list(
+            cast(list[Any], context.get("pending_enacting_rule_storylines") or [])
+        ),
+        "policy_count": len(cast(list[Any], policy_scenarios.get("policies") or [])),
+        "pit_rejected_version_count": len(
+            cast(list[Any], policy_scenarios.get("pit_rejected_versions") or [])
+        ),
+        "target_matched": bool(_mapping(context.get("target_exposure")).get("matched")),
+        "signals": list(cast(list[Any], context.get("signals") or [])),
+        "warnings": list(cast(list[Any], context.get("warnings") or [])),
+        "unknowns": list(cast(list[Any], context.get("unknowns") or [])),
+        "governance": dict(_mapping(context.get("governance"))),
+    }
+
+
+def _apply_l3_policy_overlay(
+    layer: LayerResult,
+    policy_context: Mapping[str, Any] | None,
+    as_of_date: str,
+    collector: EvidenceCollector,
+) -> LayerResult:
+    if policy_context is None:
+        return layer
+    exposure = dict(_mapping(policy_context.get("target_exposure")))
+    exposure.setdefault("zero_hit_not_risk_free", True)
+    exposure.setdefault(
+        "zero_hit_note",
+        "未命中 ≠ 无风险：只有少数关键规则抓取了官方正文，matched=0 绝不等同于“无风险”。",
+    )
+    exposure["supply_stage_override"] = False
+    anchors = dict(_mapping(policy_context.get("user_policy_anchors")))
+    anchors["auto_trim"] = False
+    anchors["auto_sell"] = False
+    anchors["supply_stage_override"] = False
+    layer.metrics["macro_policy_exposure"] = exposure
+    layer.metrics["user_policy_anchors"] = anchors
+
+    if bool(exposure.get("matched")):
+        matched_rows = [
+            cast(Mapping[str, Any], item)
+            for item in cast(list[Any], exposure.get("matched_storylines") or [])
+            if isinstance(item, Mapping)
+        ]
+        story_ids = [str(item.get("storyline_id")) for item in matched_rows]
+        layer.signals.append(
+            f"命中宏观政策故事线映射/公司侧核验：{'、'.join(story_ids) or '已命中'}；"
+            "传导方向 UNKNOWN，企业敞口未量化，不覆盖 supply_stage。"
+        )
+    matched_active = [
+        cast(Mapping[str, Any], item)
+        for item in cast(list[Any], anchors.get("matched_active") or [])
+        if isinstance(item, Mapping)
+    ]
+    if matched_active:
+        ids = "、".join(str(item.get("event_id")) for item in matched_active)
+        layer.signals.append(f"命中 PIT 活跃用户事件锚：{ids}（仅提示，不覆盖 supply_stage）。")
+    for warning in cast(list[Any], exposure.get("warnings") or []):
+        text = str(warning)
+        if text and text not in layer.warnings:
+            layer.warnings.append(text)
+    zero_hit_note = str(exposure.get("zero_hit_note") or "")
+    if zero_hit_note and zero_hit_note not in layer.warnings:
+        layer.warnings.append(zero_hit_note)
+    if bool(anchors.get("matched_active_bearish")):
+        layer.warnings.append(
+            "PIT 活跃偏空用户事件锚命中所属行业：仅提示人工复核，"
+            "不覆盖 supply_stage，不自动减仓/卖出。"
+        )
+    for unknown in cast(list[Any], exposure.get("unknowns") or []):
+        text = str(unknown)
+        if text and text not in layer.unknowns:
+            layer.unknowns.append(text)
+
+    layer.evidences = [
+        *layer.evidences,
+        collector.add(
+            ref_id="L3.policy.exposure",
+            label="宏观政策暴露评估（IDEA-002 M3 / IDEA-010）",
+            value={
+                "matched": exposure.get("matched"),
+                "policy_mapping_active": exposure.get("policy_mapping_active"),
+                "storyline_mapping_hit": exposure.get("storyline_mapping_hit"),
+                "screening_direct_hit": exposure.get("screening_direct_hit"),
+                "a_share_check_matched": exposure.get("a_share_check_matched"),
+                "matched_storylines": exposure.get("matched_storylines"),
+                "zero_hit_count": exposure.get("zero_hit_count"),
+                "zero_hit_not_risk_free": True,
+                "zero_hit_note": exposure.get("zero_hit_note"),
+                "exposure_share": "UNKNOWN",
+                "supply_stage_override": False,
+                "warnings": exposure.get("warnings"),
+            },
+            source="IDEA-002 M3 macro_storylines + IDEA-010 exposure",
+            as_of=as_of_date,
+            note="未命中 ≠ 无风险；敞口不编造利润影响数；不覆盖 supply_stage",
+        ),
+        collector.add(
+            ref_id="L3.policy.user_anchors",
+            label="IDEA-006 用户真实事件锚（PIT）",
+            value={
+                "as_of_date": anchors.get("as_of_date"),
+                "matched_active_count": anchors.get("matched_active_count"),
+                "matched_blocked_count": anchors.get("matched_blocked_count"),
+                "matched_active": anchors.get("matched_active"),
+                "matched_blocked": anchors.get("matched_blocked"),
+                "matched_active_bearish": anchors.get("matched_active_bearish"),
+                "auto_trim": False,
+                "auto_sell": False,
+                "supply_stage_override": False,
+            },
+            source="IDEA-006 user_anchor_events (read-only PIT adapter)",
+            as_of=as_of_date,
+            note="人工录入锚仅提示；不覆盖 supply_stage，不自动减仓/卖出",
+        ),
+    ]
+    return layer
 
 
 # --------------------------------------------------------------------------- #
@@ -408,6 +625,7 @@ def _build_l1(
     bundle: DiagnosisInputBundle,
     as_of_date: str,
     collector: EvidenceCollector,
+    policy_context: Mapping[str, Any] | None = None,
 ) -> tuple[LayerResult, dict[str, Any]]:
     rules = load_discipline_rules()
     raw_macro = _mapping(bundle.macro_cycle)
@@ -572,12 +790,45 @@ def _build_l1(
             )
         )
 
+    theory_basis = ["IDEA-007 慢时钟理论", "2×2 双时钟仓位护栏", "宏观政策人工签认台账"]
+    if policy_context is not None:
+        compact_context = _compact_policy_context(policy_context)
+        metrics["policy_scenarios"] = _mapping(policy_context.get("policy_scenarios"))
+        metrics["policy_three_clocks"] = _mapping(policy_context.get("three_clocks"))
+        metrics["macro_storyline_context"] = compact_context
+        signals.extend(str(item) for item in cast(list[Any], policy_context.get("signals") or []))
+        warnings.extend(str(item) for item in cast(list[Any], policy_context.get("warnings") or []))
+        unknowns.extend(str(item) for item in cast(list[Any], policy_context.get("unknowns") or []))
+        evidences.append(
+            collector.add(
+                ref_id="L1.policy.storylines",
+                label="IDEA-002 M3 宏观政策原件与故事线",
+                value=compact_context,
+                source="IDEA-002 M3 macro_storylines 只读加载",
+                as_of=as_of_date,
+                note="严格三层证据隔离与 PIT；仅只读证据叠加，不覆盖慢时钟状态",
+            )
+        )
+        evidences.append(
+            collector.add(
+                ref_id="L1.policy.scenarios",
+                label="IDEA-010 政策三时钟与政治经济情景",
+                value=metrics["policy_scenarios"],
+                source="IDEA-010 deterministic policy scenario engine",
+                as_of=as_of_date,
+                note="情景分支概率恒为 UNCALIBRATED，不宣称必然实施",
+            )
+        )
+        theory_basis.extend(
+            ["IDEA-002 M3 宏观政策原件与故事线", "IDEA-010 政策三时钟与政治经济情景"]
+        )
+
     layer = LayerResult(
         layer_id="L1",
         title="天时 · 宏观与政策环境",
         status=status,
         summary=summary,
-        theory_basis=["IDEA-007 慢时钟理论", "2×2 双时钟仓位护栏", "宏观政策人工签认台账"],
+        theory_basis=theory_basis,
         source_modules=[
             "research_audit.discipline_gate.build_macro_cycle_context",
             "stock_diagnosis.engine._build_l1",
@@ -1017,6 +1268,7 @@ def _build_l3(
     *,
     code: str,
     name: str,
+    policy_context: Mapping[str, Any] | None = None,
 ) -> tuple[LayerResult, dict[str, Any]]:
     quote = _mapping(bundle.quote_snapshot)
     industry_raw = _first(quote, "industry", "sector", "industry_name")
@@ -1152,6 +1404,7 @@ def _build_l3(
             unknowns=unknowns,
             coverage="ETF_CLASSIFICATION_AND_RADAR",
         )
+        layer = _apply_l3_policy_overlay(layer, policy_context, as_of_date, collector)
         return layer, {
             "etf_category": category,
             "etf_settlement_rule": settlement_rule,
@@ -1385,6 +1638,7 @@ def _build_l3(
         if (bundle.sector_radar or bundle.mainline_scan)
         else "PARTIAL",
     )
+    layer = _apply_l3_policy_overlay(layer, policy_context, as_of_date, collector)
     return layer, {
         "mainline_hit": mainline_hit_flag,
         "mainline_role_class": role_class,
@@ -2988,6 +3242,7 @@ def _build_l7(
     l5_state: Mapping[str, Any],
     l6_state: Mapping[str, Any],
     layers_by_id: Mapping[str, LayerResult],
+    policy_context: Mapping[str, Any] | None = None,
 ) -> tuple[LayerResult, list[CrossLayerConflict], dict[str, Any]]:
     rules = load_discipline_rules()
     l7_evidence_refs_before = set(collector.registry)
@@ -3235,6 +3490,128 @@ def _build_l7(
             )
         )
 
+    # 7b. V3 macro policy storyline / user anchor advisory flags (never auto block)
+    policy_advisory_flags: list[dict[str, Any]] = []
+    if policy_context is not None:
+        pending_ids = [
+            str(item)
+            for item in cast(
+                list[Any], policy_context.get("pending_enacting_rule_storylines") or []
+            )
+        ]
+        target_exposure = _mapping(policy_context.get("target_exposure"))
+        anchors_info = _mapping(policy_context.get("user_policy_anchors"))
+        zero_hit_count = int(_to_float(target_exposure.get("zero_hit_count")) or 0)
+        if pending_ids:
+            policy_advisory_flags.append(
+                {
+                    "flag_id": "MACRO_STORYLINE_PENDING_RULE",
+                    "detail": (
+                        "存在待刊登执行细则的宏观政策故事线："
+                        f"{'、'.join(pending_ids)}（PENDING_ENACTING_RULE，"
+                        "L2 线索不得充当 L1 已实施证据）"
+                    ),
+                    "storyline_ids": pending_ids,
+                    "advisory_status": "ADVISORY_PENDING_HUMAN_SIGNOFF",
+                    "auto_trim": False,
+                    "auto_sell": False,
+                    "conclude_alone_allowed": False,
+                }
+            )
+        if zero_hit_count > 0:
+            policy_advisory_flags.append(
+                {
+                    "flag_id": "MACRO_SCREENING_ZERO_HIT_NOT_RISK_FREE",
+                    "detail": (
+                        f"L1 官方原件实体筛查零命中 {zero_hit_count} 条；"
+                        "未命中 ≠ 无风险（仅覆盖少数关键规则抓取正文），需人工持续跟踪。"
+                    ),
+                    "zero_hit_count": zero_hit_count,
+                    "advisory_status": "ADVISORY_PENDING_HUMAN_SIGNOFF",
+                    "auto_trim": False,
+                    "auto_sell": False,
+                    "conclude_alone_allowed": False,
+                }
+            )
+        policy_advisory_flags.append(
+            {
+                "flag_id": "MACRO_EXPOSURE_UNQUANTIFIED",
+                "detail": (
+                    "缺乏 affected_amount/total_amount 与币种/报告期，"
+                    "企业政策敞口占比保持 UNKNOWN，不编造利润影响数，不覆盖 supply_stage。"
+                ),
+                "exposure_share": "UNKNOWN",
+                "advisory_status": "ADVISORY_PENDING_HUMAN_SIGNOFF",
+                "auto_trim": False,
+                "auto_sell": False,
+                "conclude_alone_allowed": False,
+            }
+        )
+        if bool(anchors_info.get("matched_active_bearish")):
+            bearish_ids = [
+                str(item.get("event_id"))
+                for item in cast(list[Any], anchors_info.get("matched_active") or [])
+                if isinstance(item, Mapping)
+                and str(cast(Mapping[str, Any], item).get("transmission_direction")).upper()
+                == "BEARISH"
+            ]
+            policy_advisory_flags.append(
+                {
+                    "flag_id": "USER_ANCHOR_SUPPLY_CONFLICT_REVIEW",
+                    "detail": (
+                        "PIT 活跃偏空用户事件锚命中所属行业："
+                        f"{'、'.join(bearish_ids) or '已命中'}；"
+                        "仅提示人工复核，不覆盖 supply_stage，不自动减仓/卖出。"
+                    ),
+                    "event_ids": bearish_ids,
+                    "advisory_status": "ADVISORY_PENDING_HUMAN_SIGNOFF",
+                    "auto_trim": False,
+                    "auto_sell": False,
+                    "conclude_alone_allowed": False,
+                }
+            )
+
+        l3_layer = layers_by_id.get("L3")
+        l3_exposure = _mapping(l3_layer.metrics.get("macro_policy_exposure")) if l3_layer else {}
+        l3_anchors = _mapping(l3_layer.metrics.get("user_policy_anchors")) if l3_layer else {}
+        mapping_active = bool(l3_exposure.get("policy_mapping_active"))
+        bearish_active = bool(l3_anchors.get("matched_active_bearish"))
+        if l6_buy_present and (mapping_active or bearish_active):
+            policy_refs = list(l6_refs)
+            for ref in (
+                "L3.policy.exposure",
+                "L3.policy.user_anchors",
+                "L1.policy.storylines",
+                "L1.policy.scenarios",
+            ):
+                if ref in collector.registry and ref not in policy_refs:
+                    policy_refs.append(ref)
+            bases: list[str] = []
+            if mapping_active:
+                bases.append("L3 命中活跃政策故事线映射/官方原件筛查")
+            if bearish_active:
+                bases.append("L3 命中 PIT 活跃偏空用户事件锚")
+            conflicts.append(
+                CrossLayerConflict(
+                    conflict_id="CONFLICT_L6_L1_POLICY_EXPOSURE_REVIEW",
+                    severity="MEDIUM",
+                    layers=["L6", "L1"],
+                    title="L6 技术买点与宏观政策暴露/用户事件锚需人工复核",
+                    detail=(
+                        f"L6 出现技术买点，同时 {'；'.join(bases)}。"
+                        "政策传导方向保持 UNKNOWN、敞口未量化，需人工复核政策传导与敞口"
+                        "（仅提示，不自动阻断、不自动卖出）。"
+                    ),
+                    evidence_refs=policy_refs,
+                )
+            )
+        if policy_advisory_flags:
+            warnings.append(
+                "宏观政策/用户事件锚提示项（ADVISORY_PENDING_HUMAN_SIGNOFF）："
+                + "；".join(str(flag["flag_id"]) for flag in policy_advisory_flags)
+                + "（仅人工复核提示，不自动阻断或自动卖出）。"
+            )
+
     # Reference stop levels from L6
     close_now = _to_float(l6_state.get("last_close"))
     ma20_value = _to_float(l6_state.get("ma20"))
@@ -3474,6 +3851,8 @@ def _build_l7(
         "scope_blocked": scope_blocked,
         "scope_detail": scope_detail,
         "st_name": st_name,
+        "policy_advisory_flags": policy_advisory_flags,
+        "policy_context_provided": policy_context is not None,
     }
 
     summary = (
@@ -3667,10 +4046,19 @@ def run_stock_diagnosis(bundle: DiagnosisInputBundle) -> DiagnosisReport:
     )
 
     collector = EvidenceCollector()
+    policy_context = _build_policy_context(bundle, as_of_date, code)
 
-    l1, l1_state = _build_l1(bundle, as_of_date, collector)
+    l1, l1_state = _build_l1(bundle, as_of_date, collector, policy_context)
     l2, l2_state = _build_l2(bundle, as_of_date, collector)
-    l3, _l3_state = _build_l3(bundle, asset_type, as_of_date, collector, code=code, name=name)
+    l3, _l3_state = _build_l3(
+        bundle,
+        asset_type,
+        as_of_date,
+        collector,
+        code=code,
+        name=name,
+        policy_context=policy_context,
+    )
     if asset_type == "ETF":
         l4, l4_state = _build_l4_etf(
             bundle, as_of_date, collector, code=code, name=name, bars=timing_bars
@@ -3716,6 +4104,7 @@ def run_stock_diagnosis(bundle: DiagnosisInputBundle) -> DiagnosisReport:
         l5_state=l5_state,
         l6_state=l6_state,
         layers_by_id=layers_by_id,
+        policy_context=policy_context,
     )
     layers = [l1, l2, l3, l4, l5, l6, l7]
     assert [layer.layer_id for layer in layers] == list(DIAGNOSIS_LAYER_ORDER)
@@ -3745,6 +4134,12 @@ def run_stock_diagnosis(bundle: DiagnosisInputBundle) -> DiagnosisReport:
             "schema": SCHEMA_VERSION,
         }
     )
+    if policy_context is not None:
+        provenance["macro_policy_context_provided"] = True
+        provenance["macro_policy_source_kind"] = policy_context.get("source_kind")
+        provenance["macro_policy_target_matched"] = bool(
+            _mapping(policy_context.get("target_exposure")).get("matched")
+        )
     if bundle.ondemand_f10 is not None:
         ondemand_input = _mapping(bundle.ondemand_f10)
         provenance["ondemand_f10_provided"] = True
