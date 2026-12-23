@@ -19,6 +19,8 @@
     "slippage_bps": 10.0,
     "commission_rate": 0.00025,
     "min_commission_yuan": 5.0,
+    "etf_commission_rate": 0.0001,
+    "etf_min_commission_yuan": 0.0,
     "stamp_duty_sell_stock": 0.0005,
     "stamp_duty_sell_etf": 0.0,
     "buy_limit_buffer_pct": 0.03,

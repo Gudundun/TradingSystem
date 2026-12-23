@@ -31,7 +31,15 @@ def _round_price(price: float, instrument_type: str) -> float:
     return round(price, _price_precision(instrument_type))
 
 
-def _commission(amount: float, risk: Mapping[str, Any]) -> float:
+def _commission(
+    amount: float,
+    risk: Mapping[str, Any],
+    instrument_type: str = "STOCK",
+) -> float:
+    if instrument_type.upper() == "ETF":
+        rate = _to_float(risk.get("etf_commission_rate"), 0.0001)
+        minimum = _to_float(risk.get("etf_min_commission_yuan"), 0.0)
+        return round(max(minimum, amount * rate), 2)
     rate = _to_float(risk.get("commission_rate"), 0.00025)
     minimum = _to_float(risk.get("min_commission_yuan"), 5.0)
     return round(max(minimum, amount * rate), 2)
@@ -234,15 +242,15 @@ def _fill_buy(
     requested = int(order["quantity"])
     cash = _to_float(state.get("cash"))
     quantity = requested
-    commission = _commission(fill_price * quantity, risk)
+    commission = _commission(fill_price * quantity, risk, instrument_type)
     while quantity >= LOT_SIZE and fill_price * quantity + commission > cash:
         quantity -= LOT_SIZE
-        commission = _commission(fill_price * quantity, risk)
+        commission = _commission(fill_price * quantity, risk, instrument_type)
     if quantity < LOT_SIZE:
         message = f"可用现金 {cash:.2f} 不足以买入 100 股，买单作废"
         return _receipt(order, "UNFILLED_INSUFFICIENT_CASH", message)
     amount = fill_price * quantity
-    commission = _commission(amount, risk)
+    commission = _commission(amount, risk, instrument_type)
     total_cost = amount + commission
     state["cash"] = round(cash - total_cost, 2)
     positions: dict[str, dict[str, Any]] = state["positions"]
@@ -361,7 +369,7 @@ def _fill_sell(
     if quantity < LOT_SIZE:
         return _receipt(order, "REJECTED_NO_POSITION", f"卖出失败：{code} 持仓不足 100 股")
     amount = fill_price * quantity
-    commission = _commission(amount, risk)
+    commission = _commission(amount, risk, instrument_type)
     stamp_duty = _stamp_duty(amount, instrument_type, "SELL", risk)
     net_proceeds = amount - commission - stamp_duty
     entry_price = _to_float(position.get("entry_price"))
