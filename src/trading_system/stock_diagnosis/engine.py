@@ -43,6 +43,11 @@ from trading_system.stock_diagnosis.contracts import (
     compute_deterministic_sha256,
     default_governance,
 )
+from trading_system.stock_diagnosis.f10_fetcher import map_em2016_to_tdx30, top_main_products
+from trading_system.stock_diagnosis.v2_evaluators import (
+    evaluate_ondemand_fundamentals,
+    evaluate_supply_risks,
+)
 
 MIN_BARS_FOR_TIMING = 20
 ETF_MIN_AVG20_AMOUNT_FALLBACK = 50_000_000.0
@@ -1019,7 +1024,54 @@ def _build_l3(
         industry_raw = _first(
             _mapping(bundle.screening_v4_stock), "industry", "sector", "industry_name"
         )
-    industry = str(industry_raw).strip() if industry_raw is not None else None
+    industry_explicit = str(industry_raw).strip() if industry_raw is not None else None
+    industry = industry_explicit
+    ondemand = _mapping(bundle.ondemand_f10)
+    profile = _mapping(ondemand.get("company_profile"))
+    em2016_raw = _first(profile, "em2016", "EM2016")
+    em2016 = str(em2016_raw).strip() if em2016_raw is not None else None
+    tdx_industry_mapped: str | None = None
+    pilot_supply_industry: str | None = None
+    if profile:
+        tdx_industry_mapped, pilot_supply_industry = map_em2016_to_tdx30(em2016)
+        if tdx_industry_mapped is None:
+            mapped_fallback = profile.get("tdx30_industry")
+            if isinstance(mapped_fallback, str) and mapped_fallback.strip():
+                tdx_industry_mapped = mapped_fallback.strip()
+        if pilot_supply_industry is None:
+            pilot_fallback = profile.get("pilot_supply_industry")
+            if isinstance(pilot_fallback, str) and pilot_fallback.strip():
+                pilot_supply_industry = pilot_fallback.strip()
+        if not industry and tdx_industry_mapped:
+            industry = tdx_industry_mapped
+    industry_source: str | None
+    if industry_explicit:
+        industry_source = "EXPLICIT"
+    elif industry:
+        industry_source = "ONDEMAND_F10_EM2016_MAP"
+    else:
+        industry_source = None
+    profile_summary: dict[str, Any] | None = None
+    top_products: list[dict[str, Any]] = []
+    if profile:
+        main_biz_raw = _first(profile, "main_business", "MAIN_BUSINESS")
+        main_biz = str(main_biz_raw).strip() if main_biz_raw is not None else ""
+        profile_summary = {
+            "org_name": _first(profile, "org_name", "ORG_NAME"),
+            "em2016": em2016,
+            "industry_csrc1": _first(profile, "industry_csrc1", "INDUSTRYCSRC1"),
+            "province": _first(profile, "province", "PROVINCE"),
+            "listing_date": _first(profile, "listing_date", "LISTING_DATE"),
+            "reg_capital": profile.get("reg_capital"),
+            "main_business_summary": main_biz[:200],
+            "tdx30_industry_mapped": tdx_industry_mapped,
+            "pilot_supply_industry": pilot_supply_industry,
+        }
+        main_business_map = _mapping(ondemand.get("main_business"))
+        top_products = top_main_products(main_business_map, limit=5)
+        commentary_raw = main_business_map.get("latest_commentary_text")
+        if isinstance(commentary_raw, str) and commentary_raw.strip():
+            profile_summary["latest_commentary_summary"] = commentary_raw.strip()[:200]
 
     signals: list[str] = []
     warnings: list[str] = []
@@ -1129,10 +1181,43 @@ def _build_l3(
         else None
     )
     sector_score = _to_float(_first(sector_row, "score", "strength")) if sector_row else None
-    supply_row, supply_status = _find_supply_row(bundle.industry_supply, industry)
+    supply_industry = industry
+    supply_row, supply_status = _find_supply_row(bundle.industry_supply, supply_industry)
+    if (
+        supply_status != "COVERED"
+        and pilot_supply_industry
+        and pilot_supply_industry != supply_industry
+    ):
+        pilot_row, pilot_status = _find_supply_row(bundle.industry_supply, pilot_supply_industry)
+        if pilot_status == "COVERED":
+            supply_row, supply_status = pilot_row, pilot_status
+            supply_industry = pilot_supply_industry
 
     positives: list[str] = []
     negatives: list[str] = []
+    if profile:
+        if tdx_industry_mapped:
+            pilot_text = (
+                f"，4 试点供需行业 {pilot_supply_industry}" if pilot_supply_industry else ""
+            )
+            signals.append(
+                f"按需 F10 公司画像：东财三级行业 {em2016 or '未知'} → 30 行业 "
+                f"{tdx_industry_mapped}{pilot_text}"
+            )
+        else:
+            signals.append(
+                f"按需 F10 公司画像：东财三级行业 {em2016 or '未知'}"
+                "（EM2016_TO_TDX30_V1 未映射，不猜测）"
+            )
+        if profile_summary and profile_summary.get("main_business_summary"):
+            signals.append(f"主营业务摘要：{str(profile_summary['main_business_summary'])[:60]}")
+        if top_products:
+            parts: list[str] = []
+            for item in top_products:
+                ratio_value = item.get("ratio")
+                ratio_text = f"{ratio_value}%" if ratio_value is not None else "占比未知"
+                parts.append(f"{item.get('item_name')}({ratio_text})")
+            signals.append("主营产品前5：" + "、".join(parts))
     if block_names:
         signals.append(f"命中概念/板块：{'、'.join(block_names[:8])}")
         positives.append("BLOCKS_MATCHED")
@@ -1211,12 +1296,19 @@ def _build_l3(
         "mainline_role": role_raw,
         "mainline_role_class": role_class,
         "industry": industry,
+        "industry_source": industry_source,
+        "em2016": em2016,
+        "tdx30_industry_mapped": tdx_industry_mapped,
+        "pilot_supply_industry": pilot_supply_industry,
         "sector_rank": sector_rank,
         "sector_total": sector_total or (30 if sector_row is not None else None),
         "sector_stage": sector_stage,
         "sector_score": sector_score,
         "industry_supply_status": supply_status,
+        "industry_supply_industry": supply_industry,
         "industry_supply": supply_row,
+        "company_profile": profile_summary,
+        "main_business_top_products": top_products,
     }
     evidences = [
         collector.add(
@@ -1260,6 +1352,20 @@ def _build_l3(
             note="非 4 试点行业诚实标 NOT_COVERED_YET",
         ),
     ]
+    if profile:
+        evidences.append(
+            collector.add(
+                ref_id="L3.stock.company_profile",
+                label="按需 F10 公司画像与主营构成",
+                value={
+                    "company_profile": profile_summary,
+                    "main_business_top_products": top_products,
+                },
+                source="eastmoney.f10 (RPT_F10_BASIC_ORGINFO + emweb BusinessAnalysis)",
+                as_of=as_of_date,
+                note="EM2016_TO_TDX30_V1 显式映射；未映射返回 None，不猜测",
+            )
+        )
     layer = LayerResult(
         layer_id="L3",
         title="地利 · 行业、概念与主线定位",
@@ -1289,6 +1395,71 @@ def _build_l3(
 # --------------------------------------------------------------------------- #
 # L4 基本面与估值预期差 / ETF 结构与流动性体检
 # --------------------------------------------------------------------------- #
+_L4_FINANCIAL_TRAP_CODES: frozenset[str] = frozenset(
+    {
+        "CONSECUTIVE_ADJUSTED_LOSS",
+        "SEVERE_CASHFLOW_DIVERGENCE",
+        "PERSISTENT_CASHFLOW_DIVERGENCE",
+        "BANK_HIGH_RISK",
+    }
+)
+
+
+def _format_flag(flag: Mapping[str, Any], prefix: str) -> str:
+    label = str(flag.get("label") or flag.get("code") or "风险")
+    detail = str(flag.get("detail") or "")
+    return f"{prefix}{label}：{detail}" if detail else f"{prefix}{label}"
+
+
+def _ondemand_reverse_block(ondemand_result: Mapping[str, Any]) -> dict[str, Any]:
+    rv = _mapping(ondemand_result.get("reverse_valuation"))
+    branch_a = _mapping(rv.get("branch_a"))
+    branch_b = _mapping(rv.get("branch_b"))
+    return {
+        "branch_a_status": str(branch_a.get("status") or "NOT_TESTABLE"),
+        "branch_a_note": "IDEA-005 反向估值 Branch A 始终标 NOT_TESTABLE（未校准/不可测）",
+        "branch_a": branch_a,
+        "branch_b_status": str(branch_b.get("status") or "UNKNOWN"),
+        "branch_b": branch_b,
+        "feasible_band": branch_b.get("implied_g5_range"),
+        "detail": branch_b,
+    }
+
+
+def _append_ondemand_messages(
+    ondemand_result: Mapping[str, Any],
+    *,
+    signals: list[str],
+    warnings: list[str],
+    unknowns: list[str],
+) -> None:
+    fm = _mapping(ondemand_result.get("metrics"))
+    signals.append(
+        f"按需 F10 最新合规期 {fm.get('report_date') or '未知'}："
+        f"营收 {fm.get('revenue')}，归母净利 {fm.get('parent_net_profit')}，"
+        f"PE(TTM) {fm.get('pe_ttm')}，PB {fm.get('pb')}"
+    )
+    if fm.get("goodwill_status") == "NO_GOODWILL_OR_NOT_DISCLOSED":
+        signals.append("商誉字段缺失或未披露（NO_GOODWILL_OR_NOT_DISCLOSED，绝不补 0）")
+    elif fm.get("goodwill_to_equity_ratio") is not None:
+        ratio = _to_float(fm.get("goodwill_to_equity_ratio"))
+        if ratio is not None:
+            signals.append(f"商誉/净资产 {ratio * 100:.2f}%")
+    if fm.get("cash_quality_status") == "BANK_EXEMPT":
+        signals.append("银行/非银金融：资产负债率/毛利率/现金含金量按 IDEA-001 规则豁免")
+    for flag in cast(list[Any], ondemand_result.get("red_flags") or []):
+        if isinstance(flag, Mapping):
+            warnings.append(_format_flag(cast(Mapping[str, Any], flag), "财报排雷红旗："))
+    for flag in cast(list[Any], ondemand_result.get("warnings") or []):
+        if isinstance(flag, Mapping):
+            warnings.append(_format_flag(cast(Mapping[str, Any], flag), "财报排雷黄旗："))
+    for flag in cast(list[Any], ondemand_result.get("positives") or []):
+        if isinstance(flag, Mapping):
+            signals.append(_format_flag(cast(Mapping[str, Any], flag), "财报正向："))
+    for note in cast(list[Any], ondemand_result.get("notes") or []):
+        unknowns.append(str(note))
+
+
 def _build_l4_stock(
     bundle: DiagnosisInputBundle,
     as_of_date: str,
@@ -1296,15 +1467,36 @@ def _build_l4_stock(
     *,
     code: str,
     name: str,
+    bars: Sequence[Mapping[str, Any]] = (),
 ) -> tuple[LayerResult, dict[str, Any]]:
     s4 = _mapping(bundle.screening_v4_stock)
     vstock = _mapping(bundle.valuation_stock)
     quote = _mapping(bundle.quote_snapshot)
     deep = bool(s4) or bool(vstock)
+    ondemand = _mapping(bundle.ondemand_f10)
 
     signals: list[str] = []
     warnings: list[str] = []
     unknowns: list[str] = []
+
+    ondemand_result: dict[str, Any] | None = None
+    ondemand_error: str | None = None
+    if ondemand:
+        last_close_hint = _to_float(bars[-1].get("close")) if bars else None
+        if last_close_hint is None:
+            last_close_hint = _to_float(_first(quote, "close", "last_close", "price", "raw_close"))
+        try:
+            ondemand_result = evaluate_ondemand_fundamentals(
+                ondemand,
+                as_of_date=as_of_date,
+                last_close=last_close_hint,
+                daily_bars=bars,
+            )
+        except Exception as exc:  # noqa: BLE001 - defensive degradation
+            ondemand_error = f"{type(exc).__name__}: {exc}"
+            ondemand_result = None
+    if ondemand_error:
+        unknowns.append(f"按需 F10 财报评估降级：{ondemand_error}")
 
     if deep:
         v3_quadrant = _first(s4, "v3_quadrant", "quadrant") or _first(
@@ -1409,6 +1601,24 @@ def _build_l4_stock(
         else:
             status = "PASS"
 
+        if ondemand_result is not None:
+            if reverse_block["branch_b_status"] == "NOT_PROVIDED":
+                od_reverse = _ondemand_reverse_block(ondemand_result)
+                reverse_block["branch_b_status"] = od_reverse["branch_b_status"]
+                reverse_block["feasible_band"] = od_reverse["feasible_band"]
+                reverse_block["detail"] = od_reverse["detail"]
+                reverse_block["branch_b"] = od_reverse["branch_b"]
+            od_status = str(ondemand_result.get("status") or "UNKNOWN")
+            if od_status == "BLOCK":
+                status = "BLOCK"
+                warnings.append("按需 F10 财报深度排雷触发拦截。")
+            elif od_status == "WARN" and status == "PASS":
+                status = "WARN"
+            _append_ondemand_messages(
+                ondemand_result, signals=signals, warnings=warnings, unknowns=unknowns
+            )
+            signals.append("深度池已叠加按需 F10 补充体检（主营构成/商誉/反向估值 Branch B）。")
+
         for label, value in (
             ("v3_quadrant", v3_quadrant),
             ("buy_checklist", buy_checklist),
@@ -1452,23 +1662,90 @@ def _build_l4_stock(
             "branch_b_status": "NOT_PROVIDED",
             "feasible_band": None,
         }
-        unknowns.append("非 34 股深度财报池，待 V2 按需财报补齐")
-        if has_quote_valuation:
-            status = "WARN"
-            coverage = "PARTIAL_QUOTE_ONLY"
-            warnings.append("仅有行情快照估值字段，未覆盖深度财报与排雷池。")
-            signals.append(
-                f"行情快照：PE={pe if pe is not None else '未知'}，"
-                f"PB={pb if pb is not None else '未知'}，"
-                f"市值={market_cap if market_cap is not None else '未知'}，"
-                f"换手={turnover if turnover is not None else '未知'}"
+        ondemand_full = ondemand_result is not None and bool(
+            ondemand_result.get("has_pit_financials")
+        )
+        if ondemand_full and ondemand_result is not None:
+            fm = _mapping(ondemand_result.get("metrics"))
+            pe_val = fm.get("pe_ttm")
+            pb_val = fm.get("pb")
+            mc_val = (
+                fm.get("market_cap")
+                if fm.get("market_cap") is not None
+                else _first(quote, "market_cap", "total_market_cap", "total_mv")
             )
-            summary = "非 34 股深度池，仅提取行情快照 PE/PB/市值/换手，基本面覆盖有限。"
+            valuation_block = {
+                "pe_ttm": pe_val,
+                "pb": pb_val,
+                "market_cap": mc_val,
+                "turnover_rate": turnover,
+                "pe_status": fm.get("pe_status"),
+                "pb_status": fm.get("pb_status"),
+                "source": "ONDEMAND_F10",
+            }
+            reverse_block = _ondemand_reverse_block(ondemand_result)
+            od_status = str(ondemand_result.get("status") or "UNKNOWN")
+            status = (
+                cast(LayerStatus, od_status) if od_status in {"PASS", "WARN", "BLOCK"} else "WARN"
+            )
+            coverage = "ONDEMAND_F10_FULL"
+            _append_ondemand_messages(
+                ondemand_result, signals=signals, warnings=warnings, unknowns=unknowns
+            )
+            unknowns.append("非 34 股深度池，已由按需 F10 财报补齐（ONDEMAND_F10_FULL）。")
+            unknowns.append(
+                "IDEA-005 反向估值 Branch A 外部一致预期恒为 "
+                "NOT_TESTABLE / NO_FREE_HISTORICAL_CONSENSUS。"
+            )
+            signals.append(
+                f"确定性估值：PE(TTM)={pe_val if pe_val is not None else '未知'}，"
+                f"PB={pb_val if pb_val is not None else '未知'}，"
+                f"市值={mc_val if mc_val is not None else '未知'}"
+            )
+            summary = (
+                f"按需 F10 覆盖（ONDEMAND_F10_FULL）：最新合规报告期 "
+                f"{fm.get('report_date') or '未知'}，营收 {fm.get('revenue')}，"
+                f"归母净利 {fm.get('parent_net_profit')}，"
+                f"PE(TTM) {fm.get('pe_ttm')}，PB {fm.get('pb')}，"
+                "反向估值 Branch A=NOT_TESTABLE。"
+            )
         else:
-            status = "UNKNOWN"
-            coverage = "NO_FUNDAMENTAL_DATA"
-            unknowns.append("未提供深度池财报数据，也未提供行情快照估值字段。")
-            summary = "无基本面或估值数据，L4 保持 UNKNOWN。"
+            unknowns.append("非 34 股深度财报池，待 V2 按需财报补齐")
+            if ondemand_result is not None:
+                unknowns.append("按需 F10 无可用 PIT 财务数据，L4 保持行情快照覆盖。")
+            has_quote_valuation = any(value is not None for value in (pe, pb, market_cap, turnover))
+            if has_quote_valuation:
+                status = "WARN"
+                coverage = "PARTIAL_QUOTE_ONLY"
+                warnings.append("仅有行情快照估值字段，未覆盖深度财报与排雷池。")
+                signals.append(
+                    f"行情快照：PE={pe if pe is not None else '未知'}，"
+                    f"PB={pb if pb is not None else '未知'}，"
+                    f"市值={market_cap if market_cap is not None else '未知'}，"
+                    f"换手={turnover if turnover is not None else '未知'}"
+                )
+                summary = "非 34 股深度池，仅提取行情快照 PE/PB/市值/换手，基本面覆盖有限。"
+            else:
+                status = "UNKNOWN"
+                coverage = "NO_FUNDAMENTAL_DATA"
+                unknowns.append("未提供深度池财报数据，也未提供行情快照估值字段。")
+                summary = "无基本面或估值数据，L4 保持 UNKNOWN。"
+
+    ondemand_metrics_block: dict[str, Any] | None = None
+    if ondemand_result is not None:
+        ondemand_metrics_block = {
+            "status": ondemand_result.get("status"),
+            "is_bank": ondemand_result.get("is_bank"),
+            "has_pit_financials": ondemand_result.get("has_pit_financials"),
+            "metrics": _mapping(ondemand_result.get("metrics")),
+            "checks": ondemand_result.get("checks"),
+            "red_flags": ondemand_result.get("red_flags"),
+            "warnings": ondemand_result.get("warnings"),
+            "positives": ondemand_result.get("positives"),
+            "pit_stats": ondemand_result.get("pit_stats"),
+            "reverse_valuation": ondemand_result.get("reverse_valuation"),
+            "sue": ondemand_result.get("sue"),
+        }
 
     metrics = {
         "coverage": coverage,
@@ -1480,6 +1757,23 @@ def _build_l4_stock(
         "valuation": valuation_block,
         "reverse_valuation": reverse_block,
     }
+    main_business_top_products: list[dict[str, Any]] = []
+    if ondemand:
+        od_profile = _mapping(ondemand.get("company_profile"))
+        main_business_top_products = top_main_products(
+            _mapping(ondemand.get("main_business")), limit=5
+        )
+        if od_profile:
+            metrics["company_profile"] = {
+                "org_name": _first(od_profile, "org_name", "ORG_NAME"),
+                "em2016": _first(od_profile, "em2016", "EM2016"),
+                "industry_csrc1": _first(od_profile, "industry_csrc1", "INDUSTRYCSRC1"),
+                "province": _first(od_profile, "province", "PROVINCE"),
+                "listing_date": _first(od_profile, "listing_date", "LISTING_DATE"),
+            }
+        metrics["main_business_top_products"] = main_business_top_products
+    if ondemand_metrics_block is not None:
+        metrics["ondemand_fundamentals"] = ondemand_metrics_block
     evidences = [
         collector.add(
             ref_id="L4.stock.fundamentals",
@@ -1502,6 +1796,31 @@ def _build_l4_stock(
             note="Branch A 固定 NOT_TESTABLE",
         ),
     ]
+    if ondemand_metrics_block is not None:
+        od_metrics = _mapping(ondemand_metrics_block.get("metrics"))
+        od_reverse = _mapping(ondemand_metrics_block.get("reverse_valuation"))
+        evidences.append(
+            collector.add(
+                ref_id="L4.stock.ondemand_f10",
+                label="按需 F10 财报体检与反向估值",
+                value={
+                    "status": ondemand_metrics_block.get("status"),
+                    "report_date": od_metrics.get("report_date"),
+                    "notice_date": od_metrics.get("notice_date"),
+                    "pe_ttm": od_metrics.get("pe_ttm"),
+                    "pb": od_metrics.get("pb"),
+                    "goodwill_status": od_metrics.get("goodwill_status"),
+                    "goodwill_to_equity_ratio": od_metrics.get("goodwill_to_equity_ratio"),
+                    "reverse_branch_a_status": _mapping(od_reverse.get("branch_a")).get("status"),
+                    "reverse_branch_b_status": _mapping(od_reverse.get("branch_b")).get("status"),
+                    "company_profile": metrics.get("company_profile"),
+                    "main_business_top_products": main_business_top_products,
+                },
+                source="eastmoney.f10 (按需拉取，严格 PIT)",
+                as_of=as_of_date,
+                note="Branch A 外部一致预期恒 NOT_TESTABLE；Branch B 为研究脚手架",
+            )
+        )
     layer = LayerResult(
         layer_id="L4",
         title="基本面与估值预期差",
@@ -1516,7 +1835,24 @@ def _build_l4_stock(
         unknowns=unknowns,
         coverage=coverage,
     )
-    return layer, {"liquidity_insufficient": False, "coverage": coverage}
+    od_metrics_state = (
+        _mapping(ondemand_result.get("metrics")) if ondemand_result is not None else {}
+    )
+    trap_codes: list[str] = []
+    if ondemand_result is not None:
+        for flag in cast(list[Any], ondemand_result.get("red_flags") or []):
+            if isinstance(flag, Mapping):
+                flag_code = str(cast(Mapping[str, Any], flag).get("code") or "")
+                if flag_code in _L4_FINANCIAL_TRAP_CODES:
+                    trap_codes.append(flag_code)
+    return layer, {
+        "liquidity_insufficient": False,
+        "coverage": coverage,
+        "financial_trap_codes": trap_codes,
+        "ondemand_status": (ondemand_result.get("status") if ondemand_result is not None else None),
+        "goodwill_to_equity_ratio": od_metrics_state.get("goodwill_to_equity_ratio"),
+        "goodwill_status": od_metrics_state.get("goodwill_status") or "UNKNOWN",
+    }
 
 
 def _build_l4_etf(
@@ -1715,6 +2051,7 @@ def _build_l5(
     announcement_stats: Mapping[str, int],
     news_items: Sequence[Mapping[str, Any]],
     news_stats: Mapping[str, int],
+    l4_state: Mapping[str, Any] | None = None,
 ) -> tuple[LayerResult, dict[str, Any]]:
     signals: list[str] = []
     warnings: list[str] = []
@@ -1805,6 +2142,84 @@ def _build_l5(
         }
 
     # STOCK path: deterministic red/positive keyword scan
+    l4_state_map = _mapping(l4_state)
+    ondemand = _mapping(bundle.ondemand_f10)
+    supply_result: dict[str, Any] | None = None
+    supply_error: str | None = None
+    if ondemand:
+        goodwill_ratio = _to_float(l4_state_map.get("goodwill_to_equity_ratio"))
+        goodwill_status = str(l4_state_map.get("goodwill_status") or "UNKNOWN")
+        try:
+            supply_result = evaluate_supply_risks(
+                ondemand,
+                as_of_date=as_of_date,
+                goodwill_ratio=goodwill_ratio,
+                goodwill_status=goodwill_status,
+            )
+        except Exception as exc:  # noqa: BLE001 - defensive degradation
+            supply_error = f"{type(exc).__name__}: {exc}"
+            supply_result = None
+    if supply_error:
+        unknowns.append(f"按需 F10 供给排雷评估降级：{supply_error}")
+    supply_red_flags: list[dict[str, Any]] = []
+    supply_warnings: list[dict[str, Any]] = []
+    supply_positives: list[dict[str, Any]] = []
+    supply_status: str | None = None
+    supply_pit_notes: list[str] = []
+    supply_evidence_items: list[EvidenceItem] = []
+    if supply_result is not None:
+        supply_status = str(supply_result.get("status") or "UNKNOWN")
+        supply_red_flags = [
+            dict(cast(Mapping[str, Any], flag))
+            for flag in cast(list[Any], supply_result.get("red_flags") or [])
+            if isinstance(flag, Mapping)
+        ]
+        supply_warnings = [
+            dict(cast(Mapping[str, Any], flag))
+            for flag in cast(list[Any], supply_result.get("warnings") or [])
+            if isinstance(flag, Mapping)
+        ]
+        supply_positives = [
+            dict(cast(Mapping[str, Any], flag))
+            for flag in cast(list[Any], supply_result.get("positives") or [])
+            if isinstance(flag, Mapping)
+        ]
+        supply_pit_notes = [
+            str(note) for note in cast(list[Any], supply_result.get("pit_notes") or [])
+        ]
+        for flag in supply_red_flags:
+            warnings.append(_format_flag(flag, "供给排雷红旗："))
+        for flag in supply_warnings:
+            warnings.append(_format_flag(flag, "供给排雷黄旗："))
+        for flag in supply_positives:
+            signals.append(_format_flag(flag, "供给排雷正向："))
+        signals.append(
+            f"按需 F10 供给排雷状态 {supply_status}：红旗 {len(supply_red_flags)} / "
+            f"黄旗 {len(supply_warnings)} / 正向 {len(supply_positives)}"
+        )
+        for item in cast(list[Any], supply_result.get("evidences") or []):
+            if not isinstance(item, Mapping):
+                continue
+            ev_map = cast(Mapping[str, Any], item)
+            ref_id = str(ev_map.get("ref_id") or "")
+            if not ref_id:
+                continue
+            supply_evidence_items.append(
+                collector.add(
+                    ref_id=ref_id,
+                    label=str(ev_map.get("label") or ref_id),
+                    value=ev_map.get("value"),
+                    source=str(ev_map.get("source") or "eastmoney.f10"),
+                    as_of=ev_map.get("as_of") or as_of_date,
+                    note=str(ev_map.get("note") or ""),
+                )
+            )
+        if supply_pit_notes:
+            unknowns.append(
+                "供给事件 PIT 说明（严格公告日 vs 无公告日 PIT_LIMITED_NO_ANNOUNCE_DATE）："
+                + "；".join(supply_pit_notes[:4])
+            )
+
     red_hits: list[dict[str, Any]] = []
     positive_hits: list[dict[str, Any]] = []
     for ann in announcements:
@@ -1938,15 +2353,21 @@ def _build_l5(
     if not announcements and not bundle.lhb_records and not news_items:
         unknowns.append("未提供公告、龙虎榜与催化新闻数据。")
 
-    if red_hits:
+    if red_hits or supply_status == "BLOCK":
         status = "BLOCK"
-        warnings.append(
-            f"公告标题命中红旗关键词 {len(red_hits)} 条，需人工核对公告原文，不自动勾选红旗。"
-        )
-    elif news_tone_counts["NEGATIVE"] > 0:
+        if red_hits:
+            warnings.append(
+                f"公告标题命中红旗关键词 {len(red_hits)} 条，需人工核对公告原文，不自动勾选红旗。"
+            )
+        if supply_status == "BLOCK":
+            warnings.append("按需 F10 供给排雷触发红旗拦截（解禁/减持/质押/商誉/业绩预告）。")
+    elif news_tone_counts["NEGATIVE"] > 0 or supply_status == "WARN":
         status = "WARN"
-        warnings.append("催化新闻存在利空信号。")
-    elif positive_hits or news_tone_counts["POSITIVE"] > 0:
+        if news_tone_counts["NEGATIVE"] > 0:
+            warnings.append("催化新闻存在利空信号。")
+        if supply_status == "WARN":
+            warnings.append("按需 F10 供给排雷触发黄旗警戒。")
+    elif positive_hits or news_tone_counts["POSITIVE"] > 0 or supply_status == "PASS":
         status = "PASS"
     elif announcements or news_items or lhb_recent:
         status = "PASS"
@@ -1965,6 +2386,16 @@ def _build_l5(
         "news_catalysts": news_summaries,
         "news_stats": dict(news_stats),
     }
+    if supply_result is not None:
+        metrics["supply"] = {
+            "status": supply_status,
+            "red_flags": supply_red_flags,
+            "warnings": supply_warnings,
+            "positives": supply_positives,
+            "metrics": supply_result.get("metrics"),
+            "pit_notes": supply_pit_notes,
+            "data_gaps": list(cast(list[Any], supply_result.get("data_gaps") or [])),
+        }
     evidences = [
         collector.add(
             ref_id="L5.announcements.summary",
@@ -1996,11 +2427,23 @@ def _build_l5(
             as_of=as_of_date,
         ),
     ]
+    evidences.extend(supply_evidence_items)
     summary = (
         f"PIT 后公告 {announcement_stats.get('kept', 0)} 条：红旗 {len(red_hits)} 条、"
         f"正向 {len(positive_hits)} 条；近 30 日龙虎榜 {len(lhb_recent)} 条；"
         f"新闻利好 {news_tone_counts['POSITIVE']} / 利空 {news_tone_counts['NEGATIVE']}。"
     )
+    if supply_result is not None:
+        summary += (
+            f" 按需 F10 供给排雷 {supply_status}（红旗 {len(supply_red_flags)} / "
+            f"黄旗 {len(supply_warnings)}）。"
+        )
+    if announcements:
+        coverage = "ANNOUNCEMENT_LHB_NEWS"
+    elif supply_result is not None:
+        coverage = "ONDEMAND_SUPPLY_SCAN"
+    else:
+        coverage = "PARTIAL_NO_ANNOUNCEMENTS"
     layer = LayerResult(
         layer_id="L5",
         title="催化与排雷 · 公告、事件与资金异动",
@@ -2016,12 +2459,17 @@ def _build_l5(
         warnings=warnings,
         evidences=evidences,
         unknowns=unknowns,
-        coverage="ANNOUNCEMENT_LHB_NEWS" if announcements else "PARTIAL_NO_ANNOUNCEMENTS",
+        coverage=coverage,
     )
+    supply_pit_limited = bool(supply_result is not None and supply_pit_notes)
     return layer, {
         "red_hits": red_hits,
         "positive_hits": positive_hits,
         "news_negative": news_tone_counts["NEGATIVE"],
+        "supply_status": supply_status,
+        "supply_red_flags": supply_red_flags,
+        "supply_warnings": supply_warnings,
+        "supply_pit_limited": supply_pit_limited,
     }
 
 
@@ -2653,7 +3101,75 @@ def _build_l7(
             )
         )
 
-    # 5. ETF 流动性不足
+    # 5. L6 买点 vs L5 结构化供给风险（按需 F10 解禁/减持/质押/商誉/业绩预告）
+    supply_red = [
+        cast(Mapping[str, Any], flag)
+        for flag in cast(list[Any], l5_state.get("supply_red_flags") or [])
+        if isinstance(flag, Mapping)
+    ]
+    supply_warn = [
+        cast(Mapping[str, Any], flag)
+        for flag in cast(list[Any], l5_state.get("supply_warnings") or [])
+        if isinstance(flag, Mapping)
+    ]
+    if l6_buy_present and (supply_red or supply_warn):
+        supply_codes = [str(flag.get("code")) for flag in [*supply_red, *supply_warn]]
+        supply_refs: list[str] = [
+            ref
+            for ref in (
+                "L5.supply.unlocks",
+                "L5.supply.holder_changes",
+                "L5.supply.pledges",
+                "L5.supply.forecasts",
+                "L5.supply.goodwill",
+            )
+            if ref in collector.registry
+        ]
+        conflicts.append(
+            CrossLayerConflict(
+                conflict_id="CONFLICT_L6_L5_SUPPLY_RISK",
+                severity="HIGH" if supply_red else "MEDIUM",
+                layers=["L6", "L5"],
+                title="技术买点与 L5 结构化供给风险冲突",
+                detail=(
+                    f"L6 近 20 日出现技术买点，但 L5 按需 F10 供给排雷检出："
+                    f"{', '.join(supply_codes)}（红旗 {len(supply_red)} / "
+                    f"黄旗 {len(supply_warn)}）。"
+                ),
+                evidence_refs=l6_refs + supply_refs,
+            )
+        )
+
+    # 6. L6 买点 vs L4 财报深度排雷（连续亏损/现金流严重背离/银行高风险）
+    trap_codes = [
+        str(item)
+        for item in cast(list[Any], l4_state.get("financial_trap_codes") or [])
+        if item is not None
+    ]
+    ondemand_status = str(l4_state.get("ondemand_status") or "")
+    if l6_buy_present and (trap_codes or ondemand_status == "BLOCK"):
+        l4_refs: list[str] = [
+            ref
+            for ref in ("L4.stock.fundamentals", "L4.stock.ondemand_f10")
+            if ref in collector.registry
+        ]
+        conflicts.append(
+            CrossLayerConflict(
+                conflict_id="CONFLICT_L6_L4_FINANCIAL_TRAP",
+                severity="HIGH" if trap_codes else "MEDIUM",
+                layers=["L6", "L4"],
+                title="技术买点与 L4 财报深度排雷冲突",
+                detail=(
+                    f"L6 出现技术买点，但 L4 按需 F10 财报排雷状态 "
+                    f"{ondemand_status or 'UNKNOWN'}"
+                    + (f"，触发：{', '.join(trap_codes)}" if trap_codes else "")
+                    + "。"
+                ),
+                evidence_refs=l6_refs + l4_refs,
+            )
+        )
+
+    # 7. ETF 流动性不足
     if asset_type == "ETF" and bool(l4_state.get("liquidity_insufficient")):
         avg20 = _to_float(l4_state.get("avg20_amount"))
         threshold = _to_float(l4_state.get("threshold"))
@@ -3160,7 +3676,9 @@ def run_stock_diagnosis(bundle: DiagnosisInputBundle) -> DiagnosisReport:
             bundle, as_of_date, collector, code=code, name=name, bars=timing_bars
         )
     else:
-        l4, l4_state = _build_l4_stock(bundle, as_of_date, collector, code=code, name=name)
+        l4, l4_state = _build_l4_stock(
+            bundle, as_of_date, collector, code=code, name=name, bars=timing_bars
+        )
     l5, l5_state = _build_l5(
         bundle,
         asset_type,
@@ -3170,6 +3688,7 @@ def run_stock_diagnosis(bundle: DiagnosisInputBundle) -> DiagnosisReport:
         announcement_stats=announcement_stats,
         news_items=news_pit,
         news_stats=news_stats,
+        l4_state=l4_state,
     )
     l6, l6_state = _build_l6(
         bundle,
@@ -3226,6 +3745,11 @@ def run_stock_diagnosis(bundle: DiagnosisInputBundle) -> DiagnosisReport:
             "schema": SCHEMA_VERSION,
         }
     )
+    if bundle.ondemand_f10 is not None:
+        ondemand_input = _mapping(bundle.ondemand_f10)
+        provenance["ondemand_f10_provided"] = True
+        provenance["ondemand_f10_secucode"] = ondemand_input.get("secucode")
+        provenance["ondemand_f10_is_bank"] = bool(ondemand_input.get("is_bank"))
 
     report_payload: dict[str, Any] = {
         "schema": SCHEMA_VERSION,

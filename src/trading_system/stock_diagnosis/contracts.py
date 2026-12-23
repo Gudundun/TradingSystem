@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 SCHEMA_VERSION = "stock.diagnosis@1"
-ENGINE_VERSION = "diag_v1.0"
+ENGINE_VERSION = "diag_v2.0"
 
 HISTORY_INDEX_SCHEMA = "stock.diagnosis.history_index@1"
 ANNOTATIONS_SCHEMA = "stock.diagnosis.annotations@1"
@@ -174,6 +174,7 @@ class DiagnosisInputBundle:
     news_catalysts: list[dict[str, Any]] = field(default_factory=list)
     scope_check: dict[str, Any] | None = None
     trade_plan: TradePlanInput | None = None
+    ondemand_f10: dict[str, Any] | None = None
 
 
 @dataclass(slots=True)
