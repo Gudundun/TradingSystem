@@ -1,0 +1,67 @@
+"""V1 one-click A-share / ETF diagnosis pure engine package."""
+
+from trading_system.stock_diagnosis.ai_interpreter import (
+    DEFAULT_AI_BASE_URL,
+    DEFAULT_AI_MODEL,
+    build_ai_interpretation_prompt,
+    interpret_diagnosis_with_ai,
+    verify_ai_citations,
+)
+from trading_system.stock_diagnosis.contracts import (
+    AI_INTERPRETATION_SCHEMA,
+    ANNOTATIONS_SCHEMA,
+    DIAGNOSIS_LAYER_ORDER,
+    ENGINE_VERSION,
+    HISTORY_INDEX_SCHEMA,
+    SCHEMA_VERSION,
+    AssetType,
+    ConflictSeverity,
+    CrossLayerConflict,
+    DiagnosisInputBundle,
+    DiagnosisReport,
+    EvidenceItem,
+    LayerResult,
+    LayerStatus,
+    OverallStance,
+    TradePlanInput,
+    canonical_json,
+    compute_deterministic_sha256,
+    default_governance,
+    deterministic_payload,
+)
+from trading_system.stock_diagnosis.engine import run_stock_diagnosis
+from trading_system.stock_diagnosis.store import (
+    DiagnosisHistoryStore,
+    compare_diagnosis_dicts,
+)
+
+__all__ = [
+    "AI_INTERPRETATION_SCHEMA",
+    "ANNOTATIONS_SCHEMA",
+    "DEFAULT_AI_BASE_URL",
+    "DEFAULT_AI_MODEL",
+    "DIAGNOSIS_LAYER_ORDER",
+    "ENGINE_VERSION",
+    "HISTORY_INDEX_SCHEMA",
+    "SCHEMA_VERSION",
+    "AssetType",
+    "ConflictSeverity",
+    "CrossLayerConflict",
+    "DiagnosisHistoryStore",
+    "DiagnosisInputBundle",
+    "DiagnosisReport",
+    "EvidenceItem",
+    "LayerResult",
+    "LayerStatus",
+    "OverallStance",
+    "TradePlanInput",
+    "build_ai_interpretation_prompt",
+    "canonical_json",
+    "compare_diagnosis_dicts",
+    "compute_deterministic_sha256",
+    "default_governance",
+    "deterministic_payload",
+    "interpret_diagnosis_with_ai",
+    "run_stock_diagnosis",
+    "verify_ai_citations",
+]
