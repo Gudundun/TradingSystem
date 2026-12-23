@@ -16,7 +16,7 @@ from dataclasses import dataclass, field
 from typing import Any, Literal
 
 SCHEMA_VERSION = "stock.diagnosis@1"
-ENGINE_VERSION = "diag_v2.0"
+ENGINE_VERSION = "diag_v3.0"
 
 HISTORY_INDEX_SCHEMA = "stock.diagnosis.history_index@1"
 ANNOTATIONS_SCHEMA = "stock.diagnosis.annotations@1"
@@ -159,6 +159,8 @@ class DiagnosisInputBundle:
     quote_snapshot: dict[str, Any] | None = None
     input_provenance: dict[str, Any] = field(default_factory=dict)
     macro_cycle: dict[str, Any] | None = None
+    macro_policy_storylines: dict[str, Any] | None = None
+    user_policy_anchors: list[dict[str, Any]] | None = None
     market_dashboard: dict[str, Any] | None = None
     sentiment: dict[str, Any] | None = None
     sector_radar: dict[str, Any] | None = None
