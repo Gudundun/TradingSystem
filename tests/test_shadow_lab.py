@@ -903,13 +903,13 @@ def test_broker_no_same_day_fill_and_t_plus_1_fill_next_day() -> None:
     receipt = next_day[0]
     assert receipt["status"] == "FILLED"
     assert receipt["filled_price"] == pytest.approx(4.004, abs=1e-6)
-    assert receipt["commission"] == 5.0
+    assert receipt["commission"] == pytest.approx(0.4, abs=0.01)
     assert "买入成交" in receipt["message"]
     position = state["positions"]["510300.SH"]
     assert position["entry_date"] == "2026-03-03"
     assert position["entry_price"] == pytest.approx(4.004, abs=1e-6)
     assert position["quantity"] == 1000
-    assert state["cash"] == pytest.approx(1_000_000.0 - 4004.0 - 5.0, abs=0.01)
+    assert state["cash"] == pytest.approx(1_000_000.0 - 4004.0 - 0.4, abs=0.01)
     assert len(state["trades"]) == 1
     assert state["trades"][0]["side"] == "BUY"
 
@@ -1133,7 +1133,23 @@ def test_broker_commision_minimum_and_large_order_rate() -> None:
     assert receipts[0]["status"] == "FILLED"
     amount = receipts[0]["amount"]
     assert amount > 400_000
-    assert receipts[0]["commission"] == pytest.approx(round(amount * 0.00025, 2), abs=0.01)
+    assert receipts[0]["commission"] == pytest.approx(round(amount * 0.0001, 2), abs=0.01)
+
+    stock_state = create_initial_strategy_state(STRAT_HYBRID_RIGHT_SIDE)
+    create_order(
+        stock_state,
+        side="BUY",
+        code="600519.SH",
+        name="测试股票",
+        instrument_type="STOCK",
+        quantity=100,
+        created_date="2026-03-02",
+        limit_price=25.0,
+    )
+    stk_bar = {"open": 20.0, "high": 21.0, "low": 19.5, "close": 20.5, "prev_close": 20.0}
+    stk_receipts = settle_pending_orders_for_date(stock_state, "2026-03-03", {"600519.SH": stk_bar})
+    assert stk_receipts[0]["status"] == "FILLED"
+    assert stk_receipts[0]["commission"] == 5.0
 
 
 def test_mark_to_market_equity_drawdown_and_idempotent_curve() -> None:
