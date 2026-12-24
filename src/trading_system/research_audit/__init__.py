@@ -23,6 +23,7 @@ from trading_system.research_audit import (
     expectation_workbench,
     thesis_audit_engine,
     thesis_audit_workbench,
+    wyckoff_adapter,
 )
 from trading_system.research_audit.discipline_gate import (
     audit_holdings_post_close,
@@ -49,8 +50,18 @@ from trading_system.research_audit.thesis_audit_workbench import (
     adapt_upstream_payloads,
     audit_gate2_research_proposal,
 )
+from trading_system.research_audit.wyckoff_adapter import (
+    DIM4_NAME,
+    WYCKOFF_CARD_BOUNDARY_CN,
+    build_risk_ruler_reference,
+    build_vap_support_reference,
+    build_wyckoff_supply_card,
+    resolve_wyckoff_supply,
+)
 
 __all__ = [
+    "DIM4_NAME",
+    "WYCKOFF_CARD_BOUNDARY_CN",
     "adapt_upstream_payloads",
     "attach_expectation_overlay",
     "audit_holdings_post_close",
@@ -59,8 +70,11 @@ __all__ = [
     "batch_preline_34",
     "build_macro_cycle_context",
     "build_market_context",
+    "build_risk_ruler_reference",
     "build_sector_context",
+    "build_vap_support_reference",
     "build_workbench",
+    "build_wyckoff_supply_card",
     "check_redlines",
     "compute_stop_plan",
     "discipline_gate",
@@ -73,6 +87,8 @@ __all__ = [
     "load_sample_holdings_ledger",
     "render_html",
     "render_markdown",
+    "resolve_wyckoff_supply",
     "thesis_audit_engine",
     "thesis_audit_workbench",
+    "wyckoff_adapter",
 ]
