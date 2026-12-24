@@ -1,0 +1,72 @@
+{
+  "schema_id": "idea008.hard-supply-rules@0.1",
+  "version": "v1_hard_supply_rules",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "live_execution_blocked": true,
+  "notes": "M2B hard-supply data synchronization and cross-validation thresholds. All rules are V1 candidate and uncalibrated.",
+  "request_policy": {
+    "status": "PROPOSED",
+    "authority": false,
+    "investment_value": "UNKNOWN",
+    "param_status": "V1_CANDIDATE_UNCALIBRATED",
+    "live_execution_blocked": true,
+    "min_interval_seconds": 0.8,
+    "jitter_max_seconds": 0.3,
+    "timeout_seconds": 25.0,
+    "max_retries": 2,
+    "backoff_base_seconds": 1.5,
+    "max_consecutive_failures": 3
+  },
+  "windows": {
+    "status": "PROPOSED",
+    "authority": false,
+    "investment_value": "UNKNOWN",
+    "param_status": "V1_CANDIDATE_UNCALIBRATED",
+    "live_execution_blocked": true,
+    "sse_share_lookback_days": 15,
+    "etf_change_windows_days": [5, 10],
+    "margin_change_windows_days": [5, 20],
+    "insider_window_days": 90,
+    "unlock_horizons_days": [20, 60],
+    "unlock_horizon_basis": "CALENDAR_DAYS"
+  },
+  "thresholds": {
+    "status": "PROPOSED",
+    "authority": false,
+    "investment_value": "UNKNOWN",
+    "param_status": "V1_CANDIDATE_UNCALIBRATED",
+    "live_execution_blocked": true,
+    "holder_change_ratio_threshold_pct": 0.0,
+    "margin_balance_change_threshold_pct": 0.0,
+    "margin_net_buy_threshold_cny": 0.0,
+    "etf_share_change_threshold_pct": 0.0,
+    "unlock_peak_ratio_pct": 3.0,
+    "insider_net_threshold_shares": 0.0
+  },
+  "cross_validation": {
+    "status": "PROPOSED",
+    "authority": false,
+    "investment_value": "UNKNOWN",
+    "param_status": "V1_CANDIDATE_UNCALIBRATED",
+    "live_execution_blocked": true,
+    "same_direction_label": "量价与硬供需同向印证",
+    "divergence_label": "量价与硬供需背离需复核",
+    "price_only_label": "仅量价观察（部分硬供需待积累）",
+    "equilibrium_lean_by_wave_direction": true,
+    "min_usable_dimensions": 1
+  },
+  "data_policy": {
+    "status": "PROPOSED",
+    "authority": false,
+    "investment_value": "UNKNOWN",
+    "param_status": "V1_CANDIDATE_UNCALIBRATED",
+    "live_execution_blocked": true,
+    "price_basis": "IDEA009_RAW_CLOSE_UNADJUSTED",
+    "missing_price_behavior": "UNKNOWN_NOT_FABRICATED",
+    "szse_single_snapshot_reason": "SINGLE_SNAPSHOT_ONLY_HISTORY_PENDING_DAILY_ACCUMULATION",
+    "no_baostock": true
+  }
+}
