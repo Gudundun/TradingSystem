@@ -1258,7 +1258,7 @@ def evaluate_buy_checklist_and_resonance(
         },
         {
             "dim": 4,
-            "name": "④ 主力痕迹(量能代理)",
+            "name": "④ 供需与筹码证据(量能代理)",
             "direction": d4,
             "proxy_tag": bc["resonance_dim4_proxy_tag"],
             "honest_note": (

@@ -32,6 +32,15 @@ from datetime import date
 from pathlib import Path
 from typing import Any
 
+from trading_system.research_audit.wyckoff_adapter import (
+    DIM4_NAME,
+    WYCKOFF_CARD_BOUNDARY_CN,
+    build_risk_ruler_reference,
+    build_vap_support_reference,
+    build_wyckoff_supply_card,
+    resolve_wyckoff_supply,
+)
+
 __all__ = [
     "DISCIPLINE_RULES_PATH",
     "GOVERNANCE",
@@ -89,6 +98,7 @@ GOVERNANCE: dict[str, Any] = {
     "investment_value": "UNKNOWN",
     "param_status": "V1_CANDIDATE_UNCALIBRATED",
     "live_execution_blocked": True,
+    "broker_connected": False,
 }
 
 _CONFIRMATION_MAX_AGE_DAYS = 10
@@ -576,6 +586,7 @@ def normalize_stock(raw: Mapping[str, Any]) -> dict[str, Any]:
         "ma20_slope": _f(ts.get("ma20_slope")),
         "close_above_ma20": bool(ts.get("close_above_ma20")),
         "ma_bull_alignment": bool(ts.get("ma_bull_alignment")),
+        "ma_bear_alignment": bool(ts.get("ma_bear_alignment")),
         "vol_ratio_5_20": _f(ts.get("vol_ratio_5_20")),
         "ret_5d": _f(ts.get("ret_5d")),
         "bias_ma20": bias,
@@ -624,6 +635,240 @@ def _ensure_normalized(stock: Mapping[str, Any] | None) -> dict[str, Any] | None
     if "technical_snapshot" in stock:
         return normalize_stock(stock)
     return dict(stock)
+
+
+# ---------------------------------------------------------------------------
+# IDEA-008 M2.5 Wyckoff x hard-supply read-only adapter helpers
+# ---------------------------------------------------------------------------
+
+_WYCKOFF_DIRECTION_CN = {"UP": "偏多", "DOWN": "偏空", "NEUTRAL": "中性", "UNKNOWN": "未知"}
+_HOLDING_VERDICT_CN = {
+    "HOLD_HEALTHY": "健康持有",
+    "TRIM_HALF_WARN": "减半警示",
+    "EXIT_TRIGGERED": "触发离场",
+}
+_PLAN_VERDICT_CN = {
+    "PLAN_APPROVED_FOR_HUMAN_SIGN": "可由人签核",
+    "PLAN_BLOCKED_BY_REDLINE": "红线拦截",
+    "PLAN_NEEDS_REVISION": "计划需修订",
+}
+_PRECHECK_VERDICT_CN = {
+    "REDLINE_PASS": "红线通过",
+    "REDLINE_BLOCKED": "红线拦截",
+}
+
+
+def _resolve_wyckoff_for_symbol(
+    *,
+    wyckoff_m25_payload: Mapping[str, Any] | None = None,
+    wyckoff_supply: Mapping[str, Any] | None = None,
+    wyckoff_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
+    symbol: str | None = None,
+) -> dict[str, Any]:
+    if wyckoff_supply is not None:
+        return resolve_wyckoff_supply(wyckoff_supply, symbol)
+    if wyckoff_by_symbol is not None and symbol:
+        entry = wyckoff_by_symbol.get(symbol)
+        if entry is not None:
+            return resolve_wyckoff_supply(entry, symbol)
+    return resolve_wyckoff_supply(wyckoff_m25_payload, symbol)
+
+
+def _stock_trend_direction(stock: Mapping[str, Any]) -> str:
+    above = bool(stock.get("close_above_ma20"))
+    slope = _f(stock.get("ma20_slope"))
+    if slope is None:
+        return "NEUTRAL"
+    if above and slope >= 0:
+        return "UP"
+    if (not above) and slope < 0:
+        return "DOWN"
+    return "NEUTRAL"
+
+
+def _derive_dim1(stock: Mapping[str, Any]) -> str:
+    above = stock.get("close_above_ma20")
+    slope = _f(stock.get("ma20_slope"))
+    active_break = bool(stock.get("has_active_uptrend_break_10d"))
+    if above is None or slope is None:
+        return "UNKNOWN"
+    if above and slope > 0 and not active_break:
+        return "UP"
+    if (not above) and (slope <= 0 or active_break):
+        return "DOWN"
+    return "NEUTRAL"
+
+
+def _derive_dim2(stock: Mapping[str, Any]) -> str:
+    if bool(stock.get("ma_bull_alignment")):
+        return "UP"
+    if bool(stock.get("ma_bear_alignment")):
+        return "DOWN"
+    return "NEUTRAL"
+
+
+def _derive_dim3(stock: Mapping[str, Any]) -> str:
+    latest_bear = stock.get("latest_bear_signal")
+    bear_exit = isinstance(latest_bear, Mapping) and latest_bear.get("signal_type") == "EXIT"
+    if bool(stock.get("has_negative_vol_top_15d")) or bear_exit:
+        return "DOWN"
+    latest_bull = stock.get("latest_bull_signal")
+    if isinstance(latest_bull, Mapping) and latest_bull.get("signal_type") in (
+        "BUY_SETUP",
+        "CONFIRM",
+        "WATCH",
+    ):
+        return "UP"
+    recent = stock.get("ch5_recent")
+    if isinstance(recent, Sequence) and not isinstance(recent, (str, bytes)):
+        for item in recent:
+            if isinstance(item, Mapping) and item.get("direction") == "BULL":
+                if item.get("signal_type") in ("BUY_SETUP", "CONFIRM", "WATCH"):
+                    return "UP"
+    vr = _f(stock.get("vol_ratio_5_20"))
+    ret5 = _f(stock.get("ret_5d"))
+    if vr is None:
+        return "UNKNOWN"
+    if vr >= 1.0 and ret5 is not None and ret5 > 0:
+        return "UP"
+    return "NEUTRAL"
+
+
+def _derive_dim5(stock: Mapping[str, Any]) -> str:
+    fund_status = stock.get("v3_fundamental_status")
+    hard_reject = (
+        fund_status == "FUND_RISK"
+        or bool(stock.get("st_redline_reject"))
+        or bool(stock.get("small_cap_loss_red_flag"))
+        or bool(stock.get("low_pe_declining_trap"))
+        or stock.get("bank_risk_status") == "BANK_RISK_FLAG"
+    )
+    if hard_reject:
+        return "DOWN"
+    if fund_status == "FUND_STRONG" or stock.get("earnings_trend_status") == "EARNINGS_TREND_UP":
+        return "UP"
+    if fund_status is None and stock.get("earnings_trend_status") is None:
+        return "UNKNOWN"
+    return "NEUTRAL"
+
+
+def _upstream_five_dimensions(stock: Mapping[str, Any]) -> list[dict[str, Any]] | None:
+    raw = stock.get("five_dim_dimensions")
+    if not isinstance(raw, Sequence) or isinstance(raw, (str, bytes)):
+        return None
+    by_dim: dict[int, dict[str, Any]] = {}
+    for item in raw:
+        if not isinstance(item, Mapping):
+            continue
+        dim_no = item.get("dim")
+        if not isinstance(dim_no, int) or isinstance(dim_no, bool):
+            continue
+        node = dict(item)
+        direction = str(node.get("direction") or "UNKNOWN")
+        node["dim"] = dim_no
+        node["direction"] = (
+            direction if direction in ("UP", "DOWN", "NEUTRAL", "UNKNOWN") else "UNKNOWN"
+        )
+        by_dim[dim_no] = node
+    if not all(dim in by_dim for dim in (1, 2, 3, 5)):
+        return None
+    return [by_dim[dim] for dim in sorted(by_dim)]
+
+
+def _build_five_dim_observation(
+    stock: Mapping[str, Any],
+    ws: Mapping[str, Any],
+    *,
+    threshold: int,
+) -> dict[str, Any]:
+    upstream = _upstream_five_dimensions(stock)
+    if upstream is not None:
+        base = [dim for dim in upstream if dim.get("dim") != 4]
+    else:
+        base = [
+            {
+                "dim": 1,
+                "name": "大方向(趋势线/MA20)",
+                "direction": _derive_dim1(stock),
+                "proxy_tag": "HFQ_MA20_AND_CH5_TRENDLINE",
+            },
+            {
+                "dim": 2,
+                "name": "节奏(均线排列)",
+                "direction": _derive_dim2(stock),
+                "proxy_tag": "HFQ_MA5_10_20",
+            },
+            {
+                "dim": 3,
+                "name": "进出场(形态+量能)",
+                "direction": _derive_dim3(stock),
+                "proxy_tag": "IDEA012_CH5_AND_VR",
+            },
+            {
+                "dim": 5,
+                "name": "基本面+业绩",
+                "direction": _derive_dim5(stock),
+                "proxy_tag": "V3_FUNDAMENTAL_STATUS",
+            },
+        ]
+    loaded = ws.get("status") == "LOADED"
+    ws_direction = str(ws.get("direction") or "UNKNOWN")
+    dim4 = {
+        "dim": 4,
+        "name": DIM4_NAME,
+        "direction": ws_direction,
+        "proxy_tag": (
+            "IDEA008_M25_WYCKOFF_X_HARD_SUPPLY" if loaded else "IDEA008_M25_INPUT_MISSING"
+        ),
+        "direction_cn": _WYCKOFF_DIRECTION_CN.get(ws_direction, "未知"),
+        "reason_cn": ws.get("reason_cn") or "",
+    }
+    dims = sorted([*base, dim4], key=lambda node: int(node["dim"]))
+    up_count = sum(1 for node in dims if node["direction"] == "UP")
+    down_count = sum(1 for node in dims if node["direction"] == "DOWN")
+    unknown_count = sum(1 for node in dims if node["direction"] == "UNKNOWN")
+    dim5_direction = next((node["direction"] for node in dims if node["dim"] == 5), "UNKNOWN")
+    if unknown_count == 0:
+        status = "COMPLETE_FIVE_DIM"
+        status_cn = "五维完整观察"
+        tail = "五维完整观察：五个维度均有明确方向，仍不构成投资建议。"
+    elif dim5_direction == "UNKNOWN":
+        status = "PARTIAL_TECH_ONLY_NO_FUNDAMENTAL"
+        status_cn = "技术面部分观察（基本面缺失）"
+        tail = "基本面维度缺失或 ETF 不适用，不构成完整五维结论。"
+    else:
+        status = "PARTIAL_NO_L2_PROXY"
+        status_cn = "部分维度观察（缺供需筹码维度）"
+        tail = "已点亮基本面维度，仅缺供需筹码（威科夫×硬供需）维度，不构成完整五维结论。"
+    return {
+        "dim4_name": DIM4_NAME,
+        "dimensions": dims,
+        "up_count": up_count,
+        "down_count": down_count,
+        "unknown_count": unknown_count,
+        "status": status,
+        "status_cn": status_cn,
+        "detail": f"向上 {up_count} 维，向下 {down_count} 维，未知 {unknown_count} 维；" + tail,
+        "trigger_threshold": threshold,
+        "governance": dict(GOVERNANCE),
+    }
+
+
+def _attach_wyckoff_outputs(
+    *,
+    ws: Mapping[str, Any],
+    trend_direction: str,
+    main_judge_note: str,
+) -> dict[str, Any]:
+    return {
+        "wyckoff_supply_card": build_wyckoff_supply_card(
+            ws,
+            trend_direction=trend_direction,
+            main_judge_note=main_judge_note,
+        ),
+        "vap_support_reference": build_vap_support_reference(ws),
+        "risk_ruler_reference": build_risk_ruler_reference(ws),
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -1291,6 +1536,10 @@ def evaluate_pre_trade_plan(
     stock: Mapping[str, Any] | None,
     market_ctx: Mapping[str, Any] | None = None,
     sector_ctx: Mapping[str, Any] | None = None,
+    *,
+    wyckoff_m25_payload: Mapping[str, Any] | None = None,
+    wyckoff_supply: Mapping[str, Any] | None = None,
+    wyckoff_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     stock_n = _ensure_normalized(stock)
     macro_cycle = (market_ctx or {}).get("macro_cycle") or {}
@@ -1310,6 +1559,12 @@ def evaluate_pre_trade_plan(
         rules=rules,
     )
     if stock_n is None:
+        ws = _resolve_wyckoff_for_symbol(
+            wyckoff_m25_payload=wyckoff_m25_payload,
+            wyckoff_supply=wyckoff_supply,
+            wyckoff_by_symbol=wyckoff_by_symbol,
+            symbol=plan.get("code"),
+        )
         return {
             "schema": "idea009.pre-trade-plan@0.1",
             **GOVERNANCE,
@@ -1322,6 +1577,11 @@ def evaluate_pre_trade_plan(
             "take_profit": None,
             "macro_position_cap": macro_cap,
             "fear_bias_check": fear_check,
+            **_attach_wyckoff_outputs(
+                ws=ws,
+                trend_direction="UNKNOWN",
+                main_judge_note="主裁判买前闸门：未知（标的记录缺失）；本卡不改变七条红线结果",
+            ),
         }
 
     as_of = _parse_date(plan.get("as_of_date")) or _parse_date(stock_n.get("as_of_date"))
@@ -1361,6 +1621,13 @@ def evaluate_pre_trade_plan(
         stop_price_hfq=stop_plan.get("stop_price_hfq"),
         method=plan.get("take_profit_method"),
     )
+    ws = _resolve_wyckoff_for_symbol(
+        wyckoff_m25_payload=wyckoff_m25_payload,
+        wyckoff_supply=wyckoff_supply,
+        wyckoff_by_symbol=wyckoff_by_symbol,
+        symbol=stock_n.get("code"),
+    )
+    verdict_cn = _PLAN_VERDICT_CN.get(verdict, verdict)
     return {
         "schema": "idea009.pre-trade-plan@0.1",
         **GOVERNANCE,
@@ -1376,6 +1643,11 @@ def evaluate_pre_trade_plan(
         "fear_bias_check": fear_check,
         "warnings": macro_cap.get("warnings", []),
         "note": "PLAN_APPROVED_FOR_HUMAN_SIGN 仅表示可由人签核，不构成自动下单或投资建议。",
+        **_attach_wyckoff_outputs(
+            ws=ws,
+            trend_direction=_stock_trend_direction(stock_n),
+            main_judge_note=f"主裁判买前闸门：{verdict_cn}；本卡不改变七条红线结果",
+        ),
     }
 
 
@@ -1401,6 +1673,10 @@ def batch_preline_34(
     market_ctx: Mapping[str, Any] | None,
     sector_ctx: Mapping[str, Any] | None,
     valuation_payload: Mapping[str, Any] | None = None,
+    *,
+    wyckoff_m25_payload: Mapping[str, Any] | None = None,
+    wyckoff_supply: Mapping[str, Any] | None = None,
+    wyckoff_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     defaults = rules["pre_trade_batch_defaults"]
     stocks_raw = v4_payload.get("stocks") or {}
@@ -1425,7 +1701,16 @@ def batch_preline_34(
             "chart_confirmed": bool(stock.get("close_above_ma20")),
             "reasons": [],
         }
-        evaluation = evaluate_pre_trade_plan(plan, rules, stock, market_ctx, sector_ctx)
+        evaluation = evaluate_pre_trade_plan(
+            plan,
+            rules,
+            stock,
+            market_ctx,
+            sector_ctx,
+            wyckoff_m25_payload=wyckoff_m25_payload,
+            wyckoff_supply=wyckoff_supply,
+            wyckoff_by_symbol=wyckoff_by_symbol,
+        )
         blocked = evaluation["redlines"]["blocked_ids"]
         for rid in blocked:
             blocked_counts[rid] = blocked_counts.get(rid, 0) + 1
@@ -1455,6 +1740,9 @@ def batch_preline_34(
                 "fear_bias_check": evaluation.get("fear_bias_check"),
                 "valuation_band": valuation_band_for(code, valuation_payload),
                 "sector": sector_for_industry(sector_ctx, stock.get("industry")),
+                "wyckoff_supply_card": evaluation.get("wyckoff_supply_card"),
+                "vap_support_reference": evaluation.get("vap_support_reference"),
+                "risk_ruler_reference": evaluation.get("risk_ruler_reference"),
             }
         )
 
@@ -1565,6 +1853,10 @@ def audit_holdings_post_close(
     sector_ctx: Mapping[str, Any] | None,
     valuation_payload: Mapping[str, Any] | None = None,
     industry_supply_payload: Mapping[str, Any] | None = None,
+    *,
+    wyckoff_m25_payload: Mapping[str, Any] | None = None,
+    wyckoff_supply: Mapping[str, Any] | None = None,
+    wyckoff_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     stocks_raw = v4_payload.get("stocks") or {}
     holdings = ledger.get("holdings") or []
@@ -1589,6 +1881,12 @@ def audit_holdings_post_close(
         code = holding.get("code")
         raw = stocks_raw.get(code)
         if raw is None:
+            ws_missing = _resolve_wyckoff_for_symbol(
+                wyckoff_m25_payload=wyckoff_m25_payload,
+                wyckoff_supply=wyckoff_supply,
+                wyckoff_by_symbol=wyckoff_by_symbol,
+                symbol=code,
+            )
             results.append(
                 {
                     "holding_id": holding.get("holding_id"),
@@ -1600,6 +1898,11 @@ def audit_holdings_post_close(
                     "reason": "STOCK_NOT_IN_V4_SNAPSHOT",
                     "triggers": [],
                     "mindset_cards": [],
+                    **_attach_wyckoff_outputs(
+                        ws=ws_missing,
+                        trend_direction="UNKNOWN",
+                        main_judge_note="主裁判持仓结论：未知（标的未覆盖）；本卡不改变主裁判结论",
+                    ),
                 }
             )
             continue
@@ -1631,19 +1934,21 @@ def audit_holdings_post_close(
             severity: str | None,
             detail: str,
             _triggers: list[dict[str, Any]] = triggers,
+            extra: Mapping[str, Any] | None = None,
         ) -> None:
-            _triggers.append(
-                {
-                    "id": tid,
-                    "name": next(
-                        (t["name"] for t in rules["sell_triggers"] if t["id"] == tid),
-                        tid,
-                    ),
-                    "triggered": bool(triggered),
-                    "severity": severity if triggered else None,
-                    "detail": detail,
-                }
-            )
+            item = {
+                "id": tid,
+                "name": next(
+                    (t["name"] for t in rules["sell_triggers"] if t["id"] == tid),
+                    tid,
+                ),
+                "triggered": bool(triggered),
+                "severity": severity if triggered else None,
+                "detail": detail,
+            }
+            if extra:
+                item.update(extra)
+            _triggers.append(item)
 
         # S1: volume break of trendline / MA20
         below_ma20 = stock.get("close_above_ma20") is False
@@ -1721,8 +2026,19 @@ def audit_holdings_post_close(
             f"earnings_trend={stock.get('earnings_trend_status')}",
         )
 
-        # S6: five-dim >= 3 down
-        down_count = stock.get("five_dim_down")
+        # S6: five-dim >= 3 down (dim 4 replaced by Wyckoff x hard-supply when loaded)
+        ws = _resolve_wyckoff_for_symbol(
+            wyckoff_m25_payload=wyckoff_m25_payload,
+            wyckoff_supply=wyckoff_supply,
+            wyckoff_by_symbol=wyckoff_by_symbol,
+            symbol=code,
+        )
+        five_dim_obs = _build_five_dim_observation(stock, ws, threshold=down_exit_count)
+        legacy_down_count = stock.get("five_dim_down")
+        if ws.get("status") == "LOADED":
+            down_count = five_dim_obs["down_count"]
+        else:
+            down_count = legacy_down_count
         s6 = bool(down_count is not None and int(down_count) >= down_exit_count)
         trigger(
             "S6_FIVE_DIM_GE3_DOWN",
@@ -1730,6 +2046,18 @@ def audit_holdings_post_close(
             "EXIT" if s6 else None,
             f"five_dim_down={down_count}, verdict={stock.get('five_dim_verdict')}, "
             f"threshold={down_exit_count}",
+            extra={
+                "five_dim_status": five_dim_obs["status"],
+                "five_dim_status_cn": five_dim_obs["status_cn"],
+                "dimensions": five_dim_obs["dimensions"],
+                "up_count": five_dim_obs["up_count"],
+                "down_count": five_dim_obs["down_count"],
+                "unknown_count": five_dim_obs["unknown_count"],
+                "dim4_name": DIM4_NAME,
+                "dim4_direction": ws.get("direction"),
+                "wyckoff_status": ws.get("status"),
+                "trigger_down_count": down_count,
+            },
         )
 
         # S7: sector / market warning
@@ -1908,6 +2236,15 @@ def audit_holdings_post_close(
                 ),
                 "macro_position_cap": macro_cap,
                 "valuation_band": valuation_band_for(code, valuation_payload),
+                "five_dim_observation": five_dim_obs,
+                **_attach_wyckoff_outputs(
+                    ws=ws,
+                    trend_direction=_stock_trend_direction(stock),
+                    main_judge_note=(
+                        f"主裁判持仓结论：{_HOLDING_VERDICT_CN.get(verdict, verdict)}；"
+                        "本卡不改变主裁判结论"
+                    ),
+                ),
                 "note": holding.get("note"),
             }
         )
@@ -1943,6 +2280,9 @@ def build_workbench(
     input_refs: Mapping[str, Any] | None = None,
     industry_supply_payload: Mapping[str, Any] | None = None,
     macro_cycle_payload: Mapping[str, Any] | None = None,
+    wyckoff_m25_payload: Mapping[str, Any] | None = None,
+    wyckoff_supply: Mapping[str, Any] | None = None,
+    wyckoff_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     market_ctx = build_market_context(
         market_payload,
@@ -1953,7 +2293,16 @@ def build_workbench(
     sector_ctx = build_sector_context(sector_payload)
     valuation_ctx = build_valuation_context(valuation_payload)
 
-    pre_trade = batch_preline_34(v4_payload, rules, market_ctx, sector_ctx, valuation_payload)
+    pre_trade = batch_preline_34(
+        v4_payload,
+        rules,
+        market_ctx,
+        sector_ctx,
+        valuation_payload,
+        wyckoff_m25_payload=wyckoff_m25_payload,
+        wyckoff_supply=wyckoff_supply,
+        wyckoff_by_symbol=wyckoff_by_symbol,
+    )
     holdings = audit_holdings_post_close(
         ledger,
         v4_payload,
@@ -1962,6 +2311,9 @@ def build_workbench(
         sector_ctx,
         valuation_payload,
         industry_supply_payload=industry_supply_payload,
+        wyckoff_m25_payload=wyckoff_m25_payload,
+        wyckoff_supply=wyckoff_supply,
+        wyckoff_by_symbol=wyckoff_by_symbol,
     )
 
     return {
@@ -1971,6 +2323,17 @@ def build_workbench(
         "cutoff": "2026-12-15T00:00:00+08:00",
         "governance": dict(GOVERNANCE),
         "input_refs": dict(input_refs or {}),
+        "wyckoff_context": {
+            "status": (
+                "LOADED"
+                if (wyckoff_m25_payload or wyckoff_supply or wyckoff_by_symbol)
+                else "MISSING"
+            ),
+            "dim4_name": DIM4_NAME,
+            "boundary_note_cn": WYCKOFF_CARD_BOUNDARY_CN,
+            "read_only_reference": True,
+            "note": "IDEA-008 M2.5 仅填空五维第 4 维并挂载只读并列参考尺子，不覆盖主裁判七条红线与止损纪律。",
+        },
         "market_context": market_ctx,
         "macro_cycle_context": market_ctx.get("macro_cycle"),
         "fear_bias_reference": {
