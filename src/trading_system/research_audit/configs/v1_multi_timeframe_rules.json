@@ -1,0 +1,406 @@
+{
+  "schema": "idea009.multi-timeframe-rules@0.1",
+  "config_id": "v1_multi_timeframe_rules",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "live_execution_blocked": true,
+  "broker_connected": false,
+  "source_note": "IDEA-009 多周期动态主视角（Adaptive Multi-Timeframe Horizon）原型外置参数。全部阈值均为候选研究参数，未做样本外校准；仅作只读对照视角，不篡改 IDEA-009 原日线主裁判，不构成投资建议或自动交易指令。",
+  "fixed_guardrail_note_cn": "硬止损底线与 1% 单笔风险尺子永不被周/月线取消；本模块仅作只读对照视角，不篡改 IDEA-009 原日线主裁判。",
+  "moving_averages": {
+    "daily_ma_fast": 10,
+    "daily_ma_life": 20,
+    "daily_ma_long": 60,
+    "weekly_ma_guard": 10,
+    "weekly_ma_life": 20,
+    "weekly_ma_stage": 30,
+    "weekly_slope_lookback": 4,
+    "monthly_ma_guard": 10,
+    "monthly_ma_life": 20
+  },
+  "moving_averages_cn": {
+    "daily_ma_fast": "日线快线（MA10）",
+    "daily_ma_life": "日线生命线（MA20）",
+    "daily_ma_long": "日线长线（MA60）",
+    "weekly_ma_guard": "周线预警线（周MA10）",
+    "weekly_ma_life": "周线生命线（周MA20）",
+    "weekly_ma_stage": "Weinstein 周线阶段线（周MA30）",
+    "weekly_slope_lookback": "周线 MA30 斜率回看周数",
+    "monthly_ma_guard": "月线预警线（月MA10）",
+    "monthly_ma_life": "月线生命线（月MA20）"
+  },
+  "profiles": {
+    "TACTICAL_DAILY": {
+      "profile_cn": "短线博弈·日线主视角",
+      "horizon_rank": 1,
+      "primary_timeframe": "DAILY",
+      "primary_timeframe_cn": "日线",
+      "primary_ma_keys": [
+        "daily_ma_fast",
+        "daily_ma_life"
+      ],
+      "primary_ma_cn": "MA10 / MA20",
+      "secondary_timeframe_cn": "5日线",
+      "exit_rule_code": "DAILY_MA_LIFE_2DAY_CONFIRMED",
+      "exit_rule_cn": "日线收盘跌破 MA20 连续 2 日确认即触发退场/减半；硬止损底线优先级最高。",
+      "summary_cn": "主视角日线（MA10/MA20），副视角 5 日线；日线破 MA20（连续 2 日确认）立即退场或减半，绝不切周/月线拖延。"
+    },
+    "TREND_WEEKLY": {
+      "profile_cn": "趋势主升·周线主视角",
+      "horizon_rank": 2,
+      "primary_timeframe": "WEEKLY",
+      "primary_timeframe_cn": "周线",
+      "primary_ma_keys": [
+        "weekly_ma_guard",
+        "weekly_ma_life"
+      ],
+      "primary_ma_cn": "周MA10（预警）/ 周MA20、周MA30（生命线）",
+      "secondary_timeframe_cn": "日线（仅洗盘预警与加减仓节奏）",
+      "exit_rule_code": "WEEKLY_MA_GUARD_FRIDAY_CONFIRMED",
+      "exit_rule_cn": "仅周五收盘确认跌破周 MA10（或触发硬止损底线）才退出；周中未收盘暂态绝不触发周线确认破位。",
+      "summary_cn": "主视角周线（周MA10 预警、周MA20/30 生命线，仅周五收盘确认破位），副视角日线仅作洗盘预警与加减仓节奏参考。"
+    },
+    "CYCLE_WEEKLY_MONTHLY": {
+      "profile_cn": "周期资源·周月线+产业供需",
+      "horizon_rank": 3,
+      "primary_timeframe": "WEEKLY_MONTHLY",
+      "primary_timeframe_cn": "周线 + 月线",
+      "primary_ma_keys": [
+        "weekly_ma_life",
+        "monthly_ma_guard"
+      ],
+      "primary_ma_cn": "周MA20（生命线）/ 月MA10（预警）",
+      "secondary_timeframe_cn": "日线（仅洗盘预警与加减仓节奏）",
+      "exit_rule_code": "WEEKLY_MA_LIFE_FRIDAY_OR_MONTHLY_MA_GUARD_MONTH_END_CONFIRMED",
+      "exit_rule_cn": "周五收盘确认跌破周 MA20 或月末确认跌破月 MA10（或触发硬止损底线）才退出；叠加 IDEA-006 包 D 产业供需撤退窗作主视角复核线索。",
+      "industry_supply_pack_cn": "IDEA-006 包 D 产业供需撤退窗（只读线索，不单独构成结论）",
+      "summary_cn": "主视角周线/月线 + IDEA-006 包 D 产业供需撤退窗，副视角日线；适合强周期资源行业的大级别周期择时。"
+    },
+    "DIVIDEND_MONTHLY": {
+      "profile_cn": "长线红利·月线+估值股息",
+      "horizon_rank": 3,
+      "primary_timeframe": "MONTHLY",
+      "primary_timeframe_cn": "月线",
+      "primary_ma_keys": [
+        "monthly_ma_guard",
+        "monthly_ma_life"
+      ],
+      "primary_ma_cn": "月MA10 / 月MA20",
+      "secondary_timeframe_cn": "周线（周MA20 复核）",
+      "exit_rule_code": "WEEKLY_MA_LIFE_FRIDAY_OR_MONTHLY_MA_GUARD_MONTH_END_CONFIRMED",
+      "exit_rule_cn": "周五收盘确认跌破周 MA20 或月末确认跌破月 MA10（或触发硬止损底线）才退出；叠加慢时钟过热泡沫锚（IDEA-007）作仓位上限复核。",
+      "summary_cn": "主视角月线（月MA10/MA20）+ 慢时钟过热泡沫锚（IDEA-007），副视角周线；适合银行/公用事业/红利等高股息慢牛标的。"
+    }
+  },
+  "guardrails": {
+    "upgrade_min_profit_cushion_pct": 0.15,
+    "max_hard_stop_loss_pct": -0.1,
+    "sector_rs_min_for_weekly": 60.0,
+    "daily_breakdown_confirm_days": 2,
+    "weekly_confirm_rule": "FRIDAY_OR_TRADING_CALENDAR_LAST_TRADING_DAY",
+    "monthly_confirm_rule": "LAST_TRADING_DAY_OF_MONTH_OR_LAST_WEEKDAY_APPROX",
+    "reentry_rule_cn": "滚动多轮回放（仅 3.5 年全周期辅助检验用）：离场后，短线档需连续 2 日收盘站上日 MA20 再入场；趋势/周期/红利档需日线收盘站上日 MA20，且主视角周期已确认收盘站上其生命线（趋势档周MA10；周期/红利档周MA20；红利档另需月MA10 可计算且月线已确认收盘站上月MA10）。",
+    "anti_self_deception_message_cn": "禁止套牢或无安全垫时从日线短线临时切换长周期合理化死扛！",
+    "hard_stop_message_cn": "硬止损底线永不被周/月线取消：已触发锁定硬止损或未设止损时浮亏超过 -10% 底线，仍须按硬止损纪律执行！",
+    "supply_support_min_tier_cn": "产业供需支撑须为供不应求且无人为撤退警示、且人工已签认，方计入『已确认高景气』。",
+    "notes_cn": [
+      "current_pnl_pct 以小数表示（例如 -0.08 = 浮亏 8%，0.15 = 浮盈 15%）。",
+      "从短线日线升格为周线趋势持仓，至少需要 +15% 浮盈安全垫，严禁浮亏中临时拉长周期。",
+      "硬止损底线永不被周/月线取消：任一档位只要触发锁定硬止损，或未设止损时浮亏超过 -10%，依然发出硬止损红警。",
+      "板块相对强弱门槛 60 分（0-100 分制，来自 IDEA-008 M2C 板块相对全A评分）。",
+      "周线收盘确认：as_of 为周五（weekday == 4）或由交易日历确认其为该周最后交易日；否则本周期标注『本周未收盘（盘中暂态）』，绝不触发周线确认破位。",
+      "月线收盘确认：as_of 为当月最后一个交易日（或未传日历时以当月最后一个工作日近似）；否则标注『本月未收盘（月中暂态）』，绝不触发月线确认破位。"
+    ],
+    "reentry_rule_note_cn": "再入场规则为 3.5 年滚动多轮辅助检验的未校准假设，不构成实盘指令。"
+  },
+  "high_gain_split_exit": {
+    "enabled": true,
+    "applies_to_profiles": [
+      "TREND_WEEKLY"
+    ],
+    "min_peak_profit_pct": 0.25,
+    "high_bias_ma20_threshold": 0.15,
+    "high_bias_lookback_days": 2,
+    "half_trim_ratio": 0.50,
+    "daily_confirm_days": 2,
+    "description_cn": "V1.1 改进1｜高位暴涨后『半仓日线止盈 + 半仓周线守势』：仅对趋势主升·周线主视角生效。当持有期截至当日的因果峰值浮盈达到门槛（或当日/前日处于高乖离后转弱），且首次出现日线收盘跌破日MA20连续确认（周线尚未确认破位）时，先按当日收盘价止盈一半仓位锁定利润；剩余半仓继续守周五周MA10生命线、硬止损底线或窗口结束。加权总收益与净值曲线最大回撤均按真实半仓持仓+半仓现金计算。",
+    "causality_note_cn": "峰值浮盈只取入场日至当日 <= t 的历史收盘；高乖离只取当日/前日 <= t 的历史均线；绝不使用未来高点。",
+    "half_trim_reason_cn": "高位日线破位：建议先按日线锁定半仓利润，余下半仓守周五周 MA10 生命线"
+  },
+  "cycle_stage_gate": {
+    "enabled": true,
+    "block_on_weekly_stage4": true,
+    "block_on_supply_exit_warn": true,
+    "target_profile": "CYCLE_WEEKLY_MONTHLY",
+    "fallback_profile": "TACTICAL_DAILY",
+    "description_cn": "V1.1 改进2｜强周期股『周线非 Stage 4 + 非产业撤退窗』门禁：强周期资源行业若周线处于 Stage 4 下跌，或当前价跌破周MA20且周MA30斜率 <= 0，或 IDEA-006 包 D 产业供需已人工签认并触发撤退窗警示，则禁止启用周期资源·周月线+产业供需，自动降级回短线博弈·日线主视角按日线纪律快进快出控回撤；周线处于 Stage 2 主升等非 Stage 4 阶段时继续沿用周期周月线主视角。",
+    "causality_note_cn": "滚动多轮回放中每轮开仓当日只使用截至开仓日 <= entry_date 的已确认周线数据判定阶段，零未来函数。"
+  },
+  "industry_defaults": {
+    "dividend_industries": [
+      "银行",
+      "公用事业",
+      "国有大型银行",
+      "股份制银行",
+      "水电",
+      "红利"
+    ],
+    "cycle_industries": [
+      "化工",
+      "基础化工",
+      "有色",
+      "有色金属",
+      "煤炭",
+      "石油",
+      "钢铁",
+      "建材",
+      "航运"
+    ],
+    "override_note_cn": "支持个股级覆写：调用路由函数时传入个股实际行业字符串即可命中关键词；未命中则归为一般行业。"
+  },
+  "parameter_debt_ledger": [
+    {
+      "param_key": "daily_ma_fast",
+      "param_cn": "日线快线窗口（MA10）",
+      "current_value": 10,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "10 日为常见短线快线，但未在 A 股样本外做窗口敏感性检验。",
+      "planned_calibration_cn": "在 12 案例 + 34 池滚动样本外比较 5/10/15 日对洗盘预警次数与收益差的稳定性。"
+    },
+    {
+      "param_key": "daily_ma_life",
+      "param_cn": "日线生命线（MA20）",
+      "current_value": 20,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "沿用 IDEA-009 原日线主裁判 MA20 口径以便对照，但『连续 2 日确认』与周线确认的取舍未校正。",
+      "planned_calibration_cn": "按标的速度分组做样本外调优，检验 1 日 vs 2 日 vs 3 日确认的毛刺过滤收益。"
+    },
+    {
+      "param_key": "daily_ma_long",
+      "param_cn": "日线长线（MA60）",
+      "current_value": 60,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "仅作辅助读数，未校准其对中线强弱判断的增量价值。",
+      "planned_calibration_cn": "与周 MA20 信息重叠度检验后再决定是否保留。"
+    },
+    {
+      "param_key": "weekly_ma_guard",
+      "param_cn": "周线预警线（周MA10）",
+      "current_value": 10,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "周MA10 作为趋势主升退出线在急跌行情中确认滞后，本次回放已观察到收益回吐成本。",
+      "planned_calibration_cn": "样本外比较周MA10 vs 周MA10 盘中触线预警 + 周五确认的混合规则。"
+    },
+    {
+      "param_key": "weekly_ma_life",
+      "param_cn": "周线生命线（周MA20）",
+      "current_value": 20,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "周期/红利档退出线在震荡化工股上出现多次假破位与再入场磨损，未校准确认窗口。",
+      "planned_calibration_cn": "在 3.5 年化工/红利样本上做样本外滚动调参并计入交易成本假设。"
+    },
+    {
+      "param_key": "weekly_ma_stage",
+      "param_cn": "Weinstein 周线阶段线（周MA30）",
+      "current_value": 30,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "30 周均线来自 Weinstein 经典框架，但未针对 A 股结构校准；样本不足 30 周时诚实拒判。",
+      "planned_calibration_cn": "样本外检验 26/30/40 周对 Stage 2 识别与误判率的影响。"
+    },
+    {
+      "param_key": "weekly_slope_lookback",
+      "param_cn": "周线 MA30 斜率回看周数",
+      "current_value": 4,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "4 周斜率回看在样本刚满 30 周时会缩短为 min(4, 周数-30)，边界行为需统一并校准。",
+      "planned_calibration_cn": "统一最小样本要求与斜率平滑方式后做样本外检验。"
+    },
+    {
+      "param_key": "monthly_ma_guard",
+      "param_cn": "月线预警线（月MA10）",
+      "current_value": 10,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "月MA10 需要至少 10 个已确认月线，历史不足时诚实阻断月线破位判定；未校准月线确认粒度。",
+      "planned_calibration_cn": "在 5 年以上月线样本上检验月MA10 vs 月MA20 与月末确认规则。"
+    },
+    {
+      "param_key": "monthly_ma_life",
+      "param_cn": "月线生命线（月MA20）",
+      "current_value": 20,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "用户 6 只真实标的仅 13 个已确认月线，月MA20 暂不可用（诚实标注样本不足）。",
+      "planned_calibration_cn": "等样本覆盖 20 个月以上后单独验证月MA20 的退出与升格阈值。"
+    },
+    {
+      "param_key": "upgrade_min_profit_cushion_pct",
+      "param_cn": "升格最低浮盈安全垫",
+      "current_value": 0.15,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "+15% 为防自我欺骗的经验门槛，未经样本外验证是否过松或过严。",
+      "planned_calibration_cn": "统计不同安全垫门槛下『真升格』与『伪升格后回撤』的比例。"
+    },
+    {
+      "param_key": "max_hard_stop_loss_pct",
+      "param_cn": "硬止损底线",
+      "current_value": -0.1,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "-10% 为固定底线，与 1% 单笔风险尺子反推仓位共同使用，未按波动率(ATR)自适应校准。",
+      "planned_calibration_cn": "检验固定 -10% vs ATR 自适应底线的尾部风险与误杀率，并保留人工锁定止损优先权。"
+    },
+    {
+      "param_key": "sector_rs_min_for_weekly",
+      "param_cn": "板块相对强弱门槛（周线升格用）",
+      "current_value": 60.0,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "60 分门槛来自 IDEA-008 M2C 评分刻度，未验证其与周线升格胜率的关系。",
+      "planned_calibration_cn": "分 50/60/70 三档做样本外前瞻分组检验。"
+    },
+    {
+      "param_key": "daily_breakdown_confirm_days",
+      "param_cn": "日线破位确认天数（连续 2 日）",
+      "current_value": 2,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "连续 2 日确认用于过滤单日毛刺，但未量化对滑点与退出价的影响。",
+      "planned_calibration_cn": "与 1 日/3 日规则做样本外对比并纳入交易成本敏感性。"
+    },
+    {
+      "param_key": "weekly_confirm_rule",
+      "param_cn": "周线收盘确认规则（周五/日历最后交易日）",
+      "current_value": "FRIDAY_OR_TRADING_CALENDAR_LAST_TRADING_DAY",
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "节假日缩短周时，未传交易日历会在下一交易日才确认，存在确认日偏移。",
+      "planned_calibration_cn": "接入交易所日历后复核节假日周的确认日与退出价差。"
+    },
+    {
+      "param_key": "monthly_confirm_rule",
+      "param_cn": "月线收盘确认规则（当月最后交易日/最后工作日近似）",
+      "current_value": "LAST_TRADING_DAY_OF_MONTH_OR_LAST_WEEKDAY_APPROX",
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "无交易日历时用当月最后一个工作日近似月末最后交易日，遇节假日可能提前或延后确认。",
+      "planned_calibration_cn": "接入交易所日历并核对各月末确认日期。"
+    },
+    {
+      "param_key": "industry_defaults.dividend_industries",
+      "param_cn": "红利/防守行业默认映射清单",
+      "current_value": [
+        "银行",
+        "公用事业",
+        "国有大型银行",
+        "股份制银行",
+        "水电",
+        "红利"
+      ],
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "关键词清单为手工初始映射，未覆盖全部申万/中信行业，且需个股级覆写。",
+      "planned_calibration_cn": "用正式行业分类表补齐并建立个股覆写台账。"
+    },
+    {
+      "param_key": "industry_defaults.cycle_industries",
+      "param_cn": "强周期资源行业默认映射清单",
+      "current_value": [
+        "化工",
+        "基础化工",
+        "有色",
+        "有色金属",
+        "煤炭",
+        "石油",
+        "钢铁",
+        "建材",
+        "航运"
+      ],
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "关键词清单为手工初始映射，未区分强周期与弱周期子行业。",
+      "planned_calibration_cn": "按行业景气周期分类与 IDEA-006 覆盖池对齐校准。"
+    },
+    {
+      "param_key": "reentry_rule_cn",
+      "param_cn": "滚动多轮回放的再次入场规则（辅助检验）",
+      "current_value": "见 guardrails.reentry_rule_cn",
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "任务书仅定义单次入场-退出对比；3.5 年完整周期的多轮再入场条件为本次新增的未校准假设。",
+      "planned_calibration_cn": "单独预注册再入场规则并与买入持有、纯日线做样本外对照。"
+    },
+    {
+      "param_key": "supply_support_confirmation",
+      "param_cn": "产业供需支撑计入『已确认高景气』的条件",
+      "current_value": "供不应求 + 无撤退警示 + 非供需冲突 + 人工已签认",
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "是否要求人工签认未在样本上验证；当前种子模板均未人工签认。",
+      "planned_calibration_cn": "人工签认台账建立后回测该条件对周线升格胜率的增量。"
+    },
+    {
+      "param_key": "routing_rule_priority",
+      "param_cn": "四档路由规则优先级与条件组合",
+      "current_value": "红利/周期行业优先于周线趋势主升，其余回落日线",
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "规则优先级为任务书给定骨架，尚未做消融实验与阈值联合校准。",
+      "planned_calibration_cn": "在样本外池做规则消融，重点检验红利行业在周线 Stage 4 时仍路由月线的弱点。"
+    },
+    {
+      "param_key": "high_gain_split_exit.enabled",
+      "param_cn": "V1.1 高位半仓日线止盈开关",
+      "current_value": true,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "该开关由 V1.0 真实回放暴露的『高位急跌滞后回吐』痛点驱动，仅在同一批历史样本上观察，未做独立样本外检验。",
+      "planned_calibration_cn": "在未参与设计的样本外趋势股上对照开启/关闭的收益差与回撤差，并计入交易成本。"
+    },
+    {
+      "param_key": "high_gain_split_exit.min_peak_profit_pct",
+      "param_cn": "高位锁定最低峰值浮盈门槛",
+      "current_value": 0.25,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "+25% 峰值浮盈门槛为针对高位回吐痛点的经验值，未验证是否过松（过早锁半仓）或过严（错过高位急跌保护）。",
+      "planned_calibration_cn": "样本外比较 +15%/+25%/+35% 门槛对加权收益、净值回撤与错失后续主升的影响。"
+    },
+    {
+      "param_key": "high_gain_split_exit.high_bias_ma20_threshold",
+      "param_cn": "高乖离辅助判定门槛（相对日MA20）",
+      "current_value": 0.15,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "高乖离 15% 作为峰值浮盈门槛的补充条件，未经样本外校准；仅使用当日/前日 <= t 历史。",
+      "planned_calibration_cn": "检验 10%/15%/20% 乖离阈值对半仓触发时点与误触发率的影响。"
+    },
+    {
+      "param_key": "high_gain_split_exit.half_trim_ratio",
+      "param_cn": "高位日线止盈减仓比例",
+      "current_value": 0.50,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "50% 半仓为直觉折中方案，未比较 30%/50%/70% 减仓比例的收益与回撤权衡。",
+      "planned_calibration_cn": "样本外比较不同减仓比例的加权总收益与净值曲线最大回撤。"
+    },
+    {
+      "param_key": "high_gain_split_exit.daily_confirm_days",
+      "param_cn": "高位半仓触发的日线连续确认天数",
+      "current_value": 2,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "沿用日线连续 2 日确认口径，未单独校准其在高位急跌场景下的滞后成本。",
+      "planned_calibration_cn": "对比 1 日/2 日/3 日确认在高位急跌样本上的锁定价格与误触发率。"
+    },
+    {
+      "param_key": "cycle_stage_gate.enabled",
+      "param_cn": "V1.1 强周期股阶段/供需门禁开关",
+      "current_value": true,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "该门禁由 V1.0 真实回放暴露的『强周期股阴跌震荡期盲目扛周线磨损』痛点驱动，仅在 4 只化工样本上观察，未做样本外检验。",
+      "planned_calibration_cn": "在更多强周期行业与未参与设计的样本外区间上对照开启/关闭的复利与回撤差。"
+    },
+    {
+      "param_key": "cycle_stage_gate.block_on_weekly_stage4",
+      "param_cn": "周线 Stage 4 / 跌破周MA20且周MA30向下时降级门禁",
+      "current_value": true,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "以 Weinstein Stage 4 与周MA20/周MA30斜率组合判定，阈值与判定方式未做样本外消融；周线样本不足 30 周时诚实不拦截。",
+      "planned_calibration_cn": "样本外检验仅 Stage 4 vs Stage 4 或破周MA20且斜率向下两种判定的降级触发率与复利影响。"
+    },
+    {
+      "param_key": "cycle_stage_gate.block_on_supply_exit_warn",
+      "param_cn": "产业供需撤退窗警示降级门禁",
+      "current_value": true,
+      "status": "V1_CANDIDATE_UNCALIBRATED",
+      "debt_reason_cn": "仅在 IDEA-006 包 D 产业供需卡片人工签认且触发撤退窗警示时生效；当前用户与历史样本尚无已签认撤退窗记录，实际效果待真实签认数据检验。",
+      "planned_calibration_cn": "人工签认台账建立后，检验撤退窗警示触发降级的胜率与回撤改善。"
+    }
+  ]
+}
