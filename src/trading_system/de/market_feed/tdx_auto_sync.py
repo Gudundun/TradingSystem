@@ -42,6 +42,13 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, Self
 from zoneinfo import ZoneInfo
 
+from trading_system.de.market_feed.tdx_gbbq import (
+    XDXR_SOURCE,
+    CorporateActionEvent,
+    canonical_symbol,
+    parse_symbol_market_code,
+)
+
 SHANGHAI_TZ = ZoneInfo("Asia/Shanghai")
 logger = logging.getLogger(__name__)
 
@@ -52,8 +59,14 @@ HELLO_2 = bytes.fromhex("0c0218940001030003000d0002")
 _BROKER_AUTH_PREFIX = bytes.fromhex("0c031899")
 
 CMD_SECURITY_BARS = 0x052D
+CMD_XDXR_INFO = 0x000F
 CATEGORY_DAILY = 9
 REQUEST_STRUCT = struct.Struct("<HIHHHH6sHHHHIIH")
+_XDXR_REQUEST_HEADER = struct.Struct("<BIBHHH")
+_XDXR_RECORD_STRUCT = struct.Struct("<B6sBIBffff")
+_XDXR_MSG_ID = 0x0076181F
+_XDXR_RECORD_SIZE = 29
+_XDXR_HEADER_SIZE = 11
 RESPONSE_HEADER_STRUCT = struct.Struct("<IIIHH")
 DAILY_RECORD_STRUCT = struct.Struct("<IIIIIfII")
 DAILY_RECORD_SIZE = DAILY_RECORD_STRUCT.size
@@ -390,6 +403,114 @@ def parse_daily_bars_response(body: bytes, *, market: int, code: str) -> list[Td
     return bars
 
 
+def build_xdxr_request(market: int, code: str) -> bytes:
+    """Pack the 21-byte ``0x000F`` XDXR (权息/股本变迁) request packet."""
+    _validate_market_code(market, code)
+    pkg = (
+        _XDXR_REQUEST_HEADER.pack(
+            0x0C,
+            _XDXR_MSG_ID,
+            0x01,
+            0x000B,
+            0x000B,
+            CMD_XDXR_INFO,
+        )
+        + bytes((0x01, 0x00, market))
+        + code.encode("ascii")
+    )
+    if len(pkg) != 21:
+        raise TdxProtocolError(f"xdxr request packet length must be 21, got {len(pkg)}")
+    return pkg
+
+
+def _xdxr_float(value: float, *, context: str) -> float:
+    if not math.isfinite(value):
+        raise TdxProtocolError(f"non-finite xdxr value in {context}: {value!r}")
+    rounded = round(float(value), 4)
+    return 0.0 if rounded == 0.0 else rounded
+
+
+def decode_xdxr_response(body: bytes, symbol: str) -> list[CorporateActionEvent]:
+    """Decode a ``0x000F`` XDXR response body into corporate-action events.
+
+    Body layout: 2 header bytes, 7-byte identity (market byte + 6-byte code),
+    2-byte record count, then ``count`` fixed 29-byte records:
+    ``market(1) + code(6) + pad(1) + date_int(4) + category(1) + 4 floats(16)``.
+    Category 1 carries ``cash_dividend_per_10`` / ``allotment_price`` /
+    ``bonus_per_10`` / ``allotment_per_10``; category 11/12 carries the share
+    ratio in the third float; other categories keep their code but no price
+    adjustment fields.
+    """
+    if len(body) < _XDXR_HEADER_SIZE:
+        raise TdxProtocolError(f"0x000f response body too short: {len(body)} bytes")
+    header_market = int(body[2])
+    try:
+        header_code = body[3:9].decode("ascii")
+    except UnicodeDecodeError as exc:
+        raise TdxProtocolError("non-ASCII code in 0x000f response header") from exc
+    if len(header_code) != 6 or not header_code.isdigit():
+        raise TdxProtocolError(f"malformed code in 0x000f response header: {header_code!r}")
+    try:
+        expected_symbol = canonical_symbol(header_market, header_code)
+        symbol_market, symbol_code = parse_symbol_market_code(symbol)
+    except ValueError as exc:
+        raise TdxProtocolError(str(exc)) from exc
+    if symbol_market != header_market or symbol_code != header_code:
+        raise TdxProtocolError(
+            f"0x000f response identity mismatch: requested {symbol}, got {expected_symbol}"
+        )
+    (count,) = struct.unpack_from("<H", body, 9)
+    if count > _MAX_BAR_COUNT:
+        raise TdxProtocolError(f"unreasonable xdxr record count: {count}")
+    pos = _XDXR_HEADER_SIZE
+    events: list[CorporateActionEvent] = []
+    for index in range(count):
+        if pos + _XDXR_RECORD_SIZE > len(body):
+            raise TdxProtocolError(f"truncated xdxr record {index}")
+        record = body[pos : pos + _XDXR_RECORD_SIZE]
+        pos += _XDXR_RECORD_SIZE
+        market, record_code, _pad, date_int, category, f1, f2, f3, f4 = _XDXR_RECORD_STRUCT.unpack(
+            record
+        )
+        if market != header_market or record_code != body[3:9]:
+            raise TdxProtocolError(f"xdxr record {index} identity mismatch with response header")
+        try:
+            ex_date = format_date_int(int(date_int))
+        except ValueError as exc:
+            raise TdxProtocolError(f"invalid xdxr date {date_int}") from exc
+        context = f"{expected_symbol} {ex_date} category={category}"
+        if category == 1:
+            cash = _xdxr_float(f1, context=context)
+            allotment_price = _xdxr_float(f2, context=context)
+            bonus = _xdxr_float(f3, context=context)
+            allotment = _xdxr_float(f4, context=context)
+            split_ratio = 0.0
+        elif category in (11, 12):
+            cash = allotment_price = bonus = allotment = 0.0
+            split_ratio = _xdxr_float(f3, context=context)
+        else:
+            cash = allotment_price = bonus = allotment = 0.0
+            split_ratio = 0.0
+        events.append(
+            CorporateActionEvent(
+                symbol=expected_symbol,
+                ex_date=ex_date,
+                category=int(category),
+                cash_dividend_per_10=cash,
+                allotment_price=allotment_price,
+                bonus_per_10=bonus,
+                allotment_per_10=allotment,
+                split_ratio=split_ratio,
+                source=XDXR_SOURCE,
+            )
+        )
+    if pos != len(body):
+        raise TdxProtocolError(
+            f"0x000f response body not fully consumed: pos={pos}, len={len(body)}"
+        )
+    return events
+
+
 class Tdx7709Client:
     """Minimal synchronous TDX 7709 client using only the standard library."""
 
@@ -501,6 +622,21 @@ class Tdx7709Client:
             self._send(payload)
             body = self._recv_frame()
         return parse_daily_bars_response(body, market=market, code=code)
+
+    def fetch_xdxr_info(self, market: int, code: str) -> list[CorporateActionEvent]:
+        """Fetch ``0x000F`` XDXR (权息/股本变迁) records for one security."""
+        _validate_market_code(market, code)
+        payload = build_xdxr_request(market, code)
+        with self._lock:
+            if self._sock is None:
+                self._connect_locked()
+            self._send(payload)
+            body = self._recv_frame()
+        return decode_xdxr_response(body, canonical_symbol(market, code))
+
+
+# Convenience alias used by callers that refer to the 7709 client generically.
+TdxClient = Tdx7709Client
 
 
 # ---------------------------------------------------------------------------
@@ -737,6 +873,58 @@ def bootstrap_mirror(
         "copied_count": copied_count,
         "skipped_existing_count": skipped_existing_count,
         "metadata_copied": metadata_copied,
+        "elapsed_seconds": round(time.perf_counter() - started, 3),
+    }
+
+
+def mirror_gbbq_from_source(source_tdx_dir: Path, mirror_dir: Path) -> dict[str, Any]:
+    """Read-only mirror ``T0002/hq_cache/gbbq`` into an isolated mirror directory.
+
+    The source TDX installation is never written.  The mirror file is copied
+    atomically only when it is missing or the source file is newer (size or
+    mtime change); otherwise the existing mirror copy is kept.
+    """
+    started = time.perf_counter()
+    source = Path(source_tdx_dir)
+    if not source.is_dir():
+        raise TdxSyncError(f"source TDX directory does not exist: {source}")
+    if source.is_symlink() or source.is_junction():
+        raise UnsafeMirrorPathError(f"source TDX directory must not be a link: {source}")
+    mirror = _validate_mirror_dir(mirror_dir)
+    _ensure_disjoint(source, mirror)
+    src_gbbq = source / "T0002" / "hq_cache" / "gbbq"
+    for candidate in (src_gbbq, *src_gbbq.parents):
+        if candidate.is_symlink() or candidate.is_junction():
+            raise UnsafeMirrorPathError(f"source gbbq path must not traverse a link: {candidate}")
+        if candidate == source:
+            break
+    if not src_gbbq.is_file():
+        raise TdxSyncError(f"source gbbq file does not exist: {src_gbbq}")
+    dest = mirror / "T0002" / "hq_cache" / "gbbq"
+    source_stat = src_gbbq.stat()
+    dest_stat = dest.stat() if dest.is_file() else None
+    if dest_stat is None:
+        copied = True
+        reason = "COPIED_MISSING"
+    elif (
+        source_stat.st_size != dest_stat.st_size or source_stat.st_mtime_ns > dest_stat.st_mtime_ns
+    ):
+        copied = True
+        reason = "COPIED_SOURCE_UPDATED"
+    else:
+        copied = False
+        reason = "UP_TO_DATE"
+    if copied:
+        _copy_file_atomic(src_gbbq, dest)
+    return {
+        **_governance_fields(),
+        "ok": True,
+        "source_gbbq": str(src_gbbq),
+        "mirror_gbbq": str(dest),
+        "copied": copied,
+        "reason": reason,
+        "source_size": int(source_stat.st_size),
+        "mirror_size": int(dest.stat().st_size) if dest.is_file() else None,
         "elapsed_seconds": round(time.perf_counter() - started, 3),
     }
 

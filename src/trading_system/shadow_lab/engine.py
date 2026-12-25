@@ -18,6 +18,7 @@ from trading_system.mainline_radar.tdx_blocks import parse_infoharbor_block_dat
 from trading_system.shadow_lab.broker_sim import (
     ACTIVE_ORDER_STATUSES,
     LOT_SIZE,
+    apply_corporate_actions_for_date,
     create_initial_strategy_state,
     create_order,
     mark_to_market,
@@ -231,6 +232,7 @@ def run_shadow_lab_day(
     benchmark_close: float | None = None,
     rules: Mapping[str, Any] | None = None,
     force: bool = False,
+    corporate_actions_today: Mapping[str, Sequence[Any]] | None = None,
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """Run one complete shadow-lab trading day (idempotent per ``trade_date``)."""
     today = normalize_date_iso(trade_date)
@@ -239,11 +241,19 @@ def run_shadow_lab_day(
             "trade_date": today,
             "skipped": True,
             "reason": "ALREADY_RUN_FOR_DATE",
+            "corporate_actions": [],
         }
     cfg = load_shadow_lab_rules(rules)
     risk = _as_mapping(cfg.get("risk"))
     strategy_id = str(state.get("strategy_id", ""))
     get_strategy_spec(strategy_id)
+
+    # (0) Settle ex-rights/ex-dividend corporate actions for positions held before today.
+    corporate_actions_applied: list[dict[str, Any]] = []
+    if corporate_actions_today:
+        corporate_actions_applied = apply_corporate_actions_for_date(
+            state, today, corporate_actions_today, cfg
+        )
 
     # (1) Settle yesterday's T+1 orders using today's real bars.
     settlements = settle_pending_orders_for_date(state, today, bars_today, cfg)
@@ -272,9 +282,12 @@ def run_shadow_lab_day(
         position = state["positions"].get(code)
         if position is None:
             continue
-        quantity = (int(_to_float(position.get("quantity"), 0.0)) // LOT_SIZE) * LOT_SIZE
-        if quantity < LOT_SIZE:
+        position_qty = int(_to_float(position.get("quantity"), 0.0))
+        if position_qty <= 0:
             continue
+        # Exit decisions liquidate the whole position; odd lots created by
+        # bonus shares / splits are sold in one go (buys stay 100-share lots).
+        quantity = position_qty
         order = create_order(
             state,
             side="SELL",
@@ -342,6 +355,7 @@ def run_shadow_lab_day(
         "strategy_id": strategy_id,
         "market_context": dict(market_context),
         "gate": gate,
+        "corporate_actions": corporate_actions_applied,
         "settlements": settlements,
         "exit_checks": exit_checks,
         "candidate_evaluations": evaluations,
@@ -365,6 +379,7 @@ def run_shadow_lab_day(
         "action_summary": action_summary,
         "no_action_reason": no_action_reason,
         "gate": gate,
+        "corporate_actions": corporate_actions_applied,
         "settled_order_count": len(settlements),
         "filled_order_count": sum(
             1 for receipt in settlements if str(receipt.get("status", "")).startswith("FILLED")
