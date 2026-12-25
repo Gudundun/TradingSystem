@@ -13,6 +13,10 @@ Incremental research evidence layer ported from IDEA-008:
 - ``hard_supply_store``: independent SQLite store with strict PIT queries for
   SSE/SZSE ETF shares, Eastmoney margin (T-1), holder numbers, unlock calendar
   and insider changes, plus the polite injectable network collector.
+- ``relative_strength``: pure offline four-dimension comparative relative
+  strength kernel shared by sector indices and HFQ individual stocks (downside
+  resilience -> lead speed -> upside elasticity -> RS structure), with
+  resonance confidence multipliers, peer ranking and dual-layer labels.
 
 Governance boundary: every output stays ``status=PROPOSED``, ``authority=False``,
 ``investment_value=UNKNOWN``, ``live_execution_blocked=True`` and
@@ -26,12 +30,14 @@ from trading_system.supply_demand import (
     config_paths,
     governance,
     hard_supply_store,
+    relative_strength,
     wyckoff_base,
     wyckoff_m25,
 )
 from trading_system.supply_demand.config_paths import (
     CONFIG_DIR,
     DEFAULT_HARD_SUPPLY_RULES_PATH,
+    DEFAULT_RELATIVE_STRENGTH_RULES_PATH,
     DEFAULT_WYCKOFF_BOOKS_RULES_PATH,
     DEFAULT_WYCKOFF_SUPPLY_RULES_PATH,
     lf_normalize,
@@ -81,6 +87,21 @@ from trading_system.supply_demand.hard_supply_store import (
     upsert_margin,
     upsert_sse_shares,
 )
+from trading_system.supply_demand.relative_strength import (
+    DIM_KEYS,
+    DIM_LABELS_CN,
+    GOVERNANCE_LABELS,
+    analyze_relative_strength,
+    classify_stage,
+    combine_sector_and_stock_rs,
+    compute_composite,
+    is_low_activity_stock,
+    load_relative_strength_config,
+    normalize_bars,
+    rank_peer_group,
+    validate_price_basis,
+    validate_relative_strength_config,
+)
 from trading_system.supply_demand.wyckoff_base import (
     CAUSE_CN,
     EVENT_CN,
@@ -120,9 +141,13 @@ __all__ = [
     "CAUSE_CN",
     "CONFIG_DIR",
     "DEFAULT_HARD_SUPPLY_RULES_PATH",
+    "DEFAULT_RELATIVE_STRENGTH_RULES_PATH",
     "DEFAULT_WYCKOFF_BOOKS_RULES_PATH",
     "DEFAULT_WYCKOFF_SUPPLY_RULES_PATH",
+    "DIM_KEYS",
+    "DIM_LABELS_CN",
     "EVENT_CN",
+    "GOVERNANCE_LABELS",
     "M25_EVENT_CN",
     "POSITION_CN",
     "REQUIRED_TABLES",
@@ -140,12 +165,16 @@ __all__ = [
     "WyckoffConfig",
     "analyze",
     "analyze_m25",
+    "analyze_relative_strength",
     "apply_hard_supply_overlay",
     "assert_no_unsourced_actor_claims",
     "build_cross_validation_payload",
     "build_tasks",
     "classify_deadband",
+    "classify_stage",
     "clv",
+    "combine_sector_and_stock_rs",
+    "compute_composite",
     "compute_risk_block",
     "compute_vap",
     "config_paths",
@@ -161,6 +190,7 @@ __all__ = [
     "hard_supply_store",
     "holder_deadband",
     "insider_summary",
+    "is_low_activity_stock",
     "latest_holder_num",
     "lf_normalize",
     "lf_sha256_bytes",
@@ -171,9 +201,11 @@ __all__ = [
     "load_hard_supply_config",
     "load_idea002_counts",
     "load_idea009_raw_close_map",
+    "load_relative_strength_config",
     "load_wyckoff_config",
     "margin_deadband",
     "margin_summary",
+    "normalize_bars",
     "parse_em_holder",
     "parse_em_insider",
     "parse_em_lift",
@@ -181,6 +213,8 @@ __all__ = [
     "parse_sse_shares",
     "parse_szse_nav",
     "parse_szse_share",
+    "rank_peer_group",
+    "relative_strength",
     "run_sync",
     "stock_hard_supply_snapshot",
     "to_jsonable",
@@ -190,6 +224,8 @@ __all__ = [
     "upsert_lift",
     "upsert_margin",
     "upsert_sse_shares",
+    "validate_price_basis",
+    "validate_relative_strength_config",
     "wyckoff_base",
     "wyckoff_m25",
 ]

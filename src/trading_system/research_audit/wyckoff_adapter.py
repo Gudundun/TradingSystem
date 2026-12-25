@@ -35,11 +35,14 @@ from trading_system.supply_demand.wyckoff_m25 import (
 __all__ = [
     "DIM4_NAME",
     "GOVERNANCE",
+    "RELATIVE_STRENGTH_UNKNOWN_LINE_CN",
     "VAP_DISCLAIMER",
     "WYCKOFF_CARD_BOUNDARY_CN",
     "build_risk_ruler_reference",
     "build_vap_support_reference",
     "build_wyckoff_supply_card",
+    "normalize_relative_strength_summary",
+    "resolve_relative_strength_summary",
     "resolve_wyckoff_supply",
 ]
 
@@ -47,6 +50,7 @@ GOVERNANCE: dict[str, Any] = dict(OUTPUT_META_V1)
 
 DIM4_NAME = "供需与筹码证据(威科夫×硬供需)"
 VAP_DISCLAIMER = "VAP 仅代表成交密集记忆区，非主动买/卖净流入。"
+RELATIVE_STRENGTH_UNKNOWN_LINE_CN = "相对强弱：未知（待同步或非覆盖标的）"
 WYCKOFF_CARD_BOUNDARY_CN = (
     "独立二级市场供需验真证据卡（来自 IDEA-008 M2.5），只作二级市场供需验真对照，"
     "不覆盖主裁判七条红线与止损纪律。"
@@ -589,6 +593,179 @@ def build_risk_ruler_reference(ws: Mapping[str, Any]) -> dict[str, Any]:
     )
 
 
+def _relative_strength_unknown(reason_code: str, note: str) -> dict[str, Any]:
+    out: dict[str, Any] = {
+        "status": "UNKNOWN",
+        "reason": reason_code,
+        "note_cn": note,
+        "market_score": None,
+        "market_dims": None,
+        "market_stage": None,
+        "market_stage_cn": None,
+        "market_confidence_cn": None,
+        "dual_layer_label": None,
+        "dual_layer_label_cn": None,
+        "sector_highlights": [],
+        "first_rs_early_high_date": None,
+        "line_cn": RELATIVE_STRENGTH_UNKNOWN_LINE_CN,
+        "one_line_cn": note,
+    }
+    return _attach_governance(out)
+
+
+def _rs_target_entry(payload: Mapping[str, Any], symbol: str | None) -> Mapping[str, Any] | None:
+    targets = payload.get("user_targets")
+    if isinstance(targets, Mapping) and symbol is not None:
+        entry = cast(Mapping[str, Any], targets).get(symbol)
+        return cast(Mapping[str, Any], entry) if isinstance(entry, Mapping) else None
+    if isinstance(targets, Sequence) and not isinstance(targets, (str, bytes)):
+        for item in targets:
+            if isinstance(item, Mapping):
+                node = cast(Mapping[str, Any], item)
+                if node.get("symbol") == symbol:
+                    return node
+    if "market_only" in payload and "symbol" in payload:
+        if symbol is None or payload.get("symbol") == symbol:
+            return payload
+    by_symbol = payload.get("by_symbol")
+    if isinstance(by_symbol, Mapping) and symbol:
+        by_map = cast(Mapping[str, Any], by_symbol)
+        by_node = by_map.get(symbol)
+        if isinstance(by_node, Mapping):
+            return cast(Mapping[str, Any], by_node)
+    return None
+
+
+def resolve_relative_strength_summary(
+    relative_strength_payload: Mapping[str, Any] | None,
+    symbol: str | None,
+) -> dict[str, Any]:
+    """Deterministic adapter from IDEA-008 M2C to a 1-line read-only summary."""
+    if not relative_strength_payload:
+        return _relative_strength_unknown(
+            "IDEA008_RELATIVE_STRENGTH_INPUT_MISSING",
+            "IDEA-008 M2C 相对强弱产物缺失，相对强弱摘要保持未知。",
+        )
+    entry = _rs_target_entry(relative_strength_payload, symbol)
+    if entry is None:
+        return _relative_strength_unknown(
+            "IDEA008_RELATIVE_STRENGTH_SYMBOL_NOT_COVERED",
+            f"IDEA-008 M2C 相对强弱未覆盖 {symbol}，保持未知。",
+        )
+    market = _mapping(entry.get("market_only"))
+    primary = _mapping(entry.get("primary_dual_layer"))
+    market_score = _round(_f(market.get("composite_score")), 2)
+    market_dims = market.get("satisfied_dims_count")
+    market_stage = market.get("rs_stage")
+    market_stage_cn = str(market.get("rs_stage_cn") or market_stage or "未知")
+    market_conf_cn = _mapping(market.get("resonance")).get("confidence_cn")
+    market_first_early = _mapping(market.get("rs_metrics")).get("first_rs_early_high_date")
+
+    highlights: list[dict[str, Any]] = []
+    raw_layers = entry.get("sector_layers")
+    if isinstance(raw_layers, Sequence) and not isinstance(raw_layers, (str, bytes)):
+        for layer_raw in raw_layers:
+            if not isinstance(layer_raw, Mapping):
+                continue
+            layer = cast(Mapping[str, Any], layer_raw)
+            svm = _mapping(layer.get("sector_vs_market"))
+            svs = _mapping(layer.get("stock_vs_sector"))
+            svs_metrics = _mapping(svs.get("rs_metrics"))
+            highlights.append(
+                {
+                    "sector_name": layer.get("sector_name"),
+                    "sector_vs_market_score": _round(_f(svm.get("composite_score")), 2),
+                    "stock_vs_sector_score": _round(_f(svs.get("composite_score")), 2),
+                    "stock_vs_sector_dims": svs.get("satisfied_dims_count"),
+                    "stock_vs_sector_stage_cn": svs.get("rs_stage_cn") or svs.get("rs_stage"),
+                    "first_rs_early_high_date": svs_metrics.get("first_rs_early_high_date"),
+                }
+            )
+
+    dual_label = primary.get("label")
+    dual_label_cn = str(primary.get("label_cn") or (dual_label if dual_label else "仅市场对照"))
+
+    score_bits: list[str] = []
+    if market_score is not None:
+        dims_txt = market_dims if market_dims is not None else "?"
+        score_bits.append(f"对全A {market_score:.2f}（{dims_txt}/4）")
+    for h in highlights:
+        sc = h.get("stock_vs_sector_score")
+        name = h.get("sector_name")
+        if sc is not None and name:
+            dims_txt = (
+                h["stock_vs_sector_dims"] if h.get("stock_vs_sector_dims") is not None else "?"
+            )
+            score_bits.append(f"对{name} {sc:.2f}（{dims_txt}/4）")
+
+    early_dates = [
+        str(h["first_rs_early_high_date"]) for h in highlights if h.get("first_rs_early_high_date")
+    ]
+    if not early_dates and market_first_early:
+        early_dates = [str(market_first_early)]
+    first_early = min(early_dates) if early_dates else None
+
+    head = f"{market_stage_cn}（{dual_label_cn}）"
+    one_line = head + ("｜" + " · ".join(score_bits) if score_bits else "")
+    if first_early:
+        one_line += f"｜首次提前新高 {first_early}"
+
+    out: dict[str, Any] = {
+        "status": "LOADED",
+        "reason": None,
+        "note_cn": None,
+        "market_score": market_score,
+        "market_dims": market_dims,
+        "market_stage": market_stage,
+        "market_stage_cn": market_stage_cn,
+        "market_confidence_cn": market_conf_cn,
+        "dual_layer_label": dual_label,
+        "dual_layer_label_cn": dual_label_cn,
+        "sector_highlights": highlights,
+        "first_rs_early_high_date": first_early,
+        "line_cn": f"相对强弱：{one_line}",
+        "one_line_cn": one_line,
+    }
+    return _attach_governance(out)
+
+
+def normalize_relative_strength_summary(
+    summary: Mapping[str, Any] | None,
+) -> dict[str, Any]:
+    """Normalize a pre-built summary; missing input degrades to honest UNKNOWN."""
+    if summary is None:
+        return _relative_strength_unknown(
+            "IDEA008_RELATIVE_STRENGTH_INPUT_MISSING",
+            "IDEA-008 M2C 相对强弱产物缺失，相对强弱摘要保持未知。",
+        )
+    out = dict(summary)
+    status = str(out.get("status") or "UNKNOWN")
+    out["status"] = status
+    if status == "LOADED":
+        if not out.get("one_line_cn") and out.get("line_cn"):
+            out["one_line_cn"] = str(out["line_cn"])
+        if not out.get("line_cn"):
+            base = str(out.get("one_line_cn") or "")
+            out["line_cn"] = f"相对强弱：{base}" if base else RELATIVE_STRENGTH_UNKNOWN_LINE_CN
+    else:
+        if not out.get("line_cn"):
+            out["line_cn"] = RELATIVE_STRENGTH_UNKNOWN_LINE_CN
+        if not out.get("one_line_cn"):
+            out["one_line_cn"] = str(out.get("note_cn") or RELATIVE_STRENGTH_UNKNOWN_LINE_CN)
+    out.setdefault("reason", None)
+    out.setdefault("note_cn", None)
+    out.setdefault("market_score", None)
+    out.setdefault("market_dims", None)
+    out.setdefault("market_stage", None)
+    out.setdefault("market_stage_cn", None)
+    out.setdefault("market_confidence_cn", None)
+    out.setdefault("dual_layer_label", None)
+    out.setdefault("dual_layer_label_cn", None)
+    out.setdefault("sector_highlights", [])
+    out.setdefault("first_rs_early_high_date", None)
+    return _attach_governance(out)
+
+
 def _build_conflict_note_cn(
     dim4: str,
     trend_dir: str,
@@ -624,6 +801,7 @@ def build_wyckoff_supply_card(
     *,
     trend_direction: str = "UNKNOWN",
     main_judge_note: str = "",
+    relative_strength_summary: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Build the physically isolated, collapsible supply/demand verification card."""
     direction = str(ws.get("direction") or "UNKNOWN")
@@ -665,6 +843,7 @@ def build_wyckoff_supply_card(
             ws.get("side_label_cn"),
         ),
         "boundary_note_cn": WYCKOFF_CARD_BOUNDARY_CN,
+        "relative_strength_summary": normalize_relative_strength_summary(relative_strength_summary),
     }
     return _attach_governance(out)
 

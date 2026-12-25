@@ -1,0 +1,189 @@
+{
+  "schema": "idea008.relative-strength-rules@0.1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "live_execution_blocked": true,
+  "dimension_weights": {
+    "dim1_downside_resilience": 0.15,
+    "dim2_lead_speed": 0.25,
+    "dim3_upside_elasticity": 0.30,
+    "dim4_rs_structure": 0.30
+  },
+  "dim_pass_threshold": 60.0,
+  "resonance_confidence": {
+    "4": {
+      "multiplier": 1.12,
+      "confidence_code": "RESONANCE_4_OF_4",
+      "confidence_cn": "四维全共振（高置信）"
+    },
+    "3": {
+      "multiplier": 1.05,
+      "confidence_code": "RESONANCE_3_OF_4",
+      "confidence_cn": "三维度共振（较高置信）"
+    },
+    "2": {
+      "multiplier": 0.95,
+      "confidence_code": "RESONANCE_2_OF_4",
+      "confidence_cn": "双维度线索（观察）"
+    },
+    "1": {
+      "multiplier": 0.80,
+      "confidence_code": "SINGLE_DIM_ONLY",
+      "confidence_cn": "单维孤证（低置信）"
+    },
+    "0": {
+      "multiplier": 0.70,
+      "confidence_code": "NO_RS_EDGE",
+      "confidence_cn": "无相对强弱优势"
+    }
+  },
+  "guardrails": {
+    "min_avg20_amount_cny": 100000000,
+    "early_leader_max_bias_ma20": 0.12,
+    "rs_early_price_gap_from_high_min": -0.15,
+    "rs_early_price_gap_from_high_max": 0.0
+  },
+  "windows": {
+    "dim1_lookback_days": 120,
+    "dim1_min_wave_drawdown": 0.05,
+    "dim1_min_wave_days": 5,
+    "dim1_crash_day_threshold": -0.015,
+    "dim2_lookback_days": 90,
+    "dim2_min_bars": 40,
+    "dim3_lookback_days": 90,
+    "dim3_min_benchmark_gain": 0.02,
+    "dim3_excess_short_days": 20,
+    "dim3_excess_long_days": 60,
+    "dim4_rs_high_short_days": 60,
+    "dim4_rs_high_long_days": 120,
+    "dim4_early_scan_days": 60,
+    "dim4_early_recent_days": 10,
+    "rs_series_tail_days": 120,
+    "ma20_window": 20,
+    "amount_window_days": 20,
+    "amount_min_obs": 15
+  },
+  "scoring": {
+    "dim1": {
+      "capture_weight": 0.70,
+      "crash_weight": 0.30,
+      "capture_anchors": [
+        [0.0, 100.0],
+        [0.3, 95.0],
+        [0.5, 85.0],
+        [0.7, 70.0],
+        [1.0, 50.0],
+        [1.3, 30.0],
+        [1.6, 10.0]
+      ],
+      "crash_win_weight": 0.60,
+      "crash_excess_weight": 0.40,
+      "crash_excess_scale": 500.0
+    },
+    "dim2": {
+      "bottom_weight": 0.35,
+      "reclaim_weight": 0.30,
+      "recovery_weight": 0.35,
+      "bottom_lead_anchors": [
+        [-15.0, 10.0],
+        [-5.0, 35.0],
+        [0.0, 55.0],
+        [5.0, 75.0],
+        [10.0, 90.0],
+        [15.0, 100.0]
+      ],
+      "reclaim_lead_anchors": [
+        [-10.0, 10.0],
+        [-5.0, 30.0],
+        [0.0, 55.0],
+        [5.0, 85.0],
+        [10.0, 100.0]
+      ],
+      "recovery_diff_anchors": [
+        [-0.5, 10.0],
+        [-0.2, 35.0],
+        [0.0, 55.0],
+        [0.1, 68.0],
+        [0.3, 85.0],
+        [0.5, 100.0]
+      ]
+    },
+    "dim3": {
+      "capture_weight": 0.45,
+      "excess_short_weight": 0.35,
+      "excess_long_weight": 0.20,
+      "capture_anchors": [
+        [0.2, 10.0],
+        [0.5, 32.0],
+        [0.8, 55.0],
+        [1.0, 72.0],
+        [1.2, 88.0],
+        [1.5, 100.0]
+      ],
+      "excess_short_anchors": [
+        [-0.12, 10.0],
+        [-0.05, 35.0],
+        [0.0, 55.0],
+        [0.03, 68.0],
+        [0.08, 85.0],
+        [0.15, 100.0]
+      ],
+      "excess_long_anchors": [
+        [-0.2, 10.0],
+        [-0.08, 35.0],
+        [0.0, 55.0],
+        [0.05, 68.0],
+        [0.12, 85.0],
+        [0.25, 100.0]
+      ]
+    },
+    "dim4": {
+      "above_weight": 0.25,
+      "slope_weight": 0.20,
+      "nh_short_weight": 0.20,
+      "nh_long_weight": 0.10,
+      "early_weight": 0.25
+    }
+  },
+  "stage_rules": {
+    "pseudo_resilience_max_dim3_score": 35.0,
+    "early_leader_requires_above_ma20": true,
+    "early_leader_min_dims": 3,
+    "early_leader_min_dims_with_early_high": 2,
+    "extended_leader_min_dims": 3,
+    "laggard_base_score_below": 50.0
+  },
+  "stage_labels": {
+    "LOW_ACTIVITY_PSEUDO_RESILIENCE": "冷门伪抗跌",
+    "DEFENSIVE_NO_ELASTICITY": "仅抗跌缺弹性·偏防守",
+    "RS_EARLY_LEADER": "早鸟领涨·重点关注",
+    "RS_EXTENDED_LEADER": "主升透支·严禁追高",
+    "RS_LEFT_SIDE_RESILIENT": "左侧抗跌·待右侧确认",
+    "RS_NEUTRAL": "相对均衡",
+    "RS_LAGGARD": "弱于基准"
+  },
+  "dual_layer_weak_threshold": 40.0,
+  "dual_layer_labels": {
+    "DUAL_STRONG_RESONANCE": "强板块里的强龙头·双强共振",
+    "INDEPENDENT_STRONG_IN_WEAK_SECTOR": "弱板块独立走强",
+    "LAGGARD_IN_STRONG_SECTOR": "强板块内掉队后排",
+    "DUAL_WEAK": "板块与个股双弱",
+    "NEUTRAL": "中性观察"
+  },
+  "amount_status_labels": {
+    "COMPUTED": "已按成交额计算",
+    "AMOUNT_NOT_PROVIDED": "未提供成交额（不判冷门）",
+    "COMPUTED_SECTOR_INDEX_TURNOVER": "板块指数成交额"
+  },
+  "data_policy": {
+    "stock_returns_require_hfq": true,
+    "index_series_direct_read": true,
+    "one_word_board_isolation": true,
+    "strict_causality": true,
+    "network_policy": "TENCENT_PUBLIC_FQKLINE_ONLY_SINGLE_THREAD_MIN_INTERVAL_0_35S",
+    "forbidden_baostock": true,
+    "forbidden_paid_api": true
+  }
+}

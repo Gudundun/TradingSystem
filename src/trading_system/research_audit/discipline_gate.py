@@ -38,6 +38,8 @@ from trading_system.research_audit.wyckoff_adapter import (
     build_risk_ruler_reference,
     build_vap_support_reference,
     build_wyckoff_supply_card,
+    normalize_relative_strength_summary,
+    resolve_relative_strength_summary,
     resolve_wyckoff_supply,
 )
 
@@ -674,6 +676,42 @@ def _resolve_wyckoff_for_symbol(
     return resolve_wyckoff_supply(wyckoff_m25_payload, symbol)
 
 
+def _looks_like_relative_strength_summary(node: Mapping[str, Any]) -> bool:
+    if "status" not in node:
+        return False
+    if "line_cn" not in node and "one_line_cn" not in node:
+        return False
+    return not any(
+        key in node
+        for key in ("user_targets", "market_only", "primary_dual_layer", "sector_layers")
+    )
+
+
+def _resolve_relative_strength_for_symbol(
+    *,
+    relative_strength_payload: Mapping[str, Any] | None = None,
+    relative_strength_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
+    symbol: str | None = None,
+) -> dict[str, Any]:
+    """Resolve the 1-line read-only relative-strength summary for one symbol.
+
+    The summary is mounted only inside the isolated supply/demand card; it never
+    feeds dimension 4, S1-S7 triggers, redlines or the main verdict.
+    """
+    if relative_strength_by_symbol is not None and symbol:
+        entry = relative_strength_by_symbol.get(symbol)
+        if isinstance(entry, Mapping):
+            node = {str(k): v for k, v in entry.items()}
+            if _looks_like_relative_strength_summary(node):
+                return normalize_relative_strength_summary(node)
+            if "market_only" in node and "symbol" in node:
+                return resolve_relative_strength_summary({"user_targets": [node]}, symbol)
+            return resolve_relative_strength_summary(node, symbol)
+        if relative_strength_payload is None:
+            return resolve_relative_strength_summary({"user_targets": []}, symbol)
+    return resolve_relative_strength_summary(relative_strength_payload, symbol)
+
+
 def _stock_trend_direction(stock: Mapping[str, Any]) -> str:
     above = bool(stock.get("close_above_ma20"))
     slope = _f(stock.get("ma20_slope"))
@@ -859,12 +897,14 @@ def _attach_wyckoff_outputs(
     ws: Mapping[str, Any],
     trend_direction: str,
     main_judge_note: str,
+    relative_strength_summary: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     return {
         "wyckoff_supply_card": build_wyckoff_supply_card(
             ws,
             trend_direction=trend_direction,
             main_judge_note=main_judge_note,
+            relative_strength_summary=relative_strength_summary,
         ),
         "vap_support_reference": build_vap_support_reference(ws),
         "risk_ruler_reference": build_risk_ruler_reference(ws),
@@ -1540,6 +1580,8 @@ def evaluate_pre_trade_plan(
     wyckoff_m25_payload: Mapping[str, Any] | None = None,
     wyckoff_supply: Mapping[str, Any] | None = None,
     wyckoff_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
+    relative_strength_payload: Mapping[str, Any] | None = None,
+    relative_strength_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     stock_n = _ensure_normalized(stock)
     macro_cycle = (market_ctx or {}).get("macro_cycle") or {}
@@ -1565,6 +1607,11 @@ def evaluate_pre_trade_plan(
             wyckoff_by_symbol=wyckoff_by_symbol,
             symbol=plan.get("code"),
         )
+        rs_summary = _resolve_relative_strength_for_symbol(
+            relative_strength_payload=relative_strength_payload,
+            relative_strength_by_symbol=relative_strength_by_symbol,
+            symbol=plan.get("code"),
+        )
         return {
             "schema": "idea009.pre-trade-plan@0.1",
             **GOVERNANCE,
@@ -1581,6 +1628,7 @@ def evaluate_pre_trade_plan(
                 ws=ws,
                 trend_direction="UNKNOWN",
                 main_judge_note="主裁判买前闸门：未知（标的记录缺失）；本卡不改变七条红线结果",
+                relative_strength_summary=rs_summary,
             ),
         }
 
@@ -1627,6 +1675,11 @@ def evaluate_pre_trade_plan(
         wyckoff_by_symbol=wyckoff_by_symbol,
         symbol=stock_n.get("code"),
     )
+    rs_summary = _resolve_relative_strength_for_symbol(
+        relative_strength_payload=relative_strength_payload,
+        relative_strength_by_symbol=relative_strength_by_symbol,
+        symbol=stock_n.get("code"),
+    )
     verdict_cn = _PLAN_VERDICT_CN.get(verdict, verdict)
     return {
         "schema": "idea009.pre-trade-plan@0.1",
@@ -1647,6 +1700,7 @@ def evaluate_pre_trade_plan(
             ws=ws,
             trend_direction=_stock_trend_direction(stock_n),
             main_judge_note=f"主裁判买前闸门：{verdict_cn}；本卡不改变七条红线结果",
+            relative_strength_summary=rs_summary,
         ),
     }
 
@@ -1677,6 +1731,8 @@ def batch_preline_34(
     wyckoff_m25_payload: Mapping[str, Any] | None = None,
     wyckoff_supply: Mapping[str, Any] | None = None,
     wyckoff_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
+    relative_strength_payload: Mapping[str, Any] | None = None,
+    relative_strength_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     defaults = rules["pre_trade_batch_defaults"]
     stocks_raw = v4_payload.get("stocks") or {}
@@ -1710,6 +1766,8 @@ def batch_preline_34(
             wyckoff_m25_payload=wyckoff_m25_payload,
             wyckoff_supply=wyckoff_supply,
             wyckoff_by_symbol=wyckoff_by_symbol,
+            relative_strength_payload=relative_strength_payload,
+            relative_strength_by_symbol=relative_strength_by_symbol,
         )
         blocked = evaluation["redlines"]["blocked_ids"]
         for rid in blocked:
@@ -1857,6 +1915,8 @@ def audit_holdings_post_close(
     wyckoff_m25_payload: Mapping[str, Any] | None = None,
     wyckoff_supply: Mapping[str, Any] | None = None,
     wyckoff_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
+    relative_strength_payload: Mapping[str, Any] | None = None,
+    relative_strength_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     stocks_raw = v4_payload.get("stocks") or {}
     holdings = ledger.get("holdings") or []
@@ -1887,6 +1947,11 @@ def audit_holdings_post_close(
                 wyckoff_by_symbol=wyckoff_by_symbol,
                 symbol=code,
             )
+            rs_missing = _resolve_relative_strength_for_symbol(
+                relative_strength_payload=relative_strength_payload,
+                relative_strength_by_symbol=relative_strength_by_symbol,
+                symbol=code,
+            )
             results.append(
                 {
                     "holding_id": holding.get("holding_id"),
@@ -1902,6 +1967,7 @@ def audit_holdings_post_close(
                         ws=ws_missing,
                         trend_direction="UNKNOWN",
                         main_judge_note="主裁判持仓结论：未知（标的未覆盖）；本卡不改变主裁判结论",
+                        relative_strength_summary=rs_missing,
                     ),
                 }
             )
@@ -2031,6 +2097,11 @@ def audit_holdings_post_close(
             wyckoff_m25_payload=wyckoff_m25_payload,
             wyckoff_supply=wyckoff_supply,
             wyckoff_by_symbol=wyckoff_by_symbol,
+            symbol=code,
+        )
+        rs_summary = _resolve_relative_strength_for_symbol(
+            relative_strength_payload=relative_strength_payload,
+            relative_strength_by_symbol=relative_strength_by_symbol,
             symbol=code,
         )
         five_dim_obs = _build_five_dim_observation(stock, ws, threshold=down_exit_count)
@@ -2244,6 +2315,7 @@ def audit_holdings_post_close(
                         f"主裁判持仓结论：{_HOLDING_VERDICT_CN.get(verdict, verdict)}；"
                         "本卡不改变主裁判结论"
                     ),
+                    relative_strength_summary=rs_summary,
                 ),
                 "note": holding.get("note"),
             }
@@ -2283,6 +2355,8 @@ def build_workbench(
     wyckoff_m25_payload: Mapping[str, Any] | None = None,
     wyckoff_supply: Mapping[str, Any] | None = None,
     wyckoff_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
+    relative_strength_payload: Mapping[str, Any] | None = None,
+    relative_strength_by_symbol: Mapping[str, Mapping[str, Any]] | None = None,
 ) -> dict[str, Any]:
     market_ctx = build_market_context(
         market_payload,
@@ -2302,6 +2376,8 @@ def build_workbench(
         wyckoff_m25_payload=wyckoff_m25_payload,
         wyckoff_supply=wyckoff_supply,
         wyckoff_by_symbol=wyckoff_by_symbol,
+        relative_strength_payload=relative_strength_payload,
+        relative_strength_by_symbol=relative_strength_by_symbol,
     )
     holdings = audit_holdings_post_close(
         ledger,
@@ -2314,6 +2390,8 @@ def build_workbench(
         wyckoff_m25_payload=wyckoff_m25_payload,
         wyckoff_supply=wyckoff_supply,
         wyckoff_by_symbol=wyckoff_by_symbol,
+        relative_strength_payload=relative_strength_payload,
+        relative_strength_by_symbol=relative_strength_by_symbol,
     )
 
     return {
