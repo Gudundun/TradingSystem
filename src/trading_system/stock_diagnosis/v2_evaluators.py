@@ -27,6 +27,19 @@ from datetime import date, timedelta
 from functools import lru_cache
 from typing import Any, cast
 
+from trading_system.research_audit.expectation_ports import (
+    ContextAnchorPort,
+    NoticeAndManualExpectationAdapter,
+    NullFreeConsensusAdapter,
+)
+from trading_system.research_audit.expectation_v2 import (
+    DEFAULT_FORBIDDEN_TERMS,
+    V2Config,
+    build_v2_security_report,
+    load_default_v2_config,
+    scan_forbidden_terms,
+    with_as_of_date,
+)
 from trading_system.research_audit.expectation_workbench import (
     WorkbenchConfig,
     branch_a_external_consensus,
@@ -420,6 +433,575 @@ def _evaluate_sue(
 
 
 # --------------------------------------------------------------------------- #
+# IDEA-005 V2 read-only L4 helper (expectation-gap / reverse valuation)
+# --------------------------------------------------------------------------- #
+_V2_SCHEMA_ID = "idea.expectation-gap@0.2"
+_V2_GOVERNANCE: dict[str, Any] = {
+    "status": "PROPOSED",
+    "authority": False,
+    "investment_value": "UNKNOWN",
+    "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+    "param_status": "V1_CANDIDATE_UNCALIBRATED",
+    "live_execution_blocked": True,
+    "broker_connected": False,
+}
+
+
+def _v2_extract_hfq_bars(
+    rows: Sequence[Mapping[str, Any]],
+    as_of_date: str,
+    *,
+    require_hfq_prefix: bool,
+) -> list[dict[str, Any]]:
+    """Extract HFQ OHLCV bars; never mixes unadjusted bars into return windows."""
+
+    out: list[dict[str, Any]] = []
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        day = _norm_date(_first(raw, "date", "trade_date"))
+        if day is None or day > as_of_date:
+            continue
+        if require_hfq_prefix:
+            open_p = _to_float(raw.get("hfq_open"))
+            high_p = _to_float(raw.get("hfq_high"))
+            low_p = _to_float(raw.get("hfq_low"))
+            close_p = _to_float(raw.get("hfq_close"))
+        else:
+            open_p = _to_float(_first(raw, "open", "hfq_open"))
+            high_p = _to_float(_first(raw, "high", "hfq_high"))
+            low_p = _to_float(_first(raw, "low", "hfq_low"))
+            close_p = _to_float(_first(raw, "close", "hfq_close"))
+        if open_p is None or high_p is None or low_p is None or close_p is None:
+            continue
+        if min(open_p, high_p, low_p, close_p) <= 0:
+            continue
+        out.append(
+            {
+                "date": day,
+                "open": open_p,
+                "high": high_p,
+                "low": low_p,
+                "close": close_p,
+                "volume": _to_float(raw.get("volume")) or 0.0,
+            }
+        )
+    out.sort(key=lambda bar: str(bar["date"]))
+    return out
+
+
+def _v2_extract_index_bars(
+    rows: Sequence[Mapping[str, Any]],
+    as_of_date: str,
+) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for raw in rows:
+        if not isinstance(raw, Mapping):
+            continue
+        day = _norm_date(_first(raw, "date", "trade_date"))
+        close_p = _to_float(raw.get("close"))
+        if day is None or day > as_of_date or close_p is None or close_p <= 0:
+            continue
+        out.append({"date": day, "close": close_p})
+    out.sort(key=lambda bar: str(bar["date"]))
+    return out
+
+
+def _v2_financial_rows(
+    bundle: Mapping[str, Any],
+    as_of_date: str,
+) -> list[dict[str, Any]]:
+    """Map mainline F10 rows to V2 financial rows with strict notice-date PIT."""
+
+    by_period: dict[str, dict[str, Any]] = {}
+    for raw in _rows_from_bundle(bundle, "main_indicators"):
+        notice = _norm_date(raw.get("notice_date"))
+        report = _norm_date(raw.get("report_date"))
+        if notice is None or report is None or notice >= as_of_date:
+            continue
+        parent = _to_float(raw.get("parent_net_profit"))
+        yoy_ratio = _to_float(raw.get("parent_net_profit_yoy"))
+        by_period[report] = {
+            "report_date": report,
+            "notice_date": notice,
+            "report_type": raw.get("report_type"),
+            "parent_net_profit": parent,
+            "bps": _to_float(raw.get("bps")),
+            "roe_weighted": _to_float(raw.get("roe_weighted")),
+            "net_profit_yoy": yoy_ratio * 100.0 if yoy_ratio is not None else None,
+        }
+    for raw in _rows_from_bundle(bundle, "income_statement"):
+        notice = _norm_date(raw.get("notice_date"))
+        report = _norm_date(raw.get("report_date"))
+        if notice is None or report is None or notice >= as_of_date:
+            continue
+        parent = _to_float(raw.get("net_profit_parent"))
+        if parent is None:
+            continue
+        existing = by_period.get(report)
+        if existing is not None and existing.get("parent_net_profit") is not None:
+            continue
+        if existing is not None:
+            existing["parent_net_profit"] = parent
+            continue
+        by_period[report] = {
+            "report_date": report,
+            "notice_date": notice,
+            "report_type": raw.get("report_type"),
+            "parent_net_profit": parent,
+            "bps": None,
+            "roe_weighted": None,
+            "net_profit_yoy": None,
+        }
+    return [by_period[key] for key in sorted(by_period)]
+
+
+def _v2_guidance_rows(bundle: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """Read cached ``RPT_PUBLIC_OP_NEWPREDICT`` forecasts without re-fetching."""
+
+    supply = _mapping(bundle.get("supply_events"))
+    forecasts = _mapping(supply.get("forecasts"))
+    rows: list[Mapping[str, Any]] = []
+    raw_rows = forecasts.get("rows")
+    if isinstance(raw_rows, list):
+        rows.extend(cast(Mapping[str, Any], item) for item in raw_rows if isinstance(item, Mapping))
+    extra = bundle.get("guidance")
+    if isinstance(extra, list):
+        rows.extend(cast(Mapping[str, Any], item) for item in extra if isinstance(item, Mapping))
+    mapped: list[dict[str, Any]] = []
+    for row in rows:
+        mapped.append(
+            {
+                "notice_date": row.get("notice_date") or row.get("NOTICE_DATE"),
+                "report_date": row.get("report_date") or row.get("REPORT_DATE"),
+                "predict_type": _first(
+                    row,
+                    "predict_type",
+                    "forecast_type",
+                    "PREDICT_TYPE",
+                    "FORECAST_TYPE",
+                ),
+                "predict_content": _first(
+                    row,
+                    "predict_content",
+                    "forecast_content",
+                    "PREDICT_CONTENT",
+                    "FORECAST_CONTENT",
+                ),
+                "add_amp_lower": _first(row, "add_amp_lower", "ADD_AMP_LOWER"),
+                "add_amp_upper": _first(row, "add_amp_upper", "ADD_AMP_UPPER"),
+                "predict_amt_lower": _first(row, "predict_amt_lower", "PREDICT_AMT_LOWER"),
+                "predict_amt_upper": _first(row, "predict_amt_upper", "PREDICT_AMT_UPPER"),
+            }
+        )
+    return mapped
+
+
+def _v2_total_shares(bundle: Mapping[str, Any], as_of_date: str) -> float | None:
+    latest_date: str | None = None
+    latest_shares: float | None = None
+    for raw in _rows_from_bundle(bundle, "main_indicators"):
+        notice = _norm_date(raw.get("notice_date"))
+        shares = _to_float(raw.get("total_shares"))
+        if notice is None or notice >= as_of_date or shares is None or shares <= 0:
+            continue
+        report = _norm_date(raw.get("report_date")) or ""
+        if latest_date is None or report >= latest_date:
+            latest_date = report
+            latest_shares = shares
+    return latest_shares
+
+
+def _v2_unadjusted_price(bundle: Mapping[str, Any], as_of_date: str) -> float | None:
+    quote = _mapping(bundle.get("quote_snapshot"))
+    for key in ("close", "last_close", "price", "raw_close"):
+        value = _to_float(quote.get(key))
+        if value is not None and value > 0:
+            return value
+    return _resolve_last_close(
+        None,
+        bundle.get("daily_bars") if isinstance(bundle.get("daily_bars"), list) else None,
+        as_of_date,
+    )
+
+
+def _redact_forbidden_terms(value: Any, terms: Sequence[str]) -> Any:
+    if isinstance(value, str):
+        text = value
+        for term in terms:
+            if term in text:
+                text = text.replace(term, "[已屏蔽]")
+        return text
+    if isinstance(value, Mapping):
+        redacted_map: dict[str, Any] = {}
+        for key, item in value.items():
+            clean_key = _redact_forbidden_terms(str(key), terms)
+            redacted_map[str(clean_key)] = _redact_forbidden_terms(item, terms)
+        return redacted_map
+    if isinstance(value, list):
+        return [_redact_forbidden_terms(item, terms) for item in value]
+    if isinstance(value, tuple):
+        return [_redact_forbidden_terms(item, terms) for item in value]
+    return value
+
+
+def _v2_degraded_payload(
+    *,
+    symbol: str,
+    name: str,
+    kind: str,
+    as_of_date: str,
+    reason: str,
+) -> dict[str, Any]:
+    guard = (
+        "DCF_NOT_APPLICABLE_ETF"
+        if kind == "ETF"
+        else "DCF_NOT_APPLICABLE_FINANCIAL"
+        if kind == "FINANCIAL"
+        else None
+    )
+    payload: dict[str, Any] = {
+        "schema_id": _V2_SCHEMA_ID,
+        **_V2_GOVERNANCE,
+        "degraded": True,
+        "reason": reason,
+        "symbol": symbol,
+        "name": name,
+        "kind": kind,
+        "as_of_date": as_of_date,
+        "branch_a": {
+            "status": "NOT_TESTABLE",
+            "reason": "NO_FREE_HISTORICAL_CONSENSUS",
+            "adapter_name": "NullFreeConsensusAdapter",
+            "value": None,
+            "standardized_surprise": None,
+            "raw_eps_diff": None,
+        },
+        "branch_b1": {
+            "status": "INSUFFICIENT_DATA",
+            "reason": "V2_ENGINE_DEGRADED",
+            "sue": {"status": "INSUFFICIENT_DATA", "latest": None, "n_computed": 0},
+            "car": {"summary": {"n_computed": 0, "mean_car": None}},
+            "reaction_quadrant": {
+                "status": "INSUFFICIENT_DATA",
+                "quadrant": "NEUTRAL_OR_INSUFFICIENT",
+                "quadrant_cn": "数据不足或信号中性",
+                "volume_price_flags": [],
+            },
+        },
+        "branch_b2a_guidance": {
+            "identity": "COMPANY_GUIDANCE",
+            "not_market_consensus": True,
+            "status": "NO_DISCLOSED_GUIDANCE",
+            "guidance_count": 0,
+            "latest_guidance": None,
+            "scale_comparison": None,
+        },
+        "branch_b2b_journal": {
+            "status": "NO_USER_FROZEN_FORECAST",
+            "user_signed_count": 0,
+            "demo_template_count": 0,
+            "pit_excluded_count": 0,
+            "tampered_rejected_count": 0,
+            "active_entry": None,
+            "comparison_vs_implied": None,
+            "comparison_vs_actual": None,
+        },
+        "branch_c": {
+            "guard": guard,
+            "model": (
+                "ETF_INDEX_VALUATION_AND_FLOW_CARD"
+                if kind == "ETF"
+                else "PB_ROE_REVERSE"
+                if kind == "FINANCIAL"
+                else "TWO_STAGE_EPS_FCFE"
+            ),
+            "status": "INSUFFICIENT_DATA",
+            "reason": "V2_ENGINE_DEGRADED",
+            "overlap_verdict": "INSUFFICIENT_DATA",
+        },
+        "hfq_gap_count": 0,
+        "forbidden_term_audit": {"passed": True, "hit_count": 0, "redacted": False},
+    }
+    return payload
+
+
+def _v2_compact_analysis(analysis: Mapping[str, Any]) -> dict[str, Any]:
+    keys = (
+        "status",
+        "formula",
+        "current_pb",
+        "current_roe",
+        "implied_roe_range",
+        "consistency_status",
+        "neutral",
+        "roe_gap_at_neutral",
+        "note",
+    )
+    return {key: analysis.get(key) for key in keys if key in analysis}
+
+
+def _project_v2_for_l4(
+    report: Mapping[str, Any],
+    *,
+    forbidden_terms: Sequence[str],
+) -> dict[str, Any]:
+    branch_a = _mapping(report.get("branch_a"))
+    branch_b1 = _mapping(report.get("branch_b1"))
+    sue = _mapping(branch_b1.get("sue"))
+    car = _mapping(branch_b1.get("car"))
+    guidance = _mapping(report.get("branch_b2a_guidance"))
+    journal = _mapping(report.get("branch_b2b_journal"))
+    branch_c = _mapping(report.get("branch_c"))
+    analysis = branch_c.get("analysis")
+    grid = branch_c.get("grid")
+
+    compact: dict[str, Any] = {
+        "schema_id": _V2_SCHEMA_ID,
+        **_V2_GOVERNANCE,
+        "symbol": report.get("symbol"),
+        "name": report.get("name"),
+        "kind": report.get("kind"),
+        "as_of_date": report.get("as_of_date"),
+        "hfq_gap_count": report.get("hfq_gap_count"),
+        "multiples": report.get("multiples"),
+        "branch_a": {
+            "status": branch_a.get("status"),
+            "reason": branch_a.get("reason"),
+            "adapter_name": branch_a.get("adapter_name"),
+            "value": branch_a.get("value"),
+            "standardized_surprise": branch_a.get("standardized_surprise"),
+            "raw_eps_diff": branch_a.get("raw_eps_diff"),
+            "note": branch_a.get("note"),
+        },
+        "branch_b1": {
+            "status": branch_b1.get("status"),
+            "sue": {
+                "status": sue.get("status"),
+                "latest": sue.get("latest"),
+                "n_computed": sue.get("n_computed"),
+                "n_quarters": sue.get("n_quarters"),
+            },
+            "car": {
+                "summary": car.get("summary"),
+                "window": car.get("window"),
+                "benchmark": car.get("benchmark"),
+                "basis": car.get("basis"),
+            },
+            "reaction_quadrant": branch_b1.get("reaction_quadrant"),
+            "earnings_gaps_reference": branch_b1.get("earnings_gaps_reference"),
+            "trailing_performance": branch_b1.get("trailing_performance"),
+        },
+        "branch_b2a_guidance": {
+            "identity": guidance.get("identity", "COMPANY_GUIDANCE"),
+            "not_market_consensus": guidance.get("not_market_consensus", True),
+            "status": guidance.get("status"),
+            "reason": guidance.get("reason"),
+            "guidance_count": guidance.get("guidance_count"),
+            "latest_guidance": guidance.get("latest_guidance"),
+            "scale_comparison": guidance.get("scale_comparison"),
+            "port_meta": guidance.get("port_meta"),
+            "note": guidance.get("note"),
+        },
+        "branch_b2b_journal": {
+            "status": journal.get("status"),
+            "user_signed_count": journal.get("user_signed_count"),
+            "demo_template_count": journal.get("demo_template_count"),
+            "pit_excluded_count": journal.get("pit_excluded_count"),
+            "tampered_rejected_count": journal.get("tampered_rejected_count"),
+            "active_entry": journal.get("active_entry"),
+            "comparison_vs_implied": journal.get("comparison_vs_implied"),
+            "comparison_vs_actual": journal.get("comparison_vs_actual"),
+            "note": journal.get("note"),
+        },
+        "branch_c": {
+            "guard": branch_c.get("guard"),
+            "model": branch_c.get("model"),
+            "status": branch_c.get("status"),
+            "reason": branch_c.get("reason"),
+            "implied_g5_range": branch_c.get("implied_g5_range"),
+            "neutral_g5_point": branch_c.get("neutral_g5_point"),
+            "overlap_verdict": branch_c.get("overlap_verdict"),
+            "macro_anchor": branch_c.get("macro_anchor"),
+            "ddm_dividend_view": branch_c.get("ddm_dividend_view"),
+            "analysis": (
+                _v2_compact_analysis(cast(Mapping[str, Any], analysis))
+                if isinstance(analysis, Mapping)
+                else None
+            ),
+            "grid_summary": (
+                {
+                    "status": cast(Mapping[str, Any], grid).get("status"),
+                    "reason": cast(Mapping[str, Any], grid).get("reason"),
+                    "implied_g5_range": cast(Mapping[str, Any], grid).get("implied_g5_range"),
+                    "implied_k_range": cast(Mapping[str, Any], grid).get("implied_k_range"),
+                    "n_feasible_k": cast(Mapping[str, Any], grid).get("n_feasible_k"),
+                    "monotone": cast(Mapping[str, Any], grid).get("monotone"),
+                    "band": cast(Mapping[str, Any], grid).get("band"),
+                }
+                if isinstance(grid, Mapping)
+                else None
+            ),
+            "scenarios": branch_c.get("scenarios"),
+            "conditional_comparison": branch_c.get("conditional_comparison"),
+            "independent_growth_interval": branch_c.get("independent_growth_interval"),
+            "trailing_performance": branch_c.get("trailing_performance"),
+            "hard_supply_reference": branch_c.get("hard_supply_reference"),
+            "wyckoff_reference": branch_c.get("wyckoff_reference"),
+        },
+        "context_anchor": report.get("context_anchor"),
+        "valuation_premises": report.get("valuation_premises"),
+    }
+
+    hits = scan_forbidden_terms(compact, forbidden_terms)
+    if hits:
+        redacted = _redact_forbidden_terms(compact, forbidden_terms)
+        redacted["forbidden_term_audit"] = {
+            "passed": False,
+            "hit_count": len(hits),
+            "redacted": True,
+        }
+        return cast(dict[str, Any], redacted)
+    compact["forbidden_term_audit"] = {
+        "passed": True,
+        "hit_count": 0,
+        "redacted": False,
+    }
+    return compact
+
+
+def evaluate_expectation_v2_for_l4(
+    f10_bundle: Mapping[str, Any],
+    *,
+    as_of_date: str,
+    symbol: str,
+    name: str = "",
+    asset_type: str = "STOCK",
+    is_bank: bool | None = None,
+    price_unadjusted: float | None = None,
+    last_close: float | None = None,
+    pe_ttm: float | None = None,
+    pb: float | None = None,
+    total_mcap_yi: float | None = None,
+    turnover_rate_pct: float | None = None,
+    daily_bars: Sequence[Mapping[str, Any]] | None = None,
+    hfq_bars: Sequence[Mapping[str, Any]] | None = None,
+    index_bars: Sequence[Mapping[str, Any]] | None = None,
+    dividends: Sequence[Mapping[str, Any]] | None = None,
+    supply_sector: str | None = None,
+    context_port: ContextAnchorPort | None = None,
+    journal_entries: Sequence[Mapping[str, Any]] = (),
+    allow_demo_journal: bool = False,
+    config: V2Config | None = None,
+) -> dict[str, Any]:
+    """Read-only L4 adapter: F10 bundle + bars -> compact IDEA-005 V2 block.
+
+    Never mutates inputs, never performs network I/O, and never changes the
+    caller's L4 status.  Returns a compact, JSON-serializable structure suitable
+    for the front-end ``ExpectationGapCard``.
+    """
+
+    as_of = _norm_date(as_of_date)
+    if as_of is None:
+        raise ValueError(f"invalid as_of_date: {as_of_date!r}; expected YYYY-MM-DD")
+    bundle = _mapping(f10_bundle)
+    profile = _mapping(bundle.get("company_profile"))
+    kind = (
+        "ETF"
+        if asset_type.upper() == "ETF"
+        else "FINANCIAL"
+        if (
+            bool(is_bank)
+            or (is_bank is None and (bool(bundle.get("is_bank")) or bool(profile.get("is_bank"))))
+        )
+        else "STOCK"
+    )
+    display_name = name or str(
+        profile.get("org_name") or profile.get("security_name_abbr") or symbol
+    )
+
+    if price_unadjusted is not None:
+        price = _to_float(price_unadjusted)
+    elif last_close is not None:
+        price = _to_float(last_close)
+    else:
+        price = _v2_unadjusted_price(bundle, as_of)
+
+    if hfq_bars is not None:
+        bars_hfq = _v2_extract_hfq_bars(hfq_bars, as_of, require_hfq_prefix=False)
+    elif daily_bars is not None:
+        bars_hfq = _v2_extract_hfq_bars(daily_bars, as_of, require_hfq_prefix=True)
+    else:
+        bars_hfq = []
+    index_clean = _v2_extract_index_bars(index_bars or (), as_of)
+
+    dividends_rows: list[Mapping[str, Any]] = []
+    if dividends is not None:
+        dividends_rows = [row for row in dividends if isinstance(row, Mapping)]
+    else:
+        raw_dividends = bundle.get("dividends")
+        if isinstance(raw_dividends, list):
+            dividends_rows = [
+                cast(Mapping[str, Any], item) for item in raw_dividends if isinstance(item, Mapping)
+            ]
+
+    resolved_sector = supply_sector
+    if resolved_sector is None:
+        sector_hint = profile.get("pilot_supply_industry") or profile.get("tdx30_industry")
+        resolved_sector = str(sector_hint) if sector_hint else None
+
+    guidance = _v2_guidance_rows(bundle)
+    financials = _v2_financial_rows(bundle, as_of)
+    total_shares = _v2_total_shares(bundle, as_of)
+    base_cfg = config if config is not None else load_default_v2_config()
+    cfg = with_as_of_date(base_cfg, as_of)
+
+    entry: dict[str, Any] = {
+        "symbol": symbol,
+        "name": display_name,
+        "kind": kind,
+        "group": "L4_ON_DEMAND",
+        "role": "RESEARCH",
+        "sector": str(profile.get("industry_csrc1") or profile.get("em2016") or ""),
+        "supply_ledger_sector": resolved_sector,
+        "bars": bars_hfq,
+        "snapshot": {
+            "price_unadjusted": price,
+            "total_shares": total_shares,
+            "pe_ttm": pe_ttm,
+            "pb": pb,
+            "total_mcap_yi": total_mcap_yi,
+            "turnover_rate_pct": turnover_rate_pct,
+        },
+        "financials": financials,
+        "guidance": guidance,
+        "dividends": dividends_rows,
+    }
+    news_port = NoticeAndManualExpectationAdapter(guidance_by_symbol={symbol: guidance})
+    try:
+        report = build_v2_security_report(
+            entry,
+            index_bars=index_clean,
+            config=cfg,
+            consensus_port=NullFreeConsensusAdapter(),
+            news_port=news_port,
+            context_port=context_port,
+            journal_entries=journal_entries,
+            allow_demo_journal=allow_demo_journal,
+        )
+    except Exception as exc:  # noqa: BLE001 - honest L4 degradation, never break diagnosis
+        return _v2_degraded_payload(
+            symbol=symbol,
+            name=display_name,
+            kind=kind,
+            as_of_date=as_of,
+            reason=f"{type(exc).__name__}: {exc}",
+        )
+    terms = cfg.forbidden_terms or DEFAULT_FORBIDDEN_TERMS
+    return _project_v2_for_l4(report, forbidden_terms=terms)
+
+
+# --------------------------------------------------------------------------- #
 # 1. On-demand fundamentals (IDEA-001 V4 generic health + IDEA-005 Branch B)
 # --------------------------------------------------------------------------- #
 def evaluate_ondemand_fundamentals(
@@ -428,8 +1010,24 @@ def evaluate_ondemand_fundamentals(
     as_of_date: str,
     last_close: float | None = None,
     daily_bars: Sequence[Mapping[str, Any]] | None = None,
+    expectation_v2_payload: Mapping[str, Any] | None = None,
+    include_expectation_v2: bool = False,
+    expectation_v2_context_port: ContextAnchorPort | None = None,
+    expectation_v2_journal_entries: Sequence[Mapping[str, Any]] = (),
+    expectation_v2_allow_demo_journal: bool = False,
+    expectation_v2_hfq_bars: Sequence[Mapping[str, Any]] | None = None,
+    expectation_v2_index_bars: Sequence[Mapping[str, Any]] | None = None,
+    expectation_v2_dividends: Sequence[Mapping[str, Any]] | None = None,
+    expectation_v2_symbol: str | None = None,
+    expectation_v2_name: str | None = None,
 ) -> dict[str, Any]:
-    """Evaluate on-demand F10 fundamentals with strict PIT and honest gaps."""
+    """Evaluate on-demand F10 fundamentals with strict PIT and honest gaps.
+
+    The IDEA-005 V2 expectation-gap block is attached only when the caller
+    explicitly supplies ``expectation_v2_payload`` or sets
+    ``include_expectation_v2=True``; without them every existing field, value
+    and status is unchanged.
+    """
 
     as_of = _norm_date(as_of_date)
     if as_of is None:
@@ -1221,7 +1819,7 @@ def evaluate_ondemand_fundamentals(
         },
     ]
 
-    return {
+    result: dict[str, Any] = {
         "status": overall_status,
         "as_of_date": as_of,
         "is_bank": is_bank,
@@ -1243,6 +1841,57 @@ def evaluate_ondemand_fundamentals(
             "param_status": V2_PARAM_STATUS,
         },
     }
+    v2_block: dict[str, Any] | None = None
+    if expectation_v2_payload is not None:
+        if not isinstance(expectation_v2_payload, Mapping):
+            raise ValueError("expectation_v2_payload must be a mapping")
+        v2_block = dict(expectation_v2_payload)
+    elif include_expectation_v2:
+        v2_symbol = expectation_v2_symbol or str(bundle.get("secucode") or bundle.get("code") or "")
+        v2_profile = _mapping(bundle.get("company_profile"))
+        v2_name = expectation_v2_name or str(
+            v2_profile.get("org_name") or v2_profile.get("security_name_abbr") or v2_symbol
+        )
+        v2_block = evaluate_expectation_v2_for_l4(
+            bundle,
+            as_of_date=as_of,
+            symbol=v2_symbol,
+            name=v2_name,
+            asset_type=str(bundle.get("asset_type") or "STOCK"),
+            is_bank=is_bank,
+            last_close=price,
+            pe_ttm=pe_ttm,
+            pb=pb,
+            daily_bars=daily_bars,
+            hfq_bars=expectation_v2_hfq_bars,
+            index_bars=expectation_v2_index_bars,
+            dividends=expectation_v2_dividends,
+            context_port=expectation_v2_context_port,
+            journal_entries=expectation_v2_journal_entries,
+            allow_demo_journal=expectation_v2_allow_demo_journal,
+        )
+    if v2_block is not None:
+        result["expectation_v2"] = v2_block
+        v2_evidences = list(evidences)
+        v2_evidences.append(
+            {
+                "key": "fundamentals.expectation_v2",
+                "label": "IDEA-005 V2 全市场预期差与反向估值（只读可扩展区块）",
+                "value": {
+                    "branch_a_status": _mapping(v2_block.get("branch_a")).get("status"),
+                    "reaction_quadrant": _mapping(
+                        _mapping(v2_block.get("branch_b1")).get("reaction_quadrant")
+                    ).get("quadrant"),
+                    "branch_c_guard": _mapping(v2_block.get("branch_c")).get("guard"),
+                    "forbidden_term_audit": v2_block.get("forbidden_term_audit"),
+                },
+                "source": "research_audit.expectation_v2",
+                "as_of": as_of,
+                "note": "status=PROPOSED; authority=False; investment_value=UNKNOWN",
+            }
+        )
+        result["evidences"] = v2_evidences
+    return result
 
 
 # --------------------------------------------------------------------------- #
@@ -1886,6 +2535,7 @@ def evaluate_supply_risks(
 
 __all__ = [
     "V2_PARAM_STATUS",
+    "evaluate_expectation_v2_for_l4",
     "evaluate_ondemand_fundamentals",
     "evaluate_supply_risks",
 ]
