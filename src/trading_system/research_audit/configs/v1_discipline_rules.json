@@ -22,10 +22,19 @@
     "first_entry_max_pct": 0.2,
     "add_step_pct": 0.2,
     "total_position_max_pct": 0.9,
+    "single_stock_max_pct": 0.2,
     "batching_plan": "20% 首仓 → 确认后加 20% → 趋势站稳再加 20%",
     "no_add_on_loss": true,
     "idle_in_main_downtrend": true,
     "use_only_spare_money": true
+  },
+  "personal_risk_policy": {
+    "user_confirmed_date": "2026-12-25",
+    "single_stock_max_pct": 0.2,
+    "new_position_hard_stop_pct": -0.1,
+    "legacy_holding_policy": "LEGACY_HOLDING_EXEMPT_FROM_RETRO_STOP",
+    "legacy_no_average_down_on_loss": true,
+    "note": "单票仓位上限 20%；新开仓硬止损线 -10%；历史被套旧持仓（legacy_holding=true）不回溯强割（LEGACY_HOLDING_EXEMPT_FROM_RETRO_STOP），且严禁浮亏摊平。"
   },
   "chase_acceleration": {
     "bias_ma20_block_threshold": 0.25,
