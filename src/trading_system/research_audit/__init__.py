@@ -52,15 +52,19 @@ from trading_system.research_audit.thesis_audit_workbench import (
 )
 from trading_system.research_audit.wyckoff_adapter import (
     DIM4_NAME,
+    RELATIVE_STRENGTH_UNKNOWN_LINE_CN,
     WYCKOFF_CARD_BOUNDARY_CN,
     build_risk_ruler_reference,
     build_vap_support_reference,
     build_wyckoff_supply_card,
+    normalize_relative_strength_summary,
+    resolve_relative_strength_summary,
     resolve_wyckoff_supply,
 )
 
 __all__ = [
     "DIM4_NAME",
+    "RELATIVE_STRENGTH_UNKNOWN_LINE_CN",
     "WYCKOFF_CARD_BOUNDARY_CN",
     "adapt_upstream_payloads",
     "attach_expectation_overlay",
@@ -85,8 +89,10 @@ __all__ = [
     "load_discipline_rules",
     "load_expectation_config",
     "load_sample_holdings_ledger",
+    "normalize_relative_strength_summary",
     "render_html",
     "render_markdown",
+    "resolve_relative_strength_summary",
     "resolve_wyckoff_supply",
     "thesis_audit_engine",
     "thesis_audit_workbench",

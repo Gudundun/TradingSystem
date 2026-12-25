@@ -13,6 +13,7 @@ from typing import Final
 __all__ = [
     "CONFIG_DIR",
     "DEFAULT_HARD_SUPPLY_RULES_PATH",
+    "DEFAULT_RELATIVE_STRENGTH_RULES_PATH",
     "DEFAULT_WYCKOFF_BOOKS_RULES_PATH",
     "DEFAULT_WYCKOFF_SUPPLY_RULES_PATH",
     "lf_normalize",
@@ -25,6 +26,7 @@ CONFIG_DIR: Final[Path] = Path(__file__).resolve().parent / "configs"
 DEFAULT_WYCKOFF_SUPPLY_RULES_PATH: Final[Path] = CONFIG_DIR / "v1_wyckoff_supply_rules.json"
 DEFAULT_HARD_SUPPLY_RULES_PATH: Final[Path] = CONFIG_DIR / "v1_hard_supply_rules.json"
 DEFAULT_WYCKOFF_BOOKS_RULES_PATH: Final[Path] = CONFIG_DIR / "v2_wyckoff_books_rules.json"
+DEFAULT_RELATIVE_STRENGTH_RULES_PATH: Final[Path] = CONFIG_DIR / "v1_relative_strength_rules.json"
 
 
 def lf_normalize(data: bytes) -> bytes:
