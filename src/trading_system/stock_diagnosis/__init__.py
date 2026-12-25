@@ -52,6 +52,10 @@ from trading_system.stock_diagnosis.store import (
     build_version_calibration_summary,
     compare_diagnosis_dicts,
 )
+from trading_system.stock_diagnosis.thresholds import (
+    DEFAULT_DIAGNOSIS_THRESHOLDS_PATH,
+    load_diagnosis_thresholds,
+)
 from trading_system.stock_diagnosis.v2_evaluators import (
     evaluate_ondemand_fundamentals,
     evaluate_supply_risks,
@@ -62,6 +66,7 @@ __all__ = [
     "ANNOTATIONS_SCHEMA",
     "DEFAULT_AI_BASE_URL",
     "DEFAULT_AI_MODEL",
+    "DEFAULT_DIAGNOSIS_THRESHOLDS_PATH",
     "DEFAULT_FINANCIAL_TTL_SECONDS",
     "DEFAULT_PROFILE_TTL_SECONDS",
     "DIAGNOSIS_LAYER_ORDER",
@@ -96,6 +101,7 @@ __all__ = [
     "evaluate_ondemand_fundamentals",
     "evaluate_supply_risks",
     "interpret_diagnosis_with_ai",
+    "load_diagnosis_thresholds",
     "map_em2016_to_tdx30",
     "run_stock_diagnosis",
     "to_emweb_code",
