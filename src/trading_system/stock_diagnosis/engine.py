@@ -20,6 +20,7 @@ from trading_system.research_audit.discipline_gate import (
     evaluate_pre_trade_plan,
     load_discipline_rules,
 )
+from trading_system.research_audit.expectation_ports import ContextAnchorPort
 from trading_system.screening.tech_patterns import detect_patterns
 from trading_system.shadow_lab.etf_universe import (
     classify_etf_category,
@@ -47,6 +48,7 @@ from trading_system.stock_diagnosis.contracts import (
 from trading_system.stock_diagnosis.f10_fetcher import map_em2016_to_tdx30, top_main_products
 from trading_system.stock_diagnosis.thresholds import load_diagnosis_thresholds
 from trading_system.stock_diagnosis.v2_evaluators import (
+    evaluate_expectation_v2_for_l4,
     evaluate_ondemand_fundamentals,
     evaluate_supply_risks,
 )
@@ -1724,6 +1726,7 @@ def _build_l4_stock(
     code: str,
     name: str,
     bars: Sequence[Mapping[str, Any]] = (),
+    expectation_v2_block: Mapping[str, Any] | None = None,
 ) -> tuple[LayerResult, dict[str, Any]]:
     s4 = _mapping(bundle.screening_v4_stock)
     vstock = _mapping(bundle.valuation_stock)
@@ -2030,6 +2033,8 @@ def _build_l4_stock(
         metrics["main_business_top_products"] = main_business_top_products
     if ondemand_metrics_block is not None:
         metrics["ondemand_fundamentals"] = ondemand_metrics_block
+    if expectation_v2_block is not None:
+        metrics["expectation_v2"] = dict(expectation_v2_block)
     evidences = [
         collector.add(
             ref_id="L4.stock.fundamentals",
@@ -2077,6 +2082,17 @@ def _build_l4_stock(
                 note="Branch A 外部一致预期恒 NOT_TESTABLE；Branch B 为研究脚手架",
             )
         )
+    if expectation_v2_block is not None:
+        evidences.append(
+            collector.add(
+                ref_id="L4.stock.expectation_v2",
+                label="IDEA-005 V2 全市场预期差与反向估值（只读可扩展区块）",
+                value=dict(expectation_v2_block),
+                source="research_audit.expectation_v2",
+                as_of=as_of_date,
+                note="只读区块；不改变 L4 原有 status 与既有 metrics 键",
+            )
+        )
     layer = LayerResult(
         layer_id="L4",
         title="基本面与估值预期差",
@@ -2119,6 +2135,7 @@ def _build_l4_etf(
     code: str,
     name: str,
     bars: Sequence[Mapping[str, Any]],
+    expectation_v2_block: Mapping[str, Any] | None = None,
 ) -> tuple[LayerResult, dict[str, Any]]:
     rules = load_shadow_lab_rules()
     risk = _mapping(rules.get("risk"))
@@ -2237,6 +2254,18 @@ def _build_l4_etf(
             as_of=as_of_date,
         ),
     ]
+    if expectation_v2_block is not None:
+        metrics["expectation_v2"] = dict(expectation_v2_block)
+        evidences.append(
+            collector.add(
+                ref_id="L4.etf.expectation_v2",
+                label="IDEA-005 V2 全市场预期差与反向估值（ETF 只读护栏卡）",
+                value=dict(expectation_v2_block),
+                source="research_audit.expectation_v2",
+                as_of=as_of_date,
+                note="ETF 护栏 DCF_NOT_APPLICABLE_ETF；不改变 L4 原有 status 与既有 metrics 键",
+            )
+        )
     summary = (
         f"ETF 流动性体检：20 日均成交额 {avg20_amount if avg20_amount is not None else '未知'} 元"
         f"（门槛 {int(threshold)}），样本 {listed_days} 个交易日，{category_cn}，{t_plus_label}；"
@@ -4022,8 +4051,46 @@ def _build_summary(
 # --------------------------------------------------------------------------- #
 # Public entry
 # --------------------------------------------------------------------------- #
-def run_stock_diagnosis(bundle: DiagnosisInputBundle) -> DiagnosisReport:
-    """Run the deterministic 8-layer diagnosis and return an immutable report."""
+def _v2_price_unadjusted(bundle: DiagnosisInputBundle, as_of_date: str) -> float | None:
+    """Resolve an unadjusted last price for the optional IDEA-005 V2 L4 block."""
+
+    quote = _mapping(bundle.quote_snapshot)
+    for key in ("close", "last_close", "price", "raw_close"):
+        value = _to_float(quote.get(key))
+        if value is not None and value > 0:
+            return value
+    candidates: list[tuple[str, float]] = []
+    for bar in bundle.daily_bars:
+        if not isinstance(bar, Mapping):
+            continue
+        day = _norm_date(_first(bar, "trade_date", "date"))
+        close_p = _to_float(bar.get("close"))
+        if day is not None and close_p is not None and close_p > 0 and day <= as_of_date:
+            candidates.append((day, close_p))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda item: item[0])
+    return candidates[-1][1]
+
+
+def run_stock_diagnosis(
+    bundle: DiagnosisInputBundle,
+    *,
+    include_expectation_v2: bool = False,
+    expectation_v2_payload: Mapping[str, Any] | None = None,
+    expectation_v2_context_port: ContextAnchorPort | None = None,
+    expectation_v2_journal_entries: Sequence[Mapping[str, Any]] = (),
+    expectation_v2_allow_demo_journal: bool = False,
+    expectation_v2_hfq_bars: Sequence[Mapping[str, Any]] | None = None,
+    expectation_v2_index_bars: Sequence[Mapping[str, Any]] | None = None,
+    expectation_v2_dividends: Sequence[Mapping[str, Any]] | None = None,
+) -> DiagnosisReport:
+    """Run the deterministic 8-layer diagnosis and return an immutable report.
+
+    The optional IDEA-005 V2 expectation-gap block is attached to L4 only when
+    ``expectation_v2_payload`` or ``include_expectation_v2=True`` is explicitly
+    passed.  Without them every field and ``deterministic_sha256`` is unchanged.
+    """
 
     as_of_date = _norm_date(bundle.as_of_date)
     if as_of_date is None:
@@ -4049,6 +4116,34 @@ def run_stock_diagnosis(bundle: DiagnosisInputBundle) -> DiagnosisReport:
 
     collector = EvidenceCollector()
     policy_context = _build_policy_context(bundle, as_of_date, code)
+    expectation_v2_block: dict[str, Any] | None = None
+    if expectation_v2_payload is not None:
+        if not isinstance(expectation_v2_payload, Mapping):
+            raise ValueError("expectation_v2_payload must be a mapping")
+        expectation_v2_block = dict(expectation_v2_payload)
+    elif include_expectation_v2:
+        f10_bundle = _mapping(bundle.ondemand_f10)
+        f10_profile = _mapping(f10_bundle.get("company_profile"))
+        v2_is_bank = bool(f10_bundle.get("is_bank")) or bool(f10_profile.get("is_bank"))
+        v2_quote = _mapping(bundle.quote_snapshot)
+        expectation_v2_block = evaluate_expectation_v2_for_l4(
+            f10_bundle,
+            as_of_date=as_of_date,
+            symbol=canonical or code,
+            name=name or code,
+            asset_type=asset_type,
+            is_bank=v2_is_bank if asset_type != "ETF" else False,
+            price_unadjusted=_v2_price_unadjusted(bundle, as_of_date),
+            pe_ttm=_to_float(_first(v2_quote, "pe_ttm", "pe", "pe_ratio")),
+            pb=_to_float(_first(v2_quote, "pb", "pb_ratio")),
+            daily_bars=bundle.daily_bars,
+            hfq_bars=expectation_v2_hfq_bars,
+            index_bars=expectation_v2_index_bars,
+            dividends=expectation_v2_dividends,
+            context_port=expectation_v2_context_port,
+            journal_entries=expectation_v2_journal_entries,
+            allow_demo_journal=expectation_v2_allow_demo_journal,
+        )
 
     l1, l1_state = _build_l1(bundle, as_of_date, collector, policy_context)
     l2, l2_state = _build_l2(bundle, as_of_date, collector)
@@ -4063,11 +4158,23 @@ def run_stock_diagnosis(bundle: DiagnosisInputBundle) -> DiagnosisReport:
     )
     if asset_type == "ETF":
         l4, l4_state = _build_l4_etf(
-            bundle, as_of_date, collector, code=code, name=name, bars=timing_bars
+            bundle,
+            as_of_date,
+            collector,
+            code=code,
+            name=name,
+            bars=timing_bars,
+            expectation_v2_block=expectation_v2_block,
         )
     else:
         l4, l4_state = _build_l4_stock(
-            bundle, as_of_date, collector, code=code, name=name, bars=timing_bars
+            bundle,
+            as_of_date,
+            collector,
+            code=code,
+            name=name,
+            bars=timing_bars,
+            expectation_v2_block=expectation_v2_block,
         )
     l5, l5_state = _build_l5(
         bundle,

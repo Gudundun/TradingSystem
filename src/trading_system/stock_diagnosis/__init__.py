@@ -57,6 +57,7 @@ from trading_system.stock_diagnosis.thresholds import (
     load_diagnosis_thresholds,
 )
 from trading_system.stock_diagnosis.v2_evaluators import (
+    evaluate_expectation_v2_for_l4,
     evaluate_ondemand_fundamentals,
     evaluate_supply_risks,
 )
@@ -98,6 +99,7 @@ __all__ = [
     "compute_deterministic_sha256",
     "default_governance",
     "deterministic_payload",
+    "evaluate_expectation_v2_for_l4",
     "evaluate_ondemand_fundamentals",
     "evaluate_supply_risks",
     "interpret_diagnosis_with_ai",

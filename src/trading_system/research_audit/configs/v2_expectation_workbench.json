@@ -1,0 +1,238 @@
+{
+  "schema": "idea005.valuation-expectation-v2-config@0.2",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "live_execution_blocked": true,
+  "broker_connected": false,
+  "description": "IDEA-005 V2 全市场预期差与反向估值工作台外置配置（含 3 个前置预留接口参数、业绩预告定量解析、个人冻结预期本、宏观利率锚与公告量价兑现四象限）。所有数值均为未校准研究候选参数，绝非投资建议。",
+  "cutoff": "2026-12-25T00:00:00",
+  "as_of_date": "2026-12-25",
+  "universe": [
+    {
+      "symbol": "603659.SH",
+      "name": "璞泰来",
+      "tcode": "sh603659",
+      "kind": "STOCK",
+      "group": "USER_FOCUS_6",
+      "role": "HOLDING",
+      "sector": "锂电负极与隔膜材料",
+      "supply_ledger_sector": "化工"
+    },
+    {
+      "symbol": "002384.SZ",
+      "name": "东山精密",
+      "tcode": "sz002384",
+      "kind": "STOCK",
+      "group": "USER_FOCUS_6",
+      "role": "WATCHLIST",
+      "sector": "FPC/PCB与光通信制造",
+      "supply_ledger_sector": "通信"
+    },
+    {
+      "symbol": "603662.SH",
+      "name": "柯力传感",
+      "tcode": "sh603662",
+      "kind": "STOCK",
+      "group": "USER_FOCUS_6",
+      "role": "WATCHLIST",
+      "sector": "力学传感器与机器人零部件",
+      "supply_ledger_sector": null
+    },
+    {
+      "symbol": "002472.SZ",
+      "name": "双环传动",
+      "tcode": "sz002472",
+      "kind": "STOCK",
+      "group": "USER_FOCUS_6",
+      "role": "WATCHLIST",
+      "sector": "精密齿轮与减速器制造",
+      "supply_ledger_sector": null
+    },
+    {
+      "symbol": "159792.SZ",
+      "name": "港股通互联网ETF",
+      "tcode": "sz159792",
+      "kind": "ETF",
+      "group": "USER_FOCUS_6",
+      "role": "HOLDING",
+      "sector": "港股互联网主题ETF",
+      "supply_ledger_sector": null
+    },
+    {
+      "symbol": "515880.SH",
+      "name": "通信ETF",
+      "tcode": "sh515880",
+      "kind": "ETF",
+      "group": "USER_FOCUS_6",
+      "role": "WATCHLIST",
+      "sector": "A股通信主题ETF",
+      "supply_ledger_sector": "通信"
+    },
+    {
+      "symbol": "002594.SZ",
+      "name": "比亚迪",
+      "tcode": "sz002594",
+      "kind": "STOCK",
+      "group": "PILOT_BASELINE_5",
+      "role": "PILOT",
+      "sector": "整车新能源制造",
+      "supply_ledger_sector": null
+    },
+    {
+      "symbol": "002371.SZ",
+      "name": "北方华创",
+      "tcode": "sz002371",
+      "kind": "STOCK",
+      "group": "PILOT_BASELINE_5",
+      "role": "PILOT",
+      "sector": "半导体设备成长制造",
+      "supply_ledger_sector": "半导体"
+    },
+    {
+      "symbol": "600036.SH",
+      "name": "招商银行",
+      "tcode": "sh600036",
+      "kind": "FINANCIAL",
+      "group": "PILOT_BASELINE_5",
+      "role": "PILOT",
+      "sector": "银行",
+      "supply_ledger_sector": "银行"
+    },
+    {
+      "symbol": "002463.SZ",
+      "name": "沪电股份",
+      "tcode": "sz002463",
+      "kind": "STOCK",
+      "group": "PILOT_BASELINE_5",
+      "role": "PILOT",
+      "sector": "AI算力PCB硬件制造",
+      "supply_ledger_sector": "通信"
+    },
+    {
+      "symbol": "002048.SZ",
+      "name": "宁波华翔",
+      "tcode": "sz002048",
+      "kind": "STOCK",
+      "group": "PILOT_BASELINE_5",
+      "role": "PILOT",
+      "sector": "汽车零部件中小盘制造",
+      "supply_ledger_sector": null
+    }
+  ],
+  "two_stage": {
+    "model_id": "TWO_STAGE_EPS_FCFE@0.2",
+    "horizon_years": 5,
+    "k_grid": [0.05, 0.06, 0.07, 0.08, 0.09, 0.1, 0.11, 0.12, 0.13, 0.14, 0.15, 0.16, 0.17, 0.18, 0.19],
+    "g5_grid": [
+      -0.15, -0.1, -0.05, 0.0, 0.05, 0.1, 0.15, 0.2, 0.25, 0.3,
+      0.35, 0.4, 0.45, 0.5, 0.55, 0.6, 0.65, 0.7, 0.75, 0.8, 0.85, 0.9
+    ],
+    "g_term_grid": [0.02, 0.03, 0.04],
+    "conversion_grid": [0.6, 0.8, 0.9, 1.0],
+    "rel_tol": 0.02,
+    "primary": {
+      "k": 0.09,
+      "conversion": 0.9,
+      "g_term": 0.03
+    },
+    "g5_max_solve": 0.9,
+    "independent_growth": {
+      "method": "CAGR_MEDIAN_SPAN",
+      "min_years": 2
+    }
+  },
+  "pb_roe": {
+    "model_id": "PB_ROE_REVERSE@0.2",
+    "formula": "PB = (ROE - g) / (k - g)",
+    "k_grid": [0.05, 0.06, 0.07, 0.08, 0.09, 0.1, 0.11, 0.12, 0.13, 0.14, 0.15, 0.16, 0.17],
+    "g_grid": [0.0, 0.005, 0.01, 0.015, 0.02, 0.025, 0.03, 0.035, 0.04, 0.045, 0.05, 0.055, 0.06],
+    "plausible_roe_band": [0.03, 0.25],
+    "primary": {
+      "k": 0.09,
+      "g": 0.03
+    }
+  },
+  "macro_anchor": {
+    "enabled": true,
+    "default_static_k": 0.09,
+    "equity_risk_premium_candidate": 0.065,
+    "equity_risk_premium_low": 0.05,
+    "equity_risk_premium_high": 0.085,
+    "k_clamp_min": 0.06,
+    "k_clamp_max": 0.16,
+    "note": "依据《超越人性》《李大霄投资战略》利率是估值的锚：从 IDEA-007 慢时钟只读提取 10Y 国债收益率叠加候选风险溢价形成条件参考 k，仍保留全 k 可行带与 OVERLAPPING_INCONCLUSIVE 护栏。"
+  },
+  "ddm_dividend": {
+    "model_id": "REVERSE_DDM_YIELD@0.1",
+    "min_dividend_yield": 0.025,
+    "formula": "g_implied = k - dividend_yield / (1 + g) (Gordon approximation: k - dividend_yield)",
+    "note": "仅对近12个月股息率 >= 2.5% 且持续盈利的成熟/红利标的提供只读辅助视角，不替代主模型。"
+  },
+  "sue": {
+    "metric_id": "SUE_SEASONAL",
+    "history_k": 8,
+    "min_history": 4,
+    "min_abs_eps": 0.01,
+    "max_quarters": 10
+  },
+  "event": {
+    "window_start": -1,
+    "window_end": 5,
+    "max_events": 8,
+    "min_events": 1,
+    "index_symbol": "000300.SH",
+    "benchmark_note": "相对沪深300累计超额收益（非 beta 调整）"
+  },
+  "guidance": {
+    "window_days": 365,
+    "recent_highlight_days": 180,
+    "max_records": 12,
+    "dedup_scope": ["symbol", "report_date", "predict_type"],
+    "note": "公司公开业绩预告属于 COMPANY_GUIDANCE 分支，严禁改称市场一致预期；多篇媒体转述同一公告不增加独立样本数。"
+  },
+  "reaction_quadrant": {
+    "sue_positive_min": 0.5,
+    "sue_negative_max": -0.5,
+    "guidance_positive_yoy_min": 0.15,
+    "guidance_negative_yoy_max": -0.1,
+    "car_positive_min": 0.01,
+    "car_negative_max": -0.01,
+    "high_volume_ratio": 1.5,
+    "upper_shadow_ratio": 0.45,
+    "fade_from_open_max": -0.02,
+    "note": "结合《趋势天哥》净利润断层与《威科夫/量价分析》努力结果背离，仅用客观价量结果检验公告后市场定价，禁用拟人化主体词。"
+  },
+  "scenarios": {
+    "pessimistic": { "k": 0.12, "conversion": 0.6, "g_term": 0.02 },
+    "neutral": { "k": 0.09, "conversion": 0.9, "g_term": 0.03 },
+    "optimistic": { "k": 0.07, "conversion": 1.0, "g_term": 0.04 }
+  },
+  "guards": {
+    "max_daily_gap_abs": 0.22,
+    "pb_rel_tol": 0.02,
+    "disallow_hfq_for_multiples": true,
+    "disallow_unadjusted_for_returns": true,
+    "require_strict_pit_notice": true,
+    "forbidden_terms": [
+      "主力",
+      "庄家",
+      "机构建仓",
+      "机构吸筹",
+      "散户恐慌",
+      "主力痕迹",
+      "主力出货",
+      "庄家出货"
+    ]
+  },
+  "parameter_debt_ledger": [
+    { "param": "macro_anchor.equity_risk_premium_candidate", "value": 0.065, "status": "V1_CANDIDATE_UNCALIBRATED", "calibration_plan": "与 IDEA-007 慢时钟 5 年 ERP 历史均值做样本外对照" },
+    { "param": "ddm_dividend.min_dividend_yield", "value": 0.025, "status": "V1_CANDIDATE_UNCALIBRATED", "calibration_plan": "结合 A 股红利低波指数成分历史股息率分布调整" },
+    { "param": "reaction_quadrant.sue_positive_min", "value": 0.5, "status": "V1_CANDIDATE_UNCALIBRATED", "calibration_plan": "基于 30+ 标的真实季报公告后 CAR 分布做分位校准" },
+    { "param": "reaction_quadrant.car_positive_min", "value": 0.01, "status": "V1_CANDIDATE_UNCALIBRATED", "calibration_plan": "基于公告窗口 [-1,+5] 历史波动率中位数调整" },
+    { "param": "reaction_quadrant.high_volume_ratio", "value": 1.5, "status": "V1_CANDIDATE_UNCALIBRATED", "calibration_plan": "与 IDEA-008 VSA 放量滞涨统计口径对齐" },
+    { "param": "guidance.recent_highlight_days", "value": 180, "status": "V1_CANDIDATE_UNCALIBRATED", "calibration_plan": "覆盖 A 股半年报/年报业绩预告到正式披露的自然周期" }
+  ]
+}
