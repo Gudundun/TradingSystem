@@ -1,0 +1,729 @@
+{
+  "schema": "thematic.rubric@1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "rubric_id": "ai_compute",
+  "ui_theme_id": "ai-compute",
+  "name": "AI 算力与通信主题投研诊断模板",
+  "version": "1.0",
+  "industry_archetype": "high_growth_capex_hardware",
+  "applicable_stage": "海外算力资本开支高景气与高端硬件迭代放量期",
+  "source_note": "根据 2026-12-25 AI 算力与通信主题诊断框架整理；仅用于离线结构化研究与证据核验，不构成投资建议。",
+  "pricing_anchors": [
+    {
+      "id": "hyperscaler_capex_source",
+      "title": "海外云厂 CapEx 是需求源头",
+      "statement": "AI 算力硬件需求的源头是北美云厂与全球大客户的季度资本开支指引，订单与产能扩张必须与其相互验证。"
+    },
+    {
+      "id": "single_quarter_profit_acceleration",
+      "title": "单季扣非加速度决定 PEG 定价",
+      "statement": "高增长硬件公司的估值消化依赖单季扣非利润的环比增速与加速度，增速拐头时高估值容易遭遇双杀。"
+    },
+    {
+      "id": "high_end_mix_determines_margin",
+      "title": "高端品出货占比决定利润率",
+      "statement": "800G/1.6T 光模块、高多层 PCB 与高端整机的真实出货占比，决定毛利率与盈利弹性，而非低端产能规模。"
+    }
+  ],
+  "anti_cocoon_metrics": [
+    {
+      "id": "hyperscaler_capex_guidance",
+      "name": "北美云厂季报 CapEx 实际指引",
+      "description": "以北美主要云厂季报披露的实际资本开支与下一期指引，检验算力硬件需求的持续性。",
+      "verification_method": "核对海外云厂季报与电话会公开指引，标明披露时间与口径，区分实际支出与远期规划。"
+    },
+    {
+      "id": "high_end_shipment_mix",
+      "name": "800G/1.6T 与高多层 PCB 真实出货占比",
+      "description": "检验高速光模块、高多层 PCB 等高端产品在营收中的真实占比与出货结构，而非仅看产能规划。",
+      "verification_method": "核对定期报告产品结构、出货量披露与客户订单公告，区分送样、小批量与规模出货。"
+    },
+    {
+      "id": "single_quarter_profit_acceleration",
+      "name": "单季扣非环比增速与加速度",
+      "description": "以单季扣非净利润的环比增速及其变化（加速度）检验盈利趋势是否延续，而非仅看同比高增。",
+      "verification_method": "使用定期报告单季扣非净利润连续多季度计算环比增速与二阶变化，剔除一次性损益。"
+    }
+  ],
+  "global_benchmarks": [
+    {
+      "id": "nvidia",
+      "name": "英伟达 NVIDIA",
+      "country": "美国",
+      "positioning": "AI 算力芯片与加速计算平台龙头，定义数据中心算力架构。",
+      "strengths": [
+        "GPU 架构与软件生态壁垒",
+        "高端加速卡迭代与客户绑定能力"
+      ],
+      "bottlenecks": [
+        "先进制程与先进封装产能约束",
+        "客户自研芯片与出口管制风险"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "broadcom",
+      "name": "博通 Broadcom",
+      "country": "美国",
+      "positioning": "网络交换芯片与定制 ASIC 龙头，深度受益数据中心互联需求。",
+      "strengths": [
+        "高速交换芯片与定制加速芯片技术积累",
+        "云厂客户定制化合作粘性"
+      ],
+      "bottlenecks": [
+        "大客户资本开支波动影响订单节奏",
+        "客户集中度较高"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "amphenol",
+      "name": "安费诺 Amphenol",
+      "country": "美国",
+      "positioning": "高速连接器与互连产品龙头，受益于数据中心高速互联升级。",
+      "strengths": [
+        "高速连接器技术与全球客户覆盖",
+        "并购整合与产品线扩展能力"
+      ],
+      "bottlenecks": [
+        "数据中心资本开支周期波动",
+        "原材料价格与供应链成本压力"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "vertiv",
+      "name": "维谛技术 Vertiv",
+      "country": "美国",
+      "positioning": "数据中心电源、热管理与机柜基础设施供应商。",
+      "strengths": [
+        "数据中心热管理与供电解决方案能力",
+        "云厂与托管数据中心客户覆盖"
+      ],
+      "bottlenecks": [
+        "订单交付节奏与产能扩张执行风险",
+        "数据中心建设周期波动"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "tsmc",
+      "name": "台积电 TSMC",
+      "country": "中国台湾",
+      "positioning": "全球晶圆代工龙头，先进制程与先进封装是 AI 芯片关键瓶颈。",
+      "strengths": [
+        "先进制程良率与先进封装产能优势",
+        "头部算力芯片客户深度绑定"
+      ],
+      "bottlenecks": [
+        "先进封装产能扩张节奏与成本",
+        "地缘政治与海外建厂成本压力"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    }
+  ],
+  "camps": [
+    {
+      "id": "optical_module_leader",
+      "name": "光模块与高速互联",
+      "description": "800G/1.6T 等高速光模块及光器件供应商，直接受益海外算力资本开支。",
+      "action_bias": "优先核验海外大客户份额、高端品出货占比与单季扣非加速度，研究优先级不等于交易建议。"
+    },
+    {
+      "id": "pcb_high_layer",
+      "name": "高多层 PCB 与载板",
+      "description": "AI 服务器与高速交换机用高多层 PCB、HDI 及封装载板供应商。",
+      "action_bias": "重点核查高端产能爬坡、客户认证与毛利率趋势。"
+    },
+    {
+      "id": "server_odm",
+      "name": "服务器代工与整机",
+      "description": "AI 服务器代工、整机制造与系统集成供应商。",
+      "action_bias": "重点核查大客户份额、单机价值量与现金流周转。"
+    },
+    {
+      "id": "thermal_power",
+      "name": "液冷/电源等算力配套",
+      "description": "数据中心液冷、电源、连接器等算力基础设施配套供应商。",
+      "action_bias": "重点核查客户认证、订单能见度与产能扩张执行。"
+    },
+    {
+      "id": "high_risk_crowding",
+      "name": "高拥挤度/跨界蹭算力",
+      "description": "估值拥挤、技术路线受损或跨界蹭算力概念的观察对象。",
+      "action_bias": "先排雷再研究；触发模板红旗时进入高风险回避区。"
+    }
+  ],
+  "hard_metric_fields": [
+    {
+      "key": "capex_order_status",
+      "label": "海外扩产与订单状态",
+      "description": "海外扩产项目、高端产线投建、大额订单与客户份额进展。",
+      "unit": "项目进度 / 订单金额",
+      "verification_hint": "核对 CNINFO 扩产、订单与重大合同公告，区分框架协议与正式订单。"
+    },
+    {
+      "key": "single_quarter_profit_trend",
+      "label": "单季扣非趋势与 PEG 口径",
+      "description": "单季扣非净利润环比增速、毛利率趋势与 PEG 计算口径。",
+      "unit": "亿元 / %",
+      "verification_hint": "使用定期报告单季扣非净利润连续多季度对比，注明 PEG 计算口径；缺失时保持 UNKNOWN。"
+    },
+    {
+      "key": "shareholder_actions",
+      "label": "股东与筹码动向",
+      "description": "近 6 个月实控人、大股东与高管的增减持、回购、定增与股权激励行为。",
+      "unit": "近 6 个月",
+      "verification_hint": "核对 CNINFO 增减持、回购与定增公告，区分真实增持与承诺。"
+    }
+  ],
+  "valuation_anchor": {
+    "mode": "peg",
+    "safe_peg_max": 1.0,
+    "moderate_peg_max": 1.5,
+    "description": "以 PEG 作为成长估值安全垫锚：PEG 不高于 1.0 为安全垫较厚，1.0-1.5 为温和溢价，高于 1.5 为高溢价风险；需结合单季扣非加速度与毛利率人工核验，盈利为负或负增长时锚不适用。"
+  },
+  "dimensions": [
+    {
+      "id": "overseas_customer_share_iteration",
+      "name": "海外大客户份额与高端品迭代卡位",
+      "weight": 30.0,
+      "description": "核查海外大客户份额、认证进展、高端产品迭代与代际卡位。",
+      "high_standard": "在海外大客户中份额领先，高端新品率先量产并通过认证，具备代际迭代卡位。",
+      "medium_standard": "已进入大客户供应链，但份额或高端品占比仍需提升。",
+      "low_standard": "未进入核心大客户供应链，或仅有低端产品与概念合作。"
+    },
+    {
+      "id": "single_quarter_profit_acceleration",
+      "name": "单季扣非利润加速度与毛利率",
+      "weight": 25.0,
+      "description": "评估单季扣非净利润环比增速、加速度与毛利率趋势。",
+      "high_standard": "单季扣非净利润环比持续加速，毛利率稳定或提升，盈利质量有财报支撑。",
+      "medium_standard": "单季扣非维持增长但加速度放缓，毛利率需结合产品结构跟踪。",
+      "low_standard": "单季扣非增速拐头放缓或下滑，毛利率明显承压。"
+    },
+    {
+      "id": "capacity_ramp_upstream_material",
+      "name": "产能爬坡与上游关键物料保障",
+      "weight": 20.0,
+      "description": "核查产能扩张进度、良率爬坡与上游关键物料（芯片、光芯片、铜箔等）保障能力。",
+      "high_standard": "产能爬坡与良率提升按计划兑现，上游关键物料有长期锁定或多元供应保障。",
+      "medium_standard": "产能扩张推进中，关键物料供应总体可控但存在阶段性紧张。",
+      "low_standard": "产能爬坡不及预期，或关键物料受制于单一供应导致交付受限。"
+    },
+    {
+      "id": "customer_concentration_tech_substitution",
+      "name": "客户集中度与技术路线替代风险",
+      "weight": 15.0,
+      "description": "评估客户集中度、技术路线变化（如 CPO、硅光等）与替代风险。",
+      "high_standard": "客户结构相对分散或与大客户深度绑定，技术路线布局多元且前瞻。",
+      "medium_standard": "客户集中度较高但合作关系稳定，技术路线替代风险可跟踪。",
+      "low_standard": "高度依赖单一客户，或现有技术路线面临明显替代威胁。"
+    },
+    {
+      "id": "chips_expectation_gap",
+      "name": "筹码结构与预期差位置",
+      "weight": 10.0,
+      "description": "评估估值与预期位置、股东行为与筹码结构。",
+      "high_standard": "预期尚未充分反映基本面改善，大股东增持或回购，筹码结构稳定。",
+      "medium_standard": "预期与基本面基本匹配，筹码结构稳定但存在解禁或减持压力。",
+      "low_standard": "预期高度拥挤，实控人或高管高位巨额减持。"
+    }
+  ],
+  "rating_bands": {
+    "s_min": 80.0,
+    "a_min": 60.0,
+    "s_label": "S级 - 核心压舱石",
+    "a_label": "A级 - 弹性跟随",
+    "c_label": "C级 - 拥挤交易/技术替代雷区"
+  },
+  "red_flags": [
+    {
+      "id": "hyperscaler_capex_cut_order_loss",
+      "name": "北美云厂 CapEx 下修或大客户砍单丢份额",
+      "severity": "VETO_CAP_C",
+      "description": "北美主要云厂下修资本开支指引，或核心大客户砍单、削减份额导致订单显著下滑。",
+      "warning_signs": [
+        "北美云厂季报下修资本开支指引",
+        "大客户订单削减或份额被竞争对手替代",
+        "在手订单与合同负债明显下滑"
+      ]
+    },
+    {
+      "id": "growth_deceleration_valuation_double_kill",
+      "name": "单季扣非增速拐头放缓与高估值双杀",
+      "severity": "VETO_CAP_C",
+      "description": "单季扣非净利润增速拐头放缓，同时估值处于高位，盈利下修与估值收缩可能同时发生。",
+      "warning_signs": [
+        "单季扣非环比增速连续放缓",
+        "高估值与增速下修背离",
+        "毛利率与净利率同步下滑"
+      ]
+    },
+    {
+      "id": "tech_route_substitution",
+      "name": "技术路线替代受损",
+      "severity": "VETO_CAP_C",
+      "description": "行业技术路线发生重大变化（如架构、封装、互联方式切换），公司现有产品与产能面临被替代风险。",
+      "warning_signs": [
+        "客户开始切换至替代技术路线",
+        "公司现有高端产品订单被新方案替代",
+        "研发投入方向与主流路线明显偏离"
+      ]
+    },
+    {
+      "id": "insider_high_level_cashout",
+      "name": "实控人/高管高位巨额减持",
+      "severity": "VETO_CAP_C",
+      "description": "股价高位阶段实控人、一致行动人或核心高管密集大额减持。",
+      "warning_signs": [
+        "实控人或一致行动人大额减持计划",
+        "多位高管同步减持",
+        "减持金额相对公司盈利异常偏高"
+      ]
+    }
+  ],
+  "announcement_rules": [
+    {
+      "id": "overseas_expansion_high_end_order",
+      "category": "overseas_expansion_high_end_order",
+      "tone": "green",
+      "description": "海外扩产、高端产线投建或大额订单等正向公告",
+      "keywords": [
+        "海外生产基地",
+        "海外工厂",
+        "泰国工厂",
+        "越南工厂",
+        "墨西哥工厂",
+        "高端产线",
+        "扩产",
+        "重大合同",
+        "中标",
+        "订单公告"
+      ],
+      "exclude_keywords": [
+        "终止",
+        "取消",
+        "延期",
+        "不涉及"
+      ]
+    },
+    {
+      "id": "shareholder_positive",
+      "category": "shareholder_positive",
+      "tone": "green",
+      "description": "股东增持、回购、员工持股或股权激励等正向行为",
+      "keywords": [
+        "增持股份",
+        "增持计划",
+        "股份回购",
+        "回购股份",
+        "员工持股计划",
+        "股权激励"
+      ],
+      "exclude_keywords": [
+        "不增持",
+        "终止增持",
+        "不回购",
+        "终止回购"
+      ]
+    },
+    {
+      "id": "shareholder_cashout",
+      "category": "shareholder_cashout",
+      "tone": "red",
+      "description": "大股东、实控人或高管减持计划与进展",
+      "keywords": [
+        "减持计划",
+        "拟减持",
+        "减持股份",
+        "集中竞价减持",
+        "大宗交易减持",
+        "减持进展",
+        "减持公告"
+      ],
+      "exclude_keywords": [
+        "不减持",
+        "终止减持",
+        "提前终止减持",
+        "增持"
+      ]
+    },
+    {
+      "id": "guidance_cut_ma_crossover",
+      "category": "guidance_cut_ma_crossover",
+      "tone": "red",
+      "description": "业绩下修、募投变更或跨界蹭算力并购等风险公告",
+      "keywords": [
+        "业绩下修",
+        "业绩预减",
+        "业绩亏损",
+        "变更募集资金投向",
+        "募投项目变更",
+        "跨界收购",
+        "高溢价收购",
+        "算力租赁"
+      ],
+      "exclude_keywords": [
+        "终止收购",
+        "不构成重大资产重组"
+      ]
+    },
+    {
+      "id": "earnings_validation",
+      "category": "earnings_validation",
+      "tone": "blue",
+      "description": "业绩预告/快报、定期报告与经营数据等验证型公告",
+      "keywords": [
+        "业绩预告",
+        "业绩快报",
+        "年度报告",
+        "半年度报告",
+        "季度报告",
+        "月度经营数据",
+        "经营情况公告"
+      ],
+      "exclude_keywords": []
+    }
+  ],
+  "sop_phases": [
+    {
+      "id": "launch_1_3d",
+      "name": "启动初期",
+      "timing": "前 1-3 个交易日",
+      "objective": "辨别催化源来自海外云厂 CapEx、新品迭代还是订单事件，并快速筛查高端品与盈利加速度标的。",
+      "actions": [
+        "确认催化源来自海外云厂资本开支指引、高速互联新品迭代还是大客户订单公告。",
+        "在对应阵营中调取评分不低于 75 分且覆盖率达标的标的池，优先核验高端品出货占比与单季扣非加速度。",
+        "警惕仅靠算力概念跨界、缺乏订单与收入证据的标的。"
+      ]
+    },
+    {
+      "id": "divergence_1_2w",
+      "name": "分化震荡期",
+      "timing": "启动后 1-2 周",
+      "objective": "淘汰纯概念标的，观察回调承接与订单、公告一致性。",
+      "actions": [
+        "观察回调承接力度，区分长期资金承接与短期情绪回落。",
+        "核查增减持、解禁与业绩预告公告，剔除上涨期间实控人或高管急于减持的公司。",
+        "复核高分维度是否有官方证据，弱来源不得替代正式公告。"
+      ]
+    },
+    {
+      "id": "validation_earnings_node",
+      "name": "财报/订单验证期",
+      "timing": "定期报告与海外云厂季报窗口",
+      "objective": "检验单季扣非加速度、高端品出货占比与客户份额，必要时切换研究方向。",
+      "actions": [
+        "紧盯单季扣非净利润与毛利率；若增速拐头放缓，重新计算安全垫并下调研究优先级。",
+        "跟踪海外云厂季报资本开支指引与客户订单；若 CapEx 下修或砍单，按红旗规则人工复核。",
+        "将高端品占比领先与低端产能驱动标的分别列出，等待官方数据复核。"
+      ]
+    }
+  ],
+  "seed_cards": [
+    {
+      "code": "300308",
+      "name": "中际旭创",
+      "rubric_id": "ai_compute",
+      "updated_at": "2026-12-25",
+      "camp_id": "optical_module_leader",
+      "segment": "高速光模块（示范口径）",
+      "hard_metrics": {
+        "capex_order_status": "示范初稿：待核对海外扩产、大额订单与客户份额公告。",
+        "single_quarter_profit_trend": "示范初稿：待核对单季扣非净利润环比增速、毛利率与 PEG 口径后填写数值。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "overseas_customer_share_iteration": {
+          "score": 26.0,
+          "status": "SCORED",
+          "note": "海外大客户份额与高端光模块迭代为示范初稿判断，待公告核验。",
+          "evidence_refs": []
+        },
+        "single_quarter_profit_acceleration": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "单季扣非加速度与毛利率为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "capacity_ramp_upstream_material": {
+          "score": 16.0,
+          "status": "SCORED",
+          "note": "产能爬坡与光芯片等关键物料保障待核验。",
+          "evidence_refs": []
+        },
+        "customer_concentration_tech_substitution": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "客户集中度与技术路线替代风险待核验。",
+          "evidence_refs": []
+        },
+        "chips_expectation_gap": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "筹码结构与预期位置待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "海外云厂 CapEx 指引与高端光模块订单（待 CNINFO 核验）",
+        "1.6T 等新品量产放量（待核验）"
+      ],
+      "risks": [
+        "海外云厂资本开支下修或大客户砍单",
+        "技术路线切换与光芯片供应紧张"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 AI 算力与通信主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "300502",
+      "name": "新易盛",
+      "rubric_id": "ai_compute",
+      "updated_at": "2026-12-25",
+      "camp_id": "optical_module_leader",
+      "segment": "高速光模块（示范口径）",
+      "hard_metrics": {
+        "capex_order_status": "示范初稿：待核对海外扩产、大额订单与客户份额公告。",
+        "single_quarter_profit_trend": "示范初稿：待核对单季扣非净利润环比增速、毛利率与 PEG 口径后填写数值。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "overseas_customer_share_iteration": {
+          "score": 24.0,
+          "status": "SCORED",
+          "note": "海外客户份额与高速产品迭代为示范初稿判断，待公告核验。",
+          "evidence_refs": []
+        },
+        "single_quarter_profit_acceleration": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "单季扣非加速度与毛利率为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "capacity_ramp_upstream_material": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "产能爬坡与关键物料保障待核验。",
+          "evidence_refs": []
+        },
+        "customer_concentration_tech_substitution": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "客户集中度与技术路线风险待核验。",
+          "evidence_refs": []
+        },
+        "chips_expectation_gap": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "筹码结构与预期位置待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "海外客户订单与高端产品放量（待 CNINFO 核验）",
+        "海外产能布局进展（待核验）"
+      ],
+      "risks": [
+        "海外云厂资本开支下修与客户集中度",
+        "光芯片供应与价格竞争"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 AI 算力与通信主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "002463",
+      "name": "沪电股份",
+      "rubric_id": "ai_compute",
+      "updated_at": "2026-12-25",
+      "camp_id": "pcb_high_layer",
+      "segment": "高多层 PCB（示范口径）",
+      "hard_metrics": {
+        "capex_order_status": "示范初稿：待核对高端产线投建、扩产进度与大客户认证公告。",
+        "single_quarter_profit_trend": "示范初稿：待核对单季扣非净利润环比增速、毛利率与 PEG 口径后填写数值。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "overseas_customer_share_iteration": {
+          "score": 22.0,
+          "status": "SCORED",
+          "note": "海外大客户认证与高多层产品卡位为示范初稿判断，待公告核验。",
+          "evidence_refs": []
+        },
+        "single_quarter_profit_acceleration": {
+          "score": 19.0,
+          "status": "SCORED",
+          "note": "单季扣非加速度与毛利率为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "capacity_ramp_upstream_material": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "高端产能爬坡与良率为示范初稿判断，待核验。",
+          "evidence_refs": []
+        },
+        "customer_concentration_tech_substitution": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "客户集中度与技术路线风险待核验。",
+          "evidence_refs": []
+        },
+        "chips_expectation_gap": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "筹码结构与预期位置待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "高端 PCB 产能释放与客户认证（待 CNINFO 核验）",
+        "AI 服务器与交换机需求放量（待核验）"
+      ],
+      "risks": [
+        "高端产能爬坡不及预期",
+        "原材料价格与客户资本开支波动"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 AI 算力与通信主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "601138",
+      "name": "工业富联",
+      "rubric_id": "ai_compute",
+      "updated_at": "2026-12-25",
+      "camp_id": "server_odm",
+      "segment": "AI 服务器代工与整机（示范口径）",
+      "hard_metrics": {
+        "capex_order_status": "示范初稿：待核对海外扩产、大额订单与大客户份额公告。",
+        "single_quarter_profit_trend": "示范初稿：待核对单季扣非净利润环比增速、毛利率与 PEG 口径后填写数值。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "overseas_customer_share_iteration": {
+          "score": 23.0,
+          "status": "SCORED",
+          "note": "海外大客户份额与整机代工卡位为示范初稿判断，待公告核验。",
+          "evidence_refs": []
+        },
+        "single_quarter_profit_acceleration": {
+          "score": 18.0,
+          "status": "SCORED",
+          "note": "单季扣非与毛利率为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "capacity_ramp_upstream_material": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "产能布局与关键物料保障待核验。",
+          "evidence_refs": []
+        },
+        "customer_concentration_tech_substitution": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "客户集中度与技术路线风险待核验。",
+          "evidence_refs": []
+        },
+        "chips_expectation_gap": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "筹码结构与预期位置待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "AI 服务器订单与海外产能布局（待 CNINFO 核验）",
+        "大客户份额提升（待核验）"
+      ],
+      "risks": [
+        "代工毛利率偏低与客户集中度高",
+        "海外云厂资本开支下修"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 AI 算力与通信主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "002384",
+      "name": "东山精密",
+      "rubric_id": "ai_compute",
+      "updated_at": "2026-12-25",
+      "camp_id": "pcb_high_layer",
+      "segment": "PCB 与精密制造（示范口径）",
+      "hard_metrics": {
+        "capex_order_status": "示范初稿：待核对高端产线投建、扩产进度与大客户认证公告。",
+        "single_quarter_profit_trend": "示范初稿：待核对单季扣非净利润环比增速、毛利率与 PEG 口径后填写数值。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "overseas_customer_share_iteration": {
+          "score": 20.0,
+          "status": "SCORED",
+          "note": "海外客户与高端 PCB 卡位为示范初稿判断，待公告核验。",
+          "evidence_refs": []
+        },
+        "single_quarter_profit_acceleration": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "单季扣非与毛利率为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "capacity_ramp_upstream_material": {
+          "score": 14.0,
+          "status": "SCORED",
+          "note": "产能爬坡与关键物料保障待核验。",
+          "evidence_refs": []
+        },
+        "customer_concentration_tech_substitution": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "客户集中度与技术路线风险待核验。",
+          "evidence_refs": []
+        },
+        "chips_expectation_gap": {
+          "score": 7.0,
+          "status": "SCORED",
+          "note": "筹码结构与预期位置待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "高端 PCB 产能与客户认证进展（待 CNINFO 核验）",
+        "海外客户订单放量（待核验）"
+      ],
+      "risks": [
+        "客户集中度与消费电子业务波动",
+        "产能爬坡与毛利率不及预期"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 AI 算力与通信主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    }
+  ]
+}

@@ -1,0 +1,729 @@
+{
+  "schema": "thematic.rubric@1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "rubric_id": "broker_fintech",
+  "ui_theme_id": "broker-fintech",
+  "name": "券商与资本市场主题投研诊断模板",
+  "version": "1.0",
+  "industry_archetype": "high_beta_cyclical_financial",
+  "applicable_stage": "资本市场活跃度上行与并购重组预期期",
+  "source_note": "根据 2026-12-25 券商与资本市场主题诊断框架整理；仅用于离线结构化研究与证据核验，不构成投资建议。",
+  "pricing_anchors": [
+    {
+      "id": "turnover_margin_beta",
+      "title": "成交额与两融是业绩贝塔的源头",
+      "statement": "券商业绩弹性来自两市成交额、两融余额与自营方向性敞口；缺少持续成交与两融扩张的行情难以支撑业绩上修。"
+    },
+    {
+      "id": "pb_roe_matching",
+      "title": "PB-ROE 匹配度决定估值安全垫",
+      "statement": "券商估值应看市净率与 ROE 的匹配关系，而非单看市净率绝对高低；ROE 下行阶段的高 PB 会快速压缩安全垫。"
+    },
+    {
+      "id": "formal_ma_announcement",
+      "title": "并购重组看正式公告与牌照稀缺性",
+      "statement": "并购预期只有在停牌、董事会预案或监管核准等正式公告出现后才具备可核验性；牌照稀缺性与龙头地位是长期定价基础。"
+    }
+  ],
+  "anti_cocoon_metrics": [
+    {
+      "id": "turnover_margin_sustainability",
+      "name": "两市日均成交额与两融余额持续性",
+      "description": "以连续多周的两市日均成交额与两融余额变化，检验市场活跃度是否持续，而非单日脉冲。",
+      "verification_method": "核对交易所与权威行情统计的连续周度成交额、两融余额与换手率数据，标明统计区间与来源。"
+    },
+    {
+      "id": "brokerage_vs_proprietary_exposure",
+      "name": "经纪两融 vs 自营方向性敞口占比",
+      "description": "拆分经纪、两融、自营方向性敞口与资管等业务结构，判断业绩弹性的来源与波动属性。",
+      "verification_method": "核对定期报告分部数据与自营权益敞口披露，区分稳定收费业务与方向性投资业务。"
+    },
+    {
+      "id": "formal_ma_process_check",
+      "name": "并购是否进入正式停牌/董事会预案",
+      "description": "检验并购重组预期是否进入停牌、董事会预案、监管受理或核准等正式流程节点。",
+      "verification_method": "核对 CNINFO 停复牌公告、董事会决议、重大资产重组报告书与监管审核进度公告。"
+    }
+  ],
+  "global_benchmarks": [
+    {
+      "id": "charles_schwab",
+      "name": "嘉信理财 Charles Schwab",
+      "country": "美国",
+      "positioning": "零售经纪与财富管理平台，收入结构以客户资产与净息差为主。",
+      "strengths": [
+        "庞大零售客户资产与低获客成本",
+        "财富管理与经纪业务协同带来的稳定现金流"
+      ],
+      "bottlenecks": [
+        "利率变化对客户现金与净息差影响显著",
+        "市场成交低迷时经纪与资管收入承压"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "interactive_brokers",
+      "name": "盈透证券 Interactive Brokers",
+      "country": "美国",
+      "positioning": "全球化电子经纪与清算平台，强调自动化与低成本执行。",
+      "strengths": [
+        "全球多市场电子交易与清算能力",
+        "自动化运营带来较高经营杠杆"
+      ],
+      "bottlenecks": [
+        "业绩与全球市场成交活跃度高度相关",
+        "利率与保证金业务波动影响收入"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "morgan_stanley",
+      "name": "摩根士丹利 Morgan Stanley",
+      "country": "美国",
+      "positioning": "综合投行与财富管理龙头，机构业务与财富管理并重。",
+      "strengths": [
+        "机构业务与财富管理双轮驱动",
+        "品牌与牌照壁垒支撑长期客户关系"
+      ],
+      "bottlenecks": [
+        "投行业务受资本市场周期影响明显",
+        "自营与机构交易波动带来业绩不确定性"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "robinhood",
+      "name": "Robinhood",
+      "country": "美国",
+      "positioning": "互联网零售经纪平台，依赖交易活跃度与年轻用户群体。",
+      "strengths": [
+        "移动端产品体验与年轻用户获取能力",
+        "交易品类扩展带来的收入弹性"
+      ],
+      "bottlenecks": [
+        "收入对交易活跃度和单边费率高度敏感",
+        "监管与合规成本持续上升"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "citic_securities",
+      "name": "中信证券",
+      "country": "中国",
+      "positioning": "国内综合券商龙头，投行、经纪、自营与资管全牌照布局。",
+      "strengths": [
+        "全业务牌照与机构客户覆盖优势",
+        "资本实力与风控体系相对领先"
+      ],
+      "bottlenecks": [
+        "自营方向性敞口与市场波动相关",
+        "行业费率下行与同质化竞争压力"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    }
+  ],
+  "camps": [
+    {
+      "id": "broker_leader",
+      "name": "头部综合券商",
+      "description": "全牌照、资本实力与机构客户覆盖领先的综合券商龙头。",
+      "action_bias": "优先核验 PB-ROE 匹配度、业务结构与风控质量，研究优先级不等于交易建议。"
+    },
+    {
+      "id": "wealth_fintech",
+      "name": "互联网财富管理平台",
+      "description": "以互联网流量、基金代销与经纪业务为主的财富管理平台。",
+      "action_bias": "重点核查成交额与两融持续性、费率变化与客户留存。"
+    },
+    {
+      "id": "ma_theme_broker",
+      "name": "并购重组预期券商",
+      "description": "存在并购重组预期或牌照整合线索，但正式公告与整合进度仍需核验的券商。",
+      "action_bias": "只认停牌、董事会预案与监管核准等正式公告，区分预期与事实。"
+    },
+    {
+      "id": "fintech_info",
+      "name": "金融信息服务与交易软件",
+      "description": "面向个人与机构提供行情、交易软件与金融数据服务的科技型公司。",
+      "action_bias": "重点核查付费用户、续费率与对成交活跃度的真实弹性。"
+    },
+    {
+      "id": "high_risk_speculative",
+      "name": "高估值/风控瑕疵券商",
+      "description": "估值显著偏离 ROE 匹配度，或存在监管处罚、自营与质押减值风险的观察对象。",
+      "action_bias": "先排雷再研究；触发模板红旗时进入高风险回避区。"
+    }
+  ],
+  "hard_metric_fields": [
+    {
+      "key": "pb_roe_ratio",
+      "label": "市净率与 ROE",
+      "description": "最新市净率（PB）与最近年度/滚动 ROE（%），用于计算 PB-ROE 匹配 PE。",
+      "unit": "倍 / %",
+      "verification_hint": "核对最新收盘价、每股净资产与定期报告 ROE 口径；缺失时保持 UNKNOWN。"
+    },
+    {
+      "key": "turnover_margin_status",
+      "label": "成交额与两融状态",
+      "description": "两市日均成交额、两融余额趋势及公司经纪/两融业务占比。",
+      "unit": "亿元 / 占比",
+      "verification_hint": "核对交易所公开统计与公司定期报告分部数据，标明统计区间。"
+    },
+    {
+      "key": "shareholder_actions",
+      "label": "股东背景与再融资纪律",
+      "description": "近 6 个月控股股东背景变化、增减持、回购、配股与定增等行为。",
+      "unit": "近 6 个月",
+      "verification_hint": "核对 CNINFO 增减持、配股、定增与监管批复公告，区分真实增持与承诺。"
+    }
+  ],
+  "valuation_anchor": {
+    "mode": "pb_roe",
+    "safe_pe_max": 10.0,
+    "moderate_pe_max": 15.0,
+    "description": "以市净率除以 ROE 推算的匹配 PE 作为安全垫锚（PB ÷ ROE，ROE 以小数计）：匹配 PE 不高于 10 倍为安全垫较厚，10-15 倍为温和溢价，高于 15 倍为高溢价风险；ROE 非正时锚不适用，需人工核验资产质量。"
+  },
+  "dimensions": [
+    {
+      "id": "turnover_margin_elasticity",
+      "name": "业绩对成交额/两融弹性与业务结构",
+      "weight": 30.0,
+      "description": "核查经纪、两融、自营、投行与资管业务结构及对市场活跃度的真实弹性。",
+      "high_standard": "业务结构均衡且经纪/两融与机构业务具备份额优势，业绩弹性有分部数据支撑。",
+      "medium_standard": "业务结构以传统经纪或自营为主，弹性可解释但稳定性一般。",
+      "low_standard": "业绩高度依赖自营方向性敞口或单日成交脉冲，缺乏可持续收入结构。"
+    },
+    {
+      "id": "pb_roe_cushion",
+      "name": "估值 PB 分位与 ROE 安全垫",
+      "weight": 25.0,
+      "description": "评估 PB 历史分位、ROE 水平与稳定性以及 PB-ROE 匹配度。",
+      "high_standard": "PB 处于历史中低分位且 ROE 稳定领先，PB-ROE 匹配估值提供较厚安全垫。",
+      "medium_standard": "PB 处于历史中位，ROE 与估值匹配度一般，需结合盈利周期核验。",
+      "low_standard": "PB 处于历史高位而 ROE 下滑或波动大，安全垫偏薄。"
+    },
+    {
+      "id": "ma_license_leadership",
+      "name": "并购重组/牌照稀缺性与龙头地位",
+      "weight": 20.0,
+      "description": "核查牌照资质、行业排名、并购重组正式公告与整合进展。",
+      "high_standard": "具备稀缺牌照与行业龙头地位，并购重组已进入正式公告或监管核准流程。",
+      "medium_standard": "牌照齐全、行业地位稳固，并购或整合仍处早期筹划阶段。",
+      "low_standard": "缺乏正式公告支撑，仅靠市场传闻炒作并购预期。"
+    },
+    {
+      "id": "asset_quality_risk_control",
+      "name": "资产质量与自营/质押风控",
+      "weight": 15.0,
+      "description": "评估自营权益敞口、股票质押规模、减值计提与合规风控记录。",
+      "high_standard": "风控体系完善，自营敞口与质押规模可控，无重大监管处罚或大额减值。",
+      "medium_standard": "风控总体可控，但自营波动或质押风险需持续跟踪。",
+      "low_standard": "自营或股票质押出现重大减值风险，或存在重大监管处罚与业务暂停。"
+    },
+    {
+      "id": "shareholder_background_discipline",
+      "name": "股东背景与再融资纪律",
+      "weight": 10.0,
+      "description": "评估股东背景、资本补充方式与再融资对每股价值的稀释影响。",
+      "high_standard": "股东背景稳健，资本补充以内生积累或低位有序融资为主，无高位折价配股。",
+      "medium_standard": "存在常规再融资安排但节奏与价格相对合理，股东行为稳定。",
+      "low_standard": "高位折价配股或大额定增明显摊薄 ROE，或大股东高位减持。"
+    }
+  ],
+  "rating_bands": {
+    "s_min": 80.0,
+    "a_min": 60.0,
+    "s_label": "S级 - 核心压舱石",
+    "a_label": "A级 - 弹性跟随",
+    "c_label": "C级 - 高估值/风控雷区"
+  },
+  "red_flags": [
+    {
+      "id": "regulatory_penalty_suspension",
+      "name": "重大监管处罚/业务暂停",
+      "severity": "VETO_CAP_C",
+      "description": "公司或核心子公司受到重大行政处罚、立案调查、业务资格暂停或风险警示。",
+      "warning_signs": [
+        "公告收到立案调查或行政处罚事先告知书",
+        "投行、资管或经纪业务资格被暂停",
+        "被实施风险警示或存在重大合规缺陷"
+      ]
+    },
+    {
+      "id": "dilutive_rights_issue",
+      "name": "高位折价配股/大额定增摊薄 ROE",
+      "severity": "VETO_CAP_C",
+      "description": "在股价高位或 ROE 下行阶段推出大额折价配股、定增或可转债，显著摊薄每股收益与 ROE。",
+      "warning_signs": [
+        "大额配股或定增价格显著低于市价",
+        "募资规模相对净资产比例过高",
+        "融资前后大股东或高管减持"
+      ]
+    },
+    {
+      "id": "proprietary_pledge_impairment",
+      "name": "自营/股票质押重大减值爆雷",
+      "severity": "VETO_CAP_C",
+      "description": "自营权益投资或股票质押业务出现重大减值计提，吞噬当期利润与净资产。",
+      "warning_signs": [
+        "公告大额资产减值或信用减值计提",
+        "股票质押回购违约或诉讼集中出现",
+        "自营权益敞口与净资产比例显著偏高"
+      ]
+    },
+    {
+      "id": "rumor_ma_hype",
+      "name": "无正式公告纯并购小作文暴炒",
+      "severity": "VETO_CAP_C",
+      "description": "股价因并购重组传闻大幅上涨，但公司未发布停牌、董事会预案或澄清公告等正式信息。",
+      "warning_signs": [
+        "市场传闻密集但无正式停牌或预案公告",
+        "公司澄清未筹划相关事项后股价仍异常波动",
+        "股价涨幅与基本面及正式公告明显背离"
+      ]
+    }
+  ],
+  "announcement_rules": [
+    {
+      "id": "ma_license_approval",
+      "category": "ma_license_approval",
+      "tone": "green",
+      "description": "并购重组进展、业务资格获批或牌照类正向公告",
+      "keywords": [
+        "重大资产重组",
+        "发行股份购买资产",
+        "收购证券",
+        "业务资格",
+        "核准",
+        "获批",
+        "设立子公司",
+        "经营证券期货业务许可证"
+      ],
+      "exclude_keywords": [
+        "终止",
+        "取消",
+        "未获核准",
+        "中止审核"
+      ]
+    },
+    {
+      "id": "shareholder_positive",
+      "category": "shareholder_positive",
+      "tone": "green",
+      "description": "股东增持、回购、员工持股或股权激励等正向行为",
+      "keywords": [
+        "增持股份",
+        "增持计划",
+        "股份回购",
+        "回购股份",
+        "员工持股计划",
+        "股权激励"
+      ],
+      "exclude_keywords": [
+        "不增持",
+        "终止增持",
+        "不回购",
+        "终止回购"
+      ]
+    },
+    {
+      "id": "dilution_cashout",
+      "category": "dilution_cashout",
+      "tone": "red",
+      "description": "配股、大额定增或可转债等摊薄行为，以及大股东减持",
+      "keywords": [
+        "配股",
+        "向特定对象发行股票",
+        "向不特定对象发行",
+        "可转换公司债券",
+        "减持计划",
+        "拟减持",
+        "减持股份",
+        "集中竞价减持",
+        "大宗交易减持"
+      ],
+      "exclude_keywords": [
+        "不减持",
+        "终止减持",
+        "提前终止减持",
+        "增持"
+      ]
+    },
+    {
+      "id": "penalty_risk_warning",
+      "category": "penalty_risk_warning",
+      "tone": "red",
+      "description": "监管处罚、立案调查、业务暂停或风险警示类公告",
+      "keywords": [
+        "行政处罚",
+        "监管措施",
+        "立案调查",
+        "风险警示",
+        "暂停业务",
+        "责令改正",
+        "罚没"
+      ],
+      "exclude_keywords": [
+        "解除风险警示",
+        "撤销风险警示"
+      ]
+    },
+    {
+      "id": "monthly_operating_validation",
+      "category": "monthly_operating_validation",
+      "tone": "blue",
+      "description": "月度经营数据、业绩预告/快报与定期报告等验证型公告",
+      "keywords": [
+        "月度经营数据",
+        "主要财务信息",
+        "业绩预告",
+        "业绩快报",
+        "年度报告",
+        "半年度报告",
+        "季度报告",
+        "经营情况公告"
+      ],
+      "exclude_keywords": []
+    }
+  ],
+  "sop_phases": [
+    {
+      "id": "launch_1_3d",
+      "name": "启动初期",
+      "timing": "前 1-3 个交易日",
+      "objective": "辨别催化源是成交活跃度、并购预期还是政策事件，并快速筛查 PB-ROE 匹配标的。",
+      "actions": [
+        "确认催化源来自成交额与两融扩张、并购重组正式公告还是监管政策变化。",
+        "在对应阵营中调取评分不低于 75 分且覆盖率达标的标的池，优先核验 PB-ROE 匹配度与业务结构。",
+        "警惕无正式公告、纯靠并购传闻上涨的高估值标的。"
+      ]
+    },
+    {
+      "id": "divergence_1_2w",
+      "name": "分化震荡期",
+      "timing": "启动后 1-2 周",
+      "objective": "淘汰纯传闻标的，观察回调承接与成交额持续性。",
+      "actions": [
+        "观察回调承接力度，区分长期资金承接与短期情绪回落。",
+        "核查增减持、配股定增与监管处罚公告，剔除上涨期间急于减持或融资摊薄的公司。",
+        "复核高分维度是否有官方证据，弱来源不得替代正式公告。"
+      ]
+    },
+    {
+      "id": "validation_earnings_node",
+      "name": "财报/经营验证期",
+      "timing": "月度经营数据与定期报告披露窗口",
+      "objective": "检验成交额弹性、PB-ROE 匹配度与并购重组兑现进度。",
+      "actions": [
+        "紧盯月度经营数据与定期报告；若 ROE 下滑或自营减值，重新计算安全垫。",
+        "跟踪并购重组审核与业务资格获批进度；若中止或终止，按红旗规则人工复核。",
+        "将成交额弹性驱动与并购重组预期驱动分别列出，等待官方数据复核。"
+      ]
+    }
+  ],
+  "seed_cards": [
+    {
+      "code": "600030",
+      "name": "中信证券",
+      "rubric_id": "broker_fintech",
+      "updated_at": "2026-12-25",
+      "camp_id": "broker_leader",
+      "segment": "综合券商龙头（示范口径）",
+      "hard_metrics": {
+        "pb_roe_ratio": "示范初稿：待核对最新 PB 与定期报告 ROE 后填写数值。",
+        "turnover_margin_status": "示范初稿：待核对两市日均成交额、两融余额与公司分部数据。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购、配股与定增公告。"
+      },
+      "dimension_scores": {
+        "turnover_margin_elasticity": {
+          "score": 25.0,
+          "status": "SCORED",
+          "note": "全牌照业务结构与机构客户弹性为示范初稿判断，待分部数据核验。",
+          "evidence_refs": []
+        },
+        "pb_roe_cushion": {
+          "score": 19.0,
+          "status": "SCORED",
+          "note": "PB-ROE 匹配度为示范初稿判断，待填数值核验。",
+          "evidence_refs": []
+        },
+        "ma_license_leadership": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "龙头地位与牌照优势为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "asset_quality_risk_control": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "风控体系与自营敞口待定期报告核验。",
+          "evidence_refs": []
+        },
+        "shareholder_background_discipline": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "股东背景与再融资纪律待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "成交额与两融余额持续扩张（待核验）",
+        "并购重组或业务资格获批进展（待 CNINFO 核验）"
+      ],
+      "risks": [
+        "市场成交低迷导致经纪与自营收入承压",
+        "自营方向性敞口带来业绩波动"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 券商与资本市场主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "300059",
+      "name": "东方财富",
+      "rubric_id": "broker_fintech",
+      "updated_at": "2026-12-25",
+      "camp_id": "wealth_fintech",
+      "segment": "互联网财富管理与经纪（示范口径）",
+      "hard_metrics": {
+        "pb_roe_ratio": "示范初稿：待核对最新 PB 与定期报告 ROE 后填写数值。",
+        "turnover_margin_status": "示范初稿：待核对两市成交额、两融余额与基金代销数据。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "turnover_margin_elasticity": {
+          "score": 26.0,
+          "status": "SCORED",
+          "note": "互联网经纪与基金代销弹性为示范初稿判断，待经营数据核验。",
+          "evidence_refs": []
+        },
+        "pb_roe_cushion": {
+          "score": 18.0,
+          "status": "SCORED",
+          "note": "PB-ROE 匹配度为示范初稿判断，待填数值核验。",
+          "evidence_refs": []
+        },
+        "ma_license_leadership": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "互联网财富管理平台地位为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "asset_quality_risk_control": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "自营与两融风控待定期报告核验。",
+          "evidence_refs": []
+        },
+        "shareholder_background_discipline": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "股东与再融资纪律待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "市场成交额与基金代销回暖（待核验）",
+        "证券业务份额提升（待 CNINFO 核验）"
+      ],
+      "risks": [
+        "市场活跃度回落导致经纪与代销收入下滑",
+        "费率下行与行业竞争加剧"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 券商与资本市场主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "601211",
+      "name": "国泰海通",
+      "rubric_id": "broker_fintech",
+      "updated_at": "2026-12-25",
+      "camp_id": "broker_leader",
+      "segment": "头部综合券商整合（示范口径）",
+      "hard_metrics": {
+        "pb_roe_ratio": "示范初稿：待核对最新 PB 与合并后定期报告 ROE 后填写数值。",
+        "turnover_margin_status": "示范初稿：待核对两市成交额、两融余额与合并后分部数据。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与再融资公告。"
+      },
+      "dimension_scores": {
+        "turnover_margin_elasticity": {
+          "score": 24.0,
+          "status": "SCORED",
+          "note": "合并后业务结构与客户基础为示范初稿判断，待分部数据核验。",
+          "evidence_refs": []
+        },
+        "pb_roe_cushion": {
+          "score": 18.0,
+          "status": "SCORED",
+          "note": "PB-ROE 匹配度为示范初稿判断，待填数值核验。",
+          "evidence_refs": []
+        },
+        "ma_license_leadership": {
+          "score": 18.0,
+          "status": "SCORED",
+          "note": "合并整合与牌照布局为示范初稿判断，待正式公告与整合进度核验。",
+          "evidence_refs": []
+        },
+        "asset_quality_risk_control": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "整合期资产质量与风控待定期报告核验。",
+          "evidence_refs": []
+        },
+        "shareholder_background_discipline": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "股东背景与再融资纪律待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "合并整合协同效应兑现（待核验）",
+        "成交额与两融扩张带动业绩弹性（待核验）"
+      ],
+      "risks": [
+        "整合期人员、系统与业务协同不及预期",
+        "市场波动与自营敞口影响盈利"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 券商与资本市场主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "601688",
+      "name": "华泰证券",
+      "rubric_id": "broker_fintech",
+      "updated_at": "2026-12-25",
+      "camp_id": "broker_leader",
+      "segment": "综合券商与财富管理（示范口径）",
+      "hard_metrics": {
+        "pb_roe_ratio": "示范初稿：待核对最新 PB 与定期报告 ROE 后填写数值。",
+        "turnover_margin_status": "示范初稿：待核对两市成交额、两融余额与财富管理数据。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与再融资公告。"
+      },
+      "dimension_scores": {
+        "turnover_margin_elasticity": {
+          "score": 24.0,
+          "status": "SCORED",
+          "note": "财富管理与机构业务结构为示范初稿判断，待分部数据核验。",
+          "evidence_refs": []
+        },
+        "pb_roe_cushion": {
+          "score": 19.0,
+          "status": "SCORED",
+          "note": "PB-ROE 匹配度为示范初稿判断，待填数值核验。",
+          "evidence_refs": []
+        },
+        "ma_license_leadership": {
+          "score": 16.0,
+          "status": "SCORED",
+          "note": "综合牌照与行业地位为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "asset_quality_risk_control": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "风控与自营敞口待定期报告核验。",
+          "evidence_refs": []
+        },
+        "shareholder_background_discipline": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "股东背景与再融资纪律待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "成交额与两融扩张带动业绩（待核验）",
+        "财富管理转型与机构业务进展（待 CNINFO 核验）"
+      ],
+      "risks": [
+        "市场成交低迷导致经纪与财富管理收入承压",
+        "自营与投行业务波动"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 券商与资本市场主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "300033",
+      "name": "同花顺",
+      "rubric_id": "broker_fintech",
+      "updated_at": "2026-12-25",
+      "camp_id": "fintech_info",
+      "segment": "金融信息服务与交易软件（示范口径）",
+      "hard_metrics": {
+        "pb_roe_ratio": "示范初稿：待核对最新 PB 与定期报告 ROE 后填写数值。",
+        "turnover_margin_status": "示范初稿：待核对两市成交额、活跃用户与付费转化数据。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "turnover_margin_elasticity": {
+          "score": 23.0,
+          "status": "SCORED",
+          "note": "金融信息服务对成交活跃度的弹性为示范初稿判断，待经营数据核验。",
+          "evidence_refs": []
+        },
+        "pb_roe_cushion": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "PB-ROE 匹配度为示范初稿判断，待填数值核验。",
+          "evidence_refs": []
+        },
+        "ma_license_leadership": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "金融信息平台入口地位为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "asset_quality_risk_control": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "合规与数据业务风控待公告核验。",
+          "evidence_refs": []
+        },
+        "shareholder_background_discipline": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "股东与筹码动向待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "市场成交活跃度提升带动付费转化（待核验）",
+        "AI 金融信息服务落地（待 CNINFO 核验）"
+      ],
+      "risks": [
+        "成交活跃度回落导致增值服务收入下滑",
+        "估值对市场情绪敏感"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 券商与资本市场主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    }
+  ]
+}

@@ -20,10 +20,30 @@ from trading_system.thematic_research.rubric import (
     INVESTMENT_VALUE_UNKNOWN,
     STATUS_PROPOSED,
     RubricPack,
+    ValuationAnchorSpec,
 )
 
 UNKNOWN = "UNKNOWN"
 SCORED = "SCORED"
+
+DEFAULT_DIVIDEND_YIELD_SAFE_PCT = 5.0
+DEFAULT_DIVIDEND_YIELD_MODERATE_PCT = 3.5
+DEFAULT_SPREAD_SAFE_PCT = 2.0
+DEFAULT_SPREAD_MODERATE_PCT = 0.5
+DEFAULT_PB_ROE_SAFE_PE = 10.0
+DEFAULT_PB_ROE_MODERATE_PE = 15.0
+DEFAULT_PEG_SAFE_MAX = 1.0
+DEFAULT_PEG_MODERATE_MAX = 1.5
+
+_VALUATION_METRIC_KEYS = (
+    "dividend_yield_pct",
+    "treasury_10y_pct",
+    "pb",
+    "roe_pct",
+    "peg",
+    "pe",
+    "net_profit_growth_pct",
+)
 
 SOP_BUCKET_LABELS: dict[str, str] = {
     "PRIORITY_CORE": "优先深度研究（不等于买入建议）",
@@ -235,10 +255,188 @@ def _confidence_from_coverage(scored_weight: float) -> str:
     return "LOW_PARTIAL_COVERAGE"
 
 
+def _resolve_valuation_metrics(
+    card: Mapping[str, Any],
+    hard_metrics: Mapping[str, Any],
+) -> dict[str, float | None]:
+    resolved: dict[str, float | None] = {}
+    for key in _VALUATION_METRIC_KEYS:
+        value = _optional_number(card, key, "card")
+        if value is None:
+            raw = hard_metrics.get(key)
+            if (
+                isinstance(raw, (int, float))
+                and not isinstance(raw, bool)
+                and math.isfinite(float(raw))
+            ):
+                value = float(raw)
+        resolved[key] = value
+    return resolved
+
+
+def _manual_valuation_fallback(
+    anchor: ValuationAnchorSpec,
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    result["cushion_status"] = "CUSTOM_OR_MANUAL"
+    result["cushion_label"] = "按模板自定义口径人工核验"
+    result["explanation"] = (
+        f"估值锚模式为 {anchor.mode!r}，引擎不套用主业 PE 公式，请按模板口径人工核验。"
+    )
+    return result
+
+
+def _dividend_yield_cushion(
+    anchor: ValuationAnchorSpec,
+    metrics: Mapping[str, float | None],
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    yield_pct = metrics.get("dividend_yield_pct")
+    if yield_pct is None:
+        return _manual_valuation_fallback(anchor, result)
+    if yield_pct <= 0.0:
+        result["cushion_status"] = "DIVIDEND_YIELD_NON_POSITIVE"
+        result["cushion_label"] = "无股息或股息率非正"
+        result["explanation"] = "股息率不为正，股息率安全垫不适用；请人工核查分红政策与盈利质量。"
+        return result
+    safe = anchor.safe_dividend_yield_pct or DEFAULT_DIVIDEND_YIELD_SAFE_PCT
+    moderate = anchor.moderate_dividend_yield_pct or DEFAULT_DIVIDEND_YIELD_MODERATE_PCT
+    treasury = metrics.get("treasury_10y_pct")
+    spread: float | None = None
+    if treasury is not None and treasury > 0.0:
+        spread = round(yield_pct - treasury, 2)
+    if yield_pct >= safe:
+        status, label = "SAFETY_CUSHION_STRONG", "股息率安全垫较厚"
+    elif yield_pct >= moderate:
+        status, label = "MODERATE_CUSHION", "股息率安全垫一般"
+    else:
+        status, label = "THIN_CUSHION", "股息率安全垫偏薄"
+    explanation = f"股息率 {yield_pct:g}% 对照模板阈值（安全线 {safe:g}%、中性线 {moderate:g}%）："
+    if status == "SAFETY_CUSHION_STRONG":
+        explanation += "股息率安全垫较厚，仍需结合自由现金流分红覆盖率核验可持续性。"
+    elif status == "MODERATE_CUSHION":
+        explanation += "股息率安全垫一般，需结合自由现金流覆盖率与资本开支压力核验。"
+    else:
+        explanation += "股息率安全垫偏薄，需警惕周期高点假高股息陷阱。"
+    if spread is not None:
+        if spread >= DEFAULT_SPREAD_SAFE_PCT:
+            spread_assessment = "利差较厚"
+        elif spread >= DEFAULT_SPREAD_MODERATE_PCT:
+            spread_assessment = "利差一般"
+        else:
+            spread_assessment = "利差偏薄"
+        explanation += f"相对 10Y 国债利差为 {spread:g} 个百分点（{spread_assessment}）。"
+        if spread < 0.0:
+            status, label = "THIN_CUSHION", "股息率低于 10Y 国债，安全垫不足"
+            explanation += "股息率低于 10Y 国债收益率，安全垫下调为偏薄。"
+    result["cushion_status"] = status
+    result["cushion_label"] = label
+    result["explanation"] = explanation
+    return result
+
+
+def _pb_roe_cushion(
+    anchor: ValuationAnchorSpec,
+    metrics: Mapping[str, float | None],
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    pb = metrics.get("pb")
+    roe_pct = metrics.get("roe_pct")
+    if pb is None or roe_pct is None:
+        return _manual_valuation_fallback(anchor, result)
+    if pb <= 0.0:
+        result["cushion_status"] = "PB_NON_POSITIVE"
+        result["cushion_label"] = "市净率非正"
+        result["explanation"] = "市净率不为正，PB-ROE 估值锚不适用；请人工核查净资产与资产质量。"
+        return result
+    if roe_pct <= 0.0:
+        result["cushion_status"] = "ROE_NON_POSITIVE"
+        result["cushion_label"] = "ROE 非正，PB-ROE 锚不适用"
+        result["explanation"] = "ROE 不为正，PB-ROE 估值锚不适用；请人工核查盈利能力与资产减值。"
+        return result
+    safe = anchor.safe_pe_max if anchor.safe_pe_max is not None else DEFAULT_PB_ROE_SAFE_PE
+    moderate = (
+        anchor.moderate_pe_max
+        if anchor.moderate_pe_max is not None
+        else max(DEFAULT_PB_ROE_MODERATE_PE, safe)
+    )
+    implied = round(pb / (roe_pct / 100.0), 2)
+    if implied <= safe:
+        status, label = "SAFETY_CUSHION_STRONG", "PB-ROE 匹配安全垫较厚"
+    elif implied <= moderate:
+        status, label = "MODERATE_PREMIUM", "PB-ROE 匹配温和溢价"
+    else:
+        status, label = "HIGH_PREMIUM_RISK", "PB-ROE 匹配高溢价风险"
+    explanation = (
+        f"市净率 {pb:g} 倍除以 ROE {roe_pct:g}% 推算的匹配 PE 为 {implied:g} 倍，"
+        f"对照模板阈值（安全线 {safe:g} 倍、中性线 {moderate:g} 倍）："
+    )
+    if status == "SAFETY_CUSHION_STRONG":
+        explanation += "PB-ROE 匹配安全垫较厚，仍需结合资产质量与盈利可持续性核验。"
+    elif status == "MODERATE_PREMIUM":
+        explanation += "PB-ROE 匹配存在温和溢价，需结合 ROE 稳定性与风控质量核验。"
+    else:
+        explanation += "PB-ROE 匹配溢价偏高，需警惕业绩波动下的估值收缩风险。"
+    result["cushion_status"] = status
+    result["cushion_label"] = label
+    result["explanation"] = explanation
+    return result
+
+
+def _peg_cushion(
+    anchor: ValuationAnchorSpec,
+    metrics: Mapping[str, float | None],
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    peg = metrics.get("peg")
+    pe = metrics.get("pe")
+    growth_pct = metrics.get("net_profit_growth_pct")
+    computed_from_inputs = False
+    if peg is None and pe is not None and growth_pct is not None and pe > 0.0 and growth_pct > 0.0:
+        peg = round(pe / growth_pct, 2)
+        computed_from_inputs = True
+    if peg is None:
+        return _manual_valuation_fallback(anchor, result)
+    if peg <= 0.0:
+        result["cushion_status"] = "PEG_NOT_APPLICABLE"
+        result["cushion_label"] = "PEG 不适用（盈利为负或负增长）"
+        result["explanation"] = "PEG 不为正，通常对应盈利为负或净利负增长，请人工核查盈利质量。"
+        return result
+    safe = anchor.safe_peg_max if anchor.safe_peg_max is not None else DEFAULT_PEG_SAFE_MAX
+    moderate = (
+        anchor.moderate_peg_max
+        if anchor.moderate_peg_max is not None
+        else max(DEFAULT_PEG_MODERATE_MAX, safe)
+    )
+    if peg <= safe:
+        status, label = "SAFETY_CUSHION_STRONG", "PEG 估值安全垫较厚"
+    elif peg <= moderate:
+        status, label = "MODERATE_PREMIUM", "PEG 估值温和溢价"
+    else:
+        status, label = "HIGH_PREMIUM_RISK", "PEG 高溢价风险"
+    if computed_from_inputs:
+        assert pe is not None and growth_pct is not None
+        source_text = f"PEG 为 {peg:g}（由 PE {pe:g} 倍除以净利增速 {growth_pct:g}% 推算）"
+    else:
+        source_text = f"PEG 为 {peg:g}"
+    explanation = f"{source_text}，对照模板阈值（安全线 {safe:g}、中性线 {moderate:g}）："
+    if status == "SAFETY_CUSHION_STRONG":
+        explanation += "PEG 估值安全垫较厚，仍需结合净利增速质量与毛利安全垫核验。"
+    elif status == "MODERATE_PREMIUM":
+        explanation += "PEG 估值存在温和溢价，需结合净利增速可持续性与毛利安全垫核验。"
+    else:
+        explanation += "PEG 估值溢价偏高，需警惕增速放缓与估值收缩的双重压力。"
+    result["cushion_status"] = status
+    result["cushion_label"] = label
+    result["explanation"] = explanation
+    return result
+
+
 def _valuation_cushion(
     rubric: RubricPack,
     market_cap_yi: float | None,
     core_business_net_profit_yi: float | None,
+    metrics: Mapping[str, float | None] | None = None,
 ) -> dict[str, Any]:
     anchor = rubric.valuation_anchor
     result: dict[str, Any] = {
@@ -250,6 +448,13 @@ def _valuation_cushion(
         "cushion_label": "未核查",
         "explanation": "",
     }
+    resolved_metrics: Mapping[str, float | None] = metrics if metrics is not None else {}
+    if anchor.mode == "dividend_yield":
+        return _dividend_yield_cushion(anchor, resolved_metrics, result)
+    if anchor.mode == "pb_roe":
+        return _pb_roe_cushion(anchor, resolved_metrics, result)
+    if anchor.mode == "peg":
+        return _peg_cushion(anchor, resolved_metrics, result)
     if anchor.mode != "core_business_pe":
         result["cushion_status"] = "CUSTOM_OR_MANUAL"
         result["cushion_label"] = "按模板自定义口径人工核验"
@@ -402,10 +607,12 @@ def evaluate_stock_card(rubric: RubricPack, card: Mapping[str, Any]) -> dict[str
         if base_rating == "S":
             final_rating = "A"
 
+    valuation_metrics = _resolve_valuation_metrics(card_map, hard_metrics)
     valuation_cushion = _valuation_cushion(
         rubric,
         _optional_number(card_map, "market_cap_yi", "card"),
         _optional_number(card_map, "core_business_net_profit_yi", "card"),
+        valuation_metrics,
     )
     sop_bucket = _sop_bucket(
         high_risk_veto=high_risk_veto,

@@ -1,0 +1,744 @@
+{
+  "schema": "thematic.rubric@1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "rubric_id": "semiconductor",
+  "ui_theme_id": "semiconductor",
+  "name": "半导体与国产替代主题投研诊断模板",
+  "version": "1.0",
+  "industry_archetype": "cyclical_tech_localization",
+  "applicable_stage": "国产替代验证放量与半导体周期位置并行期",
+  "source_note": "根据 2026-12-25 半导体与国产替代主题诊断框架整理；仅用于离线结构化研究与证据核验，不构成投资建议。",
+  "pricing_anchors": [
+    {
+      "id": "validation_and_repeat_order",
+      "title": "国产替代看晶圆厂验证与复购",
+      "statement": "半导体国产替代的真实进展，应以晶圆厂产线验证、机台复购与批量订单验证，而非仅凭研发立项或概念表态。"
+    },
+    {
+      "id": "cycle_position_anchor",
+      "title": "存货与合同负债决定周期位置",
+      "statement": "半导体是典型周期成长行业，合同负债、发出商品与存货周转天数决定周期位置，高估值需要周期向上配合。"
+    },
+    {
+      "id": "rd_conversion_not_absolute",
+      "title": "研发投入看转化率而非绝对额",
+      "statement": "研发投入的含金量体现在产品代际突破、客户导入与毛利率趋势，而非研发费用绝对规模。"
+    }
+  ],
+  "anti_cocoon_metrics": [
+    {
+      "id": "contract_liability_shipped_goods",
+      "name": "合同负债 + 发出商品（领先营收 1~2 季）",
+      "description": "以合同负债与发出商品合计变化作为营收领先指标，检验订单与交付准备是否真实。",
+      "verification_method": "核对定期报告资产负债表合同负债、存货明细中的发出商品与订单披露，按季度对比趋势。"
+    },
+    {
+      "id": "top_fab_repeat_orders",
+      "name": "头部晶圆厂重复订单",
+      "description": "检验是否进入头部晶圆厂产线并获得重复订单或机台复购，而非一次性验证或样品采购。",
+      "verification_method": "核对公司公告、中标信息、客户验证进展与定期报告客户结构披露。"
+    },
+    {
+      "id": "inventory_turnover_inflection",
+      "name": "存货周转天数拐点",
+      "description": "跟踪存货周转天数是否出现向下拐点，判断库存去化与需求回暖的真实周期位置。",
+      "verification_method": "使用定期报告存货余额与营业成本计算周转天数，连续多季度对比并剔除并表影响。"
+    }
+  ],
+  "global_benchmarks": [
+    {
+      "id": "applied_materials",
+      "name": "应用材料 Applied Materials",
+      "country": "美国",
+      "positioning": "全球半导体设备平台型龙头，覆盖沉积、刻蚀、离子注入与检测等环节。",
+      "strengths": [
+        "设备品类覆盖广与客户绑定深",
+        "研发投入与全球服务网络形成壁垒"
+      ],
+      "bottlenecks": [
+        "出口管制政策影响区域收入",
+        "晶圆厂资本开支周期波动影响订单"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "asml",
+      "name": "阿斯麦 ASML",
+      "country": "荷兰",
+      "positioning": "光刻设备全球垄断供应商，覆盖 EUV 与 DUV 光刻机。",
+      "strengths": [
+        "EUV 光刻技术垄断与极高技术壁垒",
+        "与头部晶圆厂深度协同研发"
+      ],
+      "bottlenecks": [
+        "出口管制与地缘政策影响区域销售",
+        "设备交付节奏与晶圆厂资本开支强相关"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "tsmc",
+      "name": "台积电 TSMC",
+      "country": "中国台湾",
+      "positioning": "全球晶圆代工龙头，先进制程与先进封装领先。",
+      "strengths": [
+        "先进制程良率与规模制造优势",
+        "头部芯片设计客户深度绑定"
+      ],
+      "bottlenecks": [
+        "地缘政治与海外建厂成本压力",
+        "资本开支强度高、周期波动明显"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "tokyo_electron",
+      "name": "东京电子 Tokyo Electron",
+      "country": "日本",
+      "positioning": "半导体设备与涂胶显影、刻蚀、沉积等核心环节供应商。",
+      "strengths": [
+        "核心工艺设备技术积累深厚",
+        "与日本及全球晶圆厂客户长期合作"
+      ],
+      "bottlenecks": [
+        "受晶圆厂资本开支周期与出口管制影响",
+        "区域市场需求波动较大"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "nvidia",
+      "name": "英伟达 NVIDIA",
+      "country": "美国",
+      "positioning": "AI 算力芯片与加速计算平台龙头。",
+      "strengths": [
+        "GPU 架构与软件生态壁垒",
+        "AI 算力需求带来的产品迭代与定价能力"
+      ],
+      "bottlenecks": [
+        "先进制程与先进封装产能约束",
+        "出口管制与客户自研芯片替代风险"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "smic",
+      "name": "中芯国际 SMIC",
+      "country": "中国",
+      "positioning": "国内晶圆代工龙头，覆盖成熟制程与特色工艺。",
+      "strengths": [
+        "国内晶圆代工规模与客户基础领先",
+        "成熟制程与特色工艺平台覆盖广"
+      ],
+      "bottlenecks": [
+        "先进设备获取与外部管制约束",
+        "成熟制程价格竞争与产能利用率波动"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    }
+  ],
+  "camps": [
+    {
+      "id": "equipment_localization",
+      "name": "半导体设备与零部件国产替代",
+      "description": "刻蚀、薄膜沉积、清洗、检测等半导体设备及核心零部件国产供应商。",
+      "action_bias": "优先核验晶圆厂验证、重复订单与合同负债趋势，研究优先级不等于交易建议。"
+    },
+    {
+      "id": "foundry_idm",
+      "name": "晶圆制造与特色工艺",
+      "description": "晶圆代工与 IDM 制造企业，受益于产能利用率与制程结构改善。",
+      "action_bias": "重点核查产能利用率、制程结构与资本开支节奏。"
+    },
+    {
+      "id": "design_cpu_gpu",
+      "name": "算力/处理器芯片设计",
+      "description": "CPU、GPU、AI 加速芯片等高端处理器设计公司。",
+      "action_bias": "重点核查产品代际、客户导入与生态适配进展。"
+    },
+    {
+      "id": "cis_analog_design",
+      "name": "模拟与传感器设计",
+      "description": "模拟芯片、CIS 图像传感器、射频与功率等设计公司。",
+      "action_bias": "重点核查下游需求周期、库存去化与毛利率趋势。"
+    },
+    {
+      "id": "high_risk_cycle",
+      "name": "周期高位/治理瑕疵",
+      "description": "存货高企、估值处于周期高位或存在股东密集减持、治理瑕疵的观察对象。",
+      "action_bias": "先排雷再研究；触发模板红旗时进入高风险回避区。"
+    }
+  ],
+  "hard_metric_fields": [
+    {
+      "key": "orders_contract_liability",
+      "label": "合同负债与在手订单",
+      "description": "合同负债、发出商品与在手订单变化，作为营收领先指标。",
+      "unit": "亿元 / 季度趋势",
+      "verification_hint": "核对定期报告合同负债、存货明细与订单公告，按季度对比趋势。"
+    },
+    {
+      "key": "inventory_turnover_status",
+      "label": "存货与周转天数",
+      "description": "存货余额、存货跌价准备与周转天数变化，判断周期位置。",
+      "unit": "亿元 / 天",
+      "verification_hint": "使用定期报告存货明细与营业成本计算周转天数，连续多季度对比。"
+    },
+    {
+      "key": "shareholder_actions",
+      "label": "大股东与产业基金动向",
+      "description": "近 6 个月大股东、产业基金与高管的增减持、回购、解禁与定增行为。",
+      "unit": "近 6 个月",
+      "verification_hint": "核对 CNINFO 增减持、回购与限售解禁公告，区分真实增持与承诺。"
+    }
+  ],
+  "valuation_anchor": {
+    "mode": "core_business_pe",
+    "safe_pe_max": 45.0,
+    "moderate_pe_max": 70.0,
+    "description": "以主业净利润计算的隐含 PE 作为安全垫锚：不高于 45 倍为安全垫较厚，45-70 倍为温和溢价，高于 70 倍为高溢价风险；半导体需兼顾周期位置与研发投入，周期高点低 PE 与周期底部高 PE 均需人工复核，主业亏损时不计算 PE。"
+  },
+  "dimensions": [
+    {
+      "id": "fab_validation_repeat_localization",
+      "name": "晶圆厂验证/机台复购与国产替代率",
+      "weight": 30.0,
+      "description": "核查晶圆厂产线验证、重复订单、机台复购与国产替代份额的真实进展。",
+      "high_standard": "已通过头部晶圆厂产线验证并形成重复订单或机台复购，国产替代份额持续提升。",
+      "medium_standard": "进入客户验证或小批量供货阶段，订单与复购仍需时间兑现。",
+      "low_standard": "仅处于研发立项、送样或互动平台表态阶段，无正式验证与订单证据。"
+    },
+    {
+      "id": "tech_generation_matrix",
+      "name": "技术代际壁垒与产品矩阵",
+      "weight": 25.0,
+      "description": "评估核心技术代际、专利壁垒、产品矩阵完整度与平台化能力。",
+      "high_standard": "核心技术达到国际主流代际，产品矩阵完整且具备平台化扩展能力。",
+      "medium_standard": "核心产品具备一定技术壁垒，但代际或产品线覆盖仍不完整。",
+      "low_standard": "产品同质化严重、技术代际落后，缺乏可验证壁垒。"
+    },
+    {
+      "id": "orders_contract_liability_inventory_cycle",
+      "name": "订单/合同负债与存货周期位置",
+      "weight": 20.0,
+      "description": "以合同负债、发出商品与存货周转天数判断订单趋势与周期位置。",
+      "high_standard": "合同负债与发出商品连续增长，存货周转天数向下拐点，周期位置有利。",
+      "medium_standard": "订单与存货处于中性区间，周期方向需结合下游需求跟踪。",
+      "low_standard": "存货激增、周转天数上升且合同负债走弱，周期下行风险明显。"
+    },
+    {
+      "id": "rd_conversion_margin_trend",
+      "name": "研发投入转化率与毛利率趋势",
+      "weight": 15.0,
+      "description": "评估研发投入向产品代际与客户导入的转化效率，以及毛利率趋势。",
+      "high_standard": "研发投入持续转化为新产品收入与客户导入，毛利率稳定或提升。",
+      "medium_standard": "研发投入维持高位，转化效率与毛利率趋势需持续跟踪。",
+      "low_standard": "研发投入未能转化为收入，毛利率持续下滑或低端产品内卷失血。"
+    },
+    {
+      "id": "valuation_cycle_chips",
+      "name": "估值周期位与股东筹码",
+      "weight": 10.0,
+      "description": "结合周期位置评估估值，并核查大股东、产业基金与筹码行为。",
+      "high_standard": "估值处于周期合理区间，大股东或产业基金增持，筹码结构稳定。",
+      "medium_standard": "估值处于中性区间，筹码结构基本稳定但存在解禁或减持压力。",
+      "low_standard": "估值处于周期高位且大股东或产业基金密集减持。"
+    }
+  ],
+  "rating_bands": {
+    "s_min": 80.0,
+    "a_min": 60.0,
+    "s_label": "S级 - 核心压舱石",
+    "a_label": "A级 - 弹性跟随",
+    "c_label": "C级 - 周期高位/高危雷区"
+  },
+  "red_flags": [
+    {
+      "id": "export_control_supply_cut",
+      "name": "外部出口管制/核心供应链断供",
+      "severity": "VETO_CAP_C",
+      "description": "核心设备、零部件或材料被列入出口管制或实体清单，导致供应链断供或采购受限。",
+      "warning_signs": [
+        "公司或核心子公司被列入出口管制或实体清单",
+        "关键设备、零部件或材料采购受限",
+        "客户因供应链合规问题暂停合作"
+      ]
+    },
+    {
+      "id": "inventory_build_impairment",
+      "name": "存货激增伴随大额跌价计提",
+      "severity": "VETO_CAP_C",
+      "description": "存货余额快速上升并伴随大额存货跌价准备或资产减值，反映需求走弱或产品滞销。",
+      "warning_signs": [
+        "存货增速显著高于营收增速",
+        "公告大额存货跌价准备或资产减值",
+        "存货周转天数持续上升"
+      ]
+    },
+    {
+      "id": "major_holder_fund_cashout",
+      "name": "大股东/产业基金高位密集减持",
+      "severity": "VETO_CAP_C",
+      "description": "股价高位阶段大股东、产业基金或核心高管密集大额减持。",
+      "warning_signs": [
+        "大股东或产业基金发布大额减持计划",
+        "多位董监高同步减持",
+        "解禁后短期内集中减持"
+      ]
+    },
+    {
+      "id": "mature_node_margin_bleed",
+      "name": "低端成熟工艺内卷毛利持续失血",
+      "severity": "VETO_CAP_C",
+      "description": "低端成熟制程或同质化产品陷入价格竞争，毛利率持续下滑且难以通过产品升级改善。",
+      "warning_signs": [
+        "成熟制程产品价格持续下行",
+        "毛利率连续多季度下滑",
+        "低端产能利用率不足仍继续扩产"
+      ]
+    }
+  ],
+  "announcement_rules": [
+    {
+      "id": "fab_validation_win_capex",
+      "category": "fab_validation_win_capex",
+      "tone": "green",
+      "description": "产线验证、中标、扩产或产业化项目等正向公告",
+      "keywords": [
+        "验证通过",
+        "量产导入",
+        "中标",
+        "扩产",
+        "生产线建设",
+        "产业化项目",
+        "募投项目",
+        "晶圆厂",
+        "产线建设"
+      ],
+      "exclude_keywords": [
+        "终止",
+        "取消",
+        "延期",
+        "不涉及"
+      ]
+    },
+    {
+      "id": "shareholder_incentive",
+      "category": "shareholder_incentive",
+      "tone": "green",
+      "description": "股东增持、回购、员工持股或股权激励等正向行为",
+      "keywords": [
+        "增持股份",
+        "增持计划",
+        "股份回购",
+        "回购股份",
+        "员工持股计划",
+        "股权激励"
+      ],
+      "exclude_keywords": [
+        "不增持",
+        "终止增持",
+        "不回购",
+        "终止回购"
+      ]
+    },
+    {
+      "id": "major_holder_fund_cashout",
+      "category": "major_holder_fund_cashout",
+      "tone": "red",
+      "description": "大股东、产业基金或高管减持计划与进展",
+      "keywords": [
+        "减持计划",
+        "拟减持",
+        "减持股份",
+        "集中竞价减持",
+        "大宗交易减持",
+        "减持进展",
+        "减持公告"
+      ],
+      "exclude_keywords": [
+        "不减持",
+        "终止减持",
+        "提前终止减持",
+        "增持"
+      ]
+    },
+    {
+      "id": "inventory_impairment_control_ma",
+      "category": "inventory_impairment_control_ma",
+      "tone": "red",
+      "description": "存货跌价、出口管制风险或并购与募投变更等风险公告",
+      "keywords": [
+        "存货跌价",
+        "计提减值",
+        "资产减值",
+        "出口管制",
+        "实体清单",
+        "供应链中断",
+        "终止收购",
+        "募投项目变更",
+        "变更募集资金投向"
+      ],
+      "exclude_keywords": [
+        "不存在",
+        "未发生"
+      ]
+    },
+    {
+      "id": "earnings_validation",
+      "category": "earnings_validation",
+      "tone": "blue",
+      "description": "业绩预告/快报、定期报告与经营数据等验证型公告",
+      "keywords": [
+        "业绩预告",
+        "业绩快报",
+        "年度报告",
+        "半年度报告",
+        "季度报告",
+        "经营情况公告",
+        "主要经营数据"
+      ],
+      "exclude_keywords": []
+    }
+  ],
+  "sop_phases": [
+    {
+      "id": "launch_1_3d",
+      "name": "启动初期",
+      "timing": "前 1-3 个交易日",
+      "objective": "辨别催化源来自晶圆厂验证、周期回暖还是政策事件，并快速筛查订单与存货趋势标的。",
+      "actions": [
+        "确认催化源来自头部晶圆厂验证与扩产、周期回暖还是产业政策变化。",
+        "在对应阵营中调取评分不低于 75 分且覆盖率达标的标的池，优先核验合同负债与存货周期位置。",
+        "警惕仅靠研发表态或低端产能扩张、缺乏验证与订单证据的标的。"
+      ]
+    },
+    {
+      "id": "divergence_1_2w",
+      "name": "分化震荡期",
+      "timing": "启动后 1-2 周",
+      "objective": "淘汰纯概念标的，观察回调承接与订单、公告一致性。",
+      "actions": [
+        "观察回调承接力度，区分长期资金承接与短期情绪回落。",
+        "核查增减持、解禁与业绩预告公告，剔除上涨期间大股东或产业基金急于减持的公司。",
+        "复核高分维度是否有官方证据，弱来源不得替代正式公告。"
+      ]
+    },
+    {
+      "id": "validation_earnings_node",
+      "name": "财报/订单验证期",
+      "timing": "定期报告与晶圆厂扩产窗口",
+      "objective": "检验订单兑现、存货周期与毛利率趋势，必要时切换研究方向。",
+      "actions": [
+        "紧盯合同负债、发出商品与存货周转天数；若存货激增或周转天数上升，重新评估周期位置。",
+        "跟踪头部晶圆厂验证与复购进展；若出口管制或断供风险上升，按红旗规则人工复核。",
+        "将周期底部订单改善与周期高位存货风险分别列出，等待官方数据复核。"
+      ]
+    }
+  ],
+  "seed_cards": [
+    {
+      "code": "002371",
+      "name": "北方华创",
+      "rubric_id": "semiconductor",
+      "updated_at": "2026-12-25",
+      "camp_id": "equipment_localization",
+      "segment": "半导体设备平台（示范口径）",
+      "hard_metrics": {
+        "orders_contract_liability": "示范初稿：待核对定期报告合同负债、发出商品与在手订单趋势。",
+        "inventory_turnover_status": "示范初稿：待用定期报告存货明细与营业成本核算周转天数。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购、解禁与股权激励公告。"
+      },
+      "dimension_scores": {
+        "fab_validation_repeat_localization": {
+          "score": 25.0,
+          "status": "SCORED",
+          "note": "设备平台验证与重复订单为示范初稿判断，待公告与定期报告核验。",
+          "evidence_refs": []
+        },
+        "tech_generation_matrix": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "产品矩阵与技术代际为示范初稿判断，待客户验证与产品披露核验。",
+          "evidence_refs": []
+        },
+        "orders_contract_liability_inventory_cycle": {
+          "score": 16.0,
+          "status": "SCORED",
+          "note": "合同负债与存货周期位置待定期报告核验。",
+          "evidence_refs": []
+        },
+        "rd_conversion_margin_trend": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "研发转化与毛利率趋势待定期报告核验。",
+          "evidence_refs": []
+        },
+        "valuation_cycle_chips": {
+          "score": 7.0,
+          "status": "SCORED",
+          "note": "估值周期位与筹码结构待填数值与公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "头部晶圆厂验证与重复订单（待 CNINFO 核验）",
+        "扩产项目与产能释放进度（待核验）"
+      ],
+      "risks": [
+        "晶圆厂资本开支节奏波动影响订单",
+        "出口管制与核心零部件供应风险"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 半导体与国产替代主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "688981",
+      "name": "中芯国际",
+      "rubric_id": "semiconductor",
+      "updated_at": "2026-12-25",
+      "camp_id": "foundry_idm",
+      "segment": "晶圆代工与特色工艺（示范口径）",
+      "hard_metrics": {
+        "orders_contract_liability": "示范初稿：待核对定期报告合同负债、产能利用率与订单趋势。",
+        "inventory_turnover_status": "示范初稿：待用定期报告存货明细与营业成本核算周转天数。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购、解禁与定增公告。"
+      },
+      "dimension_scores": {
+        "fab_validation_repeat_localization": {
+          "score": 23.0,
+          "status": "SCORED",
+          "note": "晶圆代工客户结构与国产替代地位为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "tech_generation_matrix": {
+          "score": 20.0,
+          "status": "SCORED",
+          "note": "成熟制程与特色工艺平台为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "orders_contract_liability_inventory_cycle": {
+          "score": 16.0,
+          "status": "SCORED",
+          "note": "订单与存货周期位置待定期报告核验。",
+          "evidence_refs": []
+        },
+        "rd_conversion_margin_trend": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "毛利率与折旧压力待定期报告核验。",
+          "evidence_refs": []
+        },
+        "valuation_cycle_chips": {
+          "score": 7.0,
+          "status": "SCORED",
+          "note": "估值周期位与筹码结构待填数值与公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "产能利用率回升与制程结构改善（待 CNINFO 核验）",
+        "国产替代客户导入进展（待核验）"
+      ],
+      "risks": [
+        "先进设备获取与外部管制约束",
+        "成熟制程价格竞争与折旧压力"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 半导体与国产替代主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "688012",
+      "name": "中微公司",
+      "rubric_id": "semiconductor",
+      "updated_at": "2026-12-25",
+      "camp_id": "equipment_localization",
+      "segment": "刻蚀与薄膜设备（示范口径）",
+      "hard_metrics": {
+        "orders_contract_liability": "示范初稿：待核对定期报告合同负债、发出商品与在手订单趋势。",
+        "inventory_turnover_status": "示范初稿：待用定期报告存货明细与营业成本核算周转天数。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购、解禁与股权激励公告。"
+      },
+      "dimension_scores": {
+        "fab_validation_repeat_localization": {
+          "score": 24.0,
+          "status": "SCORED",
+          "note": "刻蚀设备晶圆厂验证与复购为示范初稿判断，待公告核验。",
+          "evidence_refs": []
+        },
+        "tech_generation_matrix": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "刻蚀与薄膜技术代际为示范初稿判断，待产品披露核验。",
+          "evidence_refs": []
+        },
+        "orders_contract_liability_inventory_cycle": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "合同负债与存货周期位置待定期报告核验。",
+          "evidence_refs": []
+        },
+        "rd_conversion_margin_trend": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "研发转化与毛利率趋势待定期报告核验。",
+          "evidence_refs": []
+        },
+        "valuation_cycle_chips": {
+          "score": 7.0,
+          "status": "SCORED",
+          "note": "估值周期位与筹码结构待填数值与公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "新机型晶圆厂验证与订单（待 CNINFO 核验）",
+        "薄膜设备等新品放量（待核验）"
+      ],
+      "risks": [
+        "晶圆厂资本开支波动影响订单",
+        "核心零部件供应与出口管制风险"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 半导体与国产替代主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "688041",
+      "name": "海光信息",
+      "rubric_id": "semiconductor",
+      "updated_at": "2026-12-25",
+      "camp_id": "design_cpu_gpu",
+      "segment": "处理器与算力芯片设计（示范口径）",
+      "hard_metrics": {
+        "orders_contract_liability": "示范初稿：待核对定期报告合同负债、在手订单与客户导入进展。",
+        "inventory_turnover_status": "示范初稿：待用定期报告存货明细与营业成本核算周转天数。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购、解禁与股权激励公告。"
+      },
+      "dimension_scores": {
+        "fab_validation_repeat_localization": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "处理器产品客户导入与生态适配为示范初稿判断，待公告核验。",
+          "evidence_refs": []
+        },
+        "tech_generation_matrix": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "处理器架构与产品代际为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "orders_contract_liability_inventory_cycle": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "合同负债与存货周期位置待定期报告核验。",
+          "evidence_refs": []
+        },
+        "rd_conversion_margin_trend": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "研发转化与毛利率趋势待定期报告核验。",
+          "evidence_refs": []
+        },
+        "valuation_cycle_chips": {
+          "score": 7.0,
+          "status": "SCORED",
+          "note": "估值周期位与筹码结构待填数值与公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "新产品代际发布与客户导入（待 CNINFO 核验）",
+        "国产算力生态适配进展（待核验）"
+      ],
+      "risks": [
+        "外部出口管制与先进制程供应约束",
+        "估值处于高位时的波动风险"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 半导体与国产替代主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "603501",
+      "name": "韦尔股份",
+      "rubric_id": "semiconductor",
+      "updated_at": "2026-12-25",
+      "camp_id": "cis_analog_design",
+      "segment": "CIS 图像传感器设计（示范口径）",
+      "hard_metrics": {
+        "orders_contract_liability": "示范初稿：待核对定期报告合同负债、在手订单与下游需求趋势。",
+        "inventory_turnover_status": "示范初稿：待用定期报告存货明细与营业成本核算周转天数。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购、解禁与股权激励公告。"
+      },
+      "dimension_scores": {
+        "fab_validation_repeat_localization": {
+          "score": 20.0,
+          "status": "SCORED",
+          "note": "CIS 产品客户导入与高端产品份额为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "tech_generation_matrix": {
+          "score": 19.0,
+          "status": "SCORED",
+          "note": "CIS 与模拟产品矩阵为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "orders_contract_liability_inventory_cycle": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "存货周期位置与下游需求待定期报告核验。",
+          "evidence_refs": []
+        },
+        "rd_conversion_margin_trend": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "研发转化与毛利率趋势待定期报告核验。",
+          "evidence_refs": []
+        },
+        "valuation_cycle_chips": {
+          "score": 7.0,
+          "status": "SCORED",
+          "note": "估值周期位与筹码结构待填数值与公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "高端 CIS 产品份额提升（待 CNINFO 核验）",
+        "下游需求回暖与库存去化（待核验）"
+      ],
+      "risks": [
+        "下游消费电子需求波动与存货跌价风险",
+        "行业价格竞争与毛利率压力"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 半导体与国产替代主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    }
+  ]
+}
