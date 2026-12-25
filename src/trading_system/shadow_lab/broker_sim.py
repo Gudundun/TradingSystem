@@ -7,7 +7,7 @@ no broker connection or real order path exists in this module.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import UTC, date, datetime
 from typing import Any
 
@@ -123,6 +123,8 @@ def create_initial_strategy_state(
         "trades": [],
         "equity_curve": [],
         "decision_log": [],
+        "corporate_actions_applied": [],
+        "corporate_actions_log": [],
         "last_run_date": None,
         "peak_equity": initial_cash,
         "max_drawdown_pct": 0.0,
@@ -154,8 +156,10 @@ def create_order(
     """Append one pending T+1 order (created on ``created_date``, settled later)."""
     if side not in {"BUY", "SELL"}:
         raise ValueError(f"unsupported order side {side!r}")
-    if quantity <= 0 or quantity % LOT_SIZE != 0:
-        raise ValueError("quantity must be a positive multiple of 100")
+    if quantity <= 0:
+        raise ValueError("quantity must be a positive integer")
+    if side == "BUY" and quantity % LOT_SIZE != 0:
+        raise ValueError("buy quantity must be a positive multiple of 100")
     order: dict[str, Any] = {
         "order_id": _next_order_id(state),
         "side": side,
@@ -364,10 +368,16 @@ def _fill_sell(
         return _receipt(order, "UNFILLED_NO_PRICE", "卖单成交价异常，撤单")
     position_qty = int(position.get("quantity", 0))
     requested = int(order["quantity"])
-    quantity = min(requested, position_qty)
-    quantity = (quantity // LOT_SIZE) * LOT_SIZE
-    if quantity < LOT_SIZE:
-        return _receipt(order, "REJECTED_NO_POSITION", f"卖出失败：{code} 持仓不足 100 股")
+    if requested >= position_qty:
+        # Full-liquidation sells may include odd lots (e.g. 130 or 1,050 shares
+        # created by bonus shares / splits) and clear them in one go.
+        quantity = position_qty
+    else:
+        quantity = (min(requested, position_qty) // LOT_SIZE) * LOT_SIZE
+        if quantity < LOT_SIZE:
+            return _receipt(order, "REJECTED_NO_POSITION", f"卖出失败：{code} 持仓不足 100 股")
+    if quantity <= 0:
+        return _receipt(order, "REJECTED_NO_POSITION", f"卖出失败：{code} 无可卖持仓")
     amount = fill_price * quantity
     commission = _commission(amount, risk, instrument_type)
     stamp_duty = _stamp_duty(amount, instrument_type, "SELL", risk)
@@ -550,3 +560,278 @@ def mark_to_market(
         curve.sort(key=lambda item: str(item.get("date", "")))
     state["last_marked_date"] = today
     return state
+
+
+def _action_field(action: Any, name: str, default: float = 0.0) -> float:
+    if isinstance(action, Mapping):
+        raw = action.get(name, default)
+    else:
+        raw = getattr(action, name, default)
+    return _to_float(raw, default)
+
+
+def _action_category(action: Any) -> int:
+    if isinstance(action, Mapping):
+        raw = action.get("category", 0)
+    else:
+        raw = getattr(action, "category", 0)
+    try:
+        return int(raw)
+    except TypeError, ValueError:
+        return 0
+
+
+def _action_ex_date(action: Any) -> str:
+    if isinstance(action, Mapping):
+        raw = action.get("ex_date")
+        if raw is None:
+            raw = action.get("ex_dividend_date")
+    else:
+        raw = getattr(action, "ex_date", None)
+    if raw is None:
+        return ""
+    try:
+        return normalize_date_iso(str(raw)[:10])
+    except ValueError:
+        return ""
+
+
+def _adjust_price_for_action(
+    price: float,
+    *,
+    cash_per_share: float,
+    share_multiplier: float,
+    instrument_type: str,
+) -> float:
+    tick = 10.0 ** (-_price_precision(instrument_type))
+    adjusted = (price - cash_per_share) / share_multiplier
+    return max(tick, _round_price(adjusted, instrument_type))
+
+
+def apply_corporate_actions_for_date(
+    state: dict[str, Any],
+    trade_date: str,
+    corporate_actions_today: Mapping[str, Sequence[Any]] | None,
+    rules: Mapping[str, Any] | None = None,
+) -> list[dict[str, Any]]:
+    """Settle ex-dividend / bonus-share / split events for positions held before today.
+
+    Idempotent: processed ``code|date|category`` keys are recorded in
+    ``state["corporate_actions_applied"]`` so repeated calls (including engine
+    ``force=True`` reruns) never double-credit cash dividends or double-split
+    shares.  Only positions with ``entry_date < trade_date`` (and active orders
+    created before ``trade_date``) are touched, so a buy filled on the ex-date
+    receives no entitlement.
+
+    * Category 1 cash dividend: credits ``quantity * cash_per_share`` to cash
+      and ``position["dividends_received"]`` and lowers entry/stop/peak/last
+      prices by ``cash_per_share`` (floored at one tick) so the ex-date does
+      not show a fake loss or trigger a false stop.
+    * Category 1 bonus/transfer shares and category 11 splits: scales quantity
+      by ``share_multiplier`` and divides prices by the same multiplier so cost
+      basis and stop distance stay unchanged.
+    * Pre-ex-date active orders: re-price ``limit_price`` / ``stop_price`` with
+      ``(p - cash_per_share) / share_multiplier`` and scale active SELL order
+      quantities for split/bonus shares.
+    """
+    del rules  # settlement math needs no risk config; kept for API symmetry
+    if not corporate_actions_today:
+        return []
+    today = normalize_date_iso(trade_date)
+    applied_raw: list[Any] = state.setdefault("corporate_actions_applied", [])
+    applied_set = {str(item) for item in applied_raw}
+    log_raw: list[Any] = state.setdefault("corporate_actions_log", [])
+    positions: dict[str, dict[str, Any]] = state["positions"]
+    pending_orders: list[dict[str, Any]] = state["pending_orders"]
+    results: list[dict[str, Any]] = []
+
+    for code in sorted(corporate_actions_today):
+        actions = corporate_actions_today.get(code) or ()
+        position = positions.get(code)
+        entry_date = str(position.get("entry_date", "")) if position is not None else ""
+        eligible_position = position is not None and bool(entry_date) and entry_date < today
+        old_orders = [
+            order
+            for order in pending_orders
+            if str(order.get("code", "")) == code
+            and order.get("status") in ACTIVE_ORDER_STATUSES
+            and str(order.get("created_date", "")) < today
+        ]
+        if not eligible_position and not old_orders:
+            continue
+        for action in actions:
+            category = _action_category(action)
+            if category not in (1, 11):
+                continue
+            ex_date = _action_ex_date(action)
+            if ex_date and ex_date != today:
+                continue
+            event_key = f"{code}|{today}|{category}"
+            if event_key in applied_set:
+                continue
+            cash_per_share = (
+                round(_action_field(action, "cash_dividend_per_10") / 10.0, 6)
+                if category == 1
+                else 0.0
+            )
+            if cash_per_share < 0.0:
+                cash_per_share = 0.0
+            bonus_per_10 = _action_field(action, "bonus_per_10") if category == 1 else 0.0
+            if bonus_per_10 < 0.0:
+                bonus_per_10 = 0.0
+            split_ratio = _action_field(action, "split_ratio")
+            share_multiplier = (1.0 + bonus_per_10 / 10.0) * (
+                split_ratio if split_ratio > 0.0 else 1.0
+            )
+            if share_multiplier <= 0.0:
+                continue
+            if cash_per_share <= 0.0 and abs(share_multiplier - 1.0) <= 1e-9:
+                continue
+
+            prices_before: dict[str, float] = {}
+            cash_credit = 0.0
+            qty_before = 0
+            qty_after = 0
+            if eligible_position:
+                assert position is not None
+                instrument_type = str(position.get("instrument_type", "STOCK")).upper()
+                qty_before = int(_to_float(position.get("quantity"), 0.0))
+                for field_name in ("entry_price", "stop_price", "peak_price", "last_price"):
+                    raw_value = position.get(field_name)
+                    if raw_value is None:
+                        continue
+                    old_price = _to_float(raw_value)
+                    prices_before[field_name] = old_price
+                    position[field_name] = _adjust_price_for_action(
+                        old_price,
+                        cash_per_share=cash_per_share,
+                        share_multiplier=share_multiplier,
+                        instrument_type=instrument_type,
+                    )
+                if cash_per_share > 0.0 and qty_before > 0:
+                    cash_credit = round(qty_before * cash_per_share, 2)
+                    if cash_credit:
+                        state["cash"] = round(_to_float(state.get("cash")) + cash_credit, 2)
+                        position["dividends_received"] = round(
+                            _to_float(position.get("dividends_received"), 0.0) + cash_credit,
+                            2,
+                        )
+                if abs(share_multiplier - 1.0) > 1e-9:
+                    qty_after = max(1, int(round(qty_before * share_multiplier)))
+                    position["quantity"] = qty_after
+                else:
+                    qty_after = qty_before
+                last_price = _to_float(
+                    position.get("last_price"), _to_float(position.get("entry_price"))
+                )
+                entry_price = _to_float(position.get("entry_price"))
+                position["market_value"] = round(last_price * qty_after, 2)
+                position["unrealized_pnl"] = round((last_price - entry_price) * qty_after, 2)
+                position["unrealized_pnl_pct"] = (
+                    round((last_price / entry_price - 1.0) * 100.0, 4) if entry_price > 0 else 0.0
+                )
+            position_qty_after = (
+                int(_to_float(position.get("quantity"), 0.0)) if position is not None else 0
+            )
+            order_changes: list[dict[str, Any]] = []
+            for order in old_orders:
+                order_type = str(order.get("instrument_type", "STOCK")).upper()
+                change: dict[str, Any] = {
+                    "order_id": order.get("order_id"),
+                    "side": order.get("side"),
+                }
+                changed = False
+                if order.get("limit_price") is not None:
+                    before_limit = _to_float(order["limit_price"])
+                    after_limit = _adjust_price_for_action(
+                        before_limit,
+                        cash_per_share=cash_per_share,
+                        share_multiplier=share_multiplier,
+                        instrument_type=order_type,
+                    )
+                    order["limit_price"] = after_limit
+                    change["limit_price_before"] = before_limit
+                    change["limit_price_after"] = after_limit
+                    changed = True
+                if order.get("stop_price") is not None:
+                    before_stop = _to_float(order["stop_price"])
+                    after_stop = _adjust_price_for_action(
+                        before_stop,
+                        cash_per_share=cash_per_share,
+                        share_multiplier=share_multiplier,
+                        instrument_type=order_type,
+                    )
+                    order["stop_price"] = after_stop
+                    change["stop_price_before"] = before_stop
+                    change["stop_price_after"] = after_stop
+                    changed = True
+                if (
+                    str(order.get("side", "")).upper() == "SELL"
+                    and abs(share_multiplier - 1.0) > 1e-9
+                ):
+                    before_qty = int(_to_float(order.get("quantity"), 0.0))
+                    scaled_qty = max(1, int(round(before_qty * share_multiplier)))
+                    after_qty = (
+                        min(scaled_qty, position_qty_after)
+                        if position_qty_after > 0
+                        else scaled_qty
+                    )
+                    order["quantity"] = after_qty
+                    change["quantity_before"] = before_qty
+                    change["quantity_after"] = after_qty
+                    changed = True
+                if changed:
+                    order_changes.append(change)
+
+            applied_set.add(event_key)
+            applied_raw.append(event_key)
+            note_parts: list[str] = []
+            if cash_per_share > 0.0:
+                note_parts.append(
+                    f"每10股派现 {cash_per_share * 10.0:.4f} 元，现金入账 {cash_credit:.2f} 元"
+                )
+            if abs(share_multiplier - 1.0) > 1e-9:
+                note_parts.append(
+                    f"送转/拆股倍数 {share_multiplier:.4f}，持仓 {qty_before} → {qty_after} 股"
+                )
+            if order_changes:
+                note_parts.append(f"同步调整除权前活跃委托 {len(order_changes)} 笔")
+            log_entry: dict[str, Any] = {
+                "trade_date": today,
+                "code": code,
+                "category": category,
+                "event_key": event_key,
+                "cash_per_share": cash_per_share,
+                "bonus_per_share": round(bonus_per_10 / 10.0, 6),
+                "split_ratio": split_ratio,
+                "share_multiplier": round(share_multiplier, 8),
+                "quantity_before": qty_before,
+                "quantity_after": qty_after,
+                "cash_credit": cash_credit,
+                "dividends_received": (
+                    round(_to_float(position.get("dividends_received"), 0.0), 2)
+                    if position is not None and eligible_position
+                    else 0.0
+                ),
+                "prices_before": prices_before,
+                "position_after": (
+                    {
+                        "entry_price": position.get("entry_price"),
+                        "stop_price": position.get("stop_price"),
+                        "peak_price": position.get("peak_price"),
+                        "last_price": position.get("last_price"),
+                        "quantity": position.get("quantity"),
+                        "market_value": position.get("market_value"),
+                    }
+                    if position is not None and eligible_position
+                    else {}
+                ),
+                "orders_adjusted": order_changes,
+                "note": (
+                    f"除权除息结算 {code}（类别 {category}）："
+                    + "；".join(note_parts or ["无可执行变动"])
+                ),
+            }
+            log_raw.append(log_entry)
+            results.append(log_entry)
+    return results

@@ -8,6 +8,7 @@ payload carries the governance red lines (``authority=false``,
 from __future__ import annotations
 
 from trading_system.shadow_lab.broker_sim import (
+    apply_corporate_actions_for_date,
     create_initial_strategy_state,
     create_order,
     mark_to_market,
@@ -41,6 +42,7 @@ __all__ = [
     "STRAT_HYBRID_RIGHT_SIDE",
     "STRAT_MAINLINE_ETF",
     "StrategySpec",
+    "apply_corporate_actions_for_date",
     "build_etf_universe",
     "build_etf_universe_from_bars",
     "classify_etf_category",
