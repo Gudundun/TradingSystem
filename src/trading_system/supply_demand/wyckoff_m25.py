@@ -76,6 +76,7 @@ __all__ = [
     "holder_deadband",
     "load_config",
     "margin_deadband",
+    "recompute_risk_sizing",
 ]
 
 ENGINE_VERSION = "idea008.wyckoff-books-m25-engine@0.2"
@@ -589,6 +590,120 @@ def _avoid_round_number(stop: float, tolerance: float) -> tuple[float, bool]:
     return adjusted, adjusted_flag
 
 
+def _validate_account_equity(account_equity_yuan: float | None) -> float | None:
+    """Validate an optional custom research account equity (finite positive yuan)."""
+    if account_equity_yuan is None:
+        return None
+    if isinstance(account_equity_yuan, bool) or not isinstance(account_equity_yuan, int | float):
+        raise ValueError("account_equity_yuan must be a finite positive number")
+    value = float(account_equity_yuan)
+    if not math.isfinite(value) or value <= 0:
+        raise ValueError("account_equity_yuan must be a finite positive number")
+    return value
+
+
+def _build_sizing(
+    *,
+    entry: float,
+    stop: float,
+    capital: float,
+    risk_cfg: Mapping[str, Any],
+    share_unit: str,
+    account_equity_source: str,
+) -> dict[str, Any]:
+    """Build the 1% risk ruler + 20% initial / 90% total cap sizing block."""
+    risk_pct = float(risk_cfg["risk_per_trade_pct"])
+    lot = int(risk_cfg["lot_size"])
+    risk_amount = capital * risk_pct / 100.0
+    per_share_risk = entry - stop
+    risk_shares_lot: int | None = None
+    if per_share_risk > 0 and entry > 0:
+        risk_shares = risk_amount / per_share_risk
+        risk_shares_lot = int(math.floor(risk_shares / lot) * lot)
+    initial_cap_amount = capital * float(risk_cfg["initial_position_max_pct"]) / 100.0
+    total_cap_amount = capital * float(risk_cfg["total_position_max_pct"]) / 100.0
+    initial_cap_shares = int(math.floor(initial_cap_amount / entry / lot) * lot) if entry > 0 else 0
+    total_cap_shares = int(math.floor(total_cap_amount / entry / lot) * lot) if entry > 0 else 0
+    pool: list[tuple[str, int]] = []
+    if risk_shares_lot is not None:
+        pool.append(("RISK_RULER_1PCT", risk_shares_lot))
+    pool.append(("INITIAL_POSITION_CAP_20PCT", initial_cap_shares))
+    pool.append(("TOTAL_POSITION_CAP_90PCT", total_cap_shares))
+    binding, recommended = min(pool, key=lambda x: x[1]) if pool else (None, 0)
+    if recommended <= 0:
+        binding = "ZERO_LOT"
+    position_value = recommended * entry
+    return {
+        "total_capital_cny": capital,
+        "account_equity_yuan": capital,
+        "account_equity_source": account_equity_source,
+        "risk_per_trade_pct": risk_pct,
+        "risk_amount_cny": risk_amount,
+        "per_share_risk_raw": per_share_risk,
+        "risk_ruler_shares_raw": (risk_amount / per_share_risk) if per_share_risk > 0 else None,
+        "risk_ruler_shares_lot": risk_shares_lot,
+        "initial_position_cap_pct": float(risk_cfg["initial_position_max_pct"]),
+        "initial_cap_amount_cny": initial_cap_amount,
+        "initial_cap_shares_lot": initial_cap_shares,
+        "total_position_cap_pct": float(risk_cfg["total_position_max_pct"]),
+        "total_cap_amount_cny": total_cap_amount,
+        "total_cap_shares_lot": total_cap_shares,
+        "lot_size": lot,
+        "recommended_shares_lot": recommended,
+        "share_unit": share_unit,
+        "share_unit_note": "均为按 100 股/份整手向下取整后的总股数/总份数，严禁当作“手”数。",
+        "binding_constraint": binding,
+        "position_value_cny": position_value,
+        "position_pct_of_capital": (position_value / capital * 100.0) if capital > 0 else None,
+        "risk_at_recommended_cny": recommended * per_share_risk,
+        "teaching_only_label": risk_cfg["teaching_only_label"],
+        "ruler_note": risk_cfg["ruler_note"],
+    }
+
+
+def recompute_risk_sizing(
+    risk_block: Mapping[str, Any],
+    account_equity_yuan: float,
+) -> dict[str, Any]:
+    """Rescale an existing risk block's sizing for a custom research equity.
+
+    Only the 1% risk budget and the 20% initial / 90% total position caps are
+    rescaled; stop/target/reward-risk levels are unchanged.  100-share/unit
+    flooring and the stock ``股`` / ETF ``份`` unit distinction are preserved.
+    """
+    equity = _validate_account_equity(account_equity_yuan)
+    assert equity is not None
+    entry_raw = risk_block.get("entry_reference_raw")
+    stop_raw = risk_block.get("stop_raw")
+    sizing_raw = risk_block.get("sizing")
+    if (
+        isinstance(entry_raw, bool)
+        or not isinstance(entry_raw, int | float)
+        or isinstance(stop_raw, bool)
+        or not isinstance(stop_raw, int | float)
+        or not isinstance(sizing_raw, Mapping)
+    ):
+        raise ValueError("risk_block is missing entry/stop/sizing for equity rescaling")
+    sizing = cast(Mapping[str, Any], sizing_raw)
+    risk_cfg: dict[str, Any] = {
+        "risk_per_trade_pct": float(sizing.get("risk_per_trade_pct", 1.0)),
+        "lot_size": int(sizing.get("lot_size", 100)),
+        "initial_position_max_pct": float(sizing.get("initial_position_cap_pct", 20.0)),
+        "total_position_max_pct": float(sizing.get("total_position_cap_pct", 90.0)),
+        "teaching_only_label": str(sizing.get("teaching_only_label", "教学试算·非实盘指令")),
+        "ruler_note": str(sizing.get("ruler_note", "")),
+    }
+    share_unit = str(sizing.get("share_unit") or risk_block.get("share_unit") or "股")
+    return _build_sizing(
+        entry=float(entry_raw),
+        stop=float(stop_raw),
+        capital=equity,
+        risk_cfg=risk_cfg,
+        share_unit=share_unit,
+        account_equity_source="CALLER_ACCOUNT_EQUITY",
+    )
+
+
 def compute_risk_block(
     *,
     entry_raw: float | None,
@@ -601,14 +716,17 @@ def compute_risk_block(
     has_60d_window: bool,
     config: Mapping[str, Any],
     asset_kind: str = "STOCK",
+    account_equity_yuan: float | None = None,
 ) -> dict[str, Any]:
     """Candidate stop / target / reward-risk / sizing in unadjusted (看盘) prices.
 
     Teaching simulation only: never a live order.  A 1% risk-budget share count
     is only a reference ruler and is always combined with the existing 20%
     initial-position / 90% total-position caps by taking the most conservative
-    value.
+    value.  ``account_equity_yuan`` optionally overrides the research account
+    equity (default: ``config["risk"]["total_capital_cny"]`` = 100,000 yuan).
     """
+    custom_equity = _validate_account_equity(account_equity_yuan)
     risk_cfg = config["risk"]
     share_unit = "份" if asset_kind == "ETF" else "股"
     result: dict[str, Any] = {
@@ -695,51 +813,18 @@ def compute_risk_block(
         result["meets_reward_risk_3to1"] = (
             bool(rr >= float(risk_cfg["reward_risk_min"])) if rr is not None else None
         )
-    capital = float(risk_cfg["total_capital_cny"])
-    risk_pct = float(risk_cfg["risk_per_trade_pct"])
-    lot = int(risk_cfg["lot_size"])
-    risk_amount = capital * risk_pct / 100.0
-    per_share_risk = entry - stop
-    risk_shares_lot: int | None = None
-    if per_share_risk > 0 and entry > 0:
-        risk_shares = risk_amount / per_share_risk
-        risk_shares_lot = int(math.floor(risk_shares / lot) * lot)
-    initial_cap_amount = capital * float(risk_cfg["initial_position_max_pct"]) / 100.0
-    total_cap_amount = capital * float(risk_cfg["total_position_max_pct"]) / 100.0
-    initial_cap_shares = int(math.floor(initial_cap_amount / entry / lot) * lot) if entry > 0 else 0
-    total_cap_shares = int(math.floor(total_cap_amount / entry / lot) * lot) if entry > 0 else 0
-    pool: list[tuple[str, int]] = []
-    if risk_shares_lot is not None:
-        pool.append(("RISK_RULER_1PCT", risk_shares_lot))
-    pool.append(("INITIAL_POSITION_CAP_20PCT", initial_cap_shares))
-    pool.append(("TOTAL_POSITION_CAP_90PCT", total_cap_shares))
-    binding, recommended = min(pool, key=lambda x: x[1]) if pool else (None, 0)
-    if recommended <= 0:
-        binding = "ZERO_LOT"
-    position_value = recommended * entry
-    result["sizing"] = {
-        "total_capital_cny": capital,
-        "risk_per_trade_pct": risk_pct,
-        "risk_amount_cny": risk_amount,
-        "per_share_risk_raw": per_share_risk,
-        "risk_ruler_shares_raw": (risk_amount / per_share_risk) if per_share_risk > 0 else None,
-        "risk_ruler_shares_lot": risk_shares_lot,
-        "initial_position_cap_pct": float(risk_cfg["initial_position_max_pct"]),
-        "initial_cap_amount_cny": initial_cap_amount,
-        "initial_cap_shares_lot": initial_cap_shares,
-        "total_position_cap_pct": float(risk_cfg["total_position_max_pct"]),
-        "total_cap_amount_cny": total_cap_amount,
-        "total_cap_shares_lot": total_cap_shares,
-        "recommended_shares_lot": recommended,
-        "share_unit": share_unit,
-        "share_unit_note": "均为按 100 股/份整手向下取整后的总股数/总份数，严禁当作“手”数。",
-        "binding_constraint": binding,
-        "position_value_cny": position_value,
-        "position_pct_of_capital": (position_value / capital * 100.0) if capital > 0 else None,
-        "risk_at_recommended_cny": recommended * per_share_risk,
-        "teaching_only_label": risk_cfg["teaching_only_label"],
-        "ruler_note": risk_cfg["ruler_note"],
-    }
+    capital = custom_equity if custom_equity is not None else float(risk_cfg["total_capital_cny"])
+    equity_source = (
+        "CALLER_ACCOUNT_EQUITY" if custom_equity is not None else "CONFIG_DEFAULT_TOTAL_CAPITAL"
+    )
+    result["sizing"] = _build_sizing(
+        entry=entry,
+        stop=stop,
+        capital=capital,
+        risk_cfg=risk_cfg,
+        share_unit=share_unit,
+        account_equity_source=equity_source,
+    )
     return result
 
 
@@ -977,6 +1062,7 @@ def analyze_m25(
     config_ref: str | None = None,
     wyckoff_config_data: Mapping[str, Any] | None = None,
     hard_supply_context: Mapping[str, Any] | None = None,
+    account_equity_yuan: float | None = None,
 ) -> dict[str, Any]:
     """Run all 7 M2.5 modules with strict prefix invariance.
 
@@ -985,8 +1071,10 @@ def analyze_m25(
     user's unadjusted (看盘) price basis using the same-day raw/hfq ratio.
     Callers that already hold the same-day ``raw/hfq`` ratio may pass
     ``raw_hfq_ratio_by_date`` instead; ``raw_close_by_date`` takes precedence
-    when both are supplied.
+    when both are supplied.  ``account_equity_yuan`` optionally overrides the
+    research account equity for the 1% risk ruler (default: config 100,000 yuan).
     """
+    custom_equity = _validate_account_equity(account_equity_yuan)
     if config is None:
         config = load_config()
     if not bars:
@@ -1806,6 +1894,7 @@ def analyze_m25(
         has_60d_window=has_60d_window,
         config=config,
         asset_kind=asset_kind,
+        account_equity_yuan=custom_equity,
     )
 
     # ---- SOT latest summary ----

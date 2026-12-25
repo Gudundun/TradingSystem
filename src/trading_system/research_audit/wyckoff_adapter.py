@@ -23,6 +23,7 @@ Hard boundaries
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any, cast
 
@@ -30,6 +31,7 @@ from trading_system.supply_demand.governance import OUTPUT_META_V1
 from trading_system.supply_demand.wyckoff_m25 import (
     VPA_LOW_VOL_HIGH_BODY_DOWN_CN,
     VPA_QUADRANT_CN,
+    recompute_risk_sizing,
 )
 
 __all__ = [
@@ -249,8 +251,58 @@ def _empty_risk_ruler_reference(note: str, asset_kind: str = "STOCK") -> dict[st
         "binding_constraint_cn": "未知",
         "teaching_only_label": "教学试算·非实盘指令",
         "ruler_note": note,
+        "account_equity_yuan": None,
+        "account_equity_display": None,
+        "account_equity_source": "UNKNOWN",
+        "risk_budget_cny": None,
+        "initial_cap_amount_cny": None,
     }
     return _attach_governance(out)
+
+
+def _validate_account_equity_yuan(value: float | None) -> float | None:
+    """Validate an optional custom research equity (finite positive yuan)."""
+    if value is None:
+        return None
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        raise ValueError("account_equity_yuan must be a finite positive number")
+    equity = float(value)
+    if not math.isfinite(equity) or equity <= 0:
+        raise ValueError("account_equity_yuan must be a finite positive number")
+    return equity
+
+
+def _sizing_view(sizing: Mapping[str, Any], unit: str) -> dict[str, Any]:
+    binding = sizing.get("binding_constraint")
+    risk_shares = _int_or_none(sizing.get("risk_ruler_shares_lot"))
+    initial_cap = _int_or_none(sizing.get("initial_cap_shares_lot"))
+    recommended = _int_or_none(sizing.get("recommended_shares_lot"))
+    return {
+        "risk_ruler_shares_lot": risk_shares,
+        "initial_cap_shares_lot": initial_cap,
+        "recommended_shares_lot": recommended,
+        "risk_ruler_display": (f"{risk_shares} {unit}" if risk_shares is not None else None),
+        "initial_cap_display": (f"{initial_cap} {unit}" if initial_cap is not None else None),
+        "recommended_display": (f"{recommended} {unit}" if recommended is not None else None),
+        "binding_constraint": binding,
+        "binding_constraint_cn": _BINDING_CONSTRAINT_CN.get(str(binding), "未知"),
+    }
+
+
+def _equity_view(sizing: Mapping[str, Any], equity: float | None, source: str) -> dict[str, Any]:
+    risk_pct = _f(sizing.get("risk_per_trade_pct"))
+    initial_pct = _f(sizing.get("initial_position_cap_pct"))
+    risk_budget = equity * risk_pct / 100.0 if equity is not None and risk_pct is not None else None
+    initial_amount = (
+        equity * initial_pct / 100.0 if equity is not None and initial_pct is not None else None
+    )
+    return {
+        "account_equity_yuan": equity,
+        "account_equity_display": (f"{equity:.2f} 元" if equity is not None else None),
+        "account_equity_source": source,
+        "risk_budget_cny": _round(risk_budget, 2),
+        "initial_cap_amount_cny": _round(initial_amount, 2),
+    }
 
 
 def _unknown_ws(
@@ -505,12 +557,41 @@ def _build_vap_support_reference(latest: Mapping[str, Any]) -> dict[str, Any]:
     return _attach_governance(out)
 
 
-def _build_risk_ruler_reference(latest: Mapping[str, Any], asset_kind: str) -> dict[str, Any]:
+def _build_risk_ruler_reference(
+    latest: Mapping[str, Any],
+    asset_kind: str,
+    account_equity_yuan: float | None = None,
+) -> dict[str, Any]:
+    override = _validate_account_equity_yuan(account_equity_yuan)
     risk = _mapping(latest.get("risk"))
     if not risk:
-        return _empty_risk_ruler_reference("风险尺子数据缺失。", asset_kind)
+        empty = _empty_risk_ruler_reference("风险尺子数据缺失。", asset_kind)
+        if override is not None:
+            empty.update(_equity_view({}, override, "CALLER_ACCOUNT_EQUITY"))
+        return empty
     sizing = _mapping(risk.get("sizing"))
     unit = _share_unit_for(asset_kind)
+    sizing_equity = _f(sizing.get("account_equity_yuan"))
+    if sizing_equity is None:
+        sizing_equity = _f(sizing.get("total_capital_cny"))
+    effective_equity = sizing_equity
+    equity_source = "SIZING_ACCOUNT_EQUITY" if sizing_equity is not None else "UNKNOWN"
+    override_requested: float | None = None
+    if override is not None:
+        if not sizing:
+            effective_equity = override
+            equity_source = "CALLER_ACCOUNT_EQUITY"
+        elif sizing_equity is not None and abs(sizing_equity - override) <= 1e-9:
+            effective_equity = override
+            equity_source = "CALLER_ACCOUNT_EQUITY"
+        else:
+            try:
+                sizing = recompute_risk_sizing(risk, override)
+            except ValueError:
+                override_requested = override
+            else:
+                effective_equity = override
+                equity_source = "CALLER_ACCOUNT_EQUITY"
     target_status = risk.get("target_status")
     target_raw = _round(_f(risk.get("target_raw")))
     reward_risk_ratio = _round(_f(risk.get("reward_risk_ratio")))
@@ -522,10 +603,6 @@ def _build_risk_ruler_reference(latest: Mapping[str, Any], asset_kind: str) -> d
     target_label = risk.get("target_label")
     if target_label:
         target_label = str(target_label).replace("HVN", "高量节点")
-    binding = sizing.get("binding_constraint")
-    risk_shares = _int_or_none(sizing.get("risk_ruler_shares_lot"))
-    initial_cap = _int_or_none(sizing.get("initial_cap_shares_lot"))
-    recommended = _int_or_none(sizing.get("recommended_shares_lot"))
     ruler_note = risk.get("ruler_note") or (
         "1% 单笔风险反推仓位仅作风险预算参考尺子，并与既有 20% 首仓 / 90% 总仓上限并列取更保守值；"
         "教学试算·非实盘指令。"
@@ -538,20 +615,68 @@ def _build_risk_ruler_reference(latest: Mapping[str, Any], asset_kind: str) -> d
         "target_label": target_label,
         "reward_risk_ratio": reward_risk_ratio,
         "meets_reward_risk_3to1": meets_3to1,
-        "risk_ruler_shares_lot": risk_shares,
-        "initial_cap_shares_lot": initial_cap,
-        "recommended_shares_lot": recommended,
         "share_unit": unit,
         "share_unit_note": _SHARE_UNIT_NOTE,
-        "risk_ruler_display": (f"{risk_shares} {unit}" if risk_shares is not None else None),
-        "initial_cap_display": (f"{initial_cap} {unit}" if initial_cap is not None else None),
-        "recommended_display": (f"{recommended} {unit}" if recommended is not None else None),
-        "binding_constraint": binding,
-        "binding_constraint_cn": _BINDING_CONSTRAINT_CN.get(str(binding), "未知"),
         "teaching_only_label": risk.get("teaching_only_label") or "教学试算·非实盘指令",
         "ruler_note": ruler_note,
+        "entry_reference_raw": _round(_f(risk.get("entry_reference_raw"))),
+        "per_share_risk_raw": _round(_f(sizing.get("per_share_risk_raw"))),
+        "risk_per_trade_pct": _f(sizing.get("risk_per_trade_pct")),
+        "initial_position_cap_pct": _f(sizing.get("initial_position_cap_pct")),
+        "total_position_cap_pct": _f(sizing.get("total_position_cap_pct")),
+        "lot_size": _int_or_none(sizing.get("lot_size")),
+        **_sizing_view(sizing, unit),
+        **_equity_view(sizing, effective_equity, equity_source),
     }
+    if override_requested is not None:
+        out["account_equity_override_requested"] = override_requested
     return _attach_governance(out)
+
+
+def _rescale_reference_for_equity(ref: Mapping[str, Any], override: float) -> dict[str, Any] | None:
+    entry = _f(ref.get("entry_reference_raw"))
+    stop = _f(ref.get("stop_raw"))
+    risk_pct = _f(ref.get("risk_per_trade_pct"))
+    initial_pct = _f(ref.get("initial_position_cap_pct"))
+    total_pct = _f(ref.get("total_position_cap_pct"))
+    lot = _int_or_none(ref.get("lot_size"))
+    unit = str(ref.get("share_unit") or "股")
+    if (
+        entry is None
+        or stop is None
+        or risk_pct is None
+        or initial_pct is None
+        or total_pct is None
+        or lot is None
+    ):
+        return None
+    pseudo_risk: dict[str, Any] = {
+        "entry_reference_raw": entry,
+        "stop_raw": stop,
+        "sizing": {
+            "risk_per_trade_pct": risk_pct,
+            "initial_position_cap_pct": initial_pct,
+            "total_position_cap_pct": total_pct,
+            "lot_size": lot,
+            "share_unit": unit,
+            "teaching_only_label": ref.get("teaching_only_label") or "教学试算·非实盘指令",
+            "ruler_note": ref.get("ruler_note") or "",
+        },
+    }
+    try:
+        sizing = recompute_risk_sizing(pseudo_risk, override)
+    except ValueError:
+        return None
+    out = dict(ref)
+    out.update(_sizing_view(sizing, unit))
+    out.update(_equity_view(sizing, override, "CALLER_ACCOUNT_EQUITY"))
+    out["per_share_risk_raw"] = _round(_f(sizing.get("per_share_risk_raw")))
+    out["risk_per_trade_pct"] = _f(sizing.get("risk_per_trade_pct"))
+    out["initial_position_cap_pct"] = _f(sizing.get("initial_position_cap_pct"))
+    out["total_position_cap_pct"] = _f(sizing.get("total_position_cap_pct"))
+    out["lot_size"] = _int_or_none(sizing.get("lot_size"))
+    out.pop("account_equity_override_requested", None)
+    return out
 
 
 def build_vap_support_reference(ws: Mapping[str, Any]) -> dict[str, Any]:
@@ -571,26 +696,55 @@ def build_vap_support_reference(ws: Mapping[str, Any]) -> dict[str, Any]:
     return _empty_vap_support_reference("VAP 数据缺失。")
 
 
-def build_risk_ruler_reference(ws: Mapping[str, Any]) -> dict[str, Any]:
-    """Return the read-only 3:1 reward/risk + 1% risk-budget ruler."""
+def build_risk_ruler_reference(
+    ws: Mapping[str, Any],
+    account_equity_yuan: float | None = None,
+) -> dict[str, Any]:
+    """Return the read-only 3:1 reward/risk + 1% risk-budget ruler.
+
+    ``account_equity_yuan`` optionally rescales the 1% risk ruler and the 20%
+    initial / 90% total position caps to a custom research equity (yuan).  When
+    omitted, the equity stored in the sizing block (or the config default
+    100,000 yuan) is shown as-is.
+    """
+    override = _validate_account_equity_yuan(account_equity_yuan)
+    asset_kind_raw = str(ws.get("asset_kind") or "STOCK").upper()
+    asset_kind = asset_kind_raw if asset_kind_raw in ("ETF", "STOCK") else "STOCK"
     existing = ws.get("risk_ruler_reference")
     if isinstance(existing, Mapping):
         out = dict(cast(Mapping[str, Any], existing))
         if not out.get("share_unit"):
-            asset_kind = str(ws.get("asset_kind") or "STOCK").upper()
             out["share_unit"] = _share_unit_for(asset_kind)
         if not out.get("share_unit_note"):
             out["share_unit_note"] = _SHARE_UNIT_NOTE
+        if "account_equity_yuan" not in out:
+            out["account_equity_yuan"] = None
+        if "account_equity_display" not in out:
+            existing_equity = _f(out.get("account_equity_yuan"))
+            out["account_equity_display"] = (
+                f"{existing_equity:.2f} 元" if existing_equity is not None else None
+            )
+        if "account_equity_source" not in out:
+            out["account_equity_source"] = "UNKNOWN"
+        out.setdefault("risk_budget_cny", None)
+        out.setdefault("initial_cap_amount_cny", None)
+        if override is not None:
+            existing_equity = _f(out.get("account_equity_yuan"))
+            if existing_equity is None or abs(existing_equity - override) > 1e-9:
+                if "risk" in ws:
+                    return _build_risk_ruler_reference(ws, asset_kind, override)
+                rebuilt = _rescale_reference_for_equity(out, override)
+                if rebuilt is not None:
+                    out = rebuilt
+                else:
+                    out["account_equity_override_requested"] = override
         return _attach_governance(out)
     if "risk" in ws:
-        asset_kind = str(ws.get("asset_kind") or "STOCK").upper()
-        return _build_risk_ruler_reference(
-            ws, asset_kind if asset_kind in ("ETF", "STOCK") else "STOCK"
-        )
-    asset_kind = str(ws.get("asset_kind") or "STOCK").upper()
-    return _empty_risk_ruler_reference(
-        "风险尺子数据缺失。", asset_kind if asset_kind in ("ETF", "STOCK") else "STOCK"
-    )
+        return _build_risk_ruler_reference(ws, asset_kind, override)
+    empty = _empty_risk_ruler_reference("风险尺子数据缺失。", asset_kind)
+    if override is not None:
+        empty.update(_equity_view({}, override, "CALLER_ACCOUNT_EQUITY"))
+    return empty
 
 
 def _relative_strength_unknown(reason_code: str, note: str) -> dict[str, Any]:

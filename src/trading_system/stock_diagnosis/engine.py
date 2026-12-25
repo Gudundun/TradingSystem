@@ -45,16 +45,18 @@ from trading_system.stock_diagnosis.contracts import (
     default_governance,
 )
 from trading_system.stock_diagnosis.f10_fetcher import map_em2016_to_tdx30, top_main_products
+from trading_system.stock_diagnosis.thresholds import load_diagnosis_thresholds
 from trading_system.stock_diagnosis.v2_evaluators import (
     evaluate_ondemand_fundamentals,
     evaluate_supply_risks,
 )
 
-MIN_BARS_FOR_TIMING = 20
-ETF_MIN_AVG20_AMOUNT_FALLBACK = 50_000_000.0
-CHASE_BIAS_WARN_THRESHOLD = 0.15
-CHASE_BIAS_BLOCK_THRESHOLD = 0.25
-RECENT_SIGNAL_WINDOW = 20
+_ENGINE_THRESHOLDS: dict[str, Any] = cast(dict[str, Any], load_diagnosis_thresholds()["engine"])
+MIN_BARS_FOR_TIMING = int(_ENGINE_THRESHOLDS["MIN_BARS_FOR_TIMING"])
+ETF_MIN_AVG20_AMOUNT_FALLBACK = float(_ENGINE_THRESHOLDS["ETF_MIN_AVG20_AMOUNT_FALLBACK"])
+CHASE_BIAS_WARN_THRESHOLD = float(_ENGINE_THRESHOLDS["CHASE_BIAS_WARN_THRESHOLD"])
+CHASE_BIAS_BLOCK_THRESHOLD = float(_ENGINE_THRESHOLDS["CHASE_BIAS_BLOCK_THRESHOLD"])
+RECENT_SIGNAL_WINDOW = int(_ENGINE_THRESHOLDS["RECENT_SIGNAL_WINDOW"])
 
 _STAGE_CN: dict[str, str] = {
     "FREEZE": "冰点",
