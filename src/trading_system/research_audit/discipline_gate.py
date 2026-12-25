@@ -220,6 +220,66 @@ def _macro_guard_cfg(rules: Mapping[str, Any] | None) -> dict[str, Any]:
     return cfg
 
 
+# ---------------------------------------------------------------------------
+# User-confirmed personal discipline risk policy (2026-12-25)
+# ---------------------------------------------------------------------------
+
+_DEFAULT_PERSONAL_RISK_POLICY: dict[str, Any] = {
+    "user_confirmed_date": None,
+    "single_stock_max_pct": 0.2,
+    "new_position_hard_stop_pct": -0.1,
+    "legacy_holding_policy": "LEGACY_HOLDING_EXEMPT_FROM_RETRO_STOP",
+    "legacy_no_average_down_on_loss": True,
+    "note": "单票仓位上限 20%；新开仓硬止损线 -10%；历史被套旧持仓不回溯强割，严禁浮亏摊平。",
+}
+_LEGACY_GUARD_NOTE_CN = "历史被套旧持仓不回溯强割，严禁浮亏摊平；后续新开仓严格执行 -10% 硬止损"
+
+
+def _personal_risk_policy(rules: Mapping[str, Any] | None) -> dict[str, Any]:
+    """Normalise the user-confirmed personal discipline risk policy."""
+
+    cfg = dict(_DEFAULT_PERSONAL_RISK_POLICY)
+    raw = (rules or {}).get("personal_risk_policy")
+    if isinstance(raw, Mapping):
+        cfg.update(dict(raw))
+    single_max = _f(cfg.get("single_stock_max_pct"))
+    cfg["single_stock_max_pct"] = 0.2 if single_max is None else single_max
+    hard_stop = _f(cfg.get("new_position_hard_stop_pct"))
+    cfg["new_position_hard_stop_pct"] = -0.1 if hard_stop is None else hard_stop
+    legacy_policy = cfg.get("legacy_holding_policy")
+    cfg["legacy_holding_policy"] = (
+        str(legacy_policy) if legacy_policy else "LEGACY_HOLDING_EXEMPT_FROM_RETRO_STOP"
+    )
+    no_average_down = cfg.get("legacy_no_average_down_on_loss")
+    cfg["legacy_no_average_down_on_loss"] = (
+        no_average_down if isinstance(no_average_down, bool) else True
+    )
+    return cfg
+
+
+def _personal_policy_holding_fields(
+    *,
+    single_stock_max_pct: float,
+    single_stock_cap_exceeded: bool,
+    is_legacy: bool,
+    legacy_policy_code: str,
+) -> dict[str, Any]:
+    fields: dict[str, Any] = {
+        "single_stock_max_pct": single_stock_max_pct,
+        "single_stock_cap_exceeded": single_stock_cap_exceeded,
+    }
+    if is_legacy:
+        fields.update(
+            {
+                "legacy_holding": True,
+                "legacy_holding_policy": legacy_policy_code,
+                "add_on_loss_blocked": True,
+                "legacy_guard_note_cn": _LEGACY_GUARD_NOTE_CN,
+            }
+        )
+    return fields
+
+
 def build_macro_cycle_context(
     macro_payload: Mapping[str, Any] | None,
     as_of_date: str | date | None,
@@ -1171,6 +1231,7 @@ def compute_stop_plan(
     *,
     anchors: Mapping[str, Any] | None = None,
     explicit_stop_hfq: float | None = None,
+    entry_price_hfq: float | None = None,
 ) -> dict[str, Any]:
     setup = rules["buy_setups"].get(setup_type) if setup_type else None
     if setup is None:
@@ -1192,6 +1253,16 @@ def compute_stop_plan(
     anchors = dict(anchors or {})
     fallback_used = False
 
+    policy = _personal_risk_policy(rules)
+    hard_stop_pct = float(policy["new_position_hard_stop_pct"])
+    entry_price = _f(entry_price_hfq)
+    new_position_hard_stop_hfq: float | None = (
+        round(entry_price * (1.0 + hard_stop_pct), 4)
+        if entry_price is not None and entry_price > 0
+        else None
+    )
+    hard_stop_applied = False
+
     if explicit_stop_hfq is not None:
         stop_hfq = float(explicit_stop_hfq)
         anchor_source = "EXPLICIT_STOP"
@@ -1207,19 +1278,28 @@ def compute_stop_plan(
                 value = stock.get("ma20_hfq")
             fallback_used = True
         if value is None:
-            return {
-                "status": "MISSING_STOP_ANCHOR",
-                "setup_type": setup_type,
-                "anchor_key": anchor_key,
-                "detail": "缺少止损锚点且无 MA20 回退值。",
-            }
-        stop_hfq = float(value)
-        anchor_source = f"ANCHOR:{anchor_key}" + ("_FALLBACK_MA20" if fallback_used else "")
+            if new_position_hard_stop_hfq is None:
+                return {
+                    "status": "MISSING_STOP_ANCHOR",
+                    "setup_type": setup_type,
+                    "anchor_key": anchor_key,
+                    "detail": "缺少止损锚点且无 MA20 回退值。",
+                }
+            stop_hfq = new_position_hard_stop_hfq
+            anchor_source = "PERSONAL_HARD_STOP_FLOOR"
+            hard_stop_applied = True
+        else:
+            stop_hfq = float(value)
+            anchor_source = f"ANCHOR:{anchor_key}" + ("_FALLBACK_MA20" if fallback_used else "")
+            if new_position_hard_stop_hfq is not None and stop_hfq < new_position_hard_stop_hfq:
+                stop_hfq = new_position_hard_stop_hfq
+                anchor_source = anchor_source + "+PERSONAL_HARD_STOP_FLOOR"
+                hard_stop_applied = True
 
     stop_hfq = round(stop_hfq, 4)
     stop_raw_ref = round(stop_hfq * ratio, 4)
     stop_distance_pct = round(stop_hfq / hfq_close - 1.0, 6)
-    return {
+    result: dict[str, Any] = {
         "status": "OK",
         "setup_type": setup_type,
         "setup_label": setup["label"],
@@ -1235,6 +1315,11 @@ def compute_stop_plan(
         "hfq_close": hfq_close,
         "conversion_method": "SAME_DAY_RAW_OVER_HFQ_RATIO",
     }
+    if new_position_hard_stop_hfq is not None:
+        result["hard_stop_cap_applied"] = hard_stop_applied
+        result["new_position_hard_stop_hfq"] = new_position_hard_stop_hfq
+        result["new_position_hard_stop_pct"] = hard_stop_pct
+    return result
 
 
 def build_take_profit_guardrails(
@@ -1373,16 +1458,32 @@ def check_redlines(
     if total_pct is None:
         total_pct = position_pct
     pos_cfg = rules["position_rules"]
+    policy = _personal_risk_policy(rules)
+    single_stock_max_pct = float(policy["single_stock_max_pct"])
     over_first = position_pct is None or position_pct > float(pos_cfg["first_entry_max_pct"])
     over_total = total_pct is None or total_pct > float(pos_cfg["total_position_max_pct"])
-    triggered3 = over_first or over_total
-    add(
-        "NO_FULL_POSITION",
-        triggered3,
+    proposed_single = _f(plan.get("proposed_single_stock_pct"))
+    over_single = proposed_single is not None and proposed_single > single_stock_max_pct
+    action = str(plan.get("action") or "").upper()
+    current_pnl = _f(plan.get("current_pnl_pct"))
+    legacy_holding = bool(plan.get("legacy_holding"))
+    add_on_loss = bool(plan.get("is_add_on_loss") is True) or (
+        legacy_holding and action == "ADD" and (current_pnl or 0.0) < 0
+    )
+    triggered3 = over_first or over_total or over_single or add_on_loss
+    detail3 = (
         f"position_pct={position_pct}, proposed_total_position_pct={total_pct}, "
         f"limits=({pos_cfg['first_entry_max_pct']}, {pos_cfg['total_position_max_pct']}); "
-        f"batching_plan={pos_cfg['batching_plan']}",
+        f"batching_plan={pos_cfg['batching_plan']}"
     )
+    if over_single:
+        detail3 += (
+            f"; SINGLE_STOCK_CAP_EXCEEDED: proposed_single_stock_pct={proposed_single}, "
+            f"single_stock_max_pct={single_stock_max_pct}"
+        )
+    if add_on_loss:
+        detail3 += "; NO_ADD_ON_LOSS / 严禁浮亏摊平"
+    add("NO_FULL_POSITION", triggered3, detail3)
 
     # 4. NO_CHASE_ACCELERATION
     bias = _f(stock.get("bias_ma20"))
@@ -1585,6 +1686,7 @@ def evaluate_pre_trade_plan(
 ) -> dict[str, Any]:
     stock_n = _ensure_normalized(stock)
     macro_cycle = (market_ctx or {}).get("macro_cycle") or {}
+    personal_policy = _personal_risk_policy(rules)
     proposed_total = plan.get("proposed_total_position_pct")
     if proposed_total is None:
         proposed_total = plan.get("position_pct")
@@ -1624,6 +1726,7 @@ def evaluate_pre_trade_plan(
             "take_profit": None,
             "macro_position_cap": macro_cap,
             "fear_bias_check": fear_check,
+            "personal_risk_policy": personal_policy,
             **_attach_wyckoff_outputs(
                 ws=ws,
                 trend_direction="UNKNOWN",
@@ -1639,6 +1742,7 @@ def evaluate_pre_trade_plan(
         rules,
         anchors=plan.get("anchors"),
         explicit_stop_hfq=_f(plan.get("stop_price_hfq")),
+        entry_price_hfq=_f(plan.get("entry_price_hfq")),
     )
     reasons = audit_reasons(plan.get("reasons"), rules)
     redline_result = check_redlines(
@@ -1694,6 +1798,7 @@ def evaluate_pre_trade_plan(
         "checklist_8": checklist_8,
         "macro_position_cap": macro_cap,
         "fear_bias_check": fear_check,
+        "personal_risk_policy": personal_policy,
         "warnings": macro_cap.get("warnings", []),
         "note": "PLAN_APPROVED_FOR_HUMAN_SIGN 仅表示可由人签核，不构成自动下单或投资建议。",
         **_attach_wyckoff_outputs(
@@ -1921,6 +2026,10 @@ def audit_holdings_post_close(
     stocks_raw = v4_payload.get("stocks") or {}
     holdings = ledger.get("holdings") or []
     cfg = rules["holdings_audit"]
+    policy = _personal_risk_policy(rules)
+    single_stock_max_pct = float(policy["single_stock_max_pct"])
+    hard_stop_pct = float(policy["new_position_hard_stop_pct"])
+    legacy_policy_code = str(policy["legacy_holding_policy"])
     trail_pct = float(cfg["trailing_stop_pct"])
     down_exit_count = int(cfg["five_dim_down_exit_count"])
     top_ids = set(rules["top_pattern_ids"])
@@ -1939,6 +2048,16 @@ def audit_holdings_post_close(
 
     for holding in holdings:
         code = holding.get("code")
+        is_legacy = bool(
+            holding.get("legacy_holding")
+            or holding.get("exempt_from_retro_stop")
+            or str(holding.get("position_origin") or "").upper()
+            in {"LEGACY_TRAPPED", "LEGACY_HOLDING"}
+        )
+        position_pct_value = _f(holding.get("position_pct"))
+        single_stock_cap_exceeded = bool(
+            position_pct_value is not None and position_pct_value > single_stock_max_pct
+        )
         raw = stocks_raw.get(code)
         if raw is None:
             ws_missing = _resolve_wyckoff_for_symbol(
@@ -1963,6 +2082,12 @@ def audit_holdings_post_close(
                     "reason": "STOCK_NOT_IN_V4_SNAPSHOT",
                     "triggers": [],
                     "mindset_cards": [],
+                    **_personal_policy_holding_fields(
+                        single_stock_max_pct=single_stock_max_pct,
+                        single_stock_cap_exceeded=single_stock_cap_exceeded,
+                        is_legacy=is_legacy,
+                        legacy_policy_code=legacy_policy_code,
+                    ),
                     **_attach_wyckoff_outputs(
                         ws=ws_missing,
                         trend_direction="UNKNOWN",
@@ -1978,6 +2103,14 @@ def audit_holdings_post_close(
         raw_close = stock["raw_close"]
         ratio = stock["raw_hfq_ratio"]
         locked_stop = _f(holding.get("locked_stop_price_hfq"))
+        entry_price_hfq = _f(holding.get("entry_price_hfq"))
+        if (
+            not is_legacy
+            and locked_stop is None
+            and entry_price_hfq is not None
+            and entry_price_hfq > 0
+        ):
+            locked_stop = round(entry_price_hfq * (1.0 + hard_stop_pct), 4)
         highest = _f(holding.get("highest_hfq_since_entry")) or hfq_close
         trailing_stop_hfq = (
             round(max(locked_stop, highest * (1.0 - trail_pct)), 4)
@@ -2034,12 +2167,26 @@ def audit_holdings_post_close(
 
         # S2: hard stop breach
         s2 = bool(locked_stop is not None and hfq_close is not None and hfq_close <= locked_stop)
-        trigger(
-            "S2_HARD_STOP_BREACHED",
-            s2,
-            "EXIT" if s2 else None,
-            f"hfq_close={hfq_close}, locked_stop_price_hfq={locked_stop}",
-        )
+        if is_legacy:
+            trigger(
+                "S2_HARD_STOP_BREACHED",
+                False,
+                None,
+                f"hfq_close={hfq_close}, locked_stop_price_hfq={locked_stop}; "
+                "历史遗留旧持仓豁免回溯硬止损，不回溯强割，严禁浮亏摊平",
+                extra={
+                    "exempt_from_retro_stop": True,
+                    "policy_code": legacy_policy_code,
+                    "raw_hard_stop_breached": s2,
+                },
+            )
+        else:
+            trigger(
+                "S2_HARD_STOP_BREACHED",
+                s2,
+                "EXIT" if s2 else None,
+                f"hfq_close={hfq_close}, locked_stop_price_hfq={locked_stop}",
+            )
 
         # S3: top pattern warning
         s3 = bool(recent_top) or bool(stock.get("has_negative_vol_top_15d"))
@@ -2060,15 +2207,30 @@ def audit_holdings_post_close(
             and hfq_close is not None
             and hfq_close <= trailing_stop_hfq
         )
-        s4 = target_reached or trailing_breached
-        s4_sev = "EXIT" if trailing_breached else ("TRIM" if target_reached else None)
-        trigger(
-            "S4_TRAILING_OR_TARGET",
-            s4,
-            s4_sev,
-            f"target_hfq={target_hfq}, target_reached={target_reached}, "
-            f"trailing_stop_hfq={trailing_stop_hfq}, trailing_breached={trailing_breached}",
-        )
+        if is_legacy and trailing_breached and not target_reached:
+            trigger(
+                "S4_TRAILING_OR_TARGET",
+                False,
+                None,
+                f"target_hfq={target_hfq}, target_reached={target_reached}, "
+                f"trailing_stop_hfq={trailing_stop_hfq}, trailing_breached={trailing_breached}; "
+                "历史遗留旧持仓豁免回溯移动止损，不回溯强割，严禁浮亏摊平",
+                extra={
+                    "exempt_from_retro_stop": True,
+                    "policy_code": legacy_policy_code,
+                    "raw_trailing_breached": True,
+                },
+            )
+        else:
+            s4 = target_reached or trailing_breached
+            s4_sev = "EXIT" if trailing_breached else ("TRIM" if target_reached else None)
+            trigger(
+                "S4_TRAILING_OR_TARGET",
+                s4,
+                s4_sev,
+                f"target_hfq={target_hfq}, target_reached={target_reached}, "
+                f"trailing_stop_hfq={trailing_stop_hfq}, trailing_breached={trailing_breached}",
+            )
 
         # S5: logic / fundamental break
         bank_flag = stock.get("bank_risk_status") == "BANK_RISK_FLAG" or bool(
@@ -2266,6 +2428,12 @@ def audit_holdings_post_close(
                 "synthetic_demo": True,
                 "demo_flag": "SYNTHETIC_DEMO_HOLDINGS_NOT_REAL_ACCOUNT",
                 "demo_purpose": holding.get("demo_purpose"),
+                **_personal_policy_holding_fields(
+                    single_stock_max_pct=single_stock_max_pct,
+                    single_stock_cap_exceeded=single_stock_cap_exceeded,
+                    is_legacy=is_legacy,
+                    legacy_policy_code=legacy_policy_code,
+                ),
                 "verdict": verdict,
                 "triggers": triggers,
                 "triggered_ids": [t["id"] for t in triggered],
@@ -2329,6 +2497,7 @@ def audit_holdings_post_close(
             "demo_flag": "SYNTHETIC_DEMO_HOLDINGS_NOT_REAL_ACCOUNT",
             "portfolio_total_position_pct": portfolio_total_pct,
             "macro_position_cap": macro_cap,
+            "personal_risk_policy": policy,
             "warnings": macro_cap.get("warnings", []),
             "note": "全部为教学演示持仓，不是真实账户；不构成投资建议。",
         },
