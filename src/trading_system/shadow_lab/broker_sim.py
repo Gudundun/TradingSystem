@@ -270,6 +270,7 @@ def _fill_buy(
             "instrument_type": instrument_type,
             "category": order.get("category", ""),
             "mainline": order.get("mainline", ""),
+            "entry_reason": str(order.get("reason") or ""),
             "entry_date": trade_date,
             "entry_price": fill_price,
             "entry_fee": commission,
@@ -294,6 +295,8 @@ def _fill_buy(
         existing["peak_price"] = max(_to_float(existing.get("peak_price"), fill_price), fill_price)
         if stop_price is not None:
             existing["stop_price"] = _to_float(stop_price)
+        if not str(existing.get("entry_reason") or "").strip() and order.get("reason"):
+            existing["entry_reason"] = str(order.get("reason"))
     order_status = "FILLED" if quantity == requested else "FILLED_PARTIAL"
     message = (
         f"买入成交 {code} {order.get('name', '')} {quantity}股 @ {fill_price:.3f}，"

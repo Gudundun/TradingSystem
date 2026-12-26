@@ -1699,3 +1699,30 @@ def test_json_serializable_payloads(tmp_path: Path) -> None:
     dates = _weekdays(60, start="2026-01-05")
     replay = replay_shadow_lab_from_tdx(tdx_dir=tdx_dir, start_date=dates[35], end_date=dates[-1])
     json.dumps(replay)
+
+
+def test_buy_fill_preserves_order_reason_on_position_even_without_mainline() -> None:
+    state = create_initial_strategy_state(STRAT_MAINLINE_ETF)
+    create_order(
+        state,
+        side="BUY",
+        code="561580.SH",
+        name="央企红利ETF华泰",
+        instrument_type="ETF",
+        quantity=1000,
+        created_date="2026-12-23",
+        limit_price=1.35,
+        stop_price=1.21,
+        reason="策略评分 73.2；站上MA20；5日动量向上；防御属性",
+        category="BROAD_INDEX",
+        mainline="",
+    )
+    receipts = settle_pending_orders_for_date(
+        state,
+        "2026-12-24",
+        {"561580.SH": {"open": 1.30, "high": 1.31, "low": 1.29, "close": 1.305}},
+    )
+    assert receipts[0]["status"] == "FILLED"
+    pos = state["positions"]["561580.SH"]
+    assert pos["mainline"] == ""
+    assert pos["entry_reason"] == "策略评分 73.2；站上MA20；5日动量向上；防御属性"
