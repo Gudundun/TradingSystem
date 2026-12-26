@@ -1,0 +1,188 @@
+{
+  "schema": "ts.event_price_loop.rules@1.0",
+  "contract_schema": "event_price_loop@1.0",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "live_execution_blocked": true,
+  "broker_connected": false,
+  "conclude_alone_allowed": false,
+  "notice": "本配置用于新闻/公告与盘面异动双向闭环（event_price_loop@1.0）的确定性结构分档、6态来源分级、礼貌抓取限频与顺向事件种子提炼；仅按标题结构分类，不判断利好利空，不构成投资建议，事件评级与盘面反馈严格分轴。",
+  "source_origin_enum": {
+    "SYSTEM_FETCHED_OFFICIAL": "系统抓取·官方原件",
+    "SYSTEM_FETCHED_MEDIA": "系统抓取·归档快讯",
+    "USER_SUPPLIED_UNVERIFIED": "人工补充·待核验",
+    "NOT_COLLECTED_YET": "尚未查证",
+    "NO_PUBLIC_CATALYST_FOUND": "双源核实·无公开催化",
+    "OFFICIAL_FILING_NONE_NEED_HUMAN_NEWS_CHECK": "官方无实质公告·待人工补查新闻"
+  },
+  "tier_enum": {
+    "SUBSTANTIVE": "实质",
+    "ROUTINE": "常规",
+    "UNCLASSIFIED": "未分类"
+  },
+  "catalyst_class_enum": {
+    "HARD_EVENT": "实质性事件公告",
+    "SCHEDULED_DISCLOSURE": "计划性披露",
+    "ROUTINE": "常规治理公告",
+    "UNCLASSIFIED": "未分类"
+  },
+  "classification": {
+    "procedural_routine_patterns": [
+      "关于召开",
+      "会议通知",
+      "股东大会通知",
+      "决议公告",
+      "董事会决议",
+      "监事会决议",
+      "独立董事",
+      "公司章程",
+      "议事规则",
+      "管理制度",
+      "工作制度",
+      "法律意见",
+      "核查意见",
+      "持续督导",
+      "保荐机构",
+      "独立财务顾问报告",
+      "激励对象名单",
+      "自查报告",
+      "汇总表",
+      "业绩说明会",
+      "说明会",
+      "投资者关系活动",
+      "调研活动",
+      "工商变更",
+      "营业执照",
+      "募集资金专户",
+      "募集资金专项账户",
+      "募集资金存放",
+      "募集资金投资项目延期",
+      "闲置募集资金",
+      "变更募投",
+      "签字会计师",
+      "中期票据",
+      "获准注册",
+      "许可证变更",
+      "职工代表监事",
+      "职工代表大会",
+      "证券变动月报表",
+      "翌日披露报表",
+      "关于聘任",
+      "辞职"
+    ],
+    "hard_event_rules": [
+      {
+        "action": "MA_RESTRUCTURING",
+        "label_cn": "重大资产重组/控制权变动",
+        "keywords": ["重大资产重组", "发行股份购买", "发行股份及支付现金", "吸收合并", "要约收购", "控制权变更", "控股股东拟发生变更", "无偿划转", "协议转让", "收购股权", "收购资产", "股权收购", "购买资产", "借壳"]
+      },
+      {
+        "action": "SUSPENSION_RESUMPTION",
+        "label_cn": "停牌/复牌",
+        "keywords": ["停牌", "复牌", "暂停上市", "恢复上市", "暂停转股"]
+      },
+      {
+        "action": "PRICE_ANOMALY",
+        "label_cn": "股价异动",
+        "keywords": ["股票交易异常波动", "交易异常波动", "股价异动"]
+      },
+      {
+        "action": "EARNINGS_FORECAST",
+        "label_cn": "业绩预告/快报",
+        "keywords": ["业绩预告", "业绩快报", "盈利预测", "业绩预增", "预增公告", "扭亏为盈"]
+      },
+      {
+        "action": "REGULATORY_INQUIRY",
+        "label_cn": "监管问询/处罚",
+        "keywords": ["问询函", "关注函", "监管函", "警示函", "立案", "行政处罚", "纪律处分", "监管措施", "责令改正"]
+      },
+      {
+        "action": "MAJOR_CONTRACT_ORDER",
+        "label_cn": "重大合同/中标",
+        "keywords": ["中标", "重大合同", "战略合作", "项目签约", "框架协议", "重大订单", "销售合同"]
+      },
+      {
+        "action": "SHARE_CHANGE",
+        "label_cn": "股权变动/激励/增减持/质押",
+        "keywords": ["减持", "增持", "权益变动", "持股比例", "股份质押", "解除质押", "质押", "股权激励", "限制性股票", "股票期权", "员工持股计划", "解除限售", "限售股上市流通", "回购注销"]
+      },
+      {
+        "action": "SHARE_BUYBACK",
+        "label_cn": "股份回购",
+        "keywords": ["回购股份", "股份回购", "股票回购", "回购A股", "集中竞价交易回购", "回购进展", "回购结果", "回购方案"]
+      },
+      {
+        "action": "CAPEX_INVESTMENT",
+        "label_cn": "对外投资/项目建设",
+        "keywords": ["对外投资", "项目投资", "投资建设", "设立子公司", "增资", "股权投资", "合伙企业", "产能", "收购"]
+      },
+      {
+        "action": "BUSINESS_DATA",
+        "label_cn": "经营数据/产品进展",
+        "keywords": ["产销快报", "主要经营数据", "经营情况简报", "票房", "临床试验", "注册证", "获得美国FDA", "FDA", "附条件批准", "获批", "获得批准"]
+      },
+      {
+        "action": "LITIGATION",
+        "label_cn": "诉讼/仲裁/担保/减值",
+        "keywords": ["诉讼", "仲裁", "违约", "对外担保", "关联交易", "资产减值", "计提减值"]
+      }
+    ],
+    "scheduled_disclosure_rules": [
+      {
+        "action": "EARNINGS_REPORT",
+        "label_cn": "定期报告",
+        "keywords": ["年度报告", "半年度报告", "第一季度报告", "第三季度报告", "季度报告", "半年报", "年报摘要", "财务报告", "财务报表"]
+      },
+      {
+        "action": "DIVIDEND",
+        "label_cn": "分红/权益分派实施",
+        "keywords": ["权益分派", "利润分配", "现金分红", "中期分红", "派息"]
+      }
+    ],
+    "routine_fallback_patterns": [
+      "董事会",
+      "监事会",
+      "股东大会",
+      "股东会",
+      "独立董事",
+      "法律意见书",
+      "公司章程",
+      "管理制度",
+      "议事规则",
+      "保荐机构",
+      "持续督导",
+      "投资者关系活动",
+      "调研活动",
+      "证券变动月报表",
+      "翌日披露报表"
+    ],
+    "default_action": "OTHER_UNCLASSIFIED",
+    "tier_mapping": {
+      "hard_event": "SUBSTANTIVE",
+      "scheduled_disclosure": "SUBSTANTIVE",
+      "routine": "ROUTINE",
+      "unclassified": "UNCLASSIFIED"
+    }
+  },
+  "fetch_policy": {
+    "delay_s": 0.45,
+    "jitter_s": 0.15,
+    "timeout_s": 12.0,
+    "page_size": 30,
+    "max_pages": 5,
+    "max_retries": 1,
+    "backoff_s": [2.0]
+  },
+  "forward_seed_rules": {
+    "lookback_days": 60,
+    "recommended_scan_window": [-5, 30],
+    "min_matured_forward_days": 20,
+    "media_catalyst_keywords": [
+      "公告", "获批", "受理", "中标", "合同", "业绩", "预增", "涨价", "政策", "出口管制", "关税",
+      "制裁", "重组", "收购", "减持", "增持", "回购", "立案", "处罚", "停牌", "复牌", "试点",
+      "补贴", "招标", "订单", "签约", "分红", "要约", "增发", "定增", "IPO"
+    ]
+  }
+}

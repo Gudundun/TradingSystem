@@ -45,6 +45,7 @@ FORBIDDEN_ANTHROPOMORPHIC_WORDS = (
 GEN2_PACKAGES = {
     "signal_contracts",
     "dual_logs",
+    "event_price_loop",
     "research_audit",
     "market_radar",
     "stock_diagnosis",
