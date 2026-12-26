@@ -23,6 +23,8 @@ from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from trading_system.signal_contracts import adapt_multi_timeframe
+
 # ---------------------------------------------------------------------------
 # Governance & constants
 # ---------------------------------------------------------------------------
@@ -1257,7 +1259,7 @@ def evaluate_timeframe_stance(
     weekly_daily_divergence = bool(
         profile != "TACTICAL_DAILY" and daily_weak and not primary_broken
     )
-    return {
+    stance_result: dict[str, Any] = {
         "schema": STANCE_SCHEMA,
         "governance": dict(GOVERNANCE_LABELS),
         "as_of": as_of_date.isoformat(),
@@ -1308,6 +1310,8 @@ def evaluate_timeframe_stance(
         ),
         "guardrail_note_cn": _fixed_guardrail_note(rules),
     }
+    stance_result["signal_vector"] = adapt_multi_timeframe(stance_result).to_dict()
+    return stance_result
 
 
 # ---------------------------------------------------------------------------

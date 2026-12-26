@@ -33,6 +33,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
+from trading_system.signal_contracts import adapt_relative_strength
 from trading_system.supply_demand.config_paths import (
     DEFAULT_RELATIVE_STRENGTH_RULES_PATH,
 )
@@ -1135,7 +1136,7 @@ def analyze_relative_strength(
     n = len(aligned_t)
     stage_labels = validated["stage_labels"]
     if n < 2:
-        return {
+        insufficient_payload: dict[str, Any] = {
             **_governance_fields(),
             "symbol": symbol,
             "name": name,
@@ -1162,6 +1163,10 @@ def analyze_relative_strength(
             "rs_metrics": {},
             "rs_series_tail": [],
         }
+        insufficient_payload["signal_vector"] = adapt_relative_strength(
+            insufficient_payload
+        ).to_dict()
+        return insufficient_payload
 
     dates = [bar["date"] for bar in aligned_t]
     t_close = [float(bar["close"]) for bar in aligned_t]
@@ -1226,7 +1231,7 @@ def analyze_relative_strength(
     one_word_recent = sum(1 for flag in t_one_word[-lookback_120:] if flag)
     one_word_total = sum(1 for flag in t_one_word if flag)
 
-    return {
+    result: dict[str, Any] = {
         **_governance_fields(),
         "symbol": symbol,
         "name": name,
@@ -1259,6 +1264,8 @@ def analyze_relative_strength(
         "rs_metrics": rs_metrics,
         "rs_series_tail": rs_tail,
     }
+    result["signal_vector"] = adapt_relative_strength(result).to_dict()
+    return result
 
 
 # ---------------------------------------------------------------------------
