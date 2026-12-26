@@ -42,6 +42,7 @@ from trading_system.research_audit.wyckoff_adapter import (
     resolve_relative_strength_summary,
     resolve_wyckoff_supply,
 )
+from trading_system.signal_contracts import adapt_discipline_gate
 
 __all__ = [
     "DISCIPLINE_RULES_PATH",
@@ -1785,7 +1786,7 @@ def evaluate_pre_trade_plan(
         symbol=stock_n.get("code"),
     )
     verdict_cn = _PLAN_VERDICT_CN.get(verdict, verdict)
-    return {
+    plan_result: dict[str, Any] = {
         "schema": "idea009.pre-trade-plan@0.1",
         **GOVERNANCE,
         "code": stock_n.get("code"),
@@ -1808,6 +1809,11 @@ def evaluate_pre_trade_plan(
             relative_strength_summary=rs_summary,
         ),
     }
+    plan_result["signal_vector"] = adapt_discipline_gate(
+        plan_result,
+        as_of=as_of.isoformat() if as_of is not None else None,
+    ).to_dict()
+    return plan_result
 
 
 # ---------------------------------------------------------------------------
