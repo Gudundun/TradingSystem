@@ -115,8 +115,7 @@ def aggregate_signal_vectors(
 
     nominal_total = sum(nominal_weights.values())
     raw_active: dict[str, float] = {
-        v.module_id: nominal_weights[v.module_id] * v.confidence * v.coverage
-        for v in vec_tuple
+        v.module_id: nominal_weights[v.module_id] * v.confidence * v.coverage for v in vec_tuple
     }
     active_total = sum(raw_active.values())
 
@@ -128,9 +127,7 @@ def aggregate_signal_vectors(
 
     if active_total > epsilon:
         denom = active_total + epsilon
-        eff_weights = {
-            v.module_id: round(raw_active[v.module_id] / denom, 6) for v in vec_tuple
-        }
+        eff_weights = {v.module_id: round(raw_active[v.module_id] / denom, 6) for v in vec_tuple}
         # Re-normalize exact unrounded weights for variance & mean precision
         unrounded = {v.module_id: raw_active[v.module_id] / active_total for v in vec_tuple}
         mean_score = sum(unrounded[v.module_id] * v.score for v in vec_tuple)

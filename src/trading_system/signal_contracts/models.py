@@ -128,9 +128,7 @@ class ParameterSpec:
             lo = _require_finite_float("min_bound", self.min_bound)
             hi = _require_finite_float("max_bound", self.max_bound)
             if lo >= hi:
-                raise ValueError(
-                    f"Tunable parameter {self.name!r} requires min_bound < max_bound"
-                )
+                raise ValueError(f"Tunable parameter {self.name!r} requires min_bound < max_bound")
             if not (lo <= prior <= hi):
                 raise ValueError(
                     f"Tunable parameter {self.name!r} prior_value {prior} outside [{lo}, {hi}]"
