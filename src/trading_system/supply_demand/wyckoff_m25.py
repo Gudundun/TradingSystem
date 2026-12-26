@@ -37,6 +37,7 @@ from datetime import date
 from pathlib import Path
 from typing import Any, cast
 
+from trading_system.signal_contracts import adapt_wyckoff_m25
 from trading_system.supply_demand.config_paths import (
     DEFAULT_WYCKOFF_BOOKS_RULES_PATH,
     DEFAULT_WYCKOFF_SUPPLY_RULES_PATH,
@@ -2144,5 +2145,6 @@ def analyze_m25(
             "param_status": "V2_BOOKS_CANDIDATE_UNCALIBRATED",
         },
     }
+    result["signal_vector"] = adapt_wyckoff_m25(result).to_dict()
     assert_no_unsourced_actor_claims(json.dumps(result, ensure_ascii=False))
     return cast(dict[str, Any], to_jsonable(result))
