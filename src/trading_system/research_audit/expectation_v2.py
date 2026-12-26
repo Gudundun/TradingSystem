@@ -64,6 +64,7 @@ from trading_system.research_audit.expectation_workbench import (
     sue_series,
     two_stage_value_per_share,
 )
+from trading_system.signal_contracts import adapt_expectation_v2
 
 __all__ = [
     "DEFAULT_FORBIDDEN_TERMS",
@@ -1241,7 +1242,7 @@ def build_v2_security_report(
         ],
     }
 
-    return {
+    report: dict[str, Any] = {
         "schema_id": V2_OUTPUT_SCHEMA_ID,
         "status": "PROPOSED",
         "authority": False,
@@ -1267,6 +1268,8 @@ def build_v2_security_report(
         "context_anchor": context.to_dict() if context is not None else None,
         "valuation_premises": premises,
     }
+    report["signal_vector"] = adapt_expectation_v2(report).to_dict()
+    return report
 
 
 def build_v2_workbench(

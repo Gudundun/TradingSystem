@@ -375,3 +375,187 @@ def adapt_multi_timeframe(
         veto_reasons=tuple(veto_reasons),
         evidence_note_cn=note,
     )
+
+
+def adapt_discipline_gate(
+    plan_payload: Mapping[str, Any],
+    *,
+    as_of: str | None = None,
+    regime: MarketRegime | str = MarketRegime.UNKNOWN,
+    config_version: str = "v1_discipline_rules",
+) -> ModuleSignalVector:
+    """Convert ``research_audit.discipline_gate.evaluate_pre_trade_plan`` output."""
+
+    symbol = str(plan_payload.get("code") or plan_payload.get("symbol") or "")
+    resolved_regime = _coerce_regime(regime)
+    verdict = str(plan_payload.get("verdict") or "").strip().upper()
+    redlines = plan_payload.get("redlines")
+    checklist = plan_payload.get("checklist_8")
+
+    redlines_passed = bool(redlines.get("passed")) if isinstance(redlines, Mapping) else True
+    veto_reasons: list[str] = []
+    if isinstance(redlines, Mapping) and not redlines_passed:
+        failed_list = redlines.get("failed_rules") or redlines.get("failures") or []
+        if isinstance(failed_list, list):
+            for item in failed_list:
+                if isinstance(item, Mapping):
+                    code = str(item.get("rule_id") or item.get("code") or item.get("name") or "")
+                    if code:
+                        veto_reasons.append(code)
+                elif item:
+                    veto_reasons.append(str(item))
+        if not veto_reasons:
+            veto_reasons.append("DISCIPLINE_REDLINE_BLOCKED")
+
+    if verdict == "PLAN_BLOCKED_BY_REDLINE" or not redlines_passed:
+        return ModuleSignalVector(
+            module_id="discipline_gate",
+            symbol=symbol,
+            as_of=as_of,
+            gate=0,
+            score=-1.0,
+            confidence=1.0,
+            coverage=1.0,
+            regime=resolved_regime,
+            config_version=config_version,
+            param_status="V1_CANDIDATE_UNCALIBRATED",
+            veto_reasons=tuple(veto_reasons or ["DISCIPLINE_REDLINE_BLOCKED"]),
+            evidence_note_cn="买前纪律闸门触发红线拦截（一票否决）。",
+        )
+
+    pass_ratio = 0.0
+    if isinstance(checklist, list) and checklist:
+        passed_cnt = sum(
+            1
+            for item in checklist
+            if isinstance(item, Mapping) and str(item.get("status") or "").upper() == "PASS"
+        )
+        pass_ratio = passed_cnt / len(checklist)
+    coverage = round(clamp(1.0 if checklist else 0.5, 0.0, 1.0), 6)
+
+    if verdict == "PLAN_APPROVED_FOR_HUMAN_SIGN":
+        score = 0.60
+        confidence = 0.85
+        note = "买前七条红线与八项检查通过（待人工签核）。"
+    elif verdict == "PLAN_NEEDS_REVISION":
+        score = round(clamp(-0.50 + 0.45 * pass_ratio, -0.60, -0.05), 6)
+        confidence = 0.70
+        note = f"买前计划需修订（检查通过率={pass_ratio:.0%}）。"
+    else:
+        score = 0.0
+        confidence = 0.0
+        coverage = 0.0
+        note = "买前纪律闸门判定缺失，数据完备度记 0。"
+
+    return ModuleSignalVector(
+        module_id="discipline_gate",
+        symbol=symbol,
+        as_of=as_of,
+        gate=1,
+        score=score,
+        confidence=confidence,
+        coverage=coverage,
+        regime=resolved_regime,
+        config_version=config_version,
+        param_status="V1_CANDIDATE_UNCALIBRATED",
+        evidence_note_cn=note,
+    )
+
+
+_EXP_OVERLAP_SCORE: dict[str, float] = {
+    "UNDERVALUED_OR_CONSERVATIVE": 0.70,
+    "MARKET_CONSERVATIVE": 0.65,
+    "CONSERVATIVE_PRICING": 0.65,
+    "REASONABLE_OVERLAP": 0.10,
+    "OVERLAP_NEUTRAL": 0.05,
+    "HIGH_EXPECTATION_PRICED_IN": -0.60,
+    "OVERPRICED_OPTIMISM": -0.75,
+    "MARKET_OPTIMISTIC": -0.60,
+}
+
+_EXP_REACTION_ADJUST: dict[str, float] = {
+    "POSITIVE_SURPRISE_UP": 0.20,
+    "GOOD_NEWS_FADE": -0.25,
+    "BAD_NEWS_RESILIENT": 0.15,
+    "NEGATIVE_SURPRISE_DOWN": -0.25,
+}
+
+
+def adapt_expectation_v2(
+    report_payload: Mapping[str, Any],
+    *,
+    regime: MarketRegime | str = MarketRegime.UNKNOWN,
+    config_version: str = "v2_expectation_workbench",
+) -> ModuleSignalVector:
+    """Convert ``research_audit.expectation_v2.build_v2_security_report`` output."""
+
+    symbol = str(report_payload.get("symbol") or "")
+    as_of_raw = report_payload.get("as_of_date") or report_payload.get("as_of")
+    as_of = str(as_of_raw)[:10] if as_of_raw is not None else None
+    resolved_regime = _coerce_regime(regime)
+
+    branch_c = report_payload.get("branch_c")
+    branch_b1 = report_payload.get("branch_b1")
+    premises = report_payload.get("valuation_premises")
+
+    overlap = ""
+    model_name = ""
+    if isinstance(branch_c, Mapping):
+        overlap = str(branch_c.get("overlap_verdict") or "").strip().upper()
+        model_name = str(branch_c.get("model") or "").strip().upper()
+    reaction_quad = ""
+    if isinstance(premises, Mapping):
+        reaction_quad = str(premises.get("reaction_quadrant") or "").strip().upper()
+        if not overlap:
+            overlap = str(premises.get("overlap_verdict") or "").strip().upper()
+
+    c_usable = bool(overlap and overlap in _EXP_OVERLAP_SCORE and model_name != "UNAVAILABLE")
+    b1_usable = bool(
+        isinstance(branch_b1, Mapping)
+        and str(branch_b1.get("status") or "").upper() not in ("", "UNAVAILABLE", "NOT_TESTABLE")
+    )
+    react_usable = reaction_quad in _EXP_REACTION_ADJUST
+
+    cov = 0.0
+    if c_usable:
+        cov += 0.60
+    if b1_usable:
+        cov += 0.25
+    if react_usable:
+        cov += 0.15
+    coverage = round(clamp(cov, 0.0, 1.0), 6)
+
+    if coverage <= 0.0:
+        return ModuleSignalVector(
+            module_id="expectation_v2",
+            symbol=symbol,
+            as_of=as_of,
+            gate=1,
+            score=0.0,
+            confidence=0.0,
+            coverage=0.0,
+            regime=resolved_regime,
+            config_version=config_version,
+            param_status="V2_CANDIDATE_UNCALIBRATED",
+            evidence_note_cn="预期差与反向估值证据不足（如缺 F10 财报缓存），数据完备度记 0。",
+        )
+
+    base_score = _EXP_OVERLAP_SCORE.get(overlap, 0.0)
+    adj = _EXP_REACTION_ADJUST.get(reaction_quad, 0.0)
+    score = round(clamp(base_score + adj, -1.0, 1.0), 6)
+    confidence = round(clamp(0.45 + 0.40 * coverage, 0.25, 0.90), 6)
+    note = f"反向估值={overlap or 'UNKNOWN'}，事件反应象限={reaction_quad or 'UNKNOWN'}"
+
+    return ModuleSignalVector(
+        module_id="expectation_v2",
+        symbol=symbol,
+        as_of=as_of,
+        gate=1,
+        score=score,
+        confidence=confidence,
+        coverage=coverage,
+        regime=resolved_regime,
+        config_version=config_version,
+        param_status="V2_CANDIDATE_UNCALIBRATED",
+        evidence_note_cn=note,
+    )
