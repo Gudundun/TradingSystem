@@ -12,6 +12,7 @@ Governance boundary:
 
 from trading_system.market_radar import (
     industry_supply,
+    industry_supply_v2,
     macro_cycle,
     macro_fetch,
     macro_storyline,
@@ -106,6 +107,7 @@ __all__ = [
     "find_suspicious_unadjusted_jumps",
     "get_adapter",
     "industry_supply",
+    "industry_supply_v2",
     "load_financial_proxy",
     "load_industry_anchor_events",
     "load_industry_supply_ledger",

@@ -1,0 +1,163 @@
+{
+  "schema": "idea006.anchor-events-ledger@0.2",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "seed_label": "REAL_HYBRID_IDEA002_MACRO_AND_USER",
+  "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+  "human_signed_off": false,
+  "live_execution_blocked": true,
+  "notice": "通道 B V2（M3.2）：已彻底清退全部虚拟教学假样例（events 为空数组）。真实事件分两级来源严格隔离：SYSTEM_FETCHED_OFFICIAL 自动接入 IDEA-002 macro_storylines.sqlite / macro_storyline_workbench_2026_12_22.json 中的真实官方原件（Federal Register / SEC EDGAR / 立法线索）；USER_MANUAL_REAL_EVENT 接入 user_anchor_events_2026_12_22.json 中的真实人工事件。所有事件锚强制 conclude_alone_allowed=false，按 by_source_origin 分列统计，绝不混同。通道 A 为两库 CNINFO 真实公告（34 股 + 用户 4 股 224 条），与通道 B 严格隔离、不重复计数。",
+  "events": [],
+  "adapter": {
+    "event_anchor_source": "REAL_HYBRID_IDEA002_MACRO_AND_USER",
+    "adapter_mode": "REAL_HYBRID_IDEA002_MACRO_AND_USER",
+    "cninfo_event_archive_path": "../IDEA-002/outputs/event_archive.sqlite",
+    "user_cninfo_event_archive_path": "../IDEA-002/outputs/user_watchlist_event_archive.sqlite",
+    "macro_storylines_db_path": "../IDEA-002/outputs/macro_storylines.sqlite",
+    "macro_storyline_workbench_path": "../IDEA-002/outputs/macro_storyline_workbench_2026_12_22.json",
+    "user_anchor_events_path": "configs/user_anchor_events_2026_12_22.json",
+    "cutoff_mode": "END_OF_DAY",
+    "recent_substantive_days": 60,
+    "conclude_alone_allowed": false,
+    "pilot_industries": [
+      "通信",
+      "半导体",
+      "化工",
+      "银行",
+      "电力设备_锂电材料",
+      "机械设备_人形机器人",
+      "港股通互联网"
+    ],
+    "substantive_excluded_actions": [
+      "GOVERNANCE_ROUTINE",
+      "OTHER_UNCLASSIFIED"
+    ],
+    "source_origin_grading": {
+      "SYSTEM_FETCHED_OFFICIAL": "系统拉取官方原件：IDEA-002 macro_storylines.sqlite / macro_storyline_workbench_2026_12_22.json（Federal Register / SEC EDGAR / 二级立法线索），只读接入。",
+      "USER_MANUAL_REAL_EVENT": "用户人工录入真实事件：IDEA-006 configs/user_anchor_events_2026_12_22.json，只读接入；DATE 精度同日严格 PIT 拦截，次日（2026-12-23+）起生效。"
+    },
+    "official_source_policy": {
+      "excluded_source_systems": ["CNINFO_LINKED"],
+      "excluded_evidence_tiers": ["L3_A_SHARE_ANNOUNCEMENT_CHECK"],
+      "note": "CNINFO_LINKED / L3 的 A 股公告核验条目由通道 A 两库 CNINFO 真实公告统一统计，避免与通道 A 重复计数；通道 B 仅接入海外官方原件与二级立法线索。",
+      "all_conclude_alone_allowed": false,
+      "direction_policy": "官方原件与立法线索未做人工方向判定前，transmission_direction 一律保持 UNKNOWN，不编造多空方向。"
+    },
+    "official_document_mappings": [
+      {
+        "doc_id": "fr::2026-26009",
+        "document_number": "2026-26009",
+        "target_industries": ["通信"],
+        "verification_status": "VERIFIED_NO_DIRECT_HIT",
+        "verification_label_cn": "核验未直接命中，防误杀",
+        "verification_note": "BIS 实体清单最终规则（2026-12-22 刊登，2026-12-18 生效）：对东山精密（含 Multek / 索尔思光电）、中际旭创、新易盛、天孚通信、光迅科技、沪电股份、工业富联、中兴通讯及光模块/PCB/光电子/通信设备关键词做确定性全文扫描，命中数全部为 0；核验未直接命中，防误杀。",
+        "transmission_direction": "UNKNOWN",
+        "scope": "INDUSTRY",
+        "persistence": "INSTITUTIONAL",
+        "path_clarity": "UNVERIFIED_NO_DIRECT_HIT",
+        "novelty": "NEW",
+        "change_type": "ORIGINAL",
+        "anchor_entity": "BIS_ENTITY_LIST_2026_26009",
+        "source_family": "OVERSEAS_EXPORT_CONTROL_OFFICIAL"
+      },
+      {
+        "doc_id": "clue::us-congress-s6088-2026-12-21",
+        "document_number": "S.6088",
+        "target_industries": ["通信"],
+        "verification_status": "SECONDARY_LEGISLATION_PENDING",
+        "verification_label_cn": "二级立法待签待细则",
+        "verification_note": "美国国会参众两院通过《2026 年出口管制现代化法案》（S.6088），尚待总统签署及 BIS / FCC 在联邦公报刊登正式执行细则；严格隔离在 L2 二级立法线索层，不得提前等同于已生效法规。",
+        "transmission_direction": "UNKNOWN",
+        "scope": "INDUSTRY",
+        "persistence": "INSTITUTIONAL",
+        "path_clarity": "LEGISLATION_PENDING_IMPLEMENTING_RULES",
+        "novelty": "NEW",
+        "change_type": "ORIGINAL",
+        "anchor_entity": "US_CONGRESS_S6088",
+        "source_family": "OVERSEAS_LEGISLATION_CLUE"
+      },
+      {
+        "doc_id": "fr::2026-25552",
+        "document_number": "2026-25552",
+        "target_industries": ["电力设备_锂电材料"],
+        "verification_status": "OFFICIAL_PUBLIC_COMMENT_NOTICE",
+        "verification_label_cn": "电池 232 调查征求意见通知",
+        "verification_note": "电池 232 调查征求意见通知：BIS 电池及衍生品 232 国家安全调查公开征求意见（2026-12-16 刊登）：当前为公开征求意见阶段，非最终加税规则；关联用户观察股璞泰来（603659.SH），须独立跟踪，不单独形成交易结论。",
+        "transmission_direction": "UNKNOWN",
+        "scope": "INDUSTRY",
+        "persistence": "INSTITUTIONAL",
+        "path_clarity": "INVESTIGATION_PUBLIC_COMMENT_PENDING",
+        "novelty": "NEW",
+        "change_type": "ORIGINAL",
+        "anchor_entity": "BIS_BATTERY_232_2026_25552",
+        "source_family": "OVERSEAS_TRADE_INVESTIGATION_OFFICIAL"
+      },
+      {
+        "doc_id": "fr::2026-25447",
+        "document_number": "2026-25447",
+        "target_industries": ["半导体"],
+        "verification_status": "OFFICIAL_RULE_PUBLISHED",
+        "verification_label_cn": "官方规则已刊登（方向未知）",
+        "verification_note": "BIS 关键量子与半导体技术管制实施规则（2026-12-15 刊登）：已刊登官方规则，未做人工方向判定，transmission_direction 保持 UNKNOWN，不单独形成交易结论。",
+        "transmission_direction": "UNKNOWN",
+        "scope": "INDUSTRY",
+        "persistence": "INSTITUTIONAL",
+        "path_clarity": "OFFICIAL_RULE_PUBLISHED_DIRECTION_UNKNOWN",
+        "novelty": "NEW",
+        "change_type": "ORIGINAL",
+        "anchor_entity": "BIS_SEMI_QUANTUM_RULE_2026_25447",
+        "source_family": "OVERSEAS_EXPORT_CONTROL_OFFICIAL"
+      },
+      {
+        "doc_id": "fr::2026-25558",
+        "document_number": "2026-25558",
+        "target_industries": [],
+        "verification_status": "GENERAL_MACRO_NOT_SECTOR_MAPPED",
+        "verification_label_cn": "宏观公报（未精准映射到 7 板块）",
+        "verification_note": "USTR 墨西哥制造业结构性产能过剩 301 认定（2026-12-16 刊登）：属宏观贸易公报，未点名 7 板块具体 A 股标的，诚实放入宏观未映射桶，不强行归类。",
+        "transmission_direction": "UNKNOWN",
+        "scope": "MACRO",
+        "persistence": "INSTITUTIONAL",
+        "path_clarity": "GENERAL_MACRO_UNMAPPED",
+        "novelty": "NEW",
+        "change_type": "ORIGINAL",
+        "anchor_entity": "USTR_MEXICO_301_2026_25558",
+        "source_family": "OVERSEAS_TRADE_POLICY_OFFICIAL"
+      },
+      {
+        "doc_id": "clue::mofcom-response-2026-12-22",
+        "document_number": "MOFCOM-2026-12-22",
+        "target_industries": ["通信"],
+        "verification_status": "OFFICIAL_RESPONSE_CLUE",
+        "verification_label_cn": "官方回应线索",
+        "verification_note": "中国商务部就美方涉华出口管制及实体清单动向作出公开回应（2026-12-22 线索）：属 L2 公开表态线索，非生效规则，方向保持 UNKNOWN，不单独形成交易结论。",
+        "transmission_direction": "UNKNOWN",
+        "scope": "INDUSTRY",
+        "persistence": "SINGLE",
+        "path_clarity": "OFFICIAL_RESPONSE_CLUE_ONLY",
+        "novelty": "NEW",
+        "change_type": "ORIGINAL",
+        "anchor_entity": "MOFCOM_RESPONSE_2026_12_22",
+        "source_family": "GEOPOLITICAL_OFFICIAL_RESPONSE_CLUE"
+      }
+    ],
+    "official_doc_default_mapping": {
+      "enabled": true,
+      "evidence_tiers": [
+        "L1_OFFICIAL_FEDERAL_REGISTER",
+        "L1_OFFICIAL_SEC_EDGAR",
+        "L2_LEGISLATIVE_CLUE_PENDING_RULE"
+      ],
+      "sec_edgar_target_industries": ["通信", "半导体"],
+      "sec_edgar_verification_status": "CROSS_CHECK_REFERENCE_ONLY",
+      "sec_edgar_verification_label_cn": "海外算力风向标法定披露（交叉核验参考）",
+      "sec_edgar_verification_note": "SEC EDGAR 6-K/8-K/10-Q 法定披露，仅作海外算力 CapEx 与合规风险交叉核验参考，方向保持 UNKNOWN，不单独形成交易结论。",
+      "sec_edgar_source_family": "OVERSEAS_SEC_EDGAR_FILING",
+      "default_unmapped_verification_status": "OFFICIAL_DOC_UNMAPPED",
+      "default_unmapped_label_cn": "官方原件（未精准映射到 7 板块）"
+    },
+    "macro_audit_doc_id": "fr::2026-26009"
+  }
+}

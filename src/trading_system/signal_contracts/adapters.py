@@ -559,3 +559,109 @@ def adapt_expectation_v2(
         param_status="V2_CANDIDATE_UNCALIBRATED",
         evidence_note_cn=note,
     )
+
+
+_SUPPLY_STAGE_SCORE: dict[str, float] = {
+    "SHORTAGE": 0.65,
+    "APPROACHING_BALANCE": -0.20,
+    "OVERSUPPLY": -0.80,
+    "UNKNOWN": 0.0,
+}
+
+
+def adapt_industry_supply_v2(
+    sector_card: Mapping[str, Any],
+    *,
+    hook: Mapping[str, Any] | None = None,
+    conflict: Mapping[str, Any] | None = None,
+    symbol: str = "",
+    as_of: str | None = None,
+    regime: MarketRegime | str = MarketRegime.UNKNOWN,
+    config_version: str = "industry_supply_ledger_v2",
+) -> ModuleSignalVector:
+    """Convert an ``IDEA-006`` Package D V2 7-sector card + hook into 5-tuple."""
+
+    industry = str(sector_card.get("industry") or "")
+    target_id = symbol or industry
+    resolved_regime = _coerce_regime(regime)
+    stage = str(sector_card.get("supply_stage") or "UNKNOWN").strip().upper()
+    signed_off = bool(sector_card.get("human_signed_off"))
+    template = str(sector_card.get("financial_template") or "non_financial").strip()
+
+    block_stage4 = bool(
+        isinstance(hook, Mapping) and hook.get("cyclical_stage4_block_long_horizon")
+    )
+    if block_stage4 and signed_off:
+        return ModuleSignalVector(
+            module_id="industry_supply_v2",
+            symbol=target_id,
+            as_of=as_of,
+            gate=0,
+            score=-0.90,
+            confidence=0.95,
+            coverage=1.0,
+            regime=resolved_regime,
+            config_version=config_version,
+            param_status="V1_CANDIDATE_UNCALIBRATED",
+            veto_reasons=("INDUSTRY_SUPPLY_STAGE4_CYCLICAL_BLOCK",),
+            evidence_note_cn=f"{industry}已人工签认进入强周期撤退/过剩窗，触发长周期硬门禁拦截。",
+        )
+
+    if stage not in _SUPPLY_STAGE_SCORE or stage == "UNKNOWN":
+        return ModuleSignalVector(
+            module_id="industry_supply_v2",
+            symbol=target_id,
+            as_of=as_of,
+            gate=1,
+            score=0.0,
+            confidence=0.0,
+            coverage=0.0,
+            regime=resolved_regime,
+            config_version=config_version,
+            param_status="V1_CANDIDATE_UNCALIBRATED",
+            evidence_note_cn=(
+                f"{industry}供需阶段未知（{template}），数据完备度记 0（不参与投票）。"
+            ),
+        )
+
+    score = _SUPPLY_STAGE_SCORE[stage]
+    has_conflict = bool(
+        isinstance(conflict, Mapping)
+        and str(conflict.get("status") or "").upper() == "EVIDENCE_CONFLICT_WARN"
+    )
+    low_sample = bool(
+        isinstance(conflict, Mapping) and conflict.get("low_proxy_sample_warning")
+    ) or (len(sector_card.get("proxy_codes") or ()) < 3 and template == "non_financial")
+
+    coverage = 1.0 if signed_off else 0.50
+    if template == "hk_internet_etf_isolated":
+        coverage = min(coverage, 0.40)
+    elif low_sample:
+        coverage = min(coverage, 0.45)
+
+    confidence = 0.80 if signed_off else 0.45
+    if has_conflict:
+        confidence *= 0.70
+        score *= 0.75
+    if low_sample:
+        confidence *= 0.75
+
+    note = f"板块={industry}，供需={stage}，人工签认={'是' if signed_off else '待签'}"
+    if has_conflict:
+        note += "（存在财务硬代理证据冲突预警）"
+    if low_sample:
+        note += "（低代表股样本保守降权）"
+
+    return ModuleSignalVector(
+        module_id="industry_supply_v2",
+        symbol=target_id,
+        as_of=as_of,
+        gate=1,
+        score=round(clamp(score, -1.0, 1.0), 6),
+        confidence=round(clamp(confidence, 0.15, 1.0), 6),
+        coverage=round(clamp(coverage, 0.0, 1.0), 6),
+        regime=resolved_regime,
+        config_version=config_version,
+        param_status="V1_CANDIDATE_UNCALIBRATED",
+        evidence_note_cn=note,
+    )
