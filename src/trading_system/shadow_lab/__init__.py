@@ -7,6 +7,14 @@ payload carries the governance red lines (``authority=false``,
 
 from __future__ import annotations
 
+from trading_system.shadow_lab.arena import (
+    ArenaTrackSpec,
+    create_initial_arena_state,
+    evaluate_arena_standings,
+    list_arena_tracks,
+    load_arena_config,
+    run_arena_day,
+)
 from trading_system.shadow_lab.broker_sim import (
     apply_corporate_actions_for_date,
     create_initial_strategy_state,
@@ -39,6 +47,7 @@ from trading_system.shadow_lab.strategies import (
 )
 
 __all__ = [
+    "ArenaTrackSpec",
     "STRAT_HYBRID_RIGHT_SIDE",
     "STRAT_MAINLINE_ETF",
     "StrategySpec",
@@ -47,18 +56,23 @@ __all__ = [
     "build_etf_universe_from_bars",
     "classify_etf_category",
     "compute_bar_metrics",
+    "create_initial_arena_state",
     "create_initial_strategy_state",
     "create_order",
+    "evaluate_arena_standings",
     "evaluate_candidates",
     "evaluate_position_exits",
     "get_strategy_spec",
+    "list_arena_tracks",
     "list_strategies",
+    "load_arena_config",
     "load_shadow_lab_rules",
     "mark_to_market",
     "match_etfs_for_theme",
     "parse_tdx_tnf_names",
     "read_day_bars_pit",
     "replay_shadow_lab_from_tdx",
+    "run_arena_day",
     "run_shadow_lab_day",
     "settle_pending_orders_for_date",
 ]

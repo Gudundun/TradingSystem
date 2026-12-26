@@ -1,0 +1,142 @@
+{
+  "schema": "ts.shadow_lab.arena_tracks@1.0",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "mode": "SHADOW_MULTI_TRACK_ARENA",
+  "broker_connected": false,
+  "real_money": false,
+  "live_execution_blocked": true,
+  "human_signoff_required": true,
+  "promotion_gate": {
+    "min_trading_days": 60,
+    "min_closed_trades": 15,
+    "m3_full_closed_trades": 30,
+    "min_regimes_observed": 2,
+    "min_utility_margin_over_champion": 0.15,
+    "max_drawdown_deterioration_pct": 1.5,
+    "human_signoff_required": true
+  },
+  "tracks": [
+    {
+      "track_id": "CHAMPION_HYBRID",
+      "role": "CHAMPION",
+      "base_strategy_id": "STRAT_HYBRID_RIGHT_SIDE",
+      "display_name": "主冠军 · 现役股+ETF 混合右侧",
+      "description": "100% 对齐现役策略 B 规则参数的卫冕对照组，用于检验所有实验组是否真能持续跑赢现役基线。",
+      "enabled": true,
+      "risk_overrides": {},
+      "strategy_overrides": {},
+      "arena_behavior": {
+        "require_mainline_for_stock": false,
+        "conflict_filter_enabled": false
+      }
+    },
+    {
+      "track_id": "BENCHMARK_HS300_EW",
+      "role": "BENCHMARK",
+      "base_strategy_id": "STRAT_MAINLINE_ETF",
+      "display_name": "基准线 · 宽基与红利低波 ETF 均衡",
+      "description": "低换手被动宽基/红利低波 ETF 对照基准，用于衡量主动选股与择时是否跑赢简单配置。",
+      "enabled": true,
+      "risk_overrides": {
+        "max_positions": 3,
+        "max_single_etf_weight": 0.34,
+        "defensive_cap": 0.60,
+        "trailing_drawdown_pct_etf": 0.15
+      },
+      "strategy_overrides": {
+        "max_dist_ma20_pct": 25.0,
+        "min_dist_ma20_pct": -15.0,
+        "min_risk_reward_ratio": 0.5,
+        "etf_min_risk_reward_ratio": 0.5
+      },
+      "arena_behavior": {
+        "benchmark_passive_etf_only": true,
+        "benchmark_preferred_codes": [
+          "510300.SH",
+          "510500.SH",
+          "510880.SH",
+          "512890.SH",
+          "515180.SH"
+        ]
+      }
+    },
+    {
+      "track_id": "CHALLENGER_REGIME_DEFENSIVE",
+      "role": "CHALLENGER",
+      "base_strategy_id": "STRAT_HYBRID_RIGHT_SIDE",
+      "display_name": "实验组 1 · 分世道熊市降权防守版",
+      "description": "吸收 234 股广样本复验结论：震荡/防御期压低量价追强敞口至 15%，收紧偏离度与高位回撤止盈。",
+      "enabled": true,
+      "risk_overrides": {
+        "defensive_cap": 0.15,
+        "max_single_stock_weight": 0.12,
+        "trailing_drawdown_pct_stock": 0.06,
+        "trailing_drawdown_pct_etf": 0.05
+      },
+      "strategy_overrides": {
+        "max_dist_ma20_pct": 8.0,
+        "min_dist_ma20_pct": -1.5,
+        "min_risk_reward_ratio": 2.0,
+        "etf_min_risk_reward_ratio": 1.4
+      },
+      "arena_behavior": {
+        "defensive_blocks_momentum_chase": true,
+        "require_mainline_for_stock": true,
+        "conflict_filter_enabled": false
+      }
+    },
+    {
+      "track_id": "CHALLENGER_SLOW_TREND",
+      "role": "CHALLENGER",
+      "base_strategy_id": "STRAT_HYBRID_RIGHT_SIDE",
+      "display_name": "实验组 2 · 中长周期慢趋势控回撤版",
+      "description": "面向中长周期把握主线、严控单票回撤与低换手：单票上限 12%、盈亏比门槛 2.2、仅做主线共振标的。",
+      "enabled": true,
+      "risk_overrides": {
+        "max_positions": 5,
+        "max_single_stock_weight": 0.12,
+        "max_single_etf_weight": 0.22,
+        "defensive_cap": 0.25,
+        "trailing_drawdown_pct_stock": 0.10,
+        "trailing_drawdown_pct_etf": 0.08
+      },
+      "strategy_overrides": {
+        "max_dist_ma20_pct": 10.0,
+        "min_dist_ma20_pct": -2.0,
+        "min_risk_reward_ratio": 2.2,
+        "etf_min_risk_reward_ratio": 1.5
+      },
+      "arena_behavior": {
+        "require_mainline_for_stock": true,
+        "conflict_filter_enabled": false
+      }
+    },
+    {
+      "track_id": "CHALLENGER_CONFLICT_FILTER",
+      "role": "CHALLENGER",
+      "base_strategy_id": "STRAT_HYBRID_RIGHT_SIDE",
+      "display_name": "实验组 3 · 分歧过滤稳健版",
+      "description": "接入 ADR-008 分歧雷达拦截：剔除短中期量价背离或过热分歧候选，只参与高一致性主线机会。",
+      "enabled": true,
+      "risk_overrides": {
+        "max_single_stock_weight": 0.14,
+        "defensive_cap": 0.20,
+        "trailing_drawdown_pct_stock": 0.07,
+        "trailing_drawdown_pct_etf": 0.06
+      },
+      "strategy_overrides": {
+        "max_dist_ma20_pct": 8.5,
+        "min_dist_ma20_pct": -1.5,
+        "min_risk_reward_ratio": 1.9,
+        "etf_min_risk_reward_ratio": 1.3
+      },
+      "arena_behavior": {
+        "require_mainline_for_stock": true,
+        "conflict_filter_enabled": true
+      }
+    }
+  ]
+}
