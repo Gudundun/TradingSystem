@@ -1,0 +1,746 @@
+{
+  "schema": "thematic.rubric@1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "rubric_id": "ev_battery",
+  "ui_theme_id": "ev-battery",
+  "name": "新能源车与智驾主题投研诊断模板",
+  "version": "1.0",
+  "industry_archetype": "global_manufacturing_smart_ev",
+  "applicable_stage": "规模化放量与出海兑现期（价格战与技术迭代并行）",
+  "source_note": "根据 2026-12-25 新能源车与智驾主题诊断框架整理；仅用于离线结构化研究与证据核验，不构成投资建议。",
+  "pricing_anchors": [
+    {
+      "id": "real_monthly_delivery",
+      "title": "月度真实销量与份额决定兑现度",
+      "statement": "新能源车销量必须以月度产销快报、终端上险量与出口数据交叉验证，发布会订单与意向金不等于真实交付。"
+    },
+    {
+      "id": "unit_economics_under_price_war",
+      "title": "单车盈利/单位 GWh 净利决定盈利质量",
+      "statement": "价格战背景下，营收增长必须转化为可核验的单车净利或单位 GWh 净利，否则规模扩张可能以利润换份额。"
+    },
+    {
+      "id": "tech_positioning_with_design_wins",
+      "title": "智驾与固态电池看定点与选装率",
+      "statement": "智驾与固态电池的技术卡位，应以主机厂定点、量产车型搭载与高阶智驾选装率验证，而非概念演示。"
+    }
+  ],
+  "anti_cocoon_metrics": [
+    {
+      "id": "terminal_insurance_export_volume",
+      "name": "终端真实上险量与出口销量",
+      "description": "以终端上险量与海关/公司出口销量交叉核验真实需求，避免把渠道压库或批发口径当成终端需求。",
+      "verification_method": "核对月度产销快报、行业上险量统计与出口销量公告，区分批发销量、终端上险与海外交付。"
+    },
+    {
+      "id": "post_discount_unit_profit",
+      "name": "降价后的单车净利/单位 GWh 净利",
+      "description": "在终端降价与原材料波动后，测算真实单车净利或单位 GWh 净利，检验盈利韧性。",
+      "verification_method": "使用定期报告毛利率、单车收入与销量、电池出货量口径拆分测算，剔除一次性收益。"
+    },
+    {
+      "id": "smart_driving_take_rate",
+      "name": "高阶智驾选装率与真实渗透",
+      "description": "检验高阶智驾功能在量产车型上的真实选装率与付费开通比例，而非仅看硬件预埋或演示视频。",
+      "verification_method": "核对车型配置表、选装价格、月度交付结构与软件付费开通数据，区分标配硬件与付费功能。"
+    }
+  ],
+  "global_benchmarks": [
+    {
+      "id": "tesla",
+      "name": "特斯拉 Tesla",
+      "country": "美国",
+      "positioning": "全球纯电整车与智能驾驶软件定义代表。",
+      "strengths": [
+        "整车电子电气架构与软件迭代能力",
+        "全球制造规模与供应链成本控制经验"
+      ],
+      "bottlenecks": [
+        "价格战与车型周期对毛利率形成压力",
+        "高阶智驾付费渗透率与监管审批仍需验证"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "toyota",
+      "name": "丰田 Toyota",
+      "country": "日本",
+      "positioning": "全球规模整车龙头，混动与多路线电动化并行。",
+      "strengths": [
+        "全球制造体系、成本控制与供应链管理",
+        "混动技术积累与全球渠道网络"
+      ],
+      "bottlenecks": [
+        "纯电转型节奏与智能化软件能力需追赶",
+        "不同区域电动化政策差异带来不确定性"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "volkswagen",
+      "name": "大众 Volkswagen",
+      "country": "德国",
+      "positioning": "欧洲规模整车集团，推进平台化电动化与中国本地化。",
+      "strengths": [
+        "多品牌平台化与全球制造规模",
+        "中国本地化研发与供应链合作布局"
+      ],
+      "bottlenecks": [
+        "软件组织与电动平台迭代效率",
+        "欧洲成本结构与价格竞争压力"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "byd",
+      "name": "比亚迪 BYD",
+      "country": "中国",
+      "positioning": "垂直整合整车龙头，电池、电控与整车协同。",
+      "strengths": [
+        "垂直整合带来的成本控制与迭代速度",
+        "多价格带车型覆盖与海外市场扩张"
+      ],
+      "bottlenecks": [
+        "价格战下单车盈利承压",
+        "海外关税与本地化建厂进度不确定性"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "catl",
+      "name": "宁德时代 CATL",
+      "country": "中国",
+      "positioning": "全球动力电池龙头，技术迭代与海外客户拓展并行。",
+      "strengths": [
+        "规模、研发与客户结构领先",
+        "单位 GWh 盈利与技术迭代能力"
+      ],
+      "bottlenecks": [
+        "碳酸锂价格与客户降价压力",
+        "海外建厂与本地化政策不确定性"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "lg_energy_solution",
+      "name": "LG新能源 LG Energy Solution",
+      "country": "韩国",
+      "positioning": "海外动力电池主要供应商，服务全球车企客户。",
+      "strengths": [
+        "海外客户结构与全球产能布局",
+        "高镍与储能电池技术积累"
+      ],
+      "bottlenecks": [
+        "欧美电动车需求波动与产能利用率压力",
+        "原材料价格与客户议价压力"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    }
+  ],
+  "camps": [
+    {
+      "id": "ev_leader",
+      "name": "整车龙头与规模放量",
+      "description": "具备规模销量、完整车型矩阵与成本控制能力的整车龙头。",
+      "action_bias": "优先核验月度销量、单车盈利与出海兑现，研究优先级不等于交易建议。"
+    },
+    {
+      "id": "battery_core",
+      "name": "动力电池与材料核心",
+      "description": "动力电池、负极、隔膜、电解液等核心环节供应商。",
+      "action_bias": "重点核查单位 GWh 净利、产能利用率与客户结构。"
+    },
+    {
+      "id": "smart_driving_tier1",
+      "name": "智驾与汽车电子 Tier 1",
+      "description": "智能驾驶域控、座舱、传感器与汽车电子核心供应商。",
+      "action_bias": "重点核查主机厂定点、量产车型搭载与高阶智驾选装率。"
+    },
+    {
+      "id": "export_localization",
+      "name": "出海建厂与本地化",
+      "description": "在海外建厂或本地化产能布局，以对冲关税与准入风险的公司。",
+      "action_bias": "重点核查海外工厂进度、当地政策与客户绑定。"
+    },
+    {
+      "id": "high_risk_price_war",
+      "name": "价格战受损/高杠杆",
+      "description": "毛利率承压、渠道库存高企或海外关税敞口缺乏对冲的观察对象。",
+      "action_bias": "先排雷再研究；触发模板红旗时进入高风险回避区。"
+    }
+  ],
+  "hard_metric_fields": [
+    {
+      "key": "peg_inputs",
+      "label": "净利增速与 PEG 口径",
+      "description": "用于计算 PEG 的 PE 与核心净利增速口径，以及毛利率安全垫说明。",
+      "unit": "倍 / %",
+      "verification_hint": "使用最新定期报告或一致预期口径并注明来源；缺失时保持 UNKNOWN。"
+    },
+    {
+      "key": "monthly_sales_status",
+      "label": "月度销量与出口兑现",
+      "description": "月度产销快报、终端上险量、出口销量与在手订单情况。",
+      "unit": "辆 / 月度",
+      "verification_hint": "核对月度产销快报、行业上险量统计与出口公告，区分批发与终端。"
+    },
+    {
+      "key": "shareholder_actions",
+      "label": "股东与筹码动向",
+      "description": "近 6 个月实控人、大股东与高管的增减持、回购、定增与股权激励行为。",
+      "unit": "近 6 个月",
+      "verification_hint": "核对 CNINFO 增减持、回购与定增公告，区分真实回购与承诺。"
+    }
+  ],
+  "valuation_anchor": {
+    "mode": "peg",
+    "safe_peg_max": 1.0,
+    "moderate_peg_max": 1.5,
+    "description": "以 PEG 作为成长估值安全垫锚：PEG 不高于 1.0 为安全垫较厚，1.0-1.5 为温和溢价，高于 1.5 为高溢价风险；PEG 需兼顾净利增速质量与毛利安全垫人工核验，盈利为负或负增长时锚不适用。"
+  },
+  "dimensions": [
+    {
+      "id": "monthly_sales_share_export",
+      "name": "月度销量/市占率与出海兑现",
+      "weight": 25.0,
+      "description": "核查月度销量、终端上险量、市场份额与海外出口真实兑现。",
+      "high_standard": "月度销量与终端上险持续增长，市占率提升，海外出口与本地化产能形成真实贡献。",
+      "medium_standard": "销量稳步增长但份额波动，出口处于起步或爬坡阶段。",
+      "low_standard": "批发销量靠渠道压库，终端上险走弱，出口仅有意向而无实际交付。"
+    },
+    {
+      "id": "unit_profit_margin_resilience",
+      "name": "单车盈利/毛利率韧性",
+      "weight": 25.0,
+      "description": "评估价格战与原材料波动下的单车净利、单位 GWh 净利与毛利率趋势。",
+      "high_standard": "降价环境下单车净利或单位 GWh 净利保持稳定或提升，毛利率韧性有财报数据支撑。",
+      "medium_standard": "毛利率小幅波动但未失守，盈利质量需结合产品结构持续跟踪。",
+      "low_standard": "价格战导致毛利率断崖式下滑或扣非转亏。"
+    },
+    {
+      "id": "smart_driving_solid_state_tech",
+      "name": "智驾/固态电池技术卡位与定点",
+      "weight": 20.0,
+      "description": "核查高阶智驾、固态电池等技术卡位、主机厂定点与量产搭载进度。",
+      "high_standard": "获得核心主机厂定点并进入量产车型搭载，高阶智驾选装率或付费渗透有真实数据。",
+      "medium_standard": "技术方案获客户验证或小批量供货，量产时间表明确但仍待兑现。",
+      "low_standard": "仅有概念演示或样件，无定点、无量产车型搭载。"
+    },
+    {
+      "id": "cash_flow_capacity_utilization",
+      "name": "现金流与产能利用率健康度",
+      "weight": 15.0,
+      "description": "评估经营现金流、应收账款、库存与产能利用率是否匹配销量增长。",
+      "high_standard": "经营现金流健康，应收账款与库存周转稳定，产能利用率处于合理高位。",
+      "medium_standard": "现金流基本匹配，产能利用率或库存存在阶段性波动。",
+      "low_standard": "应收账款与库存同步恶化，经营现金流持续为负或产能利用率明显不足。"
+    },
+    {
+      "id": "valuation_cushion_chips",
+      "name": "估值安全垫与筹码结构",
+      "weight": 15.0,
+      "description": "以 PEG 与毛利安全垫衡量估值，并核查大股东与筹码行为。",
+      "high_standard": "PEG 处于安全区间且盈利增速有支撑，大股东增持或回购，筹码结构稳定。",
+      "medium_standard": "估值处于中性区间，筹码结构基本稳定但存在解禁或减持压力。",
+      "low_standard": "估值显著透支增速，大股东或高管高位密集减持。"
+    }
+  ],
+  "rating_bands": {
+    "s_min": 80.0,
+    "a_min": 60.0,
+    "s_label": "S级 - 核心压舱石",
+    "a_label": "A级 - 弹性跟随",
+    "c_label": "C级 - 价格战/高杠杆雷区"
+  },
+  "red_flags": [
+    {
+      "id": "price_war_margin_collapse",
+      "name": "价格战致毛利率断崖/扣非转亏",
+      "severity": "VETO_CAP_C",
+      "description": "持续价格战导致毛利率断崖式下滑，或扣除非经常性损益后转为亏损。",
+      "warning_signs": [
+        "毛利率连续多个季度显著下滑",
+        "扣非净利润转负或亏损扩大",
+        "降价幅度超过成本下降幅度"
+      ]
+    },
+    {
+      "id": "channel_stuffing_receivables_inventory",
+      "name": "应收账款与库存同步恶化（渠道压库）",
+      "severity": "VETO_CAP_C",
+      "description": "应收账款与存货同步快速上升，经营现金流恶化，存在渠道压库或放宽信用换销量。",
+      "warning_signs": [
+        "应收账款增速显著高于营收增速",
+        "存货与库存商品同步快速上升",
+        "经营现金流持续为负且与利润背离"
+      ]
+    },
+    {
+      "id": "goodwill_or_lithium_impairment",
+      "name": "大额商誉或碳酸锂/产线减值",
+      "severity": "VETO_CAP_C",
+      "description": "因并购商誉、碳酸锂存货或产能利用率不足计提大额资产减值，显著侵蚀净资产与利润。",
+      "warning_signs": [
+        "公告大额商誉减值或存货跌价准备",
+        "碳酸锂等原材料价格大幅波动引发减值",
+        "产线利用率不足导致固定资产减值"
+      ]
+    },
+    {
+      "id": "overseas_tariff_black_swan",
+      "name": "海外关税/准入黑天鹅且无海外建厂对冲",
+      "severity": "VETO_CAP_C",
+      "description": "主要出口市场加征关税或设置准入壁垒，而公司缺乏海外建厂或本地化产能对冲。",
+      "warning_signs": [
+        "主要出口市场关税或补贴政策重大不利变化",
+        "出口收入占比高但无海外建厂计划",
+        "海外客户流失或订单取消"
+      ]
+    }
+  ],
+  "announcement_rules": [
+    {
+      "id": "monthly_sales_overseas_design_win",
+      "category": "monthly_sales_overseas_design_win",
+      "tone": "green",
+      "description": "月度产销快报、海外建厂或大客户定点等正向经营公告",
+      "keywords": [
+        "产销快报",
+        "月度销量",
+        "海外工厂",
+        "海外生产基地",
+        "泰国工厂",
+        "匈牙利工厂",
+        "巴西工厂",
+        "定点",
+        "项目定点",
+        "供货协议",
+        "中标"
+      ],
+      "exclude_keywords": [
+        "终止",
+        "取消",
+        "延期",
+        "不涉及"
+      ]
+    },
+    {
+      "id": "shareholder_positive",
+      "category": "shareholder_positive",
+      "tone": "green",
+      "description": "股东增持、回购、员工持股或股权激励等正向行为",
+      "keywords": [
+        "增持股份",
+        "增持计划",
+        "股份回购",
+        "回购股份",
+        "员工持股计划",
+        "股权激励"
+      ],
+      "exclude_keywords": [
+        "不增持",
+        "终止增持",
+        "不回购",
+        "终止回购"
+      ]
+    },
+    {
+      "id": "cashout_dilution",
+      "category": "cashout_dilution",
+      "tone": "red",
+      "description": "大股东或高管高位减持，以及大额定增、可转债等摊薄行为",
+      "keywords": [
+        "减持计划",
+        "拟减持",
+        "减持股份",
+        "集中竞价减持",
+        "大宗交易减持",
+        "向特定对象发行股票",
+        "向不特定对象发行",
+        "可转换公司债券"
+      ],
+      "exclude_keywords": [
+        "不减持",
+        "终止减持",
+        "提前终止减持",
+        "增持"
+      ]
+    },
+    {
+      "id": "margin_impairment_tariff",
+      "category": "margin_impairment_tariff",
+      "tone": "red",
+      "description": "毛利率下滑、资产减值、关税或出口管制等风险公告",
+      "keywords": [
+        "毛利率下降",
+        "资产减值",
+        "商誉减值",
+        "存货跌价",
+        "计提减值",
+        "关税",
+        "反倾销",
+        "出口管制"
+      ],
+      "exclude_keywords": [
+        "不存在减值",
+        "未发生"
+      ]
+    },
+    {
+      "id": "earnings_validation",
+      "category": "earnings_validation",
+      "tone": "blue",
+      "description": "业绩预告/快报、定期报告与经营情况等验证型公告",
+      "keywords": [
+        "业绩预告",
+        "业绩快报",
+        "年度报告",
+        "半年度报告",
+        "季度报告",
+        "经营情况公告",
+        "主要经营数据"
+      ],
+      "exclude_keywords": []
+    }
+  ],
+  "sop_phases": [
+    {
+      "id": "launch_1_3d",
+      "name": "启动初期",
+      "timing": "前 1-3 个交易日",
+      "objective": "辨别催化源来自新车周期、智驾技术还是出海政策，并快速筛查销量与盈利兑现标的。",
+      "actions": [
+        "确认催化源来自月度销量超预期、智驾新品发布还是海外建厂进展。",
+        "在对应阵营中调取评分不低于 75 分且覆盖率达标的标的池，优先核验单车盈利与真实销量。",
+        "警惕仅靠发布会订单或概念演示、缺乏量产搭载与销量证据的标的。"
+      ]
+    },
+    {
+      "id": "divergence_1_2w",
+      "name": "分化震荡期",
+      "timing": "启动后 1-2 周",
+      "objective": "淘汰纯概念标的，观察回调承接与月度数据一致性。",
+      "actions": [
+        "观察回调承接力度，区分长期资金承接与短期情绪回落。",
+        "核查月度产销快报、定点公告与增减持公告，剔除上涨期间急于减持或减持计划密集的公司。",
+        "复核高分维度是否有官方证据，弱来源不得替代正式公告。"
+      ]
+    },
+    {
+      "id": "validation_earnings_node",
+      "name": "财报/月度数据验证期",
+      "timing": "月度产销数据与定期报告披露窗口",
+      "objective": "检验销量兑现、单车盈利与出海进度，必要时切换研究方向。",
+      "actions": [
+        "紧盯月度销量与定期报告；若毛利率下滑或单车盈利恶化，重新计算安全垫并下调研究优先级。",
+        "跟踪海外工厂建设与客户定点进度；若关税或准入风险上升，按红旗规则人工复核。",
+        "将价格战受损与盈利韧性标的分别列出，等待官方数据复核。"
+      ]
+    }
+  ],
+  "seed_cards": [
+    {
+      "code": "002594",
+      "name": "比亚迪",
+      "rubric_id": "ev_battery",
+      "updated_at": "2026-12-25",
+      "camp_id": "ev_leader",
+      "segment": "垂直整合整车龙头（示范口径）",
+      "hard_metrics": {
+        "peg_inputs": "示范初稿：待核对最新 PE 与核心净利增速后填写 PEG 数值。",
+        "monthly_sales_status": "示范初稿：待核对月度产销快报、终端上险量与出口销量。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与定增公告。"
+      },
+      "dimension_scores": {
+        "monthly_sales_share_export": {
+          "score": 22.0,
+          "status": "SCORED",
+          "note": "销量规模与出口兑现为示范初稿判断，待月度数据核验。",
+          "evidence_refs": []
+        },
+        "unit_profit_margin_resilience": {
+          "score": 19.0,
+          "status": "SCORED",
+          "note": "单车盈利与毛利率韧性为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "smart_driving_solid_state_tech": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "智驾与电池技术卡位为示范初稿判断，待量产搭载核验。",
+          "evidence_refs": []
+        },
+        "cash_flow_capacity_utilization": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "现金流与产能利用率为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "valuation_cushion_chips": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "估值与筹码结构为示范初稿判断，待填 PEG 数值核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "月度销量与海外出口超预期（待 CNINFO 核验）",
+        "智驾功能量产搭载与选装率提升（待核验）"
+      ],
+      "risks": [
+        "价格战导致单车盈利承压",
+        "海外关税与本地化建厂进度不确定"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 新能源车与智驾主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "300750",
+      "name": "宁德时代",
+      "rubric_id": "ev_battery",
+      "updated_at": "2026-12-25",
+      "camp_id": "battery_core",
+      "segment": "动力电池龙头（示范口径）",
+      "hard_metrics": {
+        "peg_inputs": "示范初稿：待核对最新 PE 与核心净利增速后填写 PEG 数值。",
+        "monthly_sales_status": "示范初稿：待核对月度出货量、装机份额与海外客户进展。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与定增公告。"
+      },
+      "dimension_scores": {
+        "monthly_sales_share_export": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "装机份额与海外客户拓展为示范初稿判断，待月度数据核验。",
+          "evidence_refs": []
+        },
+        "unit_profit_margin_resilience": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "单位 GWh 净利与毛利率韧性为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "smart_driving_solid_state_tech": {
+          "score": 16.0,
+          "status": "SCORED",
+          "note": "固态电池与快充技术卡位为示范初稿判断，待量产进度核验。",
+          "evidence_refs": []
+        },
+        "cash_flow_capacity_utilization": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "现金流与产能利用率为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "valuation_cushion_chips": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "估值与筹码结构为示范初稿判断，待填 PEG 数值核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "海外客户定点与本地化产能落地（待 CNINFO 核验）",
+        "固态电池或快充技术量产进展（待核验）"
+      ],
+      "risks": [
+        "客户降价压力与碳酸锂价格波动",
+        "海外建厂进度与政策不确定性"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 新能源车与智驾主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "603659",
+      "name": "璞泰来",
+      "rubric_id": "ev_battery",
+      "updated_at": "2026-12-25",
+      "camp_id": "battery_core",
+      "segment": "负极材料与电池材料（示范口径）",
+      "hard_metrics": {
+        "peg_inputs": "示范初稿：待核对最新 PE 与核心净利增速后填写 PEG 数值。",
+        "monthly_sales_status": "示范初稿：待核对月度出货、客户结构与产能利用率数据。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与定增公告。"
+      },
+      "dimension_scores": {
+        "monthly_sales_share_export": {
+          "score": 18.0,
+          "status": "SCORED",
+          "note": "负极材料出货与客户结构为示范初稿判断，待经营数据核验。",
+          "evidence_refs": []
+        },
+        "unit_profit_margin_resilience": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "单位盈利与毛利率韧性为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "smart_driving_solid_state_tech": {
+          "score": 13.0,
+          "status": "SCORED",
+          "note": "新材料与固态电池材料卡位为示范初稿判断，待客户验证核验。",
+          "evidence_refs": []
+        },
+        "cash_flow_capacity_utilization": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "现金流与产能利用率为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "valuation_cushion_chips": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "估值与筹码结构为示范初稿判断，待填 PEG 数值核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "负极材料出货与海外客户进展（待 CNINFO 核验）",
+        "固态电池材料验证进展（待核验）"
+      ],
+      "risks": [
+        "负极材料价格竞争导致毛利率承压",
+        "产能利用率不足与减值风险"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 新能源车与智驾主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "601127",
+      "name": "赛力斯",
+      "rubric_id": "ev_battery",
+      "updated_at": "2026-12-25",
+      "camp_id": "ev_leader",
+      "segment": "高端新能源整车与智驾合作（示范口径）",
+      "hard_metrics": {
+        "peg_inputs": "示范初稿：待核对最新 PE 与核心净利增速后填写 PEG 数值。",
+        "monthly_sales_status": "示范初稿：待核对月度产销快报、终端上险量与车型结构。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与定增公告。"
+      },
+      "dimension_scores": {
+        "monthly_sales_share_export": {
+          "score": 20.0,
+          "status": "SCORED",
+          "note": "月度销量与高端车型结构为示范初稿判断，待产销快报核验。",
+          "evidence_refs": []
+        },
+        "unit_profit_margin_resilience": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "单车盈利与毛利率为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "smart_driving_solid_state_tech": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "高阶智驾搭载与选装率为示范初稿判断，待真实渗透数据核验。",
+          "evidence_refs": []
+        },
+        "cash_flow_capacity_utilization": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "现金流与产能利用率为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "valuation_cushion_chips": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "估值与筹码结构为示范初稿判断，待填 PEG 数值核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "月度销量与高端车型交付（待 CNINFO 核验）",
+        "高阶智驾选装率提升（待核验）"
+      ],
+      "risks": [
+        "车型周期与竞争加剧导致销量波动",
+        "合作模式与盈利能力稳定性待验证"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 新能源车与智驾主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "002920",
+      "name": "德赛西威",
+      "rubric_id": "ev_battery",
+      "updated_at": "2026-12-25",
+      "camp_id": "smart_driving_tier1",
+      "segment": "智能座舱与智驾域控 Tier 1（示范口径）",
+      "hard_metrics": {
+        "peg_inputs": "示范初稿：待核对最新 PE 与核心净利增速后填写 PEG 数值。",
+        "monthly_sales_status": "示范初稿：待核对主机厂定点、量产车型与出货数据。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与定增公告。"
+      },
+      "dimension_scores": {
+        "monthly_sales_share_export": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "主机厂客户与出货兑现为示范初稿判断，待经营数据核验。",
+          "evidence_refs": []
+        },
+        "unit_profit_margin_resilience": {
+          "score": 16.0,
+          "status": "SCORED",
+          "note": "毛利率与单件盈利为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "smart_driving_solid_state_tech": {
+          "score": 18.0,
+          "status": "SCORED",
+          "note": "智驾域控定点与量产搭载为示范初稿判断，待 CNINFO 定点公告核验。",
+          "evidence_refs": []
+        },
+        "cash_flow_capacity_utilization": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "应收账款与现金流为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "valuation_cushion_chips": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "估值与筹码结构为示范初稿判断，待填 PEG 数值核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "新车型定点与量产搭载（待 CNINFO 核验）",
+        "高阶智驾域控渗透率提升（待核验）"
+      ],
+      "risks": [
+        "主机厂降价压力传导至毛利率",
+        "应收账款与客户集中度风险"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 新能源车与智驾主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    }
+  ]
+}

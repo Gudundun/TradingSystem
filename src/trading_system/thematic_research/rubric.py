@@ -221,6 +221,10 @@ class ValuationAnchorSpec:
     safe_pe_max: float | None
     moderate_pe_max: float | None
     description: str = ""
+    safe_dividend_yield_pct: float | None = None
+    moderate_dividend_yield_pct: float | None = None
+    safe_peg_max: float | None = None
+    moderate_peg_max: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -228,6 +232,10 @@ class ValuationAnchorSpec:
             "safe_pe_max": self.safe_pe_max,
             "moderate_pe_max": self.moderate_pe_max,
             "description": self.description,
+            "safe_dividend_yield_pct": self.safe_dividend_yield_pct,
+            "moderate_dividend_yield_pct": self.moderate_dividend_yield_pct,
+            "safe_peg_max": self.safe_peg_max,
+            "moderate_peg_max": self.moderate_peg_max,
         }
 
 
@@ -486,11 +494,46 @@ def validate_rubric_dict(raw: Mapping[str, Any]) -> RubricPack:
         raise ValueError("rubric.valuation_anchor.safe_pe_max must not exceed moderate_pe_max")
     if anchor_mode == "core_business_pe" and (safe_pe_max is None or moderate_pe_max is None):
         raise ValueError("core_business_pe requires safe_pe_max and moderate_pe_max")
+    safe_dividend_yield_pct = _optional_number(
+        anchor_raw, "safe_dividend_yield_pct", "rubric.valuation_anchor"
+    )
+    moderate_dividend_yield_pct = _optional_number(
+        anchor_raw, "moderate_dividend_yield_pct", "rubric.valuation_anchor"
+    )
+    if safe_dividend_yield_pct is not None and safe_dividend_yield_pct <= 0:
+        raise ValueError("rubric.valuation_anchor.safe_dividend_yield_pct must be positive")
+    if moderate_dividend_yield_pct is not None and moderate_dividend_yield_pct <= 0:
+        raise ValueError("rubric.valuation_anchor.moderate_dividend_yield_pct must be positive")
+    if (
+        safe_dividend_yield_pct is not None
+        and moderate_dividend_yield_pct is not None
+        and moderate_dividend_yield_pct > safe_dividend_yield_pct
+    ):
+        raise ValueError(
+            "rubric.valuation_anchor.moderate_dividend_yield_pct must not exceed "
+            "safe_dividend_yield_pct"
+        )
+    safe_peg_max = _optional_number(anchor_raw, "safe_peg_max", "rubric.valuation_anchor")
+    moderate_peg_max = _optional_number(anchor_raw, "moderate_peg_max", "rubric.valuation_anchor")
+    if safe_peg_max is not None and safe_peg_max <= 0:
+        raise ValueError("rubric.valuation_anchor.safe_peg_max must be positive")
+    if moderate_peg_max is not None and moderate_peg_max <= 0:
+        raise ValueError("rubric.valuation_anchor.moderate_peg_max must be positive")
+    if (
+        safe_peg_max is not None
+        and moderate_peg_max is not None
+        and safe_peg_max > moderate_peg_max
+    ):
+        raise ValueError("rubric.valuation_anchor.safe_peg_max must not exceed moderate_peg_max")
     valuation_anchor = ValuationAnchorSpec(
         mode=anchor_mode,
         safe_pe_max=safe_pe_max,
         moderate_pe_max=moderate_pe_max,
         description=_optional_str(anchor_raw, "description", "rubric.valuation_anchor"),
+        safe_dividend_yield_pct=safe_dividend_yield_pct,
+        moderate_dividend_yield_pct=moderate_dividend_yield_pct,
+        safe_peg_max=safe_peg_max,
+        moderate_peg_max=moderate_peg_max,
     )
 
     raw_dimensions = _object_sequence(data, "dimensions", "rubric")

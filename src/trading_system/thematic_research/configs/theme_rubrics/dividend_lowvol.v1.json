@@ -1,0 +1,729 @@
+{
+  "schema": "thematic.rubric@1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "rubric_id": "dividend_lowvol",
+  "ui_theme_id": "dividend-lowvol",
+  "name": "红利低波防守主题投研诊断模板",
+  "version": "1.0",
+  "industry_archetype": "mature_cash_cow_dividend",
+  "applicable_stage": "成熟现金流与稳定分红兑现期（防守型配置研究）",
+  "source_note": "根据 2026-12-25 红利低波主题诊断框架整理；仅用于离线结构化研究与证据核验，不构成投资建议。",
+  "pricing_anchors": [
+    {
+      "id": "fcf_not_headline_yield",
+      "title": "看自由现金流覆盖率，不看表面股息率",
+      "statement": "高股息是否可持续，取决于自由现金流对现金分红的覆盖倍数；表面股息率越高越要核查盈利与现金流质量。"
+    },
+    {
+      "id": "treasury_spread_anchor",
+      "title": "股息率相对 10Y 国债利差决定安全垫",
+      "statement": "红利资产的防守价值来自股息率与无风险利率之间的稳定利差，利差收窄时安全垫同步变薄。"
+    },
+    {
+      "id": "capex_and_payout_commitment",
+      "title": "资本开支周期与分红承诺共同决定可持续性",
+      "statement": "资本开支收敛、负债健康且分红政策稳定的公司，才有条件维持中枢股息率；周期高点的低资本开支不可线性外推。"
+    }
+  ],
+  "anti_cocoon_metrics": [
+    {
+      "id": "three_year_fcf_coverage",
+      "name": "连续 3 年 FCF/分红覆盖率 ≥ 1.0",
+      "description": "用连续 3 年自由现金流对现金分红总额的覆盖倍数，检验分红是否由真实经营现金流支撑，而非借债或变卖资产。",
+      "verification_method": "核对最近 3 年年度报告现金流量表、分红派息公告与权益分派实施公告，逐年计算并剔除一次性资产处置现金流。"
+    },
+    {
+      "id": "mid_cycle_yield",
+      "name": "剔除周期高点的中枢股息率",
+      "description": "以完整周期中枢盈利与中枢分红测算股息率，避免把商品价格或息差高点的单年高股息误判为常态。",
+      "verification_method": "取 5 年以上完整周期盈利与分红记录，剔除周期顶点年份，按中枢口径重算股息率并与当前值对比。"
+    },
+    {
+      "id": "stress_test_dividend_floor",
+      "name": "商品价格/息差压力测试分红底线",
+      "description": "在商品价格下行、息差收窄等压力情景下，测算自由现金流与分红的底线覆盖能力。",
+      "verification_method": "以压力情景假设重算经营现金流、资本开支与分红覆盖倍数，核对公司分红政策是否含下限承诺。"
+    }
+  ],
+  "global_benchmarks": [
+    {
+      "id": "chevron",
+      "name": "雪佛龙 Chevron",
+      "country": "美国",
+      "positioning": "能源资源类高分红龙头，长期保持稳定分红与回购。",
+      "strengths": [
+        "成熟油气资产带来稳定自由现金流",
+        "长期连续提高分红的资本纪律"
+      ],
+      "bottlenecks": [
+        "盈利受油气价格周期影响明显",
+        "高资本开支项目与分红承诺存在资金竞争"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "national_grid",
+      "name": "英国国家电网 National Grid",
+      "country": "英国",
+      "positioning": "公用事业受监管现金流与稳定股息代表。",
+      "strengths": [
+        "受监管公用事业收入与现金流可预测性较高",
+        "长期维持稳定分红政策"
+      ],
+      "bottlenecks": [
+        "电网资本开支上行可能挤压分红增长空间",
+        "利率上行阶段估值对股息率利差更敏感"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "coca_cola",
+      "name": "可口可乐 Coca-Cola",
+      "country": "美国",
+      "positioning": "消费品牌现金牛与长期连续分红代表。",
+      "strengths": [
+        "强品牌壁垒与高盈利稳定性",
+        "轻资产模式下自由现金流转化率高"
+      ],
+      "bottlenecks": [
+        "增长中枢偏低，估值对利率变化敏感",
+        "股息率绝对水平不算高，安全垫依赖盈利稳定性"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "verizon",
+      "name": "威瑞森 Verizon",
+      "country": "美国",
+      "positioning": "通信运营商高股息与资本开支纪律代表。",
+      "strengths": [
+        "通信服务现金流稳定、用户粘性较强",
+        "资本开支收敛后自由现金流改善"
+      ],
+      "bottlenecks": [
+        "高负债结构对利率和再融资成本敏感",
+        "行业竞争可能侵蚀用户价值与利润率"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "cypc",
+      "name": "长江电力",
+      "country": "中国",
+      "positioning": "大型水电运营商，现金流稳定与长期分红代表。",
+      "strengths": [
+        "大型水电资产现金流稳定、经营杠杆可控",
+        "长期分红政策透明且承诺较稳定"
+      ],
+      "bottlenecks": [
+        "来水波动与电价政策影响盈利",
+        "大额资本开支或收购对现金流形成阶段性压力"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    }
+  ],
+  "camps": [
+    {
+      "id": "soe_energy_dividend",
+      "name": "能源资源高分红央企",
+      "description": "煤炭、油气等资源类高分红央企，现金流受商品价格周期影响，分红政策相对稳定。",
+      "action_bias": "优先核验周期中枢盈利、自由现金流覆盖率与分红承诺，研究优先级不等于交易建议。"
+    },
+    {
+      "id": "utility_dividend",
+      "name": "公用事业稳定现金流",
+      "description": "水电、电力、水务、燃气等公用事业类稳定现金流资产。",
+      "action_bias": "重点核查来水/电价政策、资本开支节奏与负债结构。"
+    },
+    {
+      "id": "bank_dividend",
+      "name": "银行高股息",
+      "description": "分红稳定、拨备与资产质量相对稳健的大型银行。",
+      "action_bias": "重点核查净息差、资产质量、分红比例与资本充足率。"
+    },
+    {
+      "id": "telecom_dividend",
+      "name": "运营商与通信高分红",
+      "description": "通信运营商及类似高现金流、高分红比例的通信基础设施资产。",
+      "action_bias": "重点核查资本开支收敛、自由现金流与分红政策稳定性。"
+    },
+    {
+      "id": "high_yield_trap",
+      "name": "周期高股息陷阱/治理瑕疵",
+      "description": "股息率看似很高但盈利处于周期高点、现金流覆盖不足，或存在借债分红、大股东抽血等治理瑕疵的观察对象。",
+      "action_bias": "先排雷再研究；触发模板红旗时进入高风险回避区。"
+    }
+  ],
+  "hard_metric_fields": [
+    {
+      "key": "dividend_yield_pct",
+      "label": "股息率与国债利差",
+      "description": "按最新股价与近 12 个月现金分红计算的股息率（%），以及相对 10Y 国债收益率的利差。",
+      "unit": "%",
+      "verification_hint": "核对分红派息公告、权益分派实施公告与最新收盘价；利差需注明 10Y 国债收益率日期，缺失时保持 UNKNOWN。"
+    },
+    {
+      "key": "fcf_dividend_coverage",
+      "label": "自由现金流/现金分红覆盖倍数",
+      "description": "最近年度或滚动四季自由现金流对现金分红总额的覆盖倍数，用于检验分红可持续性。",
+      "unit": "倍",
+      "verification_hint": "使用年度报告现金流量表，区分经营现金流、资本开支与筹资现金流；剔除一次性资产处置影响。"
+    },
+    {
+      "key": "shareholder_actions",
+      "label": "股东回报承诺与治理动向",
+      "description": "近 6 个月分红政策、回购注销、增持、减持、再融资与控股股东行为。",
+      "unit": "近 6 个月",
+      "verification_hint": "核对 CNINFO 分红预案、回购与增减持公告，区分真实回购注销与口头承诺。"
+    }
+  ],
+  "valuation_anchor": {
+    "mode": "dividend_yield",
+    "safe_dividend_yield_pct": 5.0,
+    "moderate_dividend_yield_pct": 3.5,
+    "description": "以股息率相对 10Y 国债收益率的利差作为安全垫锚：股息率不低于 5% 为安全垫较厚，3.5%-5% 为一般，低于 3.5% 为偏薄；若股息率低于 10Y 国债收益率则安全垫不足；需结合自由现金流分红覆盖率人工核验。"
+  },
+  "dimensions": [
+    {
+      "id": "fcf_dividend_coverage",
+      "name": "自由现金流与分红覆盖率",
+      "weight": 30.0,
+      "description": "核查自由现金流对现金分红的覆盖倍数、分红资金来源与跨周期稳定性。",
+      "high_standard": "连续 3 年自由现金流对现金分红覆盖倍数不低于 1.0，分红全部来自经营现金流，无借债分红。",
+      "medium_standard": "分红覆盖率接近 1.0 或有单年波动，但长期分红政策稳定、现金流可解释。",
+      "low_standard": "自由现金流连续为负或分红主要依赖借债、资产处置等非经营现金流。"
+    },
+    {
+      "id": "earnings_stability_moat",
+      "name": "盈利稳定性与护城河",
+      "weight": 25.0,
+      "description": "评估盈利波动幅度、行业地位、成本优势与跨周期盈利中枢。",
+      "high_standard": "具备资源禀赋、牌照或成本护城河，跨周期盈利波动可控、中枢稳定。",
+      "medium_standard": "行业地位稳固但盈利受周期或政策影响，中枢相对可测。",
+      "low_standard": "盈利高度依赖单一周期高点或政策补贴，缺乏可验证护城河。"
+    },
+    {
+      "id": "yield_treasury_spread",
+      "name": "股息率与国债利差安全垫",
+      "weight": 20.0,
+      "description": "以中枢股息率与 10Y 国债收益率利差衡量防守安全垫。",
+      "high_standard": "中枢股息率显著高于 10Y 国债收益率，利差处于历史较厚区间。",
+      "medium_standard": "中枢股息率高于 10Y 国债但利差一般，安全垫中性。",
+      "low_standard": "股息率接近或低于 10Y 国债收益率，或表面高股息来自周期高点。"
+    },
+    {
+      "id": "capex_deleveraging",
+      "name": "资本开支收敛与负债健康",
+      "weight": 15.0,
+      "description": "核查资本开支周期位置、在建工程、有息负债与偿债能力。",
+      "high_standard": "资本开支处于收敛期，有息负债可控，经营现金流足以覆盖资本开支与分红。",
+      "medium_standard": "资本开支中性或有明确规划，负债水平可承受但需持续跟踪。",
+      "low_standard": "突然激进大额资本开支或负债高企，现金流被资本开支与利息吞噬。"
+    },
+    {
+      "id": "shareholder_return_governance",
+      "name": "股东回报承诺与治理",
+      "weight": 10.0,
+      "description": "评估分红政策透明度、回购注销、控股股东行为与治理质量。",
+      "high_standard": "分红政策明确含下限承诺，回购注销或增持与股东回报一致，治理规范。",
+      "medium_standard": "分红政策基本稳定，无重大治理瑕疵，但承诺约束力一般。",
+      "low_standard": "下调分红承诺、控股股东抽血或治理风险突出。"
+    }
+  ],
+  "rating_bands": {
+    "s_min": 80.0,
+    "a_min": 60.0,
+    "s_label": "S级 - 核心压舱石",
+    "a_label": "A级 - 稳定跟随",
+    "c_label": "C级 - 高股息陷阱/高危区"
+  },
+  "red_flags": [
+    {
+      "id": "debt_funded_dividend",
+      "name": "借债分红/FCF 连续转负",
+      "severity": "VETO_CAP_C",
+      "description": "自由现金流连续为负，仍通过新增有息负债或资产处置维持高比例现金分红。",
+      "warning_signs": [
+        "自由现金流连续两年为负但分红比例维持高位",
+        "有息负债与财务费用同步快速上升",
+        "分红资金来源说明含糊或依赖再融资"
+      ]
+    },
+    {
+      "id": "cyclical_yield_trap",
+      "name": "周期顶假高股息陷阱",
+      "severity": "VETO_CAP_C",
+      "description": "商品价格或息差处于周期高点，单年高股息被误认为常态，周期回落后盈利与分红可能同步下滑。",
+      "warning_signs": [
+        "盈利处于历史周期高点但市场按永续高股息定价",
+        "分红比例接近或超过当期全部自由现金流",
+        "商品价格或息差已出现回落信号"
+      ]
+    },
+    {
+      "id": "aggressive_capex_cash_drain",
+      "name": "突然激进大额 CapEx 吞噬现金",
+      "severity": "VETO_CAP_C",
+      "description": "分红稳定期突然启动大额资本开支或高溢价并购，显著挤压自由现金流与分红空间。",
+      "warning_signs": [
+        "公告大额资本开支或重大投资且未说明分红影响",
+        "在建工程与资本开支计划大幅跳升",
+        "自由现金流覆盖率快速下降"
+      ]
+    },
+    {
+      "id": "dividend_cut_or_tunneling",
+      "name": "下调分红承诺或控股股东抽血",
+      "severity": "VETO_CAP_C",
+      "description": "公司下调或取消分红承诺，或控股股东通过资金占用、高溢价关联交易等方式抽血。",
+      "warning_signs": [
+        "分红预案明显低于历史承诺或取消分红",
+        "控股股东资金占用、违规担保或高溢价关联交易",
+        "大额减持与分红下调同步出现"
+      ]
+    }
+  ],
+  "announcement_rules": [
+    {
+      "id": "dividend_plan",
+      "category": "dividend_plan",
+      "tone": "green",
+      "description": "分红派息预案、中期分红或特别分红等正向股东回报公告",
+      "keywords": [
+        "利润分配预案",
+        "分红派息",
+        "中期分红",
+        "现金分红",
+        "年度权益分派",
+        "特别分红",
+        "权益分派实施"
+      ],
+      "exclude_keywords": [
+        "不分配",
+        "不进行利润分配",
+        "取消分红",
+        "下调分红"
+      ]
+    },
+    {
+      "id": "shareholder_positive",
+      "category": "shareholder_positive",
+      "tone": "green",
+      "description": "股东增持、回购注销、员工持股或股权激励等正向行为",
+      "keywords": [
+        "增持股份",
+        "增持计划",
+        "股份回购",
+        "回购股份",
+        "员工持股计划",
+        "股权激励",
+        "注销回购股份"
+      ],
+      "exclude_keywords": [
+        "不增持",
+        "终止增持",
+        "不回购",
+        "终止回购"
+      ]
+    },
+    {
+      "id": "shareholder_cashout_financing",
+      "category": "shareholder_cashout_financing",
+      "tone": "red",
+      "description": "大股东减持或大额再融资等可能稀释股东回报的公告",
+      "keywords": [
+        "减持计划",
+        "拟减持",
+        "减持股份",
+        "集中竞价减持",
+        "大宗交易减持",
+        "配股",
+        "向特定对象发行股票",
+        "向不特定对象发行可转换公司债券"
+      ],
+      "exclude_keywords": [
+        "不减持",
+        "终止减持",
+        "提前终止减持",
+        "增持"
+      ]
+    },
+    {
+      "id": "dividend_cut_or_capex",
+      "category": "dividend_cut_or_capex",
+      "tone": "red",
+      "description": "下调或取消分红、大额资本开支或重大资产购买等挤压现金流的公告",
+      "keywords": [
+        "下调分红",
+        "减少分红",
+        "取消分红",
+        "不进行利润分配",
+        "不分配利润",
+        "重大资本开支",
+        "大额投资",
+        "重大资产购买"
+      ],
+      "exclude_keywords": [
+        "终止投资",
+        "终止收购",
+        "不构成重大资产重组"
+      ]
+    },
+    {
+      "id": "earnings_validation",
+      "category": "earnings_validation",
+      "tone": "blue",
+      "description": "业绩预告/快报、定期报告与经营数据等验证型公告",
+      "keywords": [
+        "业绩预告",
+        "业绩快报",
+        "年度报告",
+        "半年度报告",
+        "季度报告",
+        "月度经营数据",
+        "经营情况公告"
+      ],
+      "exclude_keywords": []
+    }
+  ],
+  "sop_phases": [
+    {
+      "id": "launch_1_3d",
+      "name": "启动初期",
+      "timing": "前 1-3 个交易日",
+      "objective": "辨别催化源与防守主线，快速筛查现金流与分红覆盖率过硬的标的。",
+      "actions": [
+        "确认催化源来自利率下行、险资配置还是风格切换，区分持续逻辑与短期脉冲。",
+        "在对应阵营中调取评分不低于 75 分且覆盖率达标的标的池，优先核验自由现金流分红覆盖率与 10Y 利差。",
+        "警惕表面股息率很高但现金流覆盖不足或处于周期高点的情绪标的。"
+      ]
+    },
+    {
+      "id": "divergence_1_2w",
+      "name": "分化震荡期",
+      "timing": "启动后 1-2 周",
+      "objective": "淘汰伪高股息，观察回调承接与分红公告一致性。",
+      "actions": [
+        "观察回调承接力度，区分长期配置资金承接与短期情绪回落。",
+        "核查分红预案、回购注销与增减持公告，剔除上涨期间急于减持或下调分红的公司。",
+        "复核高分维度是否有官方证据，弱来源不得替代正式公告。"
+      ]
+    },
+    {
+      "id": "validation_earnings_node",
+      "name": "财报/分红验证期",
+      "timing": "定期报告与分红预案披露窗口",
+      "objective": "检验自由现金流覆盖率与分红承诺兑现，必要时切换研究方向。",
+      "actions": [
+        "紧盯年度与中期财报；若自由现金流覆盖率下滑，重新计算安全垫并下调研究优先级。",
+        "跟踪分红预案与权益分派实施；若分红低于历史承诺，按红旗规则人工复核。",
+        "将周期高点高股息与跨周期稳定分红分别列出，等待官方数据复核。"
+      ]
+    }
+  ],
+  "seed_cards": [
+    {
+      "code": "601088",
+      "name": "中国神华",
+      "rubric_id": "dividend_lowvol",
+      "updated_at": "2026-12-25",
+      "camp_id": "soe_energy_dividend",
+      "segment": "煤炭资源与一体化能源高分红（示范口径）",
+      "hard_metrics": {
+        "dividend_yield_pct": "示范初稿：待核对最新收盘价、近 12 个月现金分红与 10Y 国债收益率后填写数值。",
+        "fcf_dividend_coverage": "示范初稿：待用年度报告现金流量表逐年核算自由现金流分红覆盖倍数。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月分红预案、增减持、回购与再融资公告。"
+      },
+      "dimension_scores": {
+        "fcf_dividend_coverage": {
+          "score": 26.0,
+          "status": "SCORED",
+          "note": "一体化能源现金流与分红覆盖为示范初稿判断，待年度报告核验。",
+          "evidence_refs": []
+        },
+        "earnings_stability_moat": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "资源禀赋与一体化经营护城河为示范初稿判断，需跟踪煤价周期。",
+          "evidence_refs": []
+        },
+        "yield_treasury_spread": {
+          "score": 16.0,
+          "status": "SCORED",
+          "note": "股息率与 10Y 国债利差为示范初稿判断，待填数值核验。",
+          "evidence_refs": []
+        },
+        "capex_deleveraging": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "资本开支与负债健康度待定期报告核验。",
+          "evidence_refs": []
+        },
+        "shareholder_return_governance": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "分红政策透明度与治理待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "年度分红预案与权益分派实施（待 CNINFO 核验）",
+        "煤价中枢稳定与资本开支收敛（待核验）"
+      ],
+      "risks": [
+        "煤炭价格周期回落导致盈利与分红同步下滑（待核验）",
+        "大额资本开支或资产收购挤压自由现金流"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 红利低波主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "600900",
+      "name": "长江电力",
+      "rubric_id": "dividend_lowvol",
+      "updated_at": "2026-12-25",
+      "camp_id": "utility_dividend",
+      "segment": "大型水电运营与稳定分红（示范口径）",
+      "hard_metrics": {
+        "dividend_yield_pct": "示范初稿：待核对最新收盘价、近 12 个月现金分红与 10Y 国债收益率后填写数值。",
+        "fcf_dividend_coverage": "示范初稿：待用年度报告现金流量表核算自由现金流分红覆盖倍数。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月分红政策、增减持、回购与再融资公告。"
+      },
+      "dimension_scores": {
+        "fcf_dividend_coverage": {
+          "score": 25.0,
+          "status": "SCORED",
+          "note": "大型水电稳定现金流对分红覆盖为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "earnings_stability_moat": {
+          "score": 22.0,
+          "status": "SCORED",
+          "note": "水电资产与流域调度壁垒为示范初稿判断，需跟踪来水与电价政策。",
+          "evidence_refs": []
+        },
+        "yield_treasury_spread": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "股息率与 10Y 国债利差为示范初稿判断，待填数值核验。",
+          "evidence_refs": []
+        },
+        "capex_deleveraging": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "资本开支与负债结构待定期报告核验。",
+          "evidence_refs": []
+        },
+        "shareholder_return_governance": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "长期分红承诺与治理待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "年度分红预案与权益分派实施（待 CNINFO 核验）",
+        "来水改善与电价政策稳定（待核验）"
+      ],
+      "risks": [
+        "来水波动与电价政策调整影响盈利",
+        "大额资本开支或收购对现金流形成阶段性压力"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 红利低波主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "600036",
+      "name": "招商银行",
+      "rubric_id": "dividend_lowvol",
+      "updated_at": "2026-12-25",
+      "camp_id": "bank_dividend",
+      "segment": "股份行零售与高股息（示范口径）",
+      "hard_metrics": {
+        "dividend_yield_pct": "示范初稿：待核对最新收盘价、近 12 个月现金分红与 10Y 国债收益率后填写数值。",
+        "fcf_dividend_coverage": "示范初稿：银行现金流口径特殊，待结合净利润、拨备与分红比例人工核验。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月分红比例、增减持、回购与再融资公告。"
+      },
+      "dimension_scores": {
+        "fcf_dividend_coverage": {
+          "score": 23.0,
+          "status": "SCORED",
+          "note": "零售银行盈利与分红比例为示范初稿判断，待财报与分红公告核验。",
+          "evidence_refs": []
+        },
+        "earnings_stability_moat": {
+          "score": 20.0,
+          "status": "SCORED",
+          "note": "零售客户基础与财富管理壁垒为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "yield_treasury_spread": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "股息率与 10Y 国债利差为示范初稿判断，待填数值核验。",
+          "evidence_refs": []
+        },
+        "capex_deleveraging": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "资本充足率、资产质量与分红比例待定期报告核验。",
+          "evidence_refs": []
+        },
+        "shareholder_return_governance": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "分红政策稳定性与治理待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "年度分红预案与中期分红（待 CNINFO 核验）",
+        "净息差企稳与资产质量改善（待核验）"
+      ],
+      "risks": [
+        "净息差收窄与资产质量波动影响盈利",
+        "资本补充需求可能摊薄分红比例"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 红利低波主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "601288",
+      "name": "农业银行",
+      "rubric_id": "dividend_lowvol",
+      "updated_at": "2026-12-25",
+      "camp_id": "bank_dividend",
+      "segment": "国有大行县域金融与高股息（示范口径）",
+      "hard_metrics": {
+        "dividend_yield_pct": "示范初稿：待核对最新收盘价、近 12 个月现金分红与 10Y 国债收益率后填写数值。",
+        "fcf_dividend_coverage": "示范初稿：银行现金流口径特殊，待结合净利润、拨备与分红比例人工核验。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月分红比例、增减持、回购与再融资公告。"
+      },
+      "dimension_scores": {
+        "fcf_dividend_coverage": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "国有大行盈利与分红比例为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "earnings_stability_moat": {
+          "score": 19.0,
+          "status": "SCORED",
+          "note": "县域金融网络与负债成本优势为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "yield_treasury_spread": {
+          "score": 18.0,
+          "status": "SCORED",
+          "note": "股息率与 10Y 国债利差为示范初稿判断，待填数值核验。",
+          "evidence_refs": []
+        },
+        "capex_deleveraging": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "资本充足率、拨备与资产质量待定期报告核验。",
+          "evidence_refs": []
+        },
+        "shareholder_return_governance": {
+          "score": 7.0,
+          "status": "SCORED",
+          "note": "分红比例稳定性与治理待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "年度分红预案与中期分红（待 CNINFO 核验）",
+        "县域金融政策支持与资产质量稳定（待核验）"
+      ],
+      "risks": [
+        "净息差收窄与资产质量波动影响盈利",
+        "再融资或资本补充需求摊薄每股分红"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 红利低波主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "600941",
+      "name": "中国移动",
+      "rubric_id": "dividend_lowvol",
+      "updated_at": "2026-12-25",
+      "camp_id": "telecom_dividend",
+      "segment": "通信运营商与高分红承诺（示范口径）",
+      "hard_metrics": {
+        "dividend_yield_pct": "示范初稿：待核对最新收盘价、近 12 个月现金分红与 10Y 国债收益率后填写数值。",
+        "fcf_dividend_coverage": "示范初稿：待用年度报告现金流量表核算自由现金流分红覆盖倍数。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月分红承诺、增减持、回购与再融资公告。"
+      },
+      "dimension_scores": {
+        "fcf_dividend_coverage": {
+          "score": 25.0,
+          "status": "SCORED",
+          "note": "通信服务现金流与分红覆盖为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "earnings_stability_moat": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "通信网络规模与客户粘性壁垒为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "yield_treasury_spread": {
+          "score": 15.0,
+          "status": "SCORED",
+          "note": "股息率与 10Y 国债利差为示范初稿判断，待填数值核验。",
+          "evidence_refs": []
+        },
+        "capex_deleveraging": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "资本开支收敛与自由现金流改善待定期报告核验。",
+          "evidence_refs": []
+        },
+        "shareholder_return_governance": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "分红承诺与治理待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "年度分红预案与分红承诺兑现（待 CNINFO 核验）",
+        "资本开支收敛与算力业务投入节奏（待核验）"
+      ],
+      "risks": [
+        "算力等新业务资本开支超预期挤压自由现金流",
+        "行业竞争与资费调整影响盈利"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 红利低波主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    }
+  ]
+}

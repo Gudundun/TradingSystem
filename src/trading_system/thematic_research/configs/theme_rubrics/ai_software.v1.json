@@ -1,0 +1,724 @@
+{
+  "schema": "thematic.rubric@1",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "calibration_status": "V1_CANDIDATE_UNCALIBRATED",
+  "rubric_id": "ai_software",
+  "ui_theme_id": "ai-software",
+  "name": "人工智能与应用主题投研诊断模板",
+  "version": "1.0",
+  "industry_archetype": "0_to_1_software_monetization",
+  "applicable_stage": "AI 应用商业化 0→1 与付费变现验证期",
+  "source_note": "根据 2026-12-25 人工智能与应用主题诊断框架整理；仅用于离线结构化研究与证据核验，不构成投资建议。",
+  "pricing_anchors": [
+    {
+      "id": "disclosed_ai_revenue",
+      "title": "AI 收入看单独披露与续费",
+      "statement": "AI 应用的商业化含金量应以财报单独披露的 AI 付费收入、ARR 与大客户续费率验证，而非发布会演示或互动易表态。"
+    },
+    {
+      "id": "inference_cost_gross_margin",
+      "title": "推理成本决定毛利率",
+      "statement": "大模型 API 与算力推理成本会直接压缩 AI 业务毛利率，扣除推理成本后的真实毛利率决定商业模式能否成立。"
+    },
+    {
+      "id": "legacy_cash_cushion",
+      "title": "传统主业现金流是安全垫",
+      "statement": "传统软件主业稳定的现金流与客户基础，是 AI 转型期的安全垫；主业失血时高估值叙事缺乏支撑。"
+    }
+  ],
+  "anti_cocoon_metrics": [
+    {
+      "id": "disclosed_ai_paid_revenue",
+      "name": "财报单独披露的 AI 付费收入/ARR",
+      "description": "以定期报告或正式公告单独披露的 AI 付费收入、ARR 与合同金额，检验 AI 商业化真实进展。",
+      "verification_method": "核对定期报告分部数据、重大合同公告与投资者关系正式材料，区分意向金额与实际确认收入。"
+    },
+    {
+      "id": "customer_renewal_arpu",
+      "name": "大客户续费率与客单价提升",
+      "description": "检验大客户续费率、付费转化与客单价提升，判断 AI 功能是否带来真实付费意愿。",
+      "verification_method": "核对定期报告客户留存、续费率与客单价披露，或正式投资者交流材料中的可核验数据。"
+    },
+    {
+      "id": "gross_margin_after_api_cost",
+      "name": "扣除大模型 API 成本后的真实毛利率",
+      "description": "在扣除大模型 API 调用、算力推理等直接成本后，测算 AI 业务真实毛利率。",
+      "verification_method": "核对定期报告营业成本构成与毛利率说明，区分自有算力与外部 API 成本影响。"
+    }
+  ],
+  "global_benchmarks": [
+    {
+      "id": "microsoft",
+      "name": "微软 Microsoft",
+      "country": "美国",
+      "positioning": "企业软件与云平台龙头，通过办公套件与云服务推进 AI 商业化。",
+      "strengths": [
+        "办公软件与企业客户入口优势",
+        "云平台与模型合作带来的 AI 产品整合能力"
+      ],
+      "bottlenecks": [
+        "AI 推理成本对云与软件毛利率的影响",
+        "企业客户付费转化节奏需持续验证"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "salesforce",
+      "name": "赛富时 Salesforce",
+      "country": "美国",
+      "positioning": "企业级 CRM 与 Agent 平台，推进 AI 功能嵌入工作流。",
+      "strengths": [
+        "企业客户工作流嵌入深、数据积累丰富",
+        "Agent 平台与订阅制商业模式"
+      ],
+      "bottlenecks": [
+        "AI 功能定价与客户续费价值需验证",
+        "大客户 IT 预算周期波动"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "adobe",
+      "name": "奥多比 Adobe",
+      "country": "美国",
+      "positioning": "创意与文档软件龙头，将生成式 AI 嵌入创意工作流。",
+      "strengths": [
+        "创意软件工作流入口与专业用户基础",
+        "内容生成能力与订阅制结合"
+      ],
+      "bottlenecks": [
+        "生成式 AI 带来的竞争与定价压力",
+        "付费转化与推理成本对毛利率的影响"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "servicenow",
+      "name": "ServiceNow",
+      "country": "美国",
+      "positioning": "企业 IT 服务管理与工作流平台，推进 AI Agent 落地。",
+      "strengths": [
+        "企业工作流平台与客户粘性",
+        "AI Agent 与现有流程深度结合"
+      ],
+      "bottlenecks": [
+        "AI 功能商业化定价与续费验证",
+        "大企业采购周期与预算波动"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    },
+    {
+      "id": "palantir",
+      "name": "Palantir",
+      "country": "美国",
+      "positioning": "数据智能与 AI 应用平台，强调企业级落地与工作流嵌入。",
+      "strengths": [
+        "专有数据与行业工作流深度嵌入",
+        "企业级 AI 应用商业化案例积累"
+      ],
+      "bottlenecks": [
+        "估值对增长预期敏感",
+        "客户集中度与商业客户拓展节奏"
+      ],
+      "as_of_note": "截至 2026 年末研究简报整理，随产业进展人工更新"
+    }
+  ],
+  "camps": [
+    {
+      "id": "platform_ai_application",
+      "name": "平台型 AI 应用",
+      "description": "具备平台入口、行业数据与 AI 应用落地能力的平台型软件公司。",
+      "action_bias": "优先核验 AI 付费收入披露、续费率与推理成本毛利率，研究优先级不等于交易建议。"
+    },
+    {
+      "id": "office_productivity",
+      "name": "办公与生产力软件",
+      "description": "办公套件、文档与协作工具类软件，AI 功能嵌入既有工作流。",
+      "action_bias": "重点核查付费转化率、客单价提升与订阅续费。"
+    },
+    {
+      "id": "vertical_ai_agent",
+      "name": "垂直场景 Agent",
+      "description": "面向特定行业场景的 AI Agent 与行业软件应用。",
+      "action_bias": "重点核查场景入口、专有数据壁垒与客户留存。"
+    },
+    {
+      "id": "ai_infrastructure_software",
+      "name": "算力/系统软件与硬件配套",
+      "description": "AI 服务器、算力系统软件与配套解决方案供应商。",
+      "action_bias": "重点核查真实订单、毛利率与现金流质量。"
+    },
+    {
+      "id": "high_risk_concept",
+      "name": "纯概念/治理瑕疵",
+      "description": "缺乏 AI 真实收入、靠互动易蹭热点，或存在商誉减值、高位减持等治理瑕疵的观察对象。",
+      "action_bias": "先排雷再研究；触发模板红旗时进入高风险回避区。"
+    }
+  ],
+  "hard_metric_fields": [
+    {
+      "key": "ai_revenue_disclosure",
+      "label": "AI 付费收入与 ARR 披露口径",
+      "description": "定期报告或正式公告单独披露的 AI 付费收入、ARR、合同金额与客户续费情况。",
+      "unit": "亿元 / %",
+      "verification_hint": "核对定期报告分部数据与重大合同公告，区分意向金额与实际确认收入。"
+    },
+    {
+      "key": "gross_margin_trend",
+      "label": "毛利率与推理成本",
+      "description": "扣除大模型 API 与算力推理成本后的真实毛利率趋势。",
+      "unit": "%",
+      "verification_hint": "核对定期报告营业成本构成与毛利率说明，区分自有算力与外部 API 成本。"
+    },
+    {
+      "key": "shareholder_actions",
+      "label": "股东治理与筹码动向",
+      "description": "近 6 个月实控人、大股东与高管的增减持、回购、定增、股权激励与并购行为。",
+      "unit": "近 6 个月",
+      "verification_hint": "核对 CNINFO 增减持、回购、并购与股权激励公告，区分真实增持与承诺。"
+    }
+  ],
+  "valuation_anchor": {
+    "mode": "core_business_pe",
+    "safe_pe_max": 40.0,
+    "moderate_pe_max": 60.0,
+    "description": "以传统软件主业可验证净利润计算的隐含 PE 作为安全垫锚：不高于 40 倍为安全垫较厚，40-60 倍为温和溢价，高于 60 倍为高溢价风险；AI 收入需单独核验，主业亏损时不计算 PE。"
+  },
+  "dimensions": [
+    {
+      "id": "ai_paid_arr_contract_retention",
+      "name": "AI 真实付费 ARR/合同与客户留存",
+      "weight": 30.0,
+      "description": "核查单独披露的 AI 付费收入、ARR、重大合同与大客户续费率。",
+      "high_standard": "财报或正式公告单独披露可观的 AI 付费收入与 ARR，大客户续费率与合同金额持续提升。",
+      "medium_standard": "AI 产品已产生付费收入但规模或披露口径有限，续费与合同仍需跟踪。",
+      "low_standard": "无单独披露的 AI 付费收入，仅靠发布会或互动易表态。"
+    },
+    {
+      "id": "scenario_data_moat_workflow",
+      "name": "场景入口/专有数据壁垒与工作流嵌入",
+      "weight": 25.0,
+      "description": "评估产品场景入口、专有数据积累与客户工作流嵌入深度。",
+      "high_standard": "拥有高频场景入口、专有数据积累与深度工作流嵌入，客户切换成本高。",
+      "medium_standard": "具备一定场景入口或行业数据，但工作流嵌入与壁垒仍在建设中。",
+      "low_standard": "缺乏场景入口与专有数据，产品可被通用模型轻易替代。"
+    },
+    {
+      "id": "inference_cost_gross_margin",
+      "name": "算力/API 推理成本与毛利率变化",
+      "weight": 20.0,
+      "description": "评估大模型 API、算力推理成本对毛利率的影响与成本优化能力。",
+      "high_standard": "推理成本可控且毛利率稳定或提升，自有算力或模型优化形成成本优势。",
+      "medium_standard": "推理成本对毛利率有阶段性压力，但可通过产品定价或成本优化缓解。",
+      "low_standard": "推理成本高企导致毛利率持续下滑，商业模式难以盈利。"
+    },
+    {
+      "id": "legacy_software_cash_cushion",
+      "name": "传统软件主业现金流安全垫",
+      "weight": 15.0,
+      "description": "评估传统软件主业的收入稳定性、经营现金流与商誉风险。",
+      "high_standard": "传统主业现金流稳定、客户续费良好，无重大商誉减值风险。",
+      "medium_standard": "传统主业增长放缓但现金流基本稳定，商誉与应收需持续跟踪。",
+      "low_standard": "传统主业大额亏损、经营现金流恶化或存在商誉暴雷风险。"
+    },
+    {
+      "id": "governance_chips_cleanliness",
+      "name": "股东治理与筹码洁净度",
+      "weight": 10.0,
+      "description": "评估股东行为、再融资与并购纪律、筹码结构洁净度。",
+      "high_standard": "股东增持或回购，无高位减持与高溢价并购，治理规范。",
+      "medium_standard": "股东行为基本稳定，存在常规解禁或激励摊薄。",
+      "low_standard": "高位频繁减持或借概念高溢价并购，治理风险突出。"
+    }
+  ],
+  "rating_bands": {
+    "s_min": 80.0,
+    "a_min": 60.0,
+    "s_label": "S级 - 核心压舱石",
+    "a_label": "A级 - 弹性跟随",
+    "c_label": "C级 - 纯概念/高危雷区"
+  },
+  "red_flags": [
+    {
+      "id": "shell_hype_no_ai_revenue",
+      "name": "套壳蹭热点零 AI 收入仅靠互动易",
+      "severity": "VETO_CAP_C",
+      "description": "产品仅为套壳或简单接入，无单独披露的 AI 付费收入，主要通过互动易或发布会蹭热点。",
+      "warning_signs": [
+        "互动易回复频繁提及 AI 但财报无 AI 收入披露",
+        "产品演示与真实付费客户脱节",
+        "股价大涨后无合同或收入兑现"
+      ]
+    },
+    {
+      "id": "legacy_loss_goodwill_impairment",
+      "name": "传统软件主业大额亏损与商誉暴雷",
+      "severity": "VETO_CAP_C",
+      "description": "传统软件主业出现大额亏损或商誉大额减值，主业安全垫消失。",
+      "warning_signs": [
+        "公告大额商誉减值或资产减值",
+        "传统主业扣非亏损扩大",
+        "客户流失与收入持续下滑"
+      ]
+    },
+    {
+      "id": "receivables_cashflow_deterioration",
+      "name": "应收账款远超营收且经营现金流常年为负",
+      "severity": "VETO_CAP_C",
+      "description": "应收账款规模显著超过营收，经营现金流常年为负，收入质量与回款能力存疑。",
+      "warning_signs": [
+        "应收账款增速远高于营收增速",
+        "经营现金流连续多年为负",
+        "坏账计提比例上升"
+      ]
+    },
+    {
+      "id": "high_level_cashout_premium_ma",
+      "name": "高位频繁减持或借概念高溢价并购",
+      "severity": "VETO_CAP_C",
+      "description": "股价高位频繁减持，或借 AI 概念进行高溢价跨界并购。",
+      "warning_signs": [
+        "实控人或大股东高位密集减持",
+        "高溢价收购 AI 概念标的且估值与收入不匹配",
+        "并购前后股价异常波动或配合减持"
+      ]
+    }
+  ],
+  "announcement_rules": [
+    {
+      "id": "ai_contract_launch",
+      "category": "ai_contract_launch",
+      "tone": "green",
+      "description": "重大商业合同、中标或 AI 产品正式落地等正向公告",
+      "keywords": [
+        "重大合同",
+        "中标",
+        "商业化落地",
+        "正式发布",
+        "产品发布",
+        "签约",
+        "战略合作"
+      ],
+      "exclude_keywords": [
+        "终止",
+        "取消",
+        "不涉及"
+      ]
+    },
+    {
+      "id": "shareholder_incentive",
+      "category": "shareholder_incentive",
+      "tone": "green",
+      "description": "股东增持、回购、员工持股或股权激励等正向行为",
+      "keywords": [
+        "增持股份",
+        "增持计划",
+        "股份回购",
+        "回购股份",
+        "员工持股计划",
+        "股权激励"
+      ],
+      "exclude_keywords": [
+        "不增持",
+        "终止增持",
+        "不回购",
+        "终止回购"
+      ]
+    },
+    {
+      "id": "shareholder_cashout",
+      "category": "shareholder_cashout",
+      "tone": "red",
+      "description": "大股东、实控人或高管减持计划与进展",
+      "keywords": [
+        "减持计划",
+        "拟减持",
+        "减持股份",
+        "集中竞价减持",
+        "大宗交易减持",
+        "减持进展",
+        "减持公告"
+      ],
+      "exclude_keywords": [
+        "不减持",
+        "终止减持",
+        "提前终止减持",
+        "增持"
+      ]
+    },
+    {
+      "id": "goodwill_ma_crossover",
+      "category": "goodwill_ma_crossover",
+      "tone": "red",
+      "description": "商誉减值、跨界高溢价并购或募投变更等风险公告",
+      "keywords": [
+        "商誉减值",
+        "计提减值",
+        "资产减值",
+        "跨界收购",
+        "高溢价收购",
+        "重大资产购买",
+        "募投项目变更",
+        "变更募集资金投向"
+      ],
+      "exclude_keywords": [
+        "终止收购",
+        "不构成重大资产重组"
+      ]
+    },
+    {
+      "id": "earnings_validation",
+      "category": "earnings_validation",
+      "tone": "blue",
+      "description": "业绩预告/快报、定期报告与经营情况等验证型公告",
+      "keywords": [
+        "业绩预告",
+        "业绩快报",
+        "年度报告",
+        "半年度报告",
+        "季度报告",
+        "经营情况公告"
+      ],
+      "exclude_keywords": []
+    }
+  ],
+  "sop_phases": [
+    {
+      "id": "launch_1_3d",
+      "name": "启动初期",
+      "timing": "前 1-3 个交易日",
+      "objective": "辨别催化源来自模型发布、AI 产品落地还是政策事件，并快速筛查真实付费收入与现金流标的。",
+      "actions": [
+        "确认催化源来自大模型迭代、AI 产品商业化合同还是行业政策变化。",
+        "在对应阵营中调取评分不低于 75 分且覆盖率达标的标的池，优先核验 AI 付费收入披露与推理成本毛利率。",
+        "警惕仅靠互动易蹭热点、无 AI 收入与合同证据的标的。"
+      ]
+    },
+    {
+      "id": "divergence_1_2w",
+      "name": "分化震荡期",
+      "timing": "启动后 1-2 周",
+      "objective": "淘汰纯概念标的，观察回调承接与合同、公告一致性。",
+      "actions": [
+        "观察回调承接力度，区分长期资金承接与短期情绪回落。",
+        "核查增减持、并购与业绩预告公告，剔除上涨期间急于减持或高溢价并购的公司。",
+        "复核高分维度是否有官方证据，弱来源不得替代正式公告。"
+      ]
+    },
+    {
+      "id": "validation_earnings_node",
+      "name": "财报/合同验证期",
+      "timing": "定期报告与重大合同披露窗口",
+      "objective": "检验 AI 付费收入兑现、毛利率变化与主业现金流，必要时切换研究方向。",
+      "actions": [
+        "紧盯定期报告中 AI 付费收入与毛利率；若推理成本导致毛利率下滑，重新计算安全垫。",
+        "跟踪重大合同执行与客户续费；若商誉减值或主业亏损，按红旗规则人工复核。",
+        "将真实付费收入驱动与纯概念驱动标的分别列出，等待官方数据复核。"
+      ]
+    }
+  ],
+  "seed_cards": [
+    {
+      "code": "002230",
+      "name": "科大讯飞",
+      "rubric_id": "ai_software",
+      "updated_at": "2026-12-25",
+      "camp_id": "platform_ai_application",
+      "segment": "AI 平台与行业应用（示范口径）",
+      "hard_metrics": {
+        "ai_revenue_disclosure": "示范初稿：待核对定期报告或正式公告单独披露的 AI 付费收入与合同金额。",
+        "gross_margin_trend": "示范初稿：待核对定期报告毛利率与推理成本说明。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "ai_paid_arr_contract_retention": {
+          "score": 22.0,
+          "status": "SCORED",
+          "note": "AI 付费收入与行业合同为示范初稿判断，待定期报告与公告核验。",
+          "evidence_refs": []
+        },
+        "scenario_data_moat_workflow": {
+          "score": 19.0,
+          "status": "SCORED",
+          "note": "行业场景入口与数据积累为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "inference_cost_gross_margin": {
+          "score": 14.0,
+          "status": "SCORED",
+          "note": "推理成本与毛利率影响为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "legacy_software_cash_cushion": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "传统主业现金流与应收质量为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "governance_chips_cleanliness": {
+          "score": 7.0,
+          "status": "SCORED",
+          "note": "股东治理与筹码动向待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "AI 付费收入与行业合同落地（待 CNINFO 核验）",
+        "大模型迭代与产品商业化（待核验）"
+      ],
+      "risks": [
+        "推理成本与研发投入对毛利率形成压力",
+        "应收账款与经营现金流波动"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 人工智能与应用主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "688111",
+      "name": "金山办公",
+      "rubric_id": "ai_software",
+      "updated_at": "2026-12-25",
+      "camp_id": "office_productivity",
+      "segment": "办公软件与 AI 功能（示范口径）",
+      "hard_metrics": {
+        "ai_revenue_disclosure": "示范初稿：待核对定期报告或正式公告单独披露的 AI 付费收入与订阅数据。",
+        "gross_margin_trend": "示范初稿：待核对定期报告毛利率与推理成本说明。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "ai_paid_arr_contract_retention": {
+          "score": 24.0,
+          "status": "SCORED",
+          "note": "办公 AI 付费转化与订阅续费为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "scenario_data_moat_workflow": {
+          "score": 21.0,
+          "status": "SCORED",
+          "note": "办公场景入口与工作流嵌入为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "inference_cost_gross_margin": {
+          "score": 14.0,
+          "status": "SCORED",
+          "note": "推理成本与毛利率影响为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "legacy_software_cash_cushion": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "订阅制主业现金流为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "governance_chips_cleanliness": {
+          "score": 8.0,
+          "status": "SCORED",
+          "note": "股东治理与筹码动向待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "AI 办公功能付费转化与客单价提升（待 CNINFO 核验）",
+        "订阅续费与机构客户拓展（待核验）"
+      ],
+      "risks": [
+        "AI 推理成本对毛利率的影响",
+        "估值对增长预期敏感"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 人工智能与应用主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "601360",
+      "name": "三六零",
+      "rubric_id": "ai_software",
+      "updated_at": "2026-12-25",
+      "camp_id": "platform_ai_application",
+      "segment": "安全与 AI 应用平台（示范口径）",
+      "hard_metrics": {
+        "ai_revenue_disclosure": "示范初稿：待核对定期报告或正式公告单独披露的 AI 付费收入与合同金额。",
+        "gross_margin_trend": "示范初稿：待核对定期报告毛利率与推理成本说明。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "ai_paid_arr_contract_retention": {
+          "score": 18.0,
+          "status": "SCORED",
+          "note": "AI 付费收入与合同兑现为示范初稿判断，待定期报告与公告核验。",
+          "evidence_refs": []
+        },
+        "scenario_data_moat_workflow": {
+          "score": 16.0,
+          "status": "SCORED",
+          "note": "安全场景入口与数据积累为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "inference_cost_gross_margin": {
+          "score": 11.0,
+          "status": "SCORED",
+          "note": "推理成本与毛利率影响待财报核验。",
+          "evidence_refs": []
+        },
+        "legacy_software_cash_cushion": {
+          "score": 9.0,
+          "status": "SCORED",
+          "note": "传统主业现金流与商誉为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "governance_chips_cleanliness": {
+          "score": 6.0,
+          "status": "SCORED",
+          "note": "股东治理与筹码动向待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "AI 安全与大模型商业化落地（待 CNINFO 核验）",
+        "传统主业企稳与现金流改善（待核验）"
+      ],
+      "risks": [
+        "AI 收入披露口径有限，兑现节奏不确定",
+        "传统主业盈利与商誉风险"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 人工智能与应用主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "300496",
+      "name": "中科创达",
+      "rubric_id": "ai_software",
+      "updated_at": "2026-12-25",
+      "camp_id": "vertical_ai_agent",
+      "segment": "操作系统与端侧 AI 应用（示范口径）",
+      "hard_metrics": {
+        "ai_revenue_disclosure": "示范初稿：待核对定期报告或正式公告单独披露的 AI 相关收入与合同金额。",
+        "gross_margin_trend": "示范初稿：待核对定期报告毛利率与推理成本说明。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "ai_paid_arr_contract_retention": {
+          "score": 19.0,
+          "status": "SCORED",
+          "note": "端侧 AI 与操作系统相关收入为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "scenario_data_moat_workflow": {
+          "score": 17.0,
+          "status": "SCORED",
+          "note": "终端场景入口与客户工作流嵌入为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "inference_cost_gross_margin": {
+          "score": 12.0,
+          "status": "SCORED",
+          "note": "毛利率与研发投入影响待财报核验。",
+          "evidence_refs": []
+        },
+        "legacy_software_cash_cushion": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "传统软件主业现金流与应收待定期报告核验。",
+          "evidence_refs": []
+        },
+        "governance_chips_cleanliness": {
+          "score": 7.0,
+          "status": "SCORED",
+          "note": "股东治理与筹码动向待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "端侧 AI 与整车操作系统项目落地（待 CNINFO 核验）",
+        "大客户合作与订单放量（待核验）"
+      ],
+      "risks": [
+        "研发投入与项目制交付毛利率压力",
+        "客户集中度与下游需求波动"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 人工智能与应用主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    },
+    {
+      "code": "000977",
+      "name": "浪潮信息",
+      "rubric_id": "ai_software",
+      "updated_at": "2026-12-25",
+      "camp_id": "ai_infrastructure_software",
+      "segment": "AI 服务器与算力系统（示范口径）",
+      "hard_metrics": {
+        "ai_revenue_disclosure": "示范初稿：待核对定期报告或正式公告披露的 AI 服务器收入与订单情况。",
+        "gross_margin_trend": "示范初稿：待核对定期报告毛利率与供应链成本说明。",
+        "shareholder_actions": "示范初稿：待核对近 6 个月增减持、回购与股权激励公告。"
+      },
+      "dimension_scores": {
+        "ai_paid_arr_contract_retention": {
+          "score": 19.0,
+          "status": "SCORED",
+          "note": "AI 服务器收入与订单为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "scenario_data_moat_workflow": {
+          "score": 13.0,
+          "status": "SCORED",
+          "note": "服务器整机与系统集成能力为示范初稿判断。",
+          "evidence_refs": []
+        },
+        "inference_cost_gross_margin": {
+          "score": 10.0,
+          "status": "SCORED",
+          "note": "毛利率与供应链成本为示范初稿判断，待财报核验。",
+          "evidence_refs": []
+        },
+        "legacy_software_cash_cushion": {
+          "score": 9.0,
+          "status": "SCORED",
+          "note": "现金流与应收账款质量为示范初稿判断，待定期报告核验。",
+          "evidence_refs": []
+        },
+        "governance_chips_cleanliness": {
+          "score": 6.0,
+          "status": "SCORED",
+          "note": "股东治理与筹码动向待公告核验。",
+          "evidence_refs": []
+        }
+      },
+      "red_flags_triggered": [],
+      "catalysts": [
+        "AI 服务器订单与客户拓展（待 CNINFO 核验）",
+        "上游芯片供应改善（待核验）"
+      ],
+      "risks": [
+        "服务器毛利率偏低与上游供应链约束",
+        "应收账款与经营现金流压力"
+      ],
+      "action_stance": "观察并核验（示范初稿，非投资建议）",
+      "market_cap_yi": null,
+      "core_business_net_profit_yi": null,
+      "is_seed_example": true,
+      "verification_status": "SEED_EXAMPLE_NEEDS_VERIFY",
+      "source_note": "来自 2026-12-25 人工智能与应用主题示范初稿，请结合实时 CNINFO 官方公告逐条核验后更新"
+    }
+  ]
+}
