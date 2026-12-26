@@ -1,0 +1,400 @@
+{
+  "schema": "idea006.industry-supply-ledger@0.2",
+  "status": "PROPOSED",
+  "authority": false,
+  "investment_value": "UNKNOWN",
+  "param_status": "V1_CANDIDATE_UNCALIBRATED",
+  "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+  "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+  "human_signed_off": false,
+  "live_execution_blocked": true,
+  "notice": "产业供需卡片 V2（M3.2）：已彻底清退全部虚拟教学假样例；覆盖 7 大核心板块，卡片仍为种子模板，需人工签认；产业轴永远独立于价格轴，严禁从股价涨跌反推供需阶段。所有判断均为 HUMAN_ASSESSMENT_REQUIRED，live_execution_blocked=true。",
+  "as_of_default": "2026-12-26",
+  "default_review_ttl_days": 90,
+  "supply_stage_enum": [
+    "SHORTAGE",
+    "APPROACHING_BALANCE",
+    "OVERSUPPLY",
+    "UNKNOWN"
+  ],
+  "lead_policy_modes": {
+    "MONTHS_BEFORE_BALANCE": "按行业自定 warn_months / red_months 与 balance_quarter 计算提前定价倒计时",
+    "BY_INDICATOR_ONLY": "不适用固定月数倒计时的行业（如银行、港股通互联网 ETF）跳过月数，纯按行业指标评估",
+    "UNKNOWN_PENDING_RESEARCH": "尚未形成研究判断时诚实标 UNKNOWN"
+  },
+  "default_lead_policy": {
+    "mode": "MONTHS_BEFORE_BALANCE",
+    "warn_months": 6,
+    "red_months": 3,
+    "basis_tag": "EMPIRICAL_HEURISTIC_OVERRIDABLE",
+    "rationale": "《趋势天哥投资战略》3.4：股价比基本面提前 3~6 个月；此处取 [6,3] 作为全局可覆盖经验默认值，不是硬规则。"
+  },
+  "conflict_rules": {
+    "inventory_yoy_high": 0.15,
+    "bank_npl_delta_warn": 0.01,
+    "bank_provision_delta_warn": -1.0,
+    "bank_nim_delta_warn": -0.01
+  },
+  "sector_templates": {
+    "non_financial": "A 股非金融严 PIT 三表硬代理：毛利率、合同负债同比、资本开支同比、存货同比",
+    "bank": "银行模板严格隔离：仅净息差、不良率、拨备覆盖率，不算非金融指标",
+    "hk_internet_etf_isolated": "港股通互联网 ETF 隔离模板：严禁生搬 A 股三表，三表代理诚实标 NOT_APPLICABLE_ETF_ISOLATED"
+  },
+  "industries": {
+    "通信": {
+      "industry": "通信",
+      "is_pilot": true,
+      "is_new_sector": false,
+      "is_high_rally_benchmark": true,
+      "reviewed_at": "2026-12-22",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "human_signed_off": false,
+      "live_execution_blocked": true,
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "SHORTAGE",
+      "supply_stage_label_cn": "供不应求",
+      "supply_stage_reason": "种子模板（待人工签认）：AI 算力链光模块/PCB/铜缆需求高景气，供给扩产受交期与良率约束；但 2026 三季报硬代理已出现毛利率环比小幅下滑与存货同比高企的冲突信号，需人工按最新订单/交期/涨价函与下期财报复核，不得从股价暴跌倒推供需阶段。",
+      "balance_quarter": "2027-06-30",
+      "balance_quarter_label": "2027H2（原书示例：紧张到 2027 年下半年缓解）",
+      "lead_policy": {
+        "mode": "MONTHS_BEFORE_BALANCE",
+        "warn_months": 6,
+        "red_months": 3,
+        "basis_tag": "INDUSTRY_OVERRIDE",
+        "rationale": "光模块/PCB 订单能见度约 2~4 个季度；按原书 2027 年下半年缓解示例，提前 6/3 个月进入预警/撤退窗。"
+      },
+      "evidence_sources": [
+        {"source_id": "strategy-book-ch3", "title": "《趋势天哥投资战略》结构化整理 §3.1-3.5", "locator": "sources/趋势天哥投资战略_结构化整理.md#L128-L174", "as_of": "2026-12-07", "kind": "BOOK_STRUCTURED_NOTES"},
+        {"source_id": "pilot-proxies", "title": "4 板块 32 只代表股观测表", "locator": "configs/pilot_proxies.json", "as_of": "2026-12-14", "kind": "LOCAL_CONFIG"},
+        {"source_id": "user-watchlist-fundamentals", "title": "用户 4 股严 PIT 三表（含东山精密 002384.SZ）", "locator": "IDEA-001/outputs/user_watchlist_financial_store.sqlite", "as_of": "2026-12-22", "kind": "IDEA001_PIT_DB"},
+        {"source_id": "idea002-macro-storylines", "title": "IDEA-002 美联邦公报/SEC 持续事件线（2026-26009、S.6088）", "locator": "IDEA-002/outputs/macro_storylines.sqlite", "as_of": "2026-12-22", "kind": "IDEA002_OFFICIAL_DB"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-22", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "光模块", "role": "神经", "indicators": ["出货量是否上调", "毛利率是否稳定", "400G→800G→1.6T 升级节奏"], "risk": "高位追涨、海外 CapEx 下修、海外监管事件扰动"},
+        {"name": "PCB", "role": "骨架", "indicators": ["涨价函", "交期拉长 2~3 个月", "是否限购", "扩产进度"], "risk": "扩产落地后供需缓解"},
+        {"name": "铜缆", "role": "血管", "indicators": ["是否进入海外算力体系", "224G 高速铜缆认证"], "risk": "技术路线切换"},
+        {"name": "液冷", "role": "血管", "indicators": ["渗透率", "国产订单落地"], "risk": "订单尚未完全落地"},
+        {"name": "电源", "role": "血管", "indicators": ["与头部云厂绑定程度", "HVDC/800V 升级"], "risk": "客户集中度"},
+        {"name": "消费电子/精密制造（东山精密）", "role": "高位新鲜样板新增代表", "indicators": ["海外产能与合规交付", "合同负债同比", "资本开支同比", "毛利率与存货"], "risk": "海外监管事件误杀 vs 真实订单变化"}
+      ],
+      "financial_template": "non_financial",
+      "cyclical_stage4_gate_eligible": false,
+      "cyclical_stage4_gate_rationale": "通信为 AI 算力成长链，不属于 Batch 4 强周期资源池；其高位风险通过 high_rally_benchmark 专题拆解与人工签认处理，不套用强周期 Stage 4 门禁。",
+      "proxy_codes": [
+        {"code": "300308.SZ", "name": "中际旭创"},
+        {"code": "601138.SH", "name": "工业富联"},
+        {"code": "300502.SZ", "name": "新易盛"},
+        {"code": "002463.SZ", "name": "沪电股份"},
+        {"code": "300394.SZ", "name": "天孚通信"},
+        {"code": "000063.SZ", "name": "中兴通讯"},
+        {"code": "002281.SZ", "name": "光迅科技"},
+        {"code": "600498.SH", "name": "烽火通信"},
+        {"code": "002384.SZ", "name": "东山精密"}
+      ],
+      "proxy_sample_size": 9,
+      "proxy_coverage_note": "MULTI_STOCK_PROXY_OK",
+      "high_rally_benchmark": {
+        "enabled": true,
+        "label_cn": "高位新鲜实战样板",
+        "topic_cn": "高位新鲜样板：已大涨+近距事件冲击 vs 产业供需未逆转",
+        "context_cn": "通信板块经历前期大幅上涨后处于高位；2026-12-22 前后海外监管/制裁事件密集，用户实盘观察通信ETF 515880.SH 当日 -7.09%、东山精密 002384.SZ 当日 -8.30%；2026-12-25 价格轴四态为「减弱」、收盘低于 MA20、RS20 为负、breakdown_ebb 已确认。以上全部属于价格轴/事件观察，严禁用于反推产业供需阶段。",
+        "method_cn": [
+          "第一步：价格轴与产业轴分栏并列，先记录价格/事件事实，不把下跌写入供需卡片。",
+          "第二步：逐条核验事件官方原件：2026-26009 对东山精密/光模块全文扫描 0 命中（防误杀）；S.6088 仅二级立法待签待细则；用户人工事件原文与受影响名单待核验。",
+          "第三步：用双库严 PIT 三表硬代理交叉验真：毛利率、合同负债同比、资本开支同比、存货同比；出现冲突即拉 EVIDENCE_CONFLICT_WARN，不替人工下结论。",
+          "第四步：只有在订单/交期/毛利率/存货/资本开支等产业证据同步转向时，才讨论「真供需拐点」；否则先按「事件冲击待核验」处理，等待人工签认。"
+        ],
+        "true_turning_signals": [
+          "毛利率连续多期下滑且存货同比持续高于阈值（硬代理已拉响 EVIDENCE_CONFLICT_WARN）",
+          "合同负债/在手订单同比转负或大幅降速",
+          "头部厂商下调资本开支或交期明显缩短",
+          "官方公告/定期报告确认订单推迟或砍单"
+        ],
+        "event_or_sentiment_signals": [
+          "单日或数日股价/ETF 急跌",
+          "尚未生效的二级立法线索（S.6088 待签待细则）",
+          "已核验未直接命中个股的实体清单公报（2026-26009 命中 0）",
+          "人工录入但官方原文/名单待核验的制裁法案事件"
+        ]
+      }
+    },
+    "半导体": {
+      "industry": "半导体",
+      "is_pilot": true,
+      "is_new_sector": false,
+      "reviewed_at": "2026-12-22",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "human_signed_off": false,
+      "live_execution_blocked": true,
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "SHORTAGE",
+      "supply_stage_label_cn": "供不应求",
+      "supply_stage_reason": "种子模板：AI 存储/先进制程/设备需求强，扩产周期长；待人工按大厂扩产进度与库存周期复核。",
+      "balance_quarter": "2027-09-30",
+      "balance_quarter_label": "2027H2~2028H1",
+      "lead_policy": {
+        "mode": "MONTHS_BEFORE_BALANCE",
+        "warn_months": 8,
+        "red_months": 4,
+        "basis_tag": "INDUSTRY_OVERRIDE",
+        "rationale": "存储/半导体设备扩产与验证周期约 12~18 个月，股价提前定价窗口更长，行业自定 [8,4] 个月而非全局 [6,3]。"
+      },
+      "evidence_sources": [
+        {"source_id": "strategy-book-ch3", "title": "《趋势天哥投资战略》结构化整理 §3.2-3.4", "locator": "sources/趋势天哥投资战略_结构化整理.md#L142-L174", "as_of": "2026-12-07", "kind": "BOOK_STRUCTURED_NOTES"},
+        {"source_id": "pilot-proxies", "title": "4 板块 32 只代表股观测表", "locator": "configs/pilot_proxies.json", "as_of": "2026-12-14", "kind": "LOCAL_CONFIG"},
+        {"source_id": "idea002-macro-storylines", "title": "IDEA-002 官方公报（含前沿半导体/量子规则 2026-25447）", "locator": "IDEA-002/outputs/macro_storylines.sqlite", "as_of": "2026-12-22", "kind": "IDEA002_OFFICIAL_DB"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-22", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "存储", "role": "周期王", "indicators": ["供需状态", "海外存储大厂扩产进度", "现货价格"], "risk": "周期股节奏比信仰重要；供需平衡就是撤退信号"},
+        {"name": "半导体设备", "role": "卖铲人", "indicators": ["国产化率", "晶圆厂资本开支", "订单/合同负债"], "risk": "资本开支下修"},
+        {"name": "先进制程/代工", "role": "制造", "indicators": ["产能利用率", "资本开支", "毛利率"], "risk": "外部管制扰动"},
+        {"name": "国产替代", "role": "主题", "indicators": ["政策", "客户验证进度", "收入占比"], "risk": "估值对流动性敏感"}
+      ],
+      "financial_template": "non_financial",
+      "cyclical_stage4_gate_eligible": true,
+      "cyclical_stage4_gate_rationale": "存储/半导体设备具有明显周期属性，纳入 Batch 4 强周期 Stage 4 供需门禁；未人工签认前强制不阻断。",
+      "proxy_codes": [
+        {"code": "002371.SZ", "name": "北方华创"},
+        {"code": "603501.SH", "name": "韦尔股份（豪威集团）"},
+        {"code": "688256.SH", "name": "寒武纪"},
+        {"code": "603986.SH", "name": "兆易创新"},
+        {"code": "688008.SH", "name": "澜起科技"},
+        {"code": "002156.SZ", "name": "通富微电"},
+        {"code": "300661.SZ", "name": "圣邦股份"},
+        {"code": "603893.SH", "name": "瑞芯微"}
+      ],
+      "proxy_sample_size": 8,
+      "proxy_coverage_note": "MULTI_STOCK_PROXY_OK"
+    },
+    "化工": {
+      "industry": "化工",
+      "is_pilot": true,
+      "is_new_sector": false,
+      "reviewed_at": "2026-12-22",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "human_signed_off": false,
+      "live_execution_blocked": true,
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "APPROACHING_BALANCE",
+      "supply_stage_label_cn": "接近供需平衡",
+      "supply_stage_reason": "种子模板：部分子行业新增产能投放、开工率回升，供需趋于平衡；待人工按细分品种景气与开工率复核。",
+      "balance_quarter": "2027-03-31",
+      "balance_quarter_label": "2027Q1",
+      "lead_policy": {
+        "mode": "MONTHS_BEFORE_BALANCE",
+        "warn_months": 4,
+        "red_months": 2,
+        "basis_tag": "INDUSTRY_OVERRIDE",
+        "rationale": "化工产能投放与开工率周期较短，行业自定提前 4/2 个月进入预警/撤退窗。"
+      },
+      "evidence_sources": [
+        {"source_id": "strategy-book-ch3", "title": "《趋势天哥投资战略》结构化整理 §3.3-3.4", "locator": "sources/趋势天哥投资战略_结构化整理.md#L153-L174", "as_of": "2026-12-07", "kind": "BOOK_STRUCTURED_NOTES"},
+        {"source_id": "pilot-proxies", "title": "4 板块 32 只代表股观测表", "locator": "configs/pilot_proxies.json", "as_of": "2026-12-14", "kind": "LOCAL_CONFIG"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-22", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "基础化工", "role": "周期", "indicators": ["景气指数", "开工率", "价差"], "risk": "新增产能投放"},
+        {"name": "化纤", "role": "周期", "indicators": ["开工率", "库存", "价差"], "risk": "需求走弱"},
+        {"name": "农药/化肥", "role": "周期", "indicators": ["出口", "价格", "库存"], "risk": "政策与出口扰动"},
+        {"name": "煤化工", "role": "周期", "indicators": ["煤价", "油价", "价差"], "risk": "成本波动"}
+      ],
+      "financial_template": "non_financial",
+      "cyclical_stage4_gate_eligible": true,
+      "cyclical_stage4_gate_rationale": "强周期代表板块，直接对接 Batch 4 强周期 Stage 4 供需门禁；未人工签认前强制不阻断。",
+      "proxy_codes": [
+        {"code": "600309.SH", "name": "万华化学"},
+        {"code": "600426.SH", "name": "华鲁恒升"},
+        {"code": "600486.SH", "name": "扬农化工"},
+        {"code": "600346.SH", "name": "恒力石化"},
+        {"code": "002493.SZ", "name": "荣盛石化"},
+        {"code": "601233.SH", "name": "桐昆股份"},
+        {"code": "002648.SZ", "name": "卫星化学"},
+        {"code": "600989.SH", "name": "宝丰能源"}
+      ],
+      "proxy_sample_size": 8,
+      "proxy_coverage_note": "MULTI_STOCK_PROXY_OK"
+    },
+    "银行": {
+      "industry": "银行",
+      "is_pilot": true,
+      "is_new_sector": false,
+      "reviewed_at": "2026-12-22",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "human_signed_off": false,
+      "live_execution_blocked": true,
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "UNKNOWN",
+      "supply_stage_label_cn": "不适用产能供需三段论（按银行指标评估）",
+      "supply_stage_reason": "银行不是产能供需周期行业，不使用 SHORTAGE/OVERSUPPLY 产能三段论；按净息差、不良率、拨备覆盖率与分红评估。",
+      "balance_quarter": null,
+      "balance_quarter_label": null,
+      "lead_policy": {
+        "mode": "BY_INDICATOR_ONLY",
+        "warn_months": null,
+        "red_months": null,
+        "basis_tag": "NOT_APPLICABLE_BY_INDICATOR_ONLY",
+        "rationale": "银行看净息差/不良/拨备/分红，而非产能平衡月数；诚实跳过月数倒计时。",
+        "indicators": ["net_interest_margin", "npl_ratio", "provision_coverage", "dividend"]
+      },
+      "evidence_sources": [
+        {"source_id": "strategy-book-ch3", "title": "《趋势天哥投资战略》结构化整理 §3.3-3.5（银行不适用产能三段论）", "locator": "sources/趋势天哥投资战略_结构化整理.md#L153-L174", "as_of": "2026-12-07", "kind": "BOOK_STRUCTURED_NOTES"},
+        {"source_id": "pilot-proxies", "title": "4 板块 32 只代表股观测表", "locator": "configs/pilot_proxies.json", "as_of": "2026-12-14", "kind": "LOCAL_CONFIG"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-22", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "净息差", "role": "核心盈利", "indicators": ["net_interest_margin", "贷款重定价", "存款成本"], "risk": "息差收窄"},
+        {"name": "资产质量", "role": "风险", "indicators": ["npl_ratio", "关注类贷款", "拨备覆盖率"], "risk": "不良生成上升"},
+        {"name": "分红/资本", "role": "回报", "indicators": ["股息率", "核心一级资本充足率"], "risk": "资本补充摊薄"}
+      ],
+      "financial_template": "bank",
+      "cyclical_stage4_gate_eligible": false,
+      "cyclical_stage4_gate_rationale": "银行不适用产能供需三段论，不纳入强周期 Stage 4 供需门禁。",
+      "proxy_codes": [
+        {"code": "600036.SH", "name": "招商银行"},
+        {"code": "601398.SH", "name": "工商银行"},
+        {"code": "601288.SH", "name": "农业银行"},
+        {"code": "601166.SH", "name": "兴业银行"},
+        {"code": "600000.SH", "name": "浦发银行"},
+        {"code": "600016.SH", "name": "民生银行"},
+        {"code": "601818.SH", "name": "光大银行"},
+        {"code": "600015.SH", "name": "华夏银行"}
+      ],
+      "proxy_sample_size": 8,
+      "proxy_coverage_note": "MULTI_STOCK_PROXY_OK"
+    },
+    "电力设备_锂电材料": {
+      "industry": "电力设备_锂电材料",
+      "is_pilot": true,
+      "is_new_sector": true,
+      "user_focus_reason": "用户真实持仓板块（璞泰来 603659.SH 为锂电负极材料）。",
+      "reviewed_at": "2026-12-22",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "human_signed_off": false,
+      "live_execution_blocked": true,
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "APPROACHING_BALANCE",
+      "supply_stage_label_cn": "接近供需平衡",
+      "supply_stage_reason": "种子模板（单股试点，待人工签认）：锂电负极/隔膜/电解液经历扩产周期后部分环节加工费与开工率趋稳，供给出清接近平衡；样本仅 1 只（璞泰来），不得把单股数据当作全行业中位数，待人工按行业开工率/库存/加工费复核。",
+      "balance_quarter": "2027-06-30",
+      "balance_quarter_label": "2027H2",
+      "lead_policy": {
+        "mode": "MONTHS_BEFORE_BALANCE",
+        "warn_months": 6,
+        "red_months": 3,
+        "basis_tag": "INDUSTRY_OVERRIDE",
+        "rationale": "锂电材料扩产与出清周期约 2~4 个季度；行业自定提前 6/3 个月进入预警/撤退窗，未签认前不触发门禁。"
+      },
+      "evidence_sources": [
+        {"source_id": "user-watchlist-fundamentals", "title": "用户 4 股严 PIT 三表（璞泰来 603659.SH）", "locator": "IDEA-001/outputs/user_watchlist_financial_store.sqlite", "as_of": "2026-12-22", "kind": "IDEA001_PIT_DB"},
+        {"source_id": "user-watchlist-events", "title": "用户 4 股真实巨潮公告库（224 条）", "locator": "IDEA-002/outputs/user_watchlist_event_archive.sqlite", "as_of": "2026-12-22", "kind": "IDEA002_CNINFO_DB"},
+        {"source_id": "idea002-macro-storylines", "title": "IDEA-002 官方公报（电池 232 调查征求意见通知 2026-25552）", "locator": "IDEA-002/outputs/macro_storylines.sqlite", "as_of": "2026-12-22", "kind": "IDEA002_OFFICIAL_DB"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-22", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "负极材料", "role": "核心环节", "indicators": ["加工费", "开工率", "毛利率", "存货"], "risk": "产能出清不及预期、海外贸易调查"},
+        {"name": "隔膜", "role": "关键材料", "indicators": ["价格", "产能利用率", "客户结构"], "risk": "价格竞争"},
+        {"name": "电解液", "role": "关键材料", "indicators": ["六氟磷酸锂价格", "开工率"], "risk": "价格波动"},
+        {"name": "铜箔/集流体", "role": "配套材料", "indicators": ["加工费", "库存"], "risk": "需求走弱"}
+      ],
+      "financial_template": "non_financial",
+      "cyclical_stage4_gate_eligible": true,
+      "cyclical_stage4_gate_rationale": "锂电材料具有明显产能周期属性，纳入 Batch 4 强周期 Stage 4 供需门禁；样本仅 1 只且未人工签认，强制不阻断并附低样本警告。",
+      "proxy_codes": [
+        {"code": "603659.SH", "name": "璞泰来"}
+      ],
+      "proxy_sample_size": 1,
+      "proxy_coverage_note": "SINGLE_STOCK_PILOT_EXPAND_NEEDED"
+    },
+    "机械设备_人形机器人": {
+      "industry": "机械设备_人形机器人",
+      "is_pilot": true,
+      "is_new_sector": true,
+      "user_focus_reason": "用户真实关注板块（柯力传感 603662.SH、双环传动 002472.SZ）。",
+      "reviewed_at": "2026-12-22",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "human_signed_off": false,
+      "live_execution_blocked": true,
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "SHORTAGE",
+      "supply_stage_label_cn": "供不应求",
+      "supply_stage_reason": "种子模板（双股试点，待人工签认）：人形机器人减速器/力传感器等核心零部件处于小批量到放量过渡期，需求预期强但样本仅 2 只，尚待人工按订单/产能/客户验证复核。",
+      "balance_quarter": "2027-06-30",
+      "balance_quarter_label": "2027H2",
+      "lead_policy": {
+        "mode": "MONTHS_BEFORE_BALANCE",
+        "warn_months": 6,
+        "red_months": 3,
+        "basis_tag": "INDUSTRY_OVERRIDE",
+        "rationale": "核心零部件验证与放量周期约 2~4 个季度；行业自定提前 6/3 个月进入预警/撤退窗。"
+      },
+      "evidence_sources": [
+        {"source_id": "user-watchlist-fundamentals", "title": "用户 4 股严 PIT 三表（柯力传感 603662.SH、双环传动 002472.SZ）", "locator": "IDEA-001/outputs/user_watchlist_financial_store.sqlite", "as_of": "2026-12-22", "kind": "IDEA001_PIT_DB"},
+        {"source_id": "user-watchlist-events", "title": "用户 4 股真实巨潮公告库（224 条）", "locator": "IDEA-002/outputs/user_watchlist_event_archive.sqlite", "as_of": "2026-12-22", "kind": "IDEA002_CNINFO_DB"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-22", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "力/力矩传感器", "role": "感知", "indicators": ["订单", "毛利率", "客户验证"], "risk": "放量节奏不及预期"},
+        {"name": "精密减速器/齿轮", "role": "传动", "indicators": ["合同负债", "资本开支", "产能利用率"], "risk": "价格竞争"},
+        {"name": "丝杠/执行器", "role": "执行", "indicators": ["送样进度", "量产爬坡"], "risk": "技术路线变化"}
+      ],
+      "financial_template": "non_financial",
+      "cyclical_stage4_gate_eligible": false,
+      "cyclical_stage4_gate_rationale": "人形机器人属成长主题链且样本仅 2 只，不纳入 Batch 4 强周期 Stage 4 门禁。",
+      "proxy_codes": [
+        {"code": "603662.SH", "name": "柯力传感"},
+        {"code": "002472.SZ", "name": "双环传动"}
+      ],
+      "proxy_sample_size": 2,
+      "proxy_coverage_note": "TWO_STOCK_PILOT_EXPAND_NEEDED"
+    },
+    "港股通互联网": {
+      "industry": "港股通互联网",
+      "is_pilot": true,
+      "is_new_sector": true,
+      "user_focus_reason": "用户真实持仓 ETF（港股通互联网 ETF 159792.SZ）。",
+      "reviewed_at": "2026-12-22",
+      "review_ttl_days": 90,
+      "human_signoff": "HUMAN_ASSESSMENT_REQUIRED",
+      "human_signed_off": false,
+      "live_execution_blocked": true,
+      "seed_label": "SEED_TEMPLATE_PENDING_HUMAN_SIGNOFF",
+      "supply_stage": "UNKNOWN",
+      "supply_stage_label_cn": "不适用 A 股三表产能供需三段论（ETF 隔离模板）",
+      "supply_stage_reason": "港股通互联网 ETF 为跨境指数产品，成分股多为港股互联网平台，未接入 A 股严 PIT 三表库；严禁生搬 A 股三表硬套 ETF，按独立模板隔离，供需阶段保持 UNKNOWN，待人工建立 ETF 专属观察口径。",
+      "balance_quarter": null,
+      "balance_quarter_label": null,
+      "lead_policy": {
+        "mode": "BY_INDICATOR_ONLY",
+        "warn_months": null,
+        "red_months": null,
+        "basis_tag": "NOT_APPLICABLE_BY_INDICATOR_ONLY",
+        "rationale": "ETF 不适用产能平衡月数倒计时；按 ETF 折溢价、成分估值、指数回撤与南向资金等独立指标人工评估。",
+        "indicators": ["etf_premium_discount", "constituent_valuation", "index_drawdown", "southbound_flow"]
+      },
+      "evidence_sources": [
+        {"source_id": "user-holdings-context", "title": "用户真实持仓：港股通互联网 ETF 159792.SZ", "locator": "IDEA-009/outputs/multi_timeframe_replay_2026_12_25.json", "as_of": "2026-12-25", "kind": "USER_HOLDING_CONTEXT"},
+        {"source_id": "seed-template", "title": "种子模板，待人工签认", "locator": "HUMAN_ASSESSMENT_REQUIRED", "as_of": "2026-12-22", "kind": "SEED_TEMPLATE"}
+      ],
+      "sub_directions": [
+        {"name": "港股互联网平台", "role": "指数核心成分", "indicators": ["ETF 折溢价", "成分估值", "指数回撤"], "risk": "跨境流动性与汇率扰动"},
+        {"name": "南向资金", "role": "资金面参考", "indicators": ["南向净流入", "成交占比"], "risk": "资金波动"}
+      ],
+      "financial_template": "hk_internet_etf_isolated",
+      "cyclical_stage4_gate_eligible": false,
+      "cyclical_stage4_gate_rationale": "港股通互联网 ETF 为跨境指数产品，不适用 A 股强周期 Stage 4 供需门禁。",
+      "etf_code": "159792.SZ",
+      "etf_name": "港股通互联网ETF",
+      "proxy_codes": [],
+      "proxy_sample_size": 0,
+      "proxy_coverage_note": "NOT_APPLICABLE_ETF_ISOLATED"
+    }
+  }
+}
